@@ -775,6 +775,40 @@ class Match(Base):
     )
 
 
+class MatchCheck(Base):
+    """A hard filter's refusal of one posting for one profile, kept so the pass moves on.
+
+    Not a zero-score `Match`: `active._unseen` is "no Match row", the one labelling
+    stream that can measure what the filters drop. It holds only while what decided
+    it holds, which is everything `postings_needing_scoring` compares it on: the
+    filter inputs and code (`filters_digest`, `match_checks.py`), the posting's
+    `content_hash`, and the location columns the filters read beside it.
+    """
+
+    __tablename__ = "match_checks"
+
+    id: Mapped[uuid.UUID] = _pk()
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    posting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("postings.id", ondelete="CASCADE"), nullable=False
+    )
+    filters_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    country_code: Mapped[str | None] = mapped_column(String(2))
+    state_code: Mapped[str | None] = mapped_column(String(2))
+    is_remote: Mapped[bool | None] = mapped_column(Boolean)
+    locations_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    #: The filters' reasons, as `ScoredPosting.excluded_by` gave them.
+    reasons_json: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    checked_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint("profile_id", "posting_id", name="uq_match_checks_profile_posting"),
+    )
+
+
 class PostingLabel(Base):
     """A relevance grade the owner sat down and gave a posting.
 

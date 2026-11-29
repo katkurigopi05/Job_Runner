@@ -40,16 +40,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.expression import ColumnClause
 
 from packages.core.config import get_settings
-from packages.core.models import Match, Posting, Profile
+from packages.core.models import Match, MatchCheck, Posting, Profile
 from packages.crawler.retention import prune
 from packages.matching.embed import Embedder, LexicalEmbedder, get_embedder
 from packages.matching.idf import CorpusView, refresh_corpus_stats
+from packages.matching.match_checks import filters_digest
 from packages.matching.score import embed_postings, score_and_store
 
 log = structlog.get_logger(__name__)
@@ -66,9 +69,11 @@ class MatchingReport:
     pruned: int = 0
     embedded: int = 0
     scored: int = 0
-    #: Scored postings given a `Match` row. The rest failed a hard filter and
-    #: get none, so the next pass selects them again: `scored` never reaches
-    #: 0 while one is open, and `kept` is what says a pass changed anything.
+    #: Scored postings given a `Match` row. The rest failed a hard filter and get
+    #: a `MatchCheck` instead, which the next pass moves past for as long as what
+    #: decided it holds. A posting with no `content_hash` gets none and is taken
+    #: again every pass, so `scored` can stay above 0 while `kept` says whether a
+    #: pass changed anything.
     kept: int = 0
     #: Postings split into chunks and embedded for search (`chunks.py`).
     chunked: int = 0
@@ -125,18 +130,43 @@ async def postings_needing_embedding(
 async def postings_needing_scoring(
     session: AsyncSession, profile: Profile, *, limit: int, full: bool = False
 ) -> list[Posting]:
-    """Open postings this profile has no `Match` row for.
+    """Open postings this profile has no `Match` row and no standing refusal for.
 
-    An outer join rather than `NOT IN (SELECT ...)`: the subquery form builds
-    the profile's entire match set to answer a question about absence, which
-    is the shape of read this module exists to stop doing.
+    A refused posting gets no `Match` row, so this took every refused posting
+    again on every pass, newest first. On the owner's database (2026-11-28) the
+    newest 2,000 unmatched postings were all refused, and 11,631 that would
+    qualify sat behind them, never scored. The scoring twin of the embedding jam
+    `postings_needing_embedding` records. A `MatchCheck` counts only while it
+    agrees with the profile's filter digest and the posting as it is now;
+    `full` takes every open posting regardless.
+
+    Outer joins rather than `NOT IN (SELECT ...)`: the subquery form builds the
+    profile's entire match set to answer a question about absence, which is the
+    shape of read this module exists to stop doing.
     """
     query = select(Posting).where(Posting.closed_at.is_(None))
     if not full:
-        query = query.outerjoin(
-            Match,
-            (Match.posting_id == Posting.id) & (Match.profile_id == profile.id),
-        ).where(Match.id.is_(None))
+        # SQL NULL and a JSON null both mean "no offices"; either may be stored.
+        no_offices: ColumnClause[Any] = literal_column("'null'::jsonb")
+        held = and_(
+            MatchCheck.posting_id == Posting.id,
+            MatchCheck.profile_id == profile.id,
+            MatchCheck.filters_digest == filters_digest(profile),
+            MatchCheck.content_hash == Posting.content_hash,
+            MatchCheck.country_code.is_not_distinct_from(Posting.country_code),
+            MatchCheck.state_code.is_not_distinct_from(Posting.state_code),
+            MatchCheck.is_remote.is_not_distinct_from(Posting.is_remote),
+            func.coalesce(MatchCheck.locations_json, no_offices)
+            == func.coalesce(Posting.locations_json, no_offices),
+        )
+        query = (
+            query.outerjoin(
+                Match,
+                (Match.posting_id == Posting.id) & (Match.profile_id == profile.id),
+            )
+            .outerjoin(MatchCheck, held)
+            .where(Match.id.is_(None), MatchCheck.id.is_(None))
+        )
     rows = await session.scalars(query.order_by(Posting.first_seen_at.desc()).limit(limit))
     return list(rows.all())
 
