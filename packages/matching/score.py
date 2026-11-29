@@ -12,7 +12,10 @@ cannot interrogate is one you end up ignoring.
 from __future__ import annotations
 
 import re
+import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -20,7 +23,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Match, Posting, Profile, Project, Resume
+from packages.core.models import Match, MatchCheck, Posting, Profile, Project, Resume
 from packages.core.models_evidence import Certification, Internship
 
 if TYPE_CHECKING:
@@ -346,6 +349,22 @@ async def score_and_store(
             await session.scalars(select(Match).where(Match.profile_id == profile.id))
         ).all()
     }
+    # A refusal is recorded so the next pass can reach past it, under the digest
+    # of what decided it (`match_checks.py`). Read for this batch only.
+    from packages.matching.match_checks import filters_digest
+
+    digest = filters_digest(profile, target_seniority=target_seniority)
+    checks = {
+        check.posting_id: check
+        for check in (
+            await session.scalars(
+                select(MatchCheck).where(
+                    MatchCheck.profile_id == profile.id,
+                    MatchCheck.posting_id.in_([p.id for p in postings]),
+                )
+            )
+        ).all()
+    }
 
     from packages.matching.legitimacy import sibling_index
 
@@ -382,8 +401,12 @@ async def score_and_store(
             if stale is not None and stale.decision is None and stale.tailored_resume_id is None:
                 await session.delete(stale)
                 result.withdrawn = True
+            _record_refusal(session, checks, profile, posting, digest, result.excluded_by)
             continue
 
+        refusal = checks.pop(posting.id, None)
+        if refusal is not None:
+            await session.delete(refusal)
         match = existing.get(result.posting_id)
         if match is None:
             session.add(
@@ -409,6 +432,41 @@ async def score_and_store(
         embedder=active.name,
     )
     return scored
+
+
+def _record_refusal(
+    session: AsyncSession,
+    checks: dict[uuid.UUID, MatchCheck],
+    profile: Profile,
+    posting: Posting,
+    digest: str,
+    reasons: Sequence[str],
+) -> None:
+    """Remember a hard filter's refusal, so `postings_needing_scoring` moves past it.
+
+    Not for a posting with no `content_hash`: nothing could then say it changed, so
+    it is checked on every pass, as every refused posting was before.
+    """
+    if posting.content_hash is None:
+        return
+    held = {
+        "filters_digest": digest,
+        "content_hash": posting.content_hash,
+        "country_code": posting.country_code,
+        "state_code": posting.state_code,
+        "is_remote": posting.is_remote,
+        "locations_json": posting.locations_json,
+        "reasons_json": list(reasons),
+    }
+    check = checks.get(posting.id)
+    if check is None:
+        check = MatchCheck(profile_id=profile.id, posting_id=posting.id, **held)
+        checks[posting.id] = check
+        session.add(check)
+        return
+    for name, value in held.items():
+        setattr(check, name, value)
+    check.checked_at = datetime.now(UTC)
 
 
 async def embed_postings(

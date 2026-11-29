@@ -206,7 +206,7 @@ GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_o
   tests/test_posting_url_is_reachable.py \
   tests/test_crawl_store.py tests/test_crawl_runs.py tests/test_crawl_dispatch.py \
   tests/test_crawl_scheduler.py tests/test_shared_ratelimit.py \
-  tests/test_incremental_matching.py tests/test_workday.py \
+  tests/test_incremental_matching.py tests/test_scoring_backlog.py tests/test_workday.py \
   tests/test_migration_posting_dedupe.py \
   tests/test_registry_sync.py tests/test_worker_host_blocking.py \
   tests/test_matching_threshold.py tests/test_csv_to_match_e2e.py \

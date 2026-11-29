@@ -695,6 +695,39 @@ The selection now requires a description, the rule `embed_postings` and
 `chunks.chunk_postings` already used. On the live database the next pass
 selects exactly the 536. `tests/test_incremental_matching.py`.
 
+## Refused postings jammed the scoring batch (2026-11-28)
+
+The scoring twin of the jam above. `postings_needing_scoring` took the newest open
+postings a profile had no `Match` row for, 2,000 a pass, and `score_and_store`
+writes no row for a posting a hard filter refuses, so every pass took the same
+refused postings again. Measured read-only on the live database: 41,251 open
+postings had no `Match` row, the newest 2,000 were all refused (612 on seniority,
+459 on sponsorship, the rest mostly the search area), and **11,631 that pass every
+hard filter were behind them, never scored**. The feed held 8,579.
+
+A refusal is now a `MatchCheck` row (`match_checks`), and the selection passes over
+a posting whose check still holds. What a later change could undo:
+
+- **Not a zero-score `Match`.** `active._unseen` is "no Match row", the one
+  labelling stream that can measure what the filters drop, and zero-score rows
+  would empty it while `/labels/summary` still said the corpus had escaped the
+  shortlist (`test_a_refused_posting_is_still_unseen_for_labelling`).
+- **A check expires with what decided it.** It must agree with the profile's
+  `filters_digest` (the fields in `FILTER_INPUTS`, `search_remote_outside_california`,
+  the seniority applied, and the source of every module in `FILTER_MODULES`, so a
+  new place in `locality.py` reaches the postings it refused) and with the posting:
+  `content_hash`, and the location columns the filters read beside it, which a
+  backfill can change without the hash. Without the expiry this is the same bug
+  facing the other way. Source scans hold both lists to `filters.py` and its imports.
+- **No `content_hash`, no check.** Nothing could then say the posting changed, so
+  it is taken every pass, as before. None of the 49,703 open postings lacked one.
+- `full=True` ignores checks, as it ignores matches.
+
+After the migration the first passes write the checks, 2,000 a pass newest first,
+about 21 passes to reach every refused posting; the count of unmatched, unchecked
+open postings should then stay near the size of a crawl.
+`tests/test_scoring_backlog.py` (gate 5).
+
 ### Requirement evidence version 3
 
 `required_skills.py` handles explicit, single-skill demand questions separately
