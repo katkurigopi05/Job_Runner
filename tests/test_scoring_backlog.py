@@ -369,3 +369,143 @@ async def test_a_refused_posting_is_still_unseen_for_labelling(db_session) -> No
     batch = await next_batch(db_session, profile.id, size=10)
 
     assert any(c.posting.id == posting.id and c.stream is Stream.UNSEEN for c in batch)
+
+
+# --------------------------------------------------------------------------
+# A match is scored again when the text it was scored from changes
+# --------------------------------------------------------------------------
+#
+# `postings_needing_scoring` took only postings with no `Match` row, so a posting
+# scored on its title alone (Workday, Oracle and Rippling lists carry no
+# description) kept that score after its text arrived. On 2026-11-30 two backfills
+# left 287 matches scored before their text; rescored, 11 failed a hard filter
+# their new text revealed, and the 276 kept had no body similarity in their score.
+
+
+async def _match(db_session, profile: Profile, posting: Posting) -> Match | None:
+    return await db_session.scalar(
+        select(Match).where(Match.profile_id == profile.id, Match.posting_id == posting.id)
+    )
+
+
+async def _new_text(db_session, posting: Posting, text: str, content_hash: str) -> None:
+    posting.description_raw = text
+    posting.content_hash = content_hash
+    await db_session.flush()
+
+
+async def test_a_match_records_the_text_it_was_scored_from(db_session) -> None:
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+
+    await _pass(db_session, profile)
+
+    match = await _match(db_session, profile, posting)
+    assert match is not None
+    assert match.content_hash == posting.content_hash
+
+
+async def test_an_unchanged_match_is_not_taken_again(db_session) -> None:
+    profile = await _profile(db_session)
+    await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    await _pass(db_session, profile)
+
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []
+
+
+async def test_a_matched_posting_whose_text_arrives_is_scored_again(db_session) -> None:
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    posting.description_raw = None
+    await db_session.flush()
+    await _pass(db_session, profile)
+    before = await _match(db_session, profile, posting)
+    assert before is not None
+    match_id, title_only = before.id, before.score
+
+    await _new_text(db_session, posting, "python django postgres services at scale", "arrived")
+
+    assert _ids(await _pass(db_session, profile)) == [posting.id]
+    after = await _match(db_session, profile, posting)
+    assert after is not None and after.id == match_id
+    assert after.content_hash == "arrived"
+    assert after.score != title_only
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []
+
+
+async def test_a_match_whose_new_text_is_refused_is_withdrawn(db_session) -> None:
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    await _pass(db_session, profile)
+
+    posting.location = ABROAD
+    await _new_text(db_session, posting, "python django postgres in Berlin", "moved")
+    await _pass(db_session, profile)
+
+    assert await _match(db_session, profile, posting) is None
+    assert [c.content_hash for c in await _checks(db_session, profile)] == ["moved"]
+
+
+async def test_a_decided_match_whose_new_text_is_refused_is_not_taken_every_pass(
+    db_session,
+) -> None:
+    """The owner's swipe keeps the row, so the refusal record is what moves past it."""
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    await _pass(db_session, profile)
+    match = await _match(db_session, profile, posting)
+    assert match is not None
+    match.decision = "interested"
+
+    posting.location = ABROAD
+    await _new_text(db_session, posting, "python django postgres in Berlin", "moved")
+    await _pass(db_session, profile)
+
+    kept = await _match(db_session, profile, posting)
+    assert kept is not None and kept.decision == "interested"
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []
+
+
+async def test_a_match_from_before_hashes_were_kept_is_scored_once(db_session) -> None:
+    """Rows written before the column existed carry NULL: unknown, so scored again once."""
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    await _pass(db_session, profile)
+    match = await _match(db_session, profile, posting)
+    assert match is not None
+    match.content_hash = None
+    await db_session.flush()
+
+    assert _ids(await _pass(db_session, profile)) == [posting.id]
+
+    assert match.content_hash == posting.content_hash
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []
+
+
+async def test_a_matched_posting_with_no_content_hash_is_not_taken_every_pass(
+    db_session,
+) -> None:
+    """Nothing could say it changed, so a match on it stands, as every match did before."""
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1, content_hash=None)
+    await _pass(db_session, profile)
+    assert await _match(db_session, profile, posting) is not None
+
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []
+
+
+async def test_a_decided_match_whose_posting_loses_its_hash_is_not_taken_every_pass(
+    db_session,
+) -> None:
+    """A refusal with no hash is never recorded, so only the guard keeps it out."""
+    profile = await _profile(db_session)
+    posting = await _posting(db_session, 1, location=IN_AREA, hours_old=1)
+    await _pass(db_session, profile)
+    match = await _match(db_session, profile, posting)
+    assert match is not None
+    match.decision = "interested"
+    posting.location = ABROAD
+    posting.content_hash = None
+    await db_session.flush()
+
+    assert await postings_needing_scoring(db_session, profile, limit=5) == []

@@ -405,11 +405,13 @@ async def score_and_store(
                     posting_id=posting.id,
                     score=result.score,
                     reasons_json=result.reasons(),
+                    content_hash=posting.content_hash,
                 )
             )
         else:
             match.score = result.score
             match.reasons_json = result.reasons()
+            match.content_hash = posting.content_hash
 
     await session.flush()
     scored.sort(key=lambda s: s.score, reverse=True)

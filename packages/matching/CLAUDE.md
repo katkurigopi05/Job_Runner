@@ -728,6 +728,27 @@ about 21 passes to reach every refused posting; the count of unmatched, unchecke
 open postings should then stay near the size of a crawl.
 `tests/test_scoring_backlog.py` (gate 5).
 
+## A match is scored again when its text changes (2026-11-30)
+
+The other half of the selection above: it took only postings with no `Match`, so a
+posting first scored on its title (Workday, Oracle and Rippling lists carry no
+description) kept that score after its text arrived, from a crawl's five detail pages
+or `make backfill-descriptions`, whose own docstring says it scores what it fills. On
+2026-11-30 two backfills left 287 matches scored before their text. Rescored, 11
+failed a hard filter the text revealed (required years, sponsorship) and were
+withdrawn; the 276 kept had had no body similarity in their score.
+
+`Match.content_hash` is the posting's hash the score was computed from, and the pass
+takes a match whose hash differs. What a later change could undo:
+
+- **NULL means not known**, so rows from before the column are scored again once
+  (the migration writes no backfill: the posting's current hash would claim every
+  old score was made from today's text).
+- **A refused match the owner decided on keeps its row** and its old hash; the
+  `MatchCheck` written beside it is what stops the pass taking it again.
+- **A posting with no hash never makes its match stale**: nothing could say it
+  changed, and a decided, refused one would be taken every pass.
+
 ### Requirement evidence version 3
 
 `required_skills.py` handles explicit, single-skill demand questions separately
