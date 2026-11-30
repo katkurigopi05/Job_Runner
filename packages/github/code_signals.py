@@ -52,6 +52,147 @@ def _active(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     )
 
 
+_LOSS_CALL_TOKENS = (
+    "loss",
+    "criterion",
+    "cross_entropy",
+    "nll_loss",
+    "mse_loss",
+    "l1_loss",
+    "binary_cross_entropy",
+    "kl_div",
+    "huber_loss",
+    "smooth_l1_loss",
+    "cosine_embedding_loss",
+    "triplet_margin_loss",
+    "ctc_loss",
+)
+
+
+def _expr_name(node: ast.AST | None) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _expr_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else node.attr
+    if isinstance(node, ast.Call):
+        return _expr_name(node.func)
+    return ""
+
+
+def _target_names(target: ast.AST) -> Iterator[str]:
+    for child in ast.walk(target):
+        if isinstance(child, ast.Name):
+            yield child.id
+        elif isinstance(child, ast.Attribute):
+            yield child.attr
+
+
+def _iter_function_nodes(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> Iterator[ast.AST]:
+    queue: list[ast.AST] = [*function.decorator_list, *function.body]
+    while queue:
+        current = queue.pop(0)
+        yield current
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        queue.extend(ast.iter_child_nodes(current))
+
+
+def _is_no_grad_call(
+    node: ast.AST,
+    torch_aliases: set[str],
+    no_grad_aliases: set[str],
+) -> bool:
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Name) and target.id in no_grad_aliases:
+        return True
+    return (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id in torch_aliases
+        and target.attr in {"no_grad", "inference_mode"}
+    )
+
+
+def _pytorch_signal(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    *,
+    torch_aliases: set[str],
+    no_grad_aliases: set[str],
+) -> Signal | None:
+    loss_lines: list[int] = []
+    backward_lines: list[int] = []
+    step_lines: list[int] = []
+    has_no_grad = any(
+        _is_no_grad_call(dec, torch_aliases, no_grad_aliases) for dec in node.decorator_list
+    )
+    has_eval_call = False
+    non_guard_calls = 0
+
+    for child in _iter_function_nodes(node):
+        if isinstance(child, (ast.With, ast.AsyncWith)):
+            for item in child.items:
+                if _is_no_grad_call(item.context_expr, torch_aliases, no_grad_aliases):
+                    has_no_grad = True
+        elif isinstance(child, ast.Assign) and child.value is not None:
+            if not isinstance(child.value, ast.Constant) and any(
+                "loss" in name.lower() for target in child.targets for name in _target_names(target)
+            ):
+                loss_lines.append(child.lineno)
+        elif isinstance(child, ast.AnnAssign) and child.value is not None:
+            if not isinstance(child.value, ast.Constant) and any(
+                "loss" in name.lower() for name in _target_names(child.target)
+            ):
+                loss_lines.append(child.lineno)
+        elif isinstance(child, ast.Call):
+            func_name = _expr_name(child.func).lower()
+            if any(token in func_name for token in _LOSS_CALL_TOKENS):
+                loss_lines.append(child.lineno)
+            if isinstance(child.func, ast.Attribute):
+                if child.func.attr == "backward":
+                    backward_lines.append(child.lineno)
+                elif child.func.attr == "step":
+                    receiver = _expr_name(child.func.value).lower()
+                    if not receiver.endswith("scheduler"):
+                        step_lines.append(child.lineno)
+                elif child.func.attr == "eval" and not child.args:
+                    has_eval_call = True
+                elif not _is_no_grad_call(child, torch_aliases, no_grad_aliases):
+                    non_guard_calls += 1
+            elif not _is_no_grad_call(child, torch_aliases, no_grad_aliases):
+                non_guard_calls += 1
+
+    if (
+        loss_lines
+        and backward_lines
+        and step_lines
+        and min(loss_lines) <= max(backward_lines) <= max(step_lines)
+    ):
+        return _signal(
+            ("pytorch", "python"),
+            node.lineno,
+            node.end_lineno or node.lineno,
+            "Python code computes a loss, runs backward(), and updates an optimizer in PyTorch. "
+            "Model accuracy, deployment, and personal contribution are unverified.",
+            "Implemented a PyTorch training step.",
+            "Wrote a PyTorch training step with loss backpropagation and optimizer updates.",
+        )
+
+    if not backward_lines and (has_no_grad or has_eval_call) and non_guard_calls > 0:
+        return _signal(
+            ("pytorch", "python"),
+            node.lineno,
+            node.end_lineno or node.lineno,
+            "Python code runs PyTorch model inference without a training step. "
+            "Model accuracy, deployment, and personal contribution are unverified.",
+            "Implemented PyTorch model inference in Python.",
+            "Ran PyTorch model inference in Python.",
+        )
+    return None
+
+
 def _python(code: str) -> Iterator[Signal]:
     try:
         tree = ast.parse(code)
@@ -99,8 +240,16 @@ def _python(code: str) -> Iterator[Signal]:
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _active(node)
     ]
-    if functions:
-        node = functions[0]
+    callables = [
+        node
+        for node in [
+            *tree.body,
+            *(item for cls in tree.body if isinstance(cls, ast.ClassDef) for item in cls.body),
+        ]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _active(node)
+    ]
+    if functions or callables:
+        node = (functions or callables)[0]
         yield _signal(
             ("python",),
             node.lineno,
@@ -109,6 +258,39 @@ def _python(code: str) -> Iterator[Signal]:
             "Implemented project logic in Python.",
             "Wrote Python code for the project.",
         )
+
+    torch_aliases: set[str] = set()
+    no_grad_aliases: set[str] = set()
+    uses_torch = False
+    for imported in ast.walk(tree):
+        if isinstance(imported, ast.Import):
+            for alias in imported.names:
+                if alias.name == "torch" or alias.name.startswith("torch."):
+                    uses_torch = True
+                    if alias.name == "torch":
+                        torch_aliases.add(alias.asname or "torch")
+        elif (
+            isinstance(imported, ast.ImportFrom)
+            and imported.module
+            and (imported.module == "torch" or imported.module.startswith("torch."))
+        ):
+            uses_torch = True
+            if imported.module == "torch":
+                for alias in imported.names:
+                    if alias.name in {"no_grad", "inference_mode"}:
+                        no_grad_aliases.add(alias.asname or alias.name)
+
+    if uses_torch:
+        if not torch_aliases:
+            torch_aliases.add("torch")
+        for callable_node in callables:
+            pytorch_found = _pytorch_signal(
+                callable_node,
+                torch_aliases=torch_aliases,
+                no_grad_aliases=no_grad_aliases,
+            )
+            if pytorch_found is not None:
+                yield pytorch_found
 
     for node in functions:
         for decorator in node.decorator_list:

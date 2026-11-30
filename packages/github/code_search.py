@@ -46,15 +46,17 @@ _SEARCH = {
     "docker": "FROM",
     "cicd": "steps",
     "github_actions": "steps",
+    "pytorch": "backward",
     "python": "def",
 }
-_PYTHON_SKILLS = {"python", "fastapi", "rest", "aws", "aws_lambda"}
+_PYTHON_SKILLS = {"python", "pytorch", "fastapi", "rest", "aws", "aws_lambda"}
 _RELATED = {
     "aws_lambda": {"aws", "python"},
     "aws": {"aws_lambda"},
     "rest": {"fastapi", "flask", "django"},
     "cicd": {"github_actions", "jenkins"},
     "github_actions": {"cicd"},
+    "pytorch": {"python", "deep_learning", "machine_learning"},
 }
 _IGNORED = {
     "tests",
@@ -201,6 +203,21 @@ def _path_priority(path: str, skills: set[str], hints: set[str]) -> tuple[int, i
             or (
                 skills & {"fastapi", "rest"}
                 and any(word in path.lower() for word in ("routes", "router", "api"))
+            )
+            or (
+                "pytorch" in skills
+                and any(
+                    word in path.lower()
+                    for word in (
+                        "train",
+                        "model",
+                        "torch",
+                        "net",
+                        "learner",
+                        "finetune",
+                        "fine_tune",
+                    )
+                )
             )
         )
         priority = 1 if path in hints or targeted_python else 4

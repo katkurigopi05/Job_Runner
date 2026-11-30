@@ -101,7 +101,7 @@ def extract_code_requirements(job_description: str) -> list[SkillMention]:
         key=lambda need: (
             need.requirement is not Requirement.REQUIRED or need.option,
             need.requirement is Requirement.UNCLASSIFIED,
-            need.skill not in {"aws_lambda", "fastapi", "kubernetes", "docker", "cicd"},
+            need.skill not in {"aws_lambda", "fastapi", "kubernetes", "docker", "cicd", "pytorch"},
         ),
     )
 
