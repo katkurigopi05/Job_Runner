@@ -735,6 +735,10 @@ class Match(Base):
     )
     score: Mapped[float] = mapped_column(Float, nullable=False)
     reasons_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: The posting's `content_hash` when this score was computed. When the posting's
+    #: differs (a description arriving after a title-only score), the matching pass
+    #: scores it again. NULL on rows written before this was kept: scored again once.
+    content_hash: Mapped[str | None] = mapped_column(String(64))
     #: What the owner did with this posting: `interested`, `skipped`, or NULL
     #: for not yet seen. Kept beside the score rather than in its own table
     #: because it is the same fact from the other side — the score is what the

@@ -13,7 +13,10 @@ in SQL rather than something the crawler has to hand over:
 - a posting stamped with a different embedder or corpus revision, which is
   already how `embed_postings` defines staleness;
 - a posting with no `Match` row for this profile, which is what a new posting
-  and a newly added profile have in common.
+  and a newly added profile have in common;
+- a posting whose `Match` was scored from other text (`Match.content_hash`):
+  a Workday, Oracle or Rippling list carries no description, so its posting is
+  first scored on the title, and the text that arrives later has to reach it.
 
 Deriving it beats being told it. A posting missed because a worker died, a
 cycle was interrupted, or a profile was added between runs still appears in
@@ -130,7 +133,12 @@ async def postings_needing_embedding(
 async def postings_needing_scoring(
     session: AsyncSession, profile: Profile, *, limit: int, full: bool = False
 ) -> list[Posting]:
-    """Open postings this profile has no `Match` row and no standing refusal for.
+    """Open postings this profile has no current `Match` and no standing refusal for.
+
+    A `Match` is current while its `content_hash` is the posting's. One scored from
+    other text is taken again: on 2026-11-30, 287 matches had been scored on a title
+    before the backfill brought their description, and nothing ever rescored them.
+    11 failed a hard filter once their text was read.
 
     A refused posting gets no `Match` row, so this took every refused posting
     again on every pass, newest first. On the owner's database (2026-11-28) the
@@ -159,13 +167,20 @@ async def postings_needing_scoring(
             func.coalesce(MatchCheck.locations_json, no_offices)
             == func.coalesce(Posting.locations_json, no_offices),
         )
+        # A match scored from other text is stale: a description that arrived after
+        # a title-only score, or an edit. Not when the posting has no hash: nothing
+        # could then say it changed, and it would be taken every pass.
+        stale_match = and_(
+            Posting.content_hash.is_not(None),
+            Match.content_hash.is_distinct_from(Posting.content_hash),
+        )
         query = (
             query.outerjoin(
                 Match,
                 (Match.posting_id == Posting.id) & (Match.profile_id == profile.id),
             )
             .outerjoin(MatchCheck, held)
-            .where(Match.id.is_(None), MatchCheck.id.is_(None))
+            .where(or_(Match.id.is_(None), stale_match), MatchCheck.id.is_(None))
         )
     rows = await session.scalars(query.order_by(Posting.first_seen_at.desc()).limit(limit))
     return list(rows.all())
