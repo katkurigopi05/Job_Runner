@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -234,10 +234,14 @@ async def save_notes(
     return {"notes": row.notes}
 
 
+SupportLevel = Literal["full", "partial", "contradicts", "none"]
+
+
 class Judgment(BaseModel):
     requirement: Annotated[str, Field(max_length=64)]
     evidence: Annotated[str, Field(max_length=64)]
     grade: Annotated[int, Field(ge=0, le=2)]
+    support: SupportLevel | None = None
 
 
 @router.put("/plans/{plan_id}/judgment")
@@ -259,7 +263,10 @@ async def judge(
     await session.execute(
         insert(InterviewJudgment)
         .values(plan_id=row.id, **body.model_dump())
-        .on_conflict_do_update(constraint="uq_interview_judgment", set_={"grade": body.grade})
+        .on_conflict_do_update(
+            constraint="uq_interview_judgment",
+            set_={"grade": body.grade, "support": body.support},
+        )
     )
     await session.commit()
     return body

@@ -37,6 +37,14 @@ type Coverage = {
   next_action: string;
 };
 type Block = { minutes: number; exercise: string };
+type MockFocus = {
+  kind: "requirement" | "project" | "gap" | "question";
+  label: string;
+  text: string;
+  requirement_id?: string | null;
+  evidence_id?: string | null;
+  exercise?: string | null;
+};
 type Mock = {
   stage: "question" | "followup" | "feedback";
   question: string;
@@ -44,6 +52,8 @@ type Mock = {
   rubric: string[];
   mode?: string;
   feedback?: Record<string, string>;
+  focus?: MockFocus;
+  exercise?: string | null;
 };
 type Revision = {
   id: string;
@@ -335,13 +345,46 @@ function PlanView({ root, plan, round, busy, saved, run }: {
   const [notes, setNotes] = useState(round.notes ?? "");
   const [answer, setAnswer] = useState("");
   const [useKaggle, setUseKaggle] = useState(false);
+  const [focusKind, setFocusKind] = useState<"question" | "gap" | "project" | "requirement">("question");
+  const [mockRequirement, setMockRequirement] = useState("");
+  const [mockEvidence, setMockEvidence] = useState("");
+  const [mockQuestion, setMockQuestion] = useState("");
   const [requirement, setRequirement] = useState("");
   const [evidence, setEvidence] = useState("");
   const [grade, setGrade] = useState(2);
+  const [support, setSupport] = useState<"full" | "partial" | "contradicts" | "none">("full");
   const base = root + "/plans/" + plan.id;
   const current = plan.progress.plan;
   const mock = plan.progress.mock;
   const candidate = plan.progress.evidence.filter((item) => !item.superseded && ["project", "resume", "coursework", "internship"].includes(item.kind));
+  const gaps = current.coverage.filter((row) => row.status !== "demonstrated");
+  const savedQuestions = Array.from(new Set([...(current.questions ?? []), ...(current.model_questions ?? [])]));
+  const startMockPayload = () => {
+    if (focusKind === "project") {
+      return {
+        action: "start",
+        focus_kind: "project",
+        evidence_id: mockEvidence || candidate[0]?.id || null,
+      };
+    }
+    if (focusKind === "gap") {
+      return {
+        action: "start",
+        focus_kind: "gap",
+        requirement_id: mockRequirement || gaps[0]?.requirement.id || current.coverage[0]?.requirement.id || null,
+      };
+    }
+    if (focusKind === "requirement") {
+      return {
+        action: "start",
+        focus_kind: "requirement",
+        requirement_id: mockRequirement || current.coverage[0]?.requirement.id || null,
+      };
+    }
+    return mockQuestion
+      ? { action: "start", focus_kind: "question", question: mockQuestion }
+      : { action: "start" };
+  };
   const citations = (ids: string[]) => ids.map((id) => {
     const source = plan.progress.evidence.find((entry) => entry.id === id);
     return source && <Citation key={id} source={source} />;
@@ -380,6 +423,29 @@ function PlanView({ root, plan, round, busy, saved, run }: {
             <p className="capitalize text-ink-soft">{row.status}</p>
             {citations(row.evidence_ids)}
             <p className="text-sm">{row.next_action}</p>
+            <div className="mt-2">
+              <button
+                className={button}
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    request(
+                      base + "/mock",
+                      json("POST", {
+                        action: "start",
+                        focus_kind: row.status === "demonstrated" ? "requirement" : "gap",
+                        requirement_id: row.requirement.id,
+                      }),
+                    ),
+                  )
+                }
+              >
+                {row.status === "demonstrated"
+                  ? "Practice this requirement in mock"
+                  : "Practice this skill gap"}
+              </button>
+            </div>
           </article>
         ))}
       </section>
@@ -411,8 +477,107 @@ function PlanView({ root, plan, round, busy, saved, run }: {
             ))}
           </details>
         )}
-        {!mock || mock.stage === "feedback" ? <button className={button} disabled={busy} onClick={() => void run(() => request(base + "/mock", json("POST", { action: "start" })))}>Start mock interview</button> : null}
+        {!mock || mock.stage === "feedback" ? (
+          <div className="space-y-3 border-t border-rule pt-3">
+            <label className="block">
+              Mock interview starting point
+              <select
+                className={field}
+                value={focusKind}
+                onChange={(e) =>
+                  setFocusKind(e.target.value as "question" | "gap" | "project" | "requirement")
+                }
+              >
+                <option value="question">Saved practice question</option>
+                {gaps.length > 0 && <option value="gap">Skill gap (practice exercise)</option>}
+                {candidate.length > 0 && <option value="project">Verified project or résumé bullet</option>}
+                {current.coverage.length > 0 && <option value="requirement">Job requirement</option>}
+              </select>
+            </label>
+            {focusKind === "question" && savedQuestions.length > 1 && (
+              <label className="block">
+                Saved practice question
+                <select
+                  className={field}
+                  value={mockQuestion}
+                  onChange={(e) => setMockQuestion(e.target.value)}
+                >
+                  {savedQuestions.map((q, idx) => (
+                    <option key={idx} value={q}>
+                      {q}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {focusKind === "gap" && gaps.length > 0 && (
+              <label className="block">
+                Selected skill gap
+                <select
+                  className={field}
+                  value={mockRequirement || gaps[0]?.requirement.id || ""}
+                  onChange={(e) => setMockRequirement(e.target.value)}
+                >
+                  {gaps.map((row) => (
+                    <option key={row.requirement.id} value={row.requirement.id}>
+                      {row.requirement.wording} ({row.status})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {focusKind === "project" && candidate.length > 0 && (
+              <label className="block">
+                Selected project or résumé bullet
+                <select
+                  className={field}
+                  value={mockEvidence || candidate[0]?.id || ""}
+                  onChange={(e) => setMockEvidence(e.target.value)}
+                >
+                  {candidate.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.reference} · {item.excerpt.slice(0, 140)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {focusKind === "requirement" && current.coverage.length > 0 && (
+              <label className="block">
+                Selected job requirement
+                <select
+                  className={field}
+                  value={mockRequirement || current.coverage[0]?.requirement.id || ""}
+                  onChange={(e) => setMockRequirement(e.target.value)}
+                >
+                  {current.coverage.map((row) => (
+                    <option key={row.requirement.id} value={row.requirement.id}>
+                      {row.requirement.wording} ({row.status})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              className={button}
+              disabled={busy}
+              onClick={() => void run(() => request(base + "/mock", json("POST", startMockPayload())))}
+            >
+              Start mock interview
+            </button>
+          </div>
+        ) : null}
         {mock && <div className="space-y-3 border-t border-rule pt-4">
+          {mock.focus && (
+            <p className="text-sm text-ink-soft">
+              Focus: <b>{mock.focus.label}</b> · {mock.focus.text}
+            </p>
+          )}
+          {(mock.exercise || mock.focus?.exercise) && (
+            <p className="text-sm">
+              <b>Practice exercise:</b> {mock.exercise || mock.focus?.exercise}
+            </p>
+          )}
           <p className="text-sm">Rubric: {mock.rubric.join(" · ")}</p>
           {mock.stage === "feedback" ? <div>
             <h3 className="font-semibold">Feedback · {mock.mode}</h3>
@@ -435,10 +600,12 @@ function PlanView({ root, plan, round, busy, saved, run }: {
       </section>
       {candidate.length > 0 && current.coverage.length > 0 && <section className={panel}>
         <h2 className="text-lg font-semibold">Grade evidence relevance</h2>
+        <p className="text-sm text-ink-soft">Model scores remain hidden during grading. Record relevance and requirement support independently.</p>
         <label className="block">Requirement<select className={field} value={requirement} onChange={(e) => setRequirement(e.target.value)}><option value="">Select requirement</option>{current.coverage.map((row) => <option key={row.requirement.id} value={row.requirement.id}>{row.requirement.wording}</option>)}</select></label>
         <label className="block">Candidate excerpt<select className={field} value={evidence} onChange={(e) => setEvidence(e.target.value)}><option value="">Select evidence</option>{candidate.map((item) => <option key={item.id} value={item.id}>{item.reference} · {item.excerpt.slice(0, 160)}</option>)}</select></label>
         <label className="block">Relevance grade<select className={field} value={grade} onChange={(e) => setGrade(Number(e.target.value))}><option value="2">Directly relevant</option><option value="1">Somewhat relevant</option><option value="0">Irrelevant</option></select></label>
-        <button className={button} disabled={busy || !requirement || !evidence} onClick={() => void run(() => request(base + "/judgment", json("PUT", { requirement, evidence, grade })), "Relevance grade saved.")}>Save judgment</button>
+        <label className="block">Requirement support<select className={field} value={support} onChange={(e) => setSupport(e.target.value as "full" | "partial" | "contradicts" | "none")}><option value="full">Fully supports requirement</option><option value="partial">Partially supports requirement</option><option value="contradicts">Contradicts requirement</option><option value="none">Provides no support</option></select></label>
+        <button className={button} disabled={busy || !requirement || !evidence} onClick={() => void run(() => request(base + "/judgment", json("PUT", { requirement, evidence, grade, support })), "Relevance grade saved.")}>Save judgment</button>
       </section>}
       {saved && <p role="status">{saved}</p>}
     </>

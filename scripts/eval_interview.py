@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from statistics import mean
+from typing import Any
 from uuid import UUID, uuid5
 
 import numpy as np
@@ -15,6 +18,14 @@ from sqlalchemy import func, select
 
 from packages.core.db import get_sessionmaker
 from packages.core.models_interview import InterviewJudgment, InterviewPlan
+from packages.interview.benchmark import (
+    DEFAULT_CROSS_ENCODER,
+    QUEUE_PATH,
+    apply_synthetic_grades,
+    evaluate_methods,
+    load_review_queue,
+    write_review_queue,
+)
 from packages.interview.plan import CANDIDATE_KINDS, key
 from packages.matching.judged_scores import score_ranking
 from packages.matching.skill_vocab import find_skills
@@ -158,37 +169,191 @@ def citation_audit(plans) -> dict:
     return report
 
 
-async def main() -> None:
-    async with get_sessionmaker()() as session:
-        count = await session.scalar(select(func.count()).select_from(InterviewJudgment))
-        grades = defaultdict(dict)
-        labels = []
-        rows = await session.execute(
-            select(InterviewJudgment, InterviewPlan)
-            .join(InterviewPlan)
-            .order_by(InterviewPlan.created_at, InterviewJudgment.id)
-        )
-        for judgment, plan in rows:
-            grades[plan.id][judgment.requirement, judgment.evidence] = judgment.grade
-            label = _label(judgment, plan)
-            if label:
-                labels.append(label)
-        plans = list(await session.scalars(select(InterviewPlan)))
-    print(
-        json.dumps(
-            {
-                "stored_labels_including_fixtures": count,
-                "fixture_citations": citation_audit(
-                    (plan, grades[plan.id]) for plan in plans if plan.inputs.get("fixture")
-                ),
-                "live_citations": citation_audit(
-                    (plan, grades[plan.id]) for plan in plans if not plan.inputs.get("fixture")
-                ),
-                "ranker": shadow(labels),
-            },
-            indent=2,
-        )
+def queue_summary(queue: list[dict[str, Any]], queue_path: Path) -> dict[str, Any]:
+    roles = Counter(str(item.get("role_family")) for item in queue)
+    human_graded = [
+        item
+        for item in queue
+        if item.get("relevant") is not None
+        and item.get("support") is not None
+        and item.get("label_source") != "synthetic_fixture"
+    ]
+    score_keys = {"score", "rules_score", "ridge_score", "cross_encoder_score", "model_score"}
+    has_scores = any(score_keys & set(item.keys()) for item in queue)
+    return {
+        "path": str(queue_path),
+        "total_pairs": len(queue),
+        "human_graded_pairs": len(human_graded),
+        "ungraded_pairs": len(queue) - len(human_graded),
+        "role_counts": dict(roles),
+        "companies": len({str(item.get("company")) for item in queue}),
+        "model_scores_hidden": not has_scores,
+        "grading_instructions": [
+            (
+                "Open seeds/interview_evidence_queue.json (or use the Grade evidence "
+                "relevance panel in the Interview Prep dashboard). Model scores are hidden."
+            ),
+            "Record two independent judgments for each (requirement, excerpt) pair:",
+            (
+                "  1. relevant: integer 2 (Directly relevant), 1 (Somewhat relevant), "
+                "or 0 (Irrelevant)."
+            ),
+            (
+                "  2. support: 'full' (fully supports the requirement), 'partial' "
+                "(near-miss such as inference vs. training or prototype/coursework "
+                "vs. production), 'contradicts' (explicit negation or caveat), "
+                "or 'none' (no support)."
+            ),
+            (
+                "Re-run `.venv/bin/python -m scripts.eval_interview` to evaluate "
+                "once human grades are saved."
+            ),
+        ],
+        "evaluation_command": ".venv/bin/python -m scripts.eval_interview",
+        "synthetic_benchmark_command": (
+            ".venv/bin/python -m scripts.eval_interview --synthetic-benchmark"
+        ),
+    }
+
+
+async def _db_report() -> dict[str, Any]:
+    try:
+        async with get_sessionmaker()() as session:
+            count = int(
+                await session.scalar(select(func.count()).select_from(InterviewJudgment)) or 0
+            )
+            two_part = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(InterviewJudgment)
+                    .where(InterviewJudgment.support.is_not(None))
+                )
+                or 0
+            )
+            grades: dict[UUID, dict[tuple[str, str], int]] = defaultdict(dict)
+            labels: list[Label] = []
+            rows = await session.execute(
+                select(InterviewJudgment, InterviewPlan)
+                .join(InterviewPlan)
+                .order_by(InterviewPlan.created_at, InterviewJudgment.id)
+            )
+            for judgment, plan in rows:
+                grades[plan.id][judgment.requirement, judgment.evidence] = judgment.grade
+                label = _label(judgment, plan)
+                if label:
+                    labels.append(label)
+            plans = list(await session.scalars(select(InterviewPlan)))
+        return {
+            "database_reachable": True,
+            "stored_labels_including_fixtures": count,
+            "stored_two_part_judgments": two_part,
+            "fixture_citations": citation_audit(
+                (plan, grades[plan.id]) for plan in plans if plan.inputs.get("fixture")
+            ),
+            "live_citations": citation_audit(
+                (plan, grades[plan.id]) for plan in plans if not plan.inputs.get("fixture")
+            ),
+            "ranker": shadow(labels),
+        }
+    except Exception as exc:
+        return {
+            "database_reachable": False,
+            "database_note": (
+                f"Database unavailable ({type(exc).__name__}); "
+                "reporting queue and benchmark results."
+            ),
+            "stored_labels_including_fixtures": 0,
+            "stored_two_part_judgments": 0,
+        }
+
+
+async def main(argv: list[str] | None = None) -> dict[str, Any]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--queue",
+        type=Path,
+        default=QUEUE_PATH,
+        help="Path to the 100-pair blind review queue JSON.",
     )
+    parser.add_argument(
+        "--write-queue",
+        action="store_true",
+        help="Regenerate the ungraded 100-pair review queue before evaluating.",
+    )
+    parser.add_argument(
+        "--synthetic-benchmark",
+        action="store_true",
+        help="Run the rules vs. ridge vs. cross-encoder benchmark using synthetic fixture grades.",
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_CROSS_ENCODER,
+        help="Pretrained cross-encoder model name for shadow evaluation.",
+    )
+    parser.add_argument(
+        "--no-db",
+        action="store_true",
+        help="Skip querying PostgreSQL for stored live judgments.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.write_queue or not args.queue.exists():
+        write_review_queue(args.queue)
+    queue = load_review_queue(args.queue)
+    summary = queue_summary(queue, args.queue)
+
+    db_info = (
+        {
+            "database_reachable": False,
+            "stored_labels_including_fixtures": 0,
+            "stored_two_part_judgments": 0,
+        }
+        if args.no_db
+        else await _db_report()
+    )
+
+    human_graded = [
+        item
+        for item in queue
+        if item.get("relevant") is not None
+        and item.get("support") is not None
+        and item.get("label_source") != "synthetic_fixture"
+    ]
+    report: dict[str, Any] = {
+        **db_info,
+        "actual_human_label_count": len(human_graded)
+        + int(db_info.get("stored_two_part_judgments", 0)),
+        "review_queue": summary,
+    }
+
+    if len(human_graded) >= MIN_LABELS:
+        report["human_benchmark"] = {
+            "label_source": "human_graded",
+            **evaluate_methods(human_graded, model_name=args.model),
+        }
+    else:
+        report["human_benchmark"] = {
+            "status": "awaiting_human_grades",
+            "label_source": "human_graded",
+            "human_graded_queue_pairs": len(human_graded),
+            "minimum_required_pairs": MIN_LABELS,
+        }
+
+    # Always run or allow synthetic fixture benchmark verification and mark it explicitly.
+    if args.synthetic_benchmark or len(human_graded) < MIN_LABELS:
+        synthetic_pairs = apply_synthetic_grades(queue)
+        report["synthetic_fixture_benchmark"] = {
+            "label_source": "synthetic_fixture",
+            "synthetic_fixture_warning": (
+                "SYNTHETIC FIXTURES ONLY: These grades test the company-held-out evaluation "
+                "workflow and shadow cross-encoder comparison. Collect human grades in "
+                "seeds/interview_evidence_queue.json before promoting the neural reranker."
+            ),
+            **evaluate_methods(synthetic_pairs, model_name=args.model),
+        }
+
+    print(json.dumps(report, indent=2))
+    return report
 
 
 if __name__ == "__main__":

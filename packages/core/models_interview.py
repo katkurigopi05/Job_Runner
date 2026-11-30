@@ -59,6 +59,7 @@ class InterviewJudgment(Base):
     requirement: Mapped[str] = mapped_column(String(64))
     evidence: Mapped[str] = mapped_column(String(64))
     grade: Mapped[int]
+    support: Mapped[str | None] = mapped_column(String(24))
     __table_args__ = (
         UniqueConstraint("plan_id", "requirement", "evidence", name="uq_interview_judgment"),
     )

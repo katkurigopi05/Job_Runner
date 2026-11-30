@@ -4,6 +4,8 @@ A local job-search and application workbench that turns postings into evidence-b
 
 Built to explore the engineering behind dependable AI workflows: async ingestion, retrieval evaluation, source attribution, browser automation, durable queues, and human review.
 
+**Measured retrieval result ([500-query paraphrased evaluation report](docs/evaluations/paraphrased-500-results-2026-11-03.md)):** on 500 paraphrased queries, **original posting found in the top five** rose from **330 / 500 (66.0%)** with the shipped baseline to **358 / 500 (71.6%)** with Qwen semantic candidates (**+5.6 percentage points**). The benchmark measured whether the exact source posting each paraphrased question was written from appeared in the five results shown across a read-only snapshot of 19,245 open postings.
+
 ## Architecture
 
 ```mermaid

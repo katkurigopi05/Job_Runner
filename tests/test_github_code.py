@@ -346,3 +346,118 @@ async def test_manifest_and_targeted_source_each_get_space_in_the_bounded_search
         <= FILE_LIMIT
     )
     assert "File coverage" in " ".join(result.limitations)
+
+
+PYTORCH_TRAIN = """import torch
+import torch.nn as nn
+
+
+def train_step(model: nn.Module, batch, criterion, optimizer) -> float:
+    optimizer.zero_grad()
+    inputs, targets = batch
+    logits = model(inputs)
+    loss = criterion(logits, targets)
+    loss.backward()
+    optimizer.step()
+    return float(loss.detach())
+"""
+
+PYTORCH_INFER = """import torch
+
+
+def predict_batch(model, inputs):
+    model.eval()
+    with torch.no_grad():
+        logits = model(inputs)
+    return torch.argmax(logits, dim=-1)
+"""
+
+
+async def test_pytorch_only_posting_distinguishes_declared_inference_and_training():
+    from packages.tailor.code_evidence import extract_code_requirements
+
+    pytorch_only_jd = (
+        "Responsibilities:\n- Train and evaluate neural architectures.\n"
+        "Requirements:\n- Hands-on experience with PyTorch\n"
+    )
+    assert "python" not in pytorch_only_jd.lower()
+
+    mock = MockRepository(
+        {
+            "requirements.txt": "torch>=2.2.0\n",
+            "src/infer.py": PYTORCH_INFER,
+            "src/train.py": PYTORCH_TRAIN,
+        }
+    )
+    selected = project(
+        name="vision-net",
+        description="Neural network experiments",
+        language="Python",
+        dependency_technologies=[],
+    )
+    needs = extract_code_requirements(pytorch_only_jd)
+    assert [need.skill for need in needs] == ["pytorch"]
+
+    result = await search_code([selected], needs, github=mock.client())
+    assert result.searched == 1
+    by_path = {finding.path: finding for finding in result.findings}
+    assert {"requirements.txt", "src/infer.py", "src/train.py"} <= set(by_path)
+
+    declared = by_path["requirements.txt"]
+    assert declared.classification is Classification.DECLARED
+    assert not declared.can_support_claim
+    assert declared.wording == ()
+
+    inference = by_path["src/infer.py"]
+    assert inference.classification is Classification.IMPLEMENTED
+    assert inference.skills == ("pytorch",)
+    assert (inference.start_line, inference.end_line) == (4, 8)
+    assert "inference without a training step" in inference.explanation
+    assert "Implemented a PyTorch training step." not in inference.wording
+    assert "Implemented PyTorch model inference in Python." in inference.wording
+
+    training = by_path["src/train.py"]
+    assert training.classification is Classification.IMPLEMENTED
+    assert training.skills == ("pytorch",)
+    assert training.commit_sha == mock.commit
+    assert training.path == "src/train.py"
+    assert (training.start_line, training.end_line) == (5, 12)
+    assert (
+        training.permalink
+        == f"https://github.com/{REPO['full_name']}/blob/{mock.commit}/src/train.py#L5-L12"
+    )
+    assert training.can_support_claim
+    assert training.wording[0] == "Implemented a PyTorch training step."
+    assert (
+        "Model accuracy, deployment, and personal contribution are unverified."
+        in training.explanation
+    )
+
+    review = review_evidence(
+        pytorch_only_jd,
+        ParsedResume(sections={"skills": ["SQL"]}),
+        result,
+        projects=[selected],
+        chosen={selected.id},
+    )
+    req = next(item for item in review.requirements if item.skill == "pytorch")
+    assert req.status == "implementation found · contribution unconfirmed"
+    training_suggestion = next(
+        item for item in review.suggestions if item.finding_id == training.id
+    )
+    assert training_suggestion.wording[0] == "Implemented a PyTorch training step."
+
+
+@pytest.mark.parametrize(
+    "incomplete_code",
+    [
+        "import torch\n\ndef load_only(path):\n    return torch.load(path)\n",
+        "import torch\n\ndef backward_without_step(model, x, y, criterion):\n"
+        "    loss = criterion(model(x), y)\n    loss.backward()\n    return loss\n",
+        "import torch\n\ndef scheduler_only(model, x, y, criterion, lr_scheduler):\n"
+        "    loss = criterion(model(x), y)\n    loss.backward()\n    lr_scheduler.step()\n",
+    ],
+)
+def test_incomplete_pytorch_code_does_not_claim_training_step(incomplete_code):
+    signals = list(inspect_file("src/incomplete.py", incomplete_code))
+    assert not any("pytorch" in signal.skills for signal in signals)

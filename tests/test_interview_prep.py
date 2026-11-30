@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select, update
@@ -448,3 +448,337 @@ def test_topics_are_read_where_the_old_pattern_read_them(text) -> None:
     expected = old.group(1).strip() if old else ""
     found = suggest(text).topics
     assert found == [t.strip()[:120] for t in re.split(r"[,;]", expected) if t.strip()][:10]
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "expected"),
+    [
+        ("I used Python for a prototype that never ran in production.", "partial"),
+        ("I deployed and operated a Python service in production.", "demonstrated"),
+        ("I operated a production Go service and used Python for a local prototype.", "partial"),
+        ("I used R for a local analysis.", "missing"),
+        ("Built a Python prototype; not used in production.", "partial"),
+        ("Used Python in a non-production sandbox environment.", "partial"),
+        ("Wrote Python scripts prior to production launch.", "partial"),
+        ("Developed a Python service without production rollout.", "partial"),
+        ("Shipped a commercial C++ engine and prototyped a Python script locally.", "partial"),
+        ("Built a Python service and deployed it to production.", "demonstrated"),
+    ],
+)
+def test_plan_builder_accounts_for_negation_and_clause_bound_production(
+    excerpt: str, expected: str
+) -> None:
+    snap = Snapshot(
+        role="Applied ML Engineer",
+        details=suggest(""),
+        posting_ref="Fixture posting",
+        posting_hash="fixture",
+        posting_description="Requirements:\n- Experience using Python in production.",
+        resume_ref="Submitted résumé v2",
+        prep_minutes=30,
+        urls=[],
+        research=False,
+        share_mail=False,
+    )
+    source = evidence("resume", "Submitted résumé v2", excerpt)
+    plan = build_plan(snap, [source])
+    cov = plan.coverage[0]
+    assert cov.status == expected
+    if expected == "demonstrated":
+        assert cov.evidence_ids[0] == source.id
+    elif expected == "partial":
+        assert cov.evidence_ids == [source.id]
+    else:
+        assert cov.evidence_ids == []
+
+
+def test_demonstrated_decision_points_first_to_excerpt_supporting_full_requirement() -> None:
+    snap = Snapshot(
+        role="Software Engineer",
+        details=suggest(""),
+        posting_ref="Fixture posting",
+        posting_hash="fixture",
+        posting_description="Requirements:\n- Experience using Python in production.",
+        resume_ref="Submitted résumé v2",
+        prep_minutes=30,
+        urls=[],
+        research=False,
+        share_mail=False,
+    )
+    near_miss = evidence(
+        "resume",
+        "Submitted résumé v2",
+        "I used Python for a prototype that never ran in production experience.",
+    )
+    full_support = evidence(
+        "resume",
+        "Submitted résumé v2",
+        "I deployed and operated a Python service in production.",
+    )
+    plan = build_plan(snap, [near_miss, full_support])
+    cov = plan.coverage[0]
+    assert cov.status == "demonstrated"
+    assert cov.evidence_ids[0] == full_support.id
+
+
+def test_benchmark_queue_company_holdout_and_shadow_reranker_comparison() -> None:
+    from packages.interview.benchmark import (
+        apply_synthetic_grades,
+        build_review_queue,
+        evaluate_methods,
+        load_review_queue,
+        split_held_out_companies,
+    )
+
+    queue = load_review_queue()
+    assert len(queue) == 100
+    roles = {item["role_family"] for item in queue}
+    assert roles == {"ai_engineer", "ml_engineer", "agentic_ai_engineer", "software_engineer"}
+    assert all(item["relevant"] is None and item["support"] is None for item in queue)
+    assert all(
+        not ({"score", "rules_score", "ridge_score", "cross_encoder_score"} & set(item))
+        for item in queue
+    )
+
+    # Duplicate (requirement, excerpt) across a held-out and a train company must stay in one split.
+    duplicated = [
+        *build_review_queue(),
+        {
+            **queue[0],
+            "pair_id": "dup-check:ev-1",
+            "company": "Aether Search",
+        },
+    ]
+    train, test, held_out = split_held_out_companies(duplicated)
+    assert "Helios AI" in held_out and "Aether Search" in held_out
+    assert not ({item["company"] for item in train} & {item["company"] for item in test})
+    assert not (
+        {(item["requirement"], item["excerpt"]) for item in train}
+        & {(item["requirement"], item["excerpt"]) for item in test}
+    )
+
+    class StubCrossEncoder:
+        def scores(self, query: str, passages: list[str]) -> list[float]:
+            q_words = set(re.findall(r"[a-z]+", query.lower()))
+            out: list[float] = []
+            for text in passages:
+                p_words = set(re.findall(r"[a-z]+", text.lower()))
+                out.append(len(q_words & p_words) / max(len(q_words), 1))
+            return out
+
+    graded = apply_synthetic_grades(queue)
+    result = evaluate_methods(graded, reranker=StubCrossEncoder())
+    assert result["total_pairs"] == 100
+    assert result["held_out_pairs"] == 40
+    assert result["held_out_requirements"] == 8
+    assert set(result["methods"]) == {"rules", "ridge", "cross_encoder"}
+    assert result["methods"]["cross_encoder"]["mode"] == "shadow"
+    assert result["methods"]["rules"]["top3_full_support_rate"] == 1.0
+    assert result["methods"]["rules"]["demonstrated_precision"] == 1.0
+    assert result["methods"]["rules"]["demonstrated_decision_rate"] == 0.5
+    assert result["disagreements"]
+
+
+async def test_mock_starts_from_selected_focus_and_saves_two_judgments(
+    client, worker_session, monkeypatch
+) -> None:
+    from packages.core.models_interview import InterviewJudgment, InterviewPlan
+    from packages.interview.mock import MockInput, advance
+
+    app = await seed(worker_session)
+    path = f"/applications/{app.id}/interview"
+    created = await post(
+        client,
+        path,
+        {
+            "request_id": str(uuid4()),
+            "details": {"round": "Round 1", "topics": ["Python", "Kubernetes"]},
+            "recruiter_note": "Round 1 technical interview.",
+        },
+    )
+    assert await run_once(worker_id="interview-test")
+    plan_id = created["id"]
+
+    # Inject a verified churn-threshold project bullet and a model question into the plan.
+    plan_row = await worker_session.get(InterviewPlan, UUID(plan_id))
+    assert plan_row is not None
+    churn_ev = evidence(
+        "project",
+        "Project: Churn Predictor",
+        (
+            "Lowered the churn classification threshold from 0.50 to 0.35 "
+            "after precision-recall analysis."
+        ),
+    ).model_dump(mode="json")
+    progress = dict(plan_row.progress)
+    progress["evidence"] = [*progress["evidence"], churn_ev]
+    progress["plan"] = {
+        **progress["plan"],
+        "model_questions": ["How would you monitor model calibration drift after launch?"],
+    }
+    plan_row.progress = progress
+    await worker_session.commit()
+
+    # 1. Two independent judgments (relevance grade + requirement support) persist via API.
+    req_id = progress["plan"]["coverage"][0]["requirement"]["id"]
+    judge_url = f"{path}/plans/{plan_id}/judgment"
+    judged = await client.put(
+        judge_url,
+        json={
+            "requirement": req_id,
+            "evidence": churn_ev["id"],
+            "grade": 2,
+            "support": "partial",
+        },
+    )
+    assert judged.status_code == 200, judged.text
+    assert judged.json()["support"] == "partial"
+    saved_judgment = await worker_session.scalar(
+        select(InterviewJudgment).where(
+            InterviewJudgment.plan_id == UUID(plan_id),
+            InterviewJudgment.requirement == req_id,
+            InterviewJudgment.evidence == churn_ev["id"],
+        )
+    )
+    assert saved_judgment is not None
+    assert saved_judgment.grade == 2 and saved_judgment.support == "partial"
+
+    mock_url = f"{path}/plans/{plan_id}/mock"
+
+    # 2. Start mock interview from the verified churn-threshold project bullet.
+    started_project = await post(
+        client,
+        mock_url,
+        {"action": "start", "focus_kind": "project", "evidence_id": churn_ev["id"]},
+    )
+    assert (
+        started_project["question"]
+        == "Why did you lower the threshold, and what happened to precision?"
+    )
+    assert started_project["focus"]["kind"] == "project"
+    assert started_project["focus"]["evidence_id"] == churn_ev["id"]
+
+    followup_project = await post(
+        client,
+        mock_url,
+        {
+            "action": "answer",
+            "turn": "question",
+            "answer": (
+                "False negatives cost more than review time, so we moved the threshold to 0.35."
+            ),
+        },
+    )
+    assert followup_project["stage"] == "followup"
+    assert "Pick one decision from your answer" in followup_project["followup"]
+    assert "threshold" in followup_project["followup"].lower()
+    assert "precision" in followup_project["followup"].lower()
+
+    feedback_project = await post(
+        client,
+        mock_url,
+        {
+            "action": "answer",
+            "turn": "followup",
+            "answer": "We compared 0.35 against 0.45 on a held-out cohort and checked precision.",
+        },
+    )
+    assert feedback_project["stage"] == "feedback"
+    assert "threshold" in feedback_project["feedback"]["Relevance to the question"].lower()
+    assert (
+        "Churn Predictor"
+        in feedback_project["feedback"]["Concrete evidence and your own contribution"]
+    )
+    assert (
+        "precision" in feedback_project["feedback"]["Reasoning, trade-offs, and validation"].lower()
+    )
+
+    # 3. Start mock interview from a selected skill gap -> offers a practice exercise.
+    gap_row = next(
+        row for row in progress["plan"]["coverage"] if row["status"] in {"partial", "missing"}
+    )
+    started_gap = await post(
+        client,
+        mock_url,
+        {
+            "action": "start",
+            "focus_kind": "gap",
+            "requirement_id": gap_row["requirement"]["id"],
+        },
+    )
+    assert "Practice exercise" in started_gap["question"]
+    assert started_gap["focus"]["kind"] == "gap"
+    assert started_gap.get("exercise")
+
+    followup_gap = await post(
+        client,
+        mock_url,
+        {
+            "action": "answer",
+            "turn": "question",
+            "answer": (
+                "I will deploy a two-replica Kubernetes workload in kind and test pod restarts."
+            ),
+        },
+    )
+    assert "practice exercise" in followup_gap["followup"].lower()
+
+    feedback_gap = await post(
+        client,
+        mock_url,
+        {
+            "action": "answer",
+            "turn": "followup",
+            "answer": "I will inject a failing readiness probe and verify rolling rollback.",
+        },
+    )
+    assert feedback_gap["stage"] == "feedback"
+    assert "practice exercise" in (
+        feedback_gap["feedback"]["Concrete evidence and your own contribution"].lower()
+    )
+
+    # 4. Start from a saved model question and from a job requirement.
+    started_q = await post(
+        client,
+        mock_url,
+        {
+            "action": "start",
+            "focus_kind": "question",
+            "question": "How would you monitor model calibration drift after launch?",
+        },
+    )
+    assert started_q["question"] == "How would you monitor model calibration drift after launch?"
+
+    started_req = await post(
+        client,
+        mock_url,
+        {
+            "action": "start",
+            "focus_kind": "requirement",
+            "requirement_id": req_id,
+        },
+    )
+    assert started_req["focus"]["kind"] == "requirement"
+    assert started_req["focus"]["requirement_id"] == req_id
+
+    # 5. Older saved plan structure and Kaggle unavailability fallback.
+    def broken_provider():
+        raise LLMError("kaggle endpoint offline")
+
+    monkeypatch.setattr("packages.interview.mock.interview_provider", broken_provider)
+    legacy_progress = {
+        "plan": {
+            "questions": ["Legacy saved question?"],
+            "coverage": [{"requirement": "Experience with SQL", "status": "missing"}],
+        },
+        "mock": {"stage": "question", "question": "Legacy saved question?", "rubric": []},
+    }
+    legacy_followup = await advance(
+        legacy_progress,
+        MockInput(
+            action="answer", turn="question", answer="I indexed the foreign keys.", use_kaggle=True
+        ),
+        fixture=False,
+    )
+    assert legacy_followup["mode"] == "local fallback"
+    assert legacy_followup["stage"] == "followup"

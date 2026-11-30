@@ -37,6 +37,39 @@ ROLE_FOCUS = (
 )
 GENERAL_PRACTICE = "General practice suggestion."
 PRODUCTION = re.compile(r"\b(production|at scale|on.call|commercial|professional)\b", re.I)
+_EXPERIENCE_VERB = re.compile(
+    r"\b(?:built|implemented|developed|tested|used|wrote|maintained|created|"
+    r"operated|deployed|shipped|ran|supported|engineered)\b",
+    re.I,
+)
+_CLAUSE_SPLIT_PUNCT = re.compile(
+    r"[.;!?\n]+|,\s*(?=(?:while|whereas|but|though|although)\b)",
+    re.I,
+)
+_COORD_VERB_SPLIT = re.compile(
+    r",?\s+\b(?:and|but|while|whereas|though|although)\s+"
+    r"(?=(?:(?:i|we|also|only|then|later)\s+)?"
+    r"(?:built|implemented|developed|tested|used|wrote|maintained|created|"
+    r"operated|deployed|shipped|ran|supported|engineered|prototyped|analyzed|worked)\b)",
+    re.I,
+)
+_NEGATION_TOKEN = re.compile(
+    r"\b(?:never|not|no|neither|nor|without|outside|instead\s+of|rather\s+than|"
+    r"prior\s+to|before|non|pre|unreleased|didn't|did\s+not|wasn't|was\s+not|"
+    r"weren't|were\s+not|hasn't|have\s+not|hadn't|had\s+not|cannot|can't|"
+    r"couldn't|won't|wouldn't)\b",
+    re.I,
+)
+_PREFIXED_NON_PROD = re.compile(r"\b(?:non|pre|sub)[- ]?(?:production|commercial)\b", re.I)
+_PROTOTYPE_ONLY = re.compile(
+    r"\b(?:for\s+a\s+(?:local\s+)?prototype|as\s+a\s+(?:local\s+)?prototype|"
+    r"local\s+prototype|toy\s+prototype|local\s+analysis|local\s+script|"
+    r"local\s+sandbox|proof\s+of\s+concept|\bpoc\b|personal\s+lab|"
+    r"class\s+project|coursework|homework)\b",
+    re.I,
+)
+_INTO_PRODUCTION = re.compile(r"\b(?:to|into)\s+production\b", re.I)
+_PRONOUN_REF = re.compile(r"\b(?:it|them|this|that)\b", re.I)
 # Preserve the two extra I forms accepted by the old case-insensitive heading regex.
 _HEADING_CASE = str.maketrans("İı", "ii")
 
@@ -227,47 +260,130 @@ def _terms(text: str) -> set[str]:
     }
 
 
+def _activity_clauses(excerpt: str) -> list[str]:
+    """Split an excerpt into activity clauses without splitting shared verb phrases."""
+    clauses: list[str] = []
+    for sentence in _CLAUSE_SPLIT_PUNCT.split(excerpt):
+        piece = sentence.strip()
+        if not piece:
+            continue
+        cursor = 0
+        for match in _COORD_VERB_SPLIT.finditer(piece):
+            left = piece[cursor : match.start()].strip()
+            verb = _EXPERIENCE_VERB.search(left)
+            # Split only when the left side already has an object after its verb;
+            # keep coordinated verbs like "deployed and operated a Python service" together.
+            if verb and left[verb.end() :].strip():
+                clauses.append(left)
+                cursor = match.end()
+        tail = piece[cursor:].strip()
+        if tail:
+            clauses.append(tail)
+    return clauses or [excerpt]
+
+
+def _clause_has_affirmative_production(clause: str) -> bool:
+    """True when `clause` affirms production scope without negation or prototype-only scope."""
+    cleaned = _PREFIXED_NON_PROD.sub(" ", clause)
+    if _PROTOTYPE_ONLY.search(cleaned) and not _INTO_PRODUCTION.search(cleaned):
+        return False
+    for match in PRODUCTION.finditer(cleaned):
+        prefix = cleaned[max(0, match.start() - 60) : match.start()]
+        suffix = cleaned[match.end() : match.end() + 25]
+        if _NEGATION_TOKEN.search(prefix) or re.search(
+            r"^\s*(?:was|is|were)\s+(?:never|not)\b", suffix, re.I
+        ):
+            continue
+        return True
+    return False
+
+
+def _clause_has_affirmative_action(clause: str, skill: str) -> bool:
+    """True when `clause` applies an unnegated experience verb to `skill`."""
+    verb = _EXPERIENCE_VERB.search(clause)
+    if not verb:
+        return False
+    prefix = clause[max(0, verb.start() - 40) : verb.start()]
+    if _NEGATION_TOKEN.search(prefix):
+        return False
+    for found in find_skills(clause):
+        if found.key == skill:
+            m = found.pattern.search(clause)
+            if m and _NEGATION_TOKEN.search(clause[max(0, m.start() - 35) : m.start()]):
+                return False
+    return True
+
+
+def _source_demonstrates(
+    requirement: Requirement,
+    source: Evidence,
+    required: set[str],
+    production: bool,
+) -> bool:
+    """Whether `source` substantiates the full requirement, including production scope per skill."""
+    if not required or source.kind not in {"resume", "internship"}:
+        return False
+    if re.search(r"\d+\+?\s*years|\b(?:lead|manage|design)\b", requirement.wording, re.I):
+        return False
+    clauses = _activity_clauses(source.excerpt)
+    clause_skills = [{s.key for s in find_skills(c)} for c in clauses]
+    if not (required <= set().union(*clause_skills)):
+        return False
+
+    for skill in required:
+        skill_proven = False
+        for idx, clause in enumerate(clauses):
+            skills_here = clause_skills[idx]
+            if skill in skills_here:
+                if not _clause_has_affirmative_action(clause, skill):
+                    continue
+                if not production or _clause_has_affirmative_production(clause):
+                    skill_proven = True
+                    break
+                # Pronoun continuation in the next clause (e.g. "deployed it to production").
+                if (
+                    idx + 1 < len(clauses)
+                    and not clause_skills[idx + 1]
+                    and _PRONOUN_REF.search(clauses[idx + 1])
+                    and not _PROTOTYPE_ONLY.search(clause)
+                    and _clause_has_affirmative_action(clauses[idx + 1], skill)
+                    and _clause_has_affirmative_production(clauses[idx + 1])
+                ):
+                    skill_proven = True
+                    break
+        if not skill_proven:
+            return False
+    return True
+
+
 def coverage_for(requirement: Requirement, sources: list[Evidence]) -> Coverage:
     required = set(requirement.skills)
-    matches = []
+    production = bool(PRODUCTION.search(requirement.wording))
+    matches: list[tuple[bool, int, Evidence]] = []
     terms = _terms(requirement.wording)
     for source in sources:
         if source.superseded or source.kind not in CANDIDATE_KINDS:
             continue
         overlap = required & {s.key for s in find_skills(source.excerpt)}
         if overlap:
-            matches.append((len(overlap), source))
+            full = len(overlap) == len(required) and _source_demonstrates(
+                requirement, source, required, production
+            )
+            matches.append((full, len(overlap), source))
         elif not required and len(terms & _terms(source.excerpt)) >= 2:
-            matches.append((0, source))
+            matches.append((False, 0, source))
     matches.sort(
-        key=lambda pair: (
-            -pair[0],
-            -len(terms & _terms(pair[1].excerpt)),
-            pair[1].kind == "project",
-            pair[1].kind == "coursework",
-            pair[1].id,
+        key=lambda item: (
+            not item[0],
+            -item[1],
+            -len(terms & _terms(item[2].excerpt)),
+            item[2].kind == "project",
+            item[2].kind == "coursework",
+            item[2].id,
         )
     )
-    best = matches[0][1] if matches else None
-    production = bool(PRODUCTION.search(requirement.wording))
-    # A technology mention alone cannot establish scope, years, ownership or production use.
-    scoped_experience = bool(
-        best
-        and best.kind in {"resume", "internship"}
-        and re.search(
-            r"\b(?:built|implemented|developed|tested|used|wrote|maintained|created|operated|deployed)\b",
-            best.excerpt,
-            re.I,
-        )
-        and (not production or PRODUCTION.search(best.excerpt))
-    )
-    demonstrated = bool(
-        required
-        and matches
-        and matches[0][0] == len(required)
-        and not re.search(r"\d+\+?\s*years|\b(?:lead|manage|design)\b", requirement.wording, re.I)
-        and scoped_experience
-    )
+    best = matches[0][2] if matches else None
+    demonstrated = bool(matches and matches[0][0])
     if demonstrated:
         action = "Practice explaining your contribution and how you verified the result."
     elif best:
@@ -285,7 +401,7 @@ def coverage_for(requirement: Requirement, sources: list[Evidence]) -> Coverage:
     return Coverage(
         requirement=requirement,
         status="demonstrated" if demonstrated else "partial" if best else "missing",
-        evidence_ids=[source.id for _, source in matches[:3]],
+        evidence_ids=[source.id for _, _, source in matches[:3]],
         next_action=action,
     )
 
