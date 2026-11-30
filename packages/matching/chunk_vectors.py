@@ -677,12 +677,20 @@ def export_scope(path: Path) -> str:
 
 
 def write_export(
-    path: Path, exported: Sequence[Exported], *, scope: str = OWNER_AREA_SCOPE
+    path: Path,
+    exported: Sequence[Exported],
+    *,
+    scope: str = OWNER_AREA_SCOPE,
+    made: datetime | None = None,
 ) -> None:
-    """The file the Colab notebook embeds and `import_vectors` checks against."""
+    """The file the Colab notebook embeds and `import_vectors` checks against.
+
+    `made` is the time the file names were stamped from, so the notebook names its
+    vectors from the same minute; now when not given.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
-        "made": datetime.now(UTC).isoformat(timespec="seconds"),
+        "made": (made or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds"),
         "about": "Chunks of open postings without a Qwen vector, cut 500/25 as the app "
         "cuts them. Public posting text only.",
         "scope": scope,
