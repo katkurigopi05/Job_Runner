@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from packages.core.config import get_settings
 from packages.core.models import Candidate, Match, MatchCheck, Posting, Profile, Project, User
-from packages.matching import match_checks
+from packages.matching import match_checks, score
 from packages.matching.active import Stream, next_batch
 from packages.matching.embed import LexicalEmbedder
 from packages.matching.incremental import postings_needing_scoring
@@ -280,6 +280,34 @@ async def test_full_ignores_records_and_matches(db_session) -> None:
     everything = await postings_needing_scoring(db_session, profile, limit=5, full=True)
 
     assert _ids(everything) == [refused.id, qualifies.id]
+
+
+async def test_a_rescore_of_the_whole_corpus_reads_its_records_in_chunks(
+    db_session, monkeypatch
+) -> None:
+    """`make rescore` passes every open posting, and asyncpg takes 32,767 arguments.
+
+    One `IN` list over 43,424 postings stopped the owner's first rescore after this
+    table existed (2026-11-29). With chunks of two, five postings span three reads,
+    and every record is still found, updated and never written twice.
+    """
+    monkeypatch.setattr(score, "_IN_CHUNK", 2)
+    profile = await _profile(db_session)
+    refused = [await _posting(db_session, n, location=ABROAD, hours_old=n) for n in range(5)]
+    await score_and_store(db_session, profile, refused, embedder=LexicalEmbedder())
+
+    for posting in refused:
+        posting.content_hash = f"edited-{posting.external_id}"
+    await db_session.flush()
+    await score_and_store(db_session, profile, refused, embedder=LexicalEmbedder())
+
+    checks = await _checks(db_session, profile)
+    assert sorted(c.posting_id for c in checks) == sorted(p.id for p in refused)
+    assert {c.content_hash for c in checks} == {p.content_hash for p in refused}
+
+
+def test_a_chunk_stays_under_asyncpgs_argument_limit() -> None:
+    assert score._IN_CHUNK + 1 < 32_767  # the profile id is one more argument
 
 
 # --------------------------------------------------------------------------

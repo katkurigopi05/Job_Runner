@@ -354,17 +354,7 @@ async def score_and_store(
     from packages.matching.match_checks import filters_digest
 
     digest = filters_digest(profile, target_seniority=target_seniority)
-    checks = {
-        check.posting_id: check
-        for check in (
-            await session.scalars(
-                select(MatchCheck).where(
-                    MatchCheck.profile_id == profile.id,
-                    MatchCheck.posting_id.in_([p.id for p in postings]),
-                )
-            )
-        ).all()
-    }
+    checks = await _checks_for(session, profile, [p.id for p in postings])
 
     from packages.matching.legitimacy import sibling_index
 
@@ -432,6 +422,28 @@ async def score_and_store(
         embedder=active.name,
     )
     return scored
+
+
+#: Posting ids per `IN` list when reading a batch's checks. asyncpg takes at most
+#: 32,767 arguments a query, and `make rescore` passes every open posting at once:
+#: 43,424 on 2026-11-29, which stopped the first rescore after `match_checks` existed.
+_IN_CHUNK = 10_000
+
+
+async def _checks_for(
+    session: AsyncSession, profile: Profile, posting_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, MatchCheck]:
+    """The profile's `MatchCheck` for each of these postings that has one."""
+    checks: dict[uuid.UUID, MatchCheck] = {}
+    for start in range(0, len(posting_ids), _IN_CHUNK):
+        rows = await session.scalars(
+            select(MatchCheck).where(
+                MatchCheck.profile_id == profile.id,
+                MatchCheck.posting_id.in_(posting_ids[start : start + _IN_CHUNK]),
+            )
+        )
+        checks.update((check.posting_id, check) for check in rows.all())
+    return checks
 
 
 def _record_refusal(
