@@ -19,7 +19,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.export_pending_chunks import EXPORT_NAME, VECTORS_NAME
+from scripts.export_pending_chunks import (
+    EXPORT_PATTERN,
+    LEGACY_EXPORT_NAME,
+    VECTORS_PREFIX,
+    stamp_of,
+)
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 NOTEBOOKS = {
@@ -61,8 +66,32 @@ def test_it_embeds_as_the_whole_index_was_embedded(name):
 
 def test_it_reads_and_writes_the_files_the_commands_name(name):
     source = "\n".join(_code(name))
-    assert f'"{EXPORT_NAME}"' in source
-    assert VECTORS_NAME in source
+    assert f'"{EXPORT_PATTERN}"' in source
+    assert f'"{LEGACY_EXPORT_NAME}"' in source, "an export made before names were dated"
+    assert f'"{VECTORS_PREFIX}_{{STAMP}}.npy"' in source
+    assert f"{VECTORS_PREFIX}.npy" not in source, "every vector file carries its export's date"
+
+
+def _notebook_stamp_of(name: str):
+    """The notebook's own `stamp_of`, run as the notebook would run it."""
+    for cell in _code(name):
+        if cell.startswith("%%"):
+            continue
+        for node in ast.parse(cell).body:
+            if isinstance(node, ast.FunctionDef) and node.name == "stamp_of":
+                namespace: dict = {}
+                exec(compile(ast.Module([node], []), name, "exec"), namespace)
+                return namespace["stamp_of"]
+    raise AssertionError("no stamp_of in the notebook")
+
+
+@pytest.mark.parametrize(
+    "made",
+    ["2026-11-30T08:31:12+00:00", "2026-01-02T23:59:59+00:00", "2027-12-31T00:00:00+00:00"],
+)
+def test_it_stamps_its_vectors_as_the_export_command_does(name, made):
+    """Owner, 2026-11-30: every embedding file carries its date, so downloads never collide."""
+    assert _notebook_stamp_of(name)(made) == stamp_of(made)
 
 
 def test_it_carries_no_outputs(name):
