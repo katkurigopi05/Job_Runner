@@ -10,9 +10,11 @@ Two rules keep false matches out, because a filter excludes on these:
 - **Ambiguous English words are matched case-sensitively.** "react to an
   incident" is not React; "Go" in "go-to-market" is not Go. The entries that
   need it say so.
-- **Single-letter languages are not listed.** `C` and `R` appear as initials,
-  grades and list markers far more often than as languages; `C++` and `C#`
-  are listed because their spelling is unambiguous.
+- **Single-letter languages are not listed bare.** `C` and `R` appear as
+  initials, grades and list markers far more often than as languages; `C++`
+  and `C#` are listed because their spelling is unambiguous. `R` is listed
+  (2026-12-01, the owner's decision) only in forms that cannot be a letter:
+  beside another language in a list, or named as R programming or RStudio.
 
 Adding an entry is safe. Loosening a case-sensitive one is not — measure it
 against `tests/fixtures/golden/` first.
@@ -69,6 +71,23 @@ SKILLS: tuple[Skill, ...] = (
     _skill("swift", "Swift", r"Swift", case_sensitive=True),
     _skill("sql", "SQL", r"SQL"),
     _skill("bash", "Bash / shell", r"Bash", r"shell scripting"),
+    # R, listed narrowly at the owner's asking (2026-12-01): only where the
+    # letter cannot be an initial, a grade or a mark. In a list ("R, Python",
+    # "R/Python", "R and SQL") but never SAP's "R/3", after "Python" ("Python/R",
+    # "Python, R", "Python or R"), or named outright. "R&D", "(R)", and an R
+    # joined to the word before it ("P&R", "GR&R", "HVAC-R", "A/R") never match.
+    _skill(
+        "r",
+        "R",
+        r"(?<!&)(?<!/)(?<!-)R(?=\s*(?:,|/(?!3)|(?:and|or)\s+[A-Z]))",
+        r"(?<=Python/)R",
+        r"(?<=Python, )R",
+        r"(?<=Python or )R",
+        r"(?<=Python and )R",
+        r"RStudio",
+        r"R (?:programming|language|Markdown)",
+        case_sensitive=True,
+    ),
     # Web and APIs
     _skill("react", "React", r"React(?:\.js|JS)?", case_sensitive=True),
     _skill("angular", "Angular", r"Angular", case_sensitive=True),

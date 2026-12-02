@@ -10,6 +10,9 @@ Two things keep it evidence rather than a guess:
 - **Only declared dependencies.** Not imports, not a README. A README names
   tools the author compared against, and an import in a notebook can be one
   cell in a tutorial. A dependency file is what the project installs.
+  (Since 2026-12-01 a notebook's imports are read, by the owner's decision,
+  in `file_evidence.py` and through this module's table: a notebook-only
+  repository otherwise declares nothing.)
 - **Only packages in `TECHNOLOGY_NAMES`.** A package missing from the table
   is ignored, never turned into a name by rule. `left-pad` is not a skill, and
   a name built from a package id (`Google Generativeai`) is not one a
