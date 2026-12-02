@@ -791,6 +791,10 @@ async def _tailor(
             # these into `rejected` would report a provider outage as the guard
             # doing its job.
             "provider_failures": summary.provider_failures,
+            # Changed lines kept with claims the guard would have refused,
+            # when TAILOR_FABRICATION_GUARD=false. Each line in `changes`
+            # names its own.
+            "unverified": summary.unverified,
             "answered_by": answered_by,
             # The ATS score before and after this run. Hand-copied like every
             # other field here, and that is exactly how it was missed the first

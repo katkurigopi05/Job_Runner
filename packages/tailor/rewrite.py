@@ -13,11 +13,14 @@ prompts are advisory and models disregard them.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from dataclasses import replace
 
 import structlog
 from pydantic import BaseModel, Field
 
-from packages.llm.prompts import TAILOR_SYSTEM
+from packages.core.config import get_settings
+from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
 from packages.tailor import facts, figures, placeholders
@@ -80,6 +83,11 @@ class BulletRewrite(BaseModel):
     #: exactly backwards, and on a comparison screen it reads as a verdict on
     #: the wrong thing.
     provider_failed: bool = False
+    #: What the fabrication guard found in a rewrite it was told not to
+    #: refuse (`TAILOR_FABRICATION_GUARD=false`, §2.1 amended 2026-12-01).
+    #: The line was kept; these are the claims nothing in the résumé backs,
+    #: for the owner to read before approving. Empty while the guard enforces.
+    unverified: list[str] = Field(default_factory=list)
 
     @property
     def used_fallback(self) -> bool:
@@ -98,6 +106,9 @@ class TailorResult(BaseModel):
     rejected: int = 0
     #: Bullets where the model never answered. See `BulletRewrite.provider_failed`.
     provider_failures: int = 0
+    #: Rewrites kept with claims the guard would have refused. Always 0 while
+    #: the guard enforces. See `BulletRewrite.unverified`.
+    unverified: int = 0
 
     @property
     def tailored_lines(self) -> list[str]:
@@ -108,13 +119,27 @@ class TailorResult(BaseModel):
         return sum(1 for b in self.bullets if b.changed)
 
 
-def _user_prompt(bullet: str, job_description: str, terms: TermReport | None = None) -> str:
+def system_prompt(enforced: bool) -> str:
+    """The system prompt for a rewrite: the guard's own, or the one for it off."""
+    return SYSTEM_PROMPT if enforced else TAILOR_UNGUARDED_SYSTEM.text
+
+
+def _user_prompt(
+    bullet: str,
+    job_description: str,
+    terms: TermReport | None = None,
+    *,
+    enforced: bool = True,
+) -> str:
     """The posting, plus which of its vocabulary the résumé actually backs.
 
     Naming the supported terms is what makes §2.1's "inject keywords already
     supported by the source" a computed set rather than a hope. Naming the
     unsupported ones matters too: they are precisely what a model reaches for
     when it invents, and a model told what not to say does it less often.
+
+    With the guard off (§2.1, amended 2026-12-01) the unsupported ones are
+    offered instead, and `vet` records each one used as `unverified`.
     """
     parts = [f"Job description:\n{job_description.strip()[:4000]}"]
 
@@ -122,7 +147,12 @@ def _user_prompt(bullet: str, job_description: str, terms: TermReport | None = N
         if terms.supported:
             parts.append("SUPPORTED TERMS (safe to work in):\n" + ", ".join(terms.supported))
         if terms.missing:
-            parts.append("OFF-LIMITS TERMS (never use):\n" + ", ".join(terms.missing[:25]))
+            label = (
+                "OFF-LIMITS TERMS (never use):"
+                if enforced
+                else "POSTING TERMS NOT ON THE RÉSUMÉ (use where they fit this bullet's work):"
+            )
+            parts.append(label + "\n" + ", ".join(terms.missing[:25]))
 
     parts.append(f"Original bullet:\n{bullet.strip()}")
     parts.append("Rewritten bullet:")
@@ -222,11 +252,63 @@ def vocabulary_overlap(original: str, candidate: str) -> float:
     return len(source_words & _content_words(candidate)) / len(source_words)
 
 
+def guard_enforced(explicit: bool | None = None) -> bool:
+    """Whether the fabrication checks refuse a rewrite (§2.1, amended 2026-12-01)."""
+    return get_settings().tailor_fabrication_guard if explicit is None else explicit
+
+
+def _invention_reasons(
+    original: str,
+    candidate: str,
+    corpus: SourceCorpus,
+    forbidden: tuple[str, ...],
+    report: GuardReport,
+) -> Iterator[str]:
+    """Why the rewrite says something the source does not, in `vet`'s order.
+
+    A generator, so an enforcing `vet` stops at the first reason and runs
+    exactly the checks it ran before the guard could be turned off.
+    """
+    borrowed = borrowed_terms(original, candidate, forbidden)
+    if borrowed:
+        yield (
+            "takes " + ", ".join(repr(term) for term in borrowed) + " from the posting; "
+            "the résumé does not support it"
+        )
+    if not report.ok:
+        yield report.summary()
+
+    # `check` verifies tokens, and a token-level check has no representation of
+    # which words stood *next to* which — so a claim assembled entirely from
+    # supported vocabulary passes it. "Kubernetes cluster administration" is
+    # clean when the résumé has Kubernetes under one employer and cluster
+    # administration under another, and the sentence asserts something it never
+    # did. Gate 3 asks that every noun-phrase entity trace to the source;
+    # without this, what runs answers a weaker question.
+    #
+    # packages/tailor/recombination.py was written for exactly this and nothing
+    # called it. Measured before wiring, per §7: across 54 bullets tailored by
+    # llama3.1 over Gate 3's own fixtures, 29 passed the token check and this
+    # refused **none** of them. It is insurance with no observed cost, not a
+    # tightening that trades acceptance for safety.
+    #
+    # Same scope as the check above, for the same reason: the question is
+    # whether these words stood together *in this entry*.
+    recombined = find_recombinations(candidate, corpus, scope=corpus.locate(original))
+    if recombined:
+        joined = "; ".join(
+            f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
+        )
+        yield f"combines {joined} — each appears in the source, never together"
+
+
 def vet(
     original: str,
     candidate: str,
     corpus: SourceCorpus,
     forbidden: tuple[str, ...] = (),
+    *,
+    fabrication_guard: bool | None = None,
 ) -> tuple[bool, str | None, GuardReport]:
     """Decide whether a rewrite may be used.
 
@@ -251,8 +333,16 @@ def vet(
     from. Checking against the whole résumé would accept a rewrite that moved
     one employer's metric onto another employer's bullet — every fact true
     somewhere, the sentence false where it stands.
+
+    `fabrication_guard` False (or `TAILOR_FABRICATION_GUARD=false` when it is
+    None) keeps a rewrite the invention checks and the claim-strength check
+    would refuse, and returns what they found as `report.waived`. Everything
+    that reads what a rewrite *dropped*, the placeholder check and the length
+    and overlap bounds still refuse: those protect what the résumé already
+    says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
     report = check(candidate, corpus, scope=corpus.locate(original))
+    enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
         return False, "model returned nothing", report
@@ -264,43 +354,11 @@ def vet(
     if blank is not None:
         return False, blank, report
 
-    borrowed = borrowed_terms(original, candidate, forbidden)
-    if borrowed:
-        return (
-            False,
-            "takes " + ", ".join(repr(term) for term in borrowed) + " from the posting; "
-            "the résumé does not support it",
-            report,
-        )
-    if not report.ok:
-        return False, report.summary(), report
-
-    # `check` verifies tokens, and a token-level check has no representation of
-    # which words stood *next to* which — so a claim assembled entirely from
-    # supported vocabulary passes it. "Kubernetes cluster administration" is
-    # clean when the résumé has Kubernetes under one employer and cluster
-    # administration under another, and the sentence asserts something it never
-    # did. Gate 3 asks that every noun-phrase entity trace to the source;
-    # without this, what runs answers a weaker question.
-    #
-    # packages/tailor/recombination.py was written for exactly this and nothing
-    # called it. Measured before wiring, per §7: across 54 bullets tailored by
-    # llama3.1 over Gate 3's own fixtures, 29 passed the token check and this
-    # refused **none** of them. It is insurance with no observed cost, not a
-    # tightening that trades acceptance for safety.
-    #
-    # Same scope as the check above, for the same reason: the question is
-    # whether these words stood together *in this entry*.
-    recombined = find_recombinations(candidate, corpus, scope=corpus.locate(original))
-    if recombined:
-        joined = "; ".join(
-            f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
-        )
-        return (
-            False,
-            f"combines {joined} — each appears in the source, never together",
-            report,
-        )
+    waived: list[str] = []
+    for reason in _invention_reasons(original, candidate, corpus, forbidden, report):
+        if enforce:
+            return False, reason, report
+        waived.append(reason)
 
     # Everything above asks whether the rewrite says something the source does
     # not. This asks the opposite question, and it is the only check here that
@@ -352,7 +410,9 @@ def vet(
 
     stronger = claim_strength_refusal(original, candidate)
     if stronger is not None:
-        return False, stronger, report
+        if enforce:
+            return False, stronger, report
+        waived.append(stronger)
 
     # Names inside prose need not appear in Skills or a project stack. Keep
     # the older refusal reasons intact and check these bullet-local facts last.
@@ -366,6 +426,8 @@ def vet(
             report,
         )
 
+    if waived:
+        return True, None, replace(report, waived=tuple(waived))
     return True, None, report
 
 
@@ -377,14 +439,15 @@ async def tailor_bullet(
     terms: TermReport | None = None,
 ) -> BulletRewrite:
     """Rewrite one bullet, falling back to the original if it does not vet."""
+    enforced = guard_enforced()
     try:
         raw = await provider.complete(
-            SYSTEM_PROMPT,
+            system_prompt(enforced),
             # `terms` is the supported/off-limits split from keywords.py —
             # main's work. `temperature` is the per-task setting — mobile's.
             # Both belong: one shapes what the model may say, the other how
             # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, terms),
+            _user_prompt(bullet, job_description, terms, enforced=enforced),
             max_tokens=300,
             temperature=temperature_for("tailor_resume"),
         )
@@ -399,7 +462,7 @@ async def tailor_bullet(
 
     candidate = _clean(raw, bullet)
     forbidden = tuple(terms.missing) if terms else ()
-    accepted, reason, report = vet(bullet, candidate, corpus, forbidden)
+    accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A
@@ -431,11 +494,15 @@ async def tailor_bullet(
             entities_checked=report.checked,
         )
 
+    if report.waived:
+        # A count, never the reasons: they quote the rewrite (§10).
+        log.info("tailor_unverified_kept", reasons=len(report.waived))
     return BulletRewrite(
         original=bullet,
         tailored=candidate,
         changed=True,
         entities_checked=report.checked,
+        unverified=list(report.waived),
     )
 
 
@@ -458,4 +525,5 @@ async def tailor_bullets(
         bullets=rewrites,
         rejected=sum(1 for r in rewrites if r.guard_refused),
         provider_failures=sum(1 for r in rewrites if r.provider_failed),
+        unverified=sum(1 for r in rewrites if r.changed and r.unverified),
     )

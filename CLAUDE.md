@@ -48,6 +48,17 @@ These are correctness requirements, not preferences. Violating any of them is a 
    language, topics, and the tools its own dependency files declare, named through the fixed
    table in `packages/github/manifests.py`. Never its description's prose, never another
    entry, never an employer, never a fork. Details in `packages/tailor/CLAUDE.md`.
+
+   **Amended 2026-12-01, at the owner's request:** `TAILOR_FABRICATION_GUARD=false`
+   switches this rule off for a résumé bullet rewrite. A rewrite that takes a posting
+   term the résumé does not back, names something no source has, joins facts the
+   source kept apart, or raises a bullet's claim is kept instead of refused, and what
+   the guard found is listed on that line of the review diff. The rewrite prompt then
+   offers the posting's unbacked terms instead of forbidding them. A rewrite that drops a
+   technology, a figure or a fact, leaves a placeholder, or replaces the bullet is
+   still refused. Cover letters and résumé edits made over MCP keep the guard. The
+   shipped default is on, and `tests/test_no_fabrication.py` stays a merge gate, run
+   with it on. §2.2 and §2.3 are unchanged.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the

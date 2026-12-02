@@ -282,6 +282,9 @@ class GuardReport:
     #: cannot know. Not a violation: nothing was invented, and `ok` is about
     #: invention.
     dropped_figures: tuple[str, ...] = ()
+    #: What `rewrite.vet` found and did not refuse, because the guard was
+    #: off (`TAILOR_FABRICATION_GUARD=false`). Empty while it enforces.
+    waived: tuple[str, ...] = ()
 
     def summary(self) -> str:
         against = "source" if self.scope_ref is None else self.scope_ref

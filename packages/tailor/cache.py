@@ -45,6 +45,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.config import get_settings
 from packages.core.enums import TailorMode
 from packages.core.models import Project, Resume
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_TARGETED_SYSTEM
@@ -60,6 +61,10 @@ _SEP = "\x1f"
 # Saved requirement coverage also changes project order; an unordered key from
 # before this ranking must not serve a PDF in the previous order.
 TAILORING_REVISION = "saved-project-order-v6"
+#: In the key of a tailoring vetted with the fabrication guard off, so it is
+#: never served once the guard is back on. Absent while it enforces, which
+#: keeps every key from before the switch existed.
+GUARD_OFF_MARKER = "fabrication-guard-off"
 
 
 def tailoring_key(
@@ -122,6 +127,7 @@ def tailoring_key(
             model or "",
             ",".join(project_ids),
             *([evidence] if evidence else []),
+            *([] if get_settings().tailor_fabrication_guard else [GUARD_OFF_MARKER]),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
