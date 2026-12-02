@@ -17,6 +17,7 @@ stored, logged or put in an error.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -25,6 +26,13 @@ import httpx
 import structlog
 from pydantic import BaseModel, Field
 
+from packages.github.file_evidence import (
+    is_notebook_path,
+    is_workbook_path,
+    languages_in,
+    notebook_technologies,
+    workbook_technologies,
+)
 from packages.github.infrastructure import declared_in, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
 
@@ -46,6 +54,16 @@ MAX_EVIDENCE_BYTES = 2_000_000
 
 #: A dependency file larger than this is not one a person wrote.
 MAX_MANIFEST_BYTES = 512_000
+
+#: Workbooks and notebooks are read smallest first, and once one workbook
+#: shows Excel the rest are not fetched (`file_evidence.py`). Their bytes are
+#: counted apart from the dependency files', so coursework cannot crowd out a
+#: `requirements.txt`.
+MAX_WORKBOOKS = 8
+MAX_WORKBOOK_BYTES = 5_000_000
+MAX_NOTEBOOKS = 40
+MAX_NOTEBOOK_BYTES = 3_000_000
+MAX_WORK_FILE_BYTES = 25_000_000
 
 #: GitHub caps this at 100.
 PAGE_SIZE = 100
@@ -182,63 +200,58 @@ class GitHubClient:
         return repositories
 
     async def repository_technologies(self, repository: Repository) -> list[str]:
-        """What `repository`'s own dependency, container and CI files declare, by résumé name.
+        """What `repository`'s own files show it uses, by résumé name.
 
-        One API call (the tree listing); the files themselves come from the
-        raw host, at most `MAX_MANIFESTS` of them and `MAX_EVIDENCE_BYTES` in
-        all. A rate limit is raised, never read as "uses nothing". A tree
-        GitHub answers in an unexpected shape reads as nothing.
+        One API call (the tree listing). From it: the languages its source
+        files are written in, by extension. From the raw host: its dependency,
+        container and CI files, at most `MAX_MANIFESTS` of them and
+        `MAX_EVIDENCE_BYTES` in all, then its workbooks and notebooks within
+        their own budget (`file_evidence.py`). A rate limit is raised, never
+        read as "uses nothing". A tree GitHub answers in an unexpected shape
+        reads as nothing.
         """
         branch = repository.default_branch or "HEAD"
         async with httpx.AsyncClient(
             transport=self._transport, timeout=self._timeout, headers=self._headers()
         ) as client:
-            response = await client.get(
-                f"{self.api_root}/repos/{repository.full_name}/git/trees/{quote(branch)}",
-                params={"recursive": "1"},
-            )
-            self._raise_for_status(response)
-            listing = response.json()
-            tree = listing.get("tree") if isinstance(listing, dict) else None
-            if not isinstance(tree, list):
-                return []
-            paths = sorted(
-                (
-                    entry["path"]
-                    for entry in tree
-                    if isinstance(entry, dict)
-                    and entry.get("type") == "blob"
-                    and isinstance(entry.get("path"), str)
-                    and (is_manifest_path(entry["path"]) or is_infrastructure_path(entry["path"]))
-                ),
+            blobs = await self._tree(client, repository, branch)
+            raw = _RawFiles(client, repository.full_name, branch)
+            manifests = sorted(
+                (path for path in blobs if is_manifest_path(path) or is_infrastructure_path(path)),
                 key=lambda path: (path.count("/"), path),
             )[:MAX_MANIFESTS]
+            declared = await _declared(raw, manifests)
+            worked = await _work_files(raw, blobs)
 
-            declared: set[str] = set()
-            named: set[str] = set()
-            budget = MAX_EVIDENCE_BYTES
-            for path in paths:
-                raw = await client.get(
-                    f"{RAW_ROOT}/{repository.full_name}/{quote(branch)}/{quote(path)}"
-                )
-                if raw.status_code != 200 or len(raw.content) > MAX_MANIFEST_BYTES:
-                    continue
-                budget -= len(raw.content)
-                if budget < 0:
-                    break
-                if is_infrastructure_path(path):
-                    named |= declared_in(path, raw.text)
-                else:
-                    declared |= packages_in(path, raw.text)
-
-        found = sorted({*technologies(declared), *named}, key=str.lower)
+        found = sorted({*declared, *languages_in(blobs), *worked}, key=str.lower)
         log.info(
             "github_dependencies_read",
             repository=repository.full_name,
-            files=len(paths),
+            files=len(manifests),
             technologies=len(found),
         )
         return found
+
+    async def _tree(
+        self, client: httpx.AsyncClient, repository: Repository, branch: str
+    ) -> dict[str, int]:
+        """Every file in the repository's tree, with its size in bytes."""
+        response = await client.get(
+            f"{self.api_root}/repos/{repository.full_name}/git/trees/{quote(branch)}",
+            params={"recursive": "1"},
+        )
+        self._raise_for_status(response)
+        listing = response.json()
+        tree = listing.get("tree") if isinstance(listing, dict) else None
+        if not isinstance(tree, list):
+            return {}
+        return {
+            entry["path"]: entry["size"] if isinstance(entry.get("size"), int) else 0
+            for entry in tree
+            if isinstance(entry, dict)
+            and entry.get("type") == "blob"
+            and isinstance(entry.get("path"), str)
+        }
 
     def _raise_for_status(self, response: httpx.Response) -> None:
         if response.status_code == 200:
@@ -258,3 +271,69 @@ class GitHubClient:
         if response.status_code in {500, 502, 503, 504}:
             raise TransientGitHubError(f"GitHub returned {response.status_code}")
         raise GitHubError(f"GitHub returned {response.status_code}")
+
+
+class _RawFiles:
+    """One repository's files on the raw host, read within a byte budget."""
+
+    def __init__(self, client: httpx.AsyncClient, full_name: str, branch: str) -> None:
+        self._client = client
+        self._root = f"{RAW_ROOT}/{full_name}/{quote(branch)}"
+
+    async def get(self, path: str, limit: int) -> bytes | None:
+        """The file's bytes, or None when it is missing or larger than `limit`."""
+        response = await self._client.get(f"{self._root}/{quote(path)}")
+        if response.status_code != 200 or len(response.content) > limit:
+            return None
+        return response.content
+
+
+async def _declared(raw: _RawFiles, paths: list[str]) -> set[str]:
+    """What the dependency, container and CI files among `paths` declare."""
+    declared: set[str] = set()
+    named: set[str] = set()
+    budget = MAX_EVIDENCE_BYTES
+    for path in paths:
+        content = await raw.get(path, MAX_MANIFEST_BYTES)
+        if content is None:
+            continue
+        budget -= len(content)
+        if budget < 0:
+            break
+        text = content.decode("utf-8", errors="replace")
+        if is_infrastructure_path(path):
+            named |= declared_in(path, text)
+        else:
+            declared |= packages_in(path, text)
+    return {*technologies(declared), *named}
+
+
+async def _work_files(raw: _RawFiles, blobs: dict[str, int]) -> set[str]:
+    """What the repository's workbooks and notebooks show, smallest files first."""
+    found: set[str] = set()
+    budget = MAX_WORK_FILE_BYTES
+    workbooks = _smallest(blobs, is_workbook_path, MAX_WORKBOOK_BYTES)[:MAX_WORKBOOKS]
+    notebooks = _smallest(blobs, is_notebook_path, MAX_NOTEBOOK_BYTES)[:MAX_NOTEBOOKS]
+    for path in workbooks:
+        if "Excel" in found or blobs[path] > budget:
+            break
+        content = await raw.get(path, MAX_WORKBOOK_BYTES)
+        if content is not None:
+            budget -= len(content)
+            found |= workbook_technologies(content)
+    for path in notebooks:
+        if blobs[path] > budget:
+            break
+        content = await raw.get(path, MAX_NOTEBOOK_BYTES)
+        if content is not None:
+            budget -= len(content)
+            found |= notebook_technologies(content.decode("utf-8", errors="replace"))
+    return found
+
+
+def _smallest(blobs: dict[str, int], keep: Callable[[str], bool], limit: int) -> list[str]:
+    """Paths `keep` accepts and no larger than `limit`, smallest first."""
+    return sorted(
+        (path for path, size in blobs.items() if keep(path) and size <= limit),
+        key=lambda path: (blobs[path], path),
+    )

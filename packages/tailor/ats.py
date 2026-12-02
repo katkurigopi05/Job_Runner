@@ -71,8 +71,9 @@ from packages.tailor.parse import ParsedResume, _match_section
 
 #: How `requirement_terms` builds its list. `targeted.classify` writes a
 #: document from that list, so the targeted cache key carries this
-#: (`cache.tailoring_key`): change the list, change the string.
-TERMS_REVISION = "asked-skills-first-v1"
+#: (`cache.tailoring_key`): change the list, change the string. v2: R joined
+#: the skill vocabulary (2026-12-01).
+TERMS_REVISION = "asked-skills-first-v2"
 
 #: A bullet this long is one an ATS keeps and a human skips. Not a parse
 #: failure, so it costs little — but the owner's own résumé has one of 431

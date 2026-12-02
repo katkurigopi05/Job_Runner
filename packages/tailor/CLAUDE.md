@@ -795,6 +795,41 @@ Found on the way and left alone: 15 of the 300 stored `requirements_json`
 rows were read by extractor version 2 and name a skill that version 4 no
 longer reads as asked. The score reads the description, not the stored row.
 
+## A repository's coursework is evidence (2026-12-01)
+
+The owner's GCP, Excel and R work lived in Word documents, Solver workbooks
+and R scripts, and the sync read only dependency files: `Time-Series`,
+`Optimization`, `OPERATIONS` and `DATA-ANALYTICS` each read as using nothing.
+§2.1 was amended. `packages/github/file_evidence.py`;
+`tests/test_repo_file_evidence.py`.
+
+What a later change could quietly undo:
+
+- **A workbook is Excel only with a model in it**: Solver's `solver_*`
+  defined names, or `MIN_WORKBOOK_FORMULAS` formulas. A workbook of data
+  (`data_engineering`'s Superstore and hurricane files) backs nothing.
+- **A source file names its language by extension and is not downloaded.**
+  A tool's config file (`vite.config.js`) and vendored paths name nothing.
+- **A notebook's imports go through `manifests.TECHNOLOGY_NAMES`.** An
+  unknown module is dropped, never named by rule; an R kernel is R.
+- **Coursework has its own byte budget**, smallest files first, and the
+  workbooks stop once one shows Excel, so it cannot crowd out a
+  `requirements.txt`.
+- **R is in the skill vocabulary only where it cannot be a letter**
+  (`skill_vocab.py`). Over 14,083 open postings it matched 155; "P&R",
+  "GR&R", "HVAC-R", "A/R" and "S/P/R/A" were refused after the first
+  measurement found them.
+
+Not read: a Word document's text, where `data_engineering`'s BigQuery work
+is. The résumé states GCP in the owner's own words instead.
+
+Measured by reading the owner's 19 repositories without writing: 13 gained
+evidence. `Time-Series` 0 to 8 (R, Excel, statsmodels), `Optimization` 0 to
+6 (Excel, Gurobi), `OPERATIONS` 0 to 6 (Excel), `DATA-ANALYTICS` 0 to 11
+(PuLP, Pyomo, CVXPY, Selenium), `Job_Runner` 24 to 31 (Rust, Bash, PyTorch).
+A repository read before 2026-11-14 also gains its container and CI files.
+After deploying, sync with `force_evidence` so every repository is read again.
+
 ## The Resume Studio (2026-11-14)
 
 `/resumes/studio` drafts a résumé for one pasted posting: `studio.py`,
@@ -843,6 +878,8 @@ What a later change could quietly undo (`tests/test_resume_studio.py`,
   `raw_lines` as the edit route keeps them). Anything else is refused and
   nothing is saved.
 - **Dependency, container and CI files are evidence, a README is not.**
+  Since 2026-12-01 so are a repository's work files: source-file languages,
+  Excel models and notebook imports (*A repository's coursework*, below).
   `packages/github/infrastructure.py` reads `FROM`, `image:` and `uses:`
   against fixed tables, under `MAX_EVIDENCE_BYTES`. Declared tools rank a
   project and back a linked entry; they are not printed in the generated

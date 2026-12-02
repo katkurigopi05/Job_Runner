@@ -48,6 +48,13 @@ These are correctness requirements, not preferences. Violating any of them is a 
    language, topics, and the tools its own dependency files declare, named through the fixed
    table in `packages/github/manifests.py`. Never its description's prose, never another
    entry, never an employer, never a fork. Details in `packages/tailor/CLAUDE.md`.
+
+   **Amended 2026-12-01, at the owner's request:** a repository's evidence also
+   includes what its own work files show (`packages/github/file_evidence.py`): the
+   languages of its source files, by extension (`.R` is R); Excel, for a workbook
+   holding a Solver model or at least 10 formulas; and its notebooks' imports and
+   kernel, named through the same fixed table. Never a README, a document's prose, a
+   workbook of data alone, or a package the table does not name.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the
