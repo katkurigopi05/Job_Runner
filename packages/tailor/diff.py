@@ -22,6 +22,9 @@ class LineChange(BaseModel):
     tailored: str
     #: Word-level markup, for showing what moved inside a line.
     inline_html: str = ""
+    #: What the fabrication guard found in this line and did not refuse,
+    #: because it was off. Empty while it enforces.
+    unverified: list[str] = Field(default_factory=list)
 
 
 class AtsChange(BaseModel):
@@ -106,6 +109,8 @@ class DiffSummary(BaseModel):
     #: Kept apart from `rejected` because a comparison that adds them together
     #: makes a provider that was down look like one that kept inventing.
     provider_failures: int = 0
+    #: Changed lines kept with claims the guard would have refused.
+    unverified: int = 0
     unified: str = ""
 
     @property
@@ -171,6 +176,7 @@ def summarize(
             original=bullet.original,
             tailored=bullet.tailored,
             inline_html=inline_html(bullet.original, bullet.tailored),
+            unverified=list(bullet.unverified),
         )
         for bullet in result.bullets
         if bullet.changed
@@ -217,6 +223,7 @@ def summarize(
         recruiter=recruiter,
         rejected=result.rejected,
         provider_failures=result.provider_failures,
+        unverified=sum(1 for change in changes if change.unverified),
         unified=unified([b.original for b in result.bullets], [b.tailored for b in result.bullets]),
     )
 

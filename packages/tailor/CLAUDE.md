@@ -795,6 +795,42 @@ Found on the way and left alone: 15 of the 300 stored `requirements_json`
 rows were read by extractor version 2 and name a skill that version 4 no
 longer reads as asked. The score reads the description, not the stored row.
 
+## The guard can be turned off (2026-12-01)
+
+The owner asked for it after five full rewrites with Qwen 27B gained no
+keyword: the guard refused 22 rewrites, and the terms the postings asked for
+(Kafka, Redis, Kubernetes, Scala) were backed nowhere in the résumé. §2.1 was
+amended. `TAILOR_FABRICATION_GUARD=false`; `tests/test_fabrication_guard_switch.py`.
+
+What a later change could quietly undo:
+
+- **On, `vet` is what it was.** `_invention_reasons` is a generator, so an
+  enforcing `vet` stops at the first reason, in the old order, having run
+  the old checks and no more.
+- **Off waives four checks and no others**: a posting term the résumé does
+  not back, an entity no source has, a recombination, and a raised claim.
+  What a rewrite drops (technologies, figures, facts), a placeholder, the
+  overlap floor and the growth bound still refuse. They protect what the
+  résumé already says.
+- **What was waived is kept on the line.** `GuardReport.waived`, then
+  `BulletRewrite.unverified`, `LineChange.unverified` and the review
+  record's `unverified` count. The log gets a count, never the reasons:
+  they quote the rewrite (§10).
+- **The suite runs with it on.** `tests/conftest.py` pins it, so the gate
+  tests the guard and not the owner's `.env`.
+- **A tailoring made with it off is not served with it on.** The cache key
+  carries `GUARD_OFF_MARKER` while it is off and nothing while it is on, so
+  keys from before the switch still hit.
+- **Its reach is `rewrite.vet`.** The ordinary rewrite, a Resume Studio save
+  and a project rewrite go through it. Targeted mode does too, and its own
+  `brought_in` still refuses any word that is not a target, so turning the
+  guard off changes little there. The cover letter (`cover.vet`) and an MCP
+  edit (`revise.guard_edit`) have their own checks and keep them.
+
+The rewrite prompt still lists the posting's unsupported terms as
+off-limits. Models used them anyway when they were refused for it (the
+docstring on `vet`), so the prompt was left as it was.
+
 ## The Resume Studio (2026-11-14)
 
 `/resumes/studio` drafts a résumé for one pasted posting: `studio.py`,

@@ -454,6 +454,31 @@ def _tmp_storage(tmp_path):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _fabrication_guard_on():
+    """The suite tests the guard, whatever the owner's `.env` says.
+
+    §2.1 lets the owner turn the guard off (amended 2026-12-01), and
+    `tests/test_no_fabrication.py` is still a merge gate. Read from `.env`,
+    the owner's `TAILOR_FABRICATION_GUARD=false` would fail that gate on
+    their machine and pass it in CI. A test of the switch itself passes
+    `fabrication_guard=` or patches the setting.
+    """
+    import os
+
+    from packages.core.config import get_settings
+
+    previous = os.environ.get("TAILOR_FABRICATION_GUARD")
+    os.environ["TAILOR_FABRICATION_GUARD"] = "true"
+    get_settings.cache_clear()
+    yield
+    if previous is None:
+        os.environ.pop("TAILOR_FABRICATION_GUARD", None)
+    else:
+        os.environ["TAILOR_FABRICATION_GUARD"] = previous
+    get_settings.cache_clear()
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _no_network_llm():
     """§7: "no test may hit a network LLM". Enforced, not assumed.
 
