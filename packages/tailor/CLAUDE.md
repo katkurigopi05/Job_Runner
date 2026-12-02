@@ -827,9 +827,13 @@ What a later change could quietly undo:
   guard off changes little there. The cover letter (`cover.vet`) and an MCP
   edit (`revise.guard_edit`) have their own checks and keep them.
 
-The rewrite prompt still lists the posting's unsupported terms as
-off-limits. Models used them anyway when they were refused for it (the
-docstring on `vet`), so the prompt was left as it was.
+- **Off, the model is offered the terms instead of forbidden them** (the
+  owner's call, the same day). `tailor_bullet` reads the setting once and
+  sends `TAILOR_UNGUARDED_SYSTEM` with the posting's unbacked terms under
+  "POSTING TERMS NOT ON THE RÉSUMÉ"; on, the prompt is `TAILOR_SYSTEM` and
+  "OFF-LIMITS TERMS" as before. The guard-off prompt still asks for what
+  `vet` still refuses: every tool, number and name kept, the same work,
+  the same length. The audit trail names it `tailor.system.unguarded`.
 
 ## The Resume Studio (2026-11-14)
 

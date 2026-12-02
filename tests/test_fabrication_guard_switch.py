@@ -10,10 +10,12 @@ import uuid
 import pytest
 
 from packages.core.config import get_settings
+from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import StubProvider
 from packages.tailor.cache import tailoring_key
 from packages.tailor.diff import summarize
 from packages.tailor.guard import SourceCorpus
+from packages.tailor.keywords import TermReport
 from packages.tailor.rewrite import TailorResult, tailor_bullet, vet
 
 PYTHON_BULLET = "Built backend services in Python."
@@ -175,6 +177,45 @@ async def test_an_enforcing_guard_keeps_the_original_line() -> None:
     assert rewrite.tailored == PYTHON_BULLET
     assert rewrite.guard_refused
     assert rewrite.unverified == []
+
+
+KAFKA_TERMS = TermReport(supported=["Python"], missing=["Kafka"])
+
+
+async def _prompt_sent() -> tuple[str, str]:
+    provider = StubProvider({"Original bullet:": PYTHON_BULLET})
+    await tailor_bullet(
+        provider,
+        PYTHON_BULLET,
+        "Python and Kafka engineer",
+        SourceCorpus.from_texts(PYTHON_BULLET),
+        KAFKA_TERMS,
+    )
+    return provider.calls[-1]
+
+
+async def test_an_enforcing_guard_tells_the_model_unbacked_terms_are_off_limits() -> None:
+    system, user = await _prompt_sent()
+
+    assert system == TAILOR_SYSTEM.text
+    assert "OFF-LIMITS TERMS (never use):\nKafka" in user
+
+
+@pytest.mark.usefixtures("guard_off")
+async def test_guard_off_offers_the_model_unbacked_terms() -> None:
+    system, user = await _prompt_sent()
+
+    assert system == TAILOR_UNGUARDED_SYSTEM.text
+    assert "OFF-LIMITS" not in user and "never use" not in system.lower()
+    assert "POSTING TERMS NOT ON THE RÉSUMÉ" in user
+    assert user.split("POSTING TERMS NOT ON THE RÉSUMÉ", 1)[1].splitlines()[1] == "Kafka"
+
+
+def test_the_guard_off_prompt_still_asks_for_what_vet_still_refuses() -> None:
+    text = " ".join(TAILOR_UNGUARDED_SYSTEM.text.split())
+
+    assert "every tool, technology, number and name" in text
+    assert "same work" in text and "same length" in text
 
 
 def _key() -> str | None:

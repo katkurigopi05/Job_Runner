@@ -20,7 +20,7 @@ import structlog
 from pydantic import BaseModel, Field
 
 from packages.core.config import get_settings
-from packages.llm.prompts import TAILOR_SYSTEM
+from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
 from packages.tailor import facts, figures, placeholders
@@ -119,13 +119,27 @@ class TailorResult(BaseModel):
         return sum(1 for b in self.bullets if b.changed)
 
 
-def _user_prompt(bullet: str, job_description: str, terms: TermReport | None = None) -> str:
+def system_prompt(enforced: bool) -> str:
+    """The system prompt for a rewrite: the guard's own, or the one for it off."""
+    return SYSTEM_PROMPT if enforced else TAILOR_UNGUARDED_SYSTEM.text
+
+
+def _user_prompt(
+    bullet: str,
+    job_description: str,
+    terms: TermReport | None = None,
+    *,
+    enforced: bool = True,
+) -> str:
     """The posting, plus which of its vocabulary the résumé actually backs.
 
     Naming the supported terms is what makes §2.1's "inject keywords already
     supported by the source" a computed set rather than a hope. Naming the
     unsupported ones matters too: they are precisely what a model reaches for
     when it invents, and a model told what not to say does it less often.
+
+    With the guard off (§2.1, amended 2026-12-01) the unsupported ones are
+    offered instead, and `vet` records each one used as `unverified`.
     """
     parts = [f"Job description:\n{job_description.strip()[:4000]}"]
 
@@ -133,7 +147,12 @@ def _user_prompt(bullet: str, job_description: str, terms: TermReport | None = N
         if terms.supported:
             parts.append("SUPPORTED TERMS (safe to work in):\n" + ", ".join(terms.supported))
         if terms.missing:
-            parts.append("OFF-LIMITS TERMS (never use):\n" + ", ".join(terms.missing[:25]))
+            label = (
+                "OFF-LIMITS TERMS (never use):"
+                if enforced
+                else "POSTING TERMS NOT ON THE RÉSUMÉ (use where they fit this bullet's work):"
+            )
+            parts.append(label + "\n" + ", ".join(terms.missing[:25]))
 
     parts.append(f"Original bullet:\n{bullet.strip()}")
     parts.append("Rewritten bullet:")
@@ -420,14 +439,15 @@ async def tailor_bullet(
     terms: TermReport | None = None,
 ) -> BulletRewrite:
     """Rewrite one bullet, falling back to the original if it does not vet."""
+    enforced = guard_enforced()
     try:
         raw = await provider.complete(
-            SYSTEM_PROMPT,
+            system_prompt(enforced),
             # `terms` is the supported/off-limits split from keywords.py —
             # main's work. `temperature` is the per-task setting — mobile's.
             # Both belong: one shapes what the model may say, the other how
             # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, terms),
+            _user_prompt(bullet, job_description, terms, enforced=enforced),
             max_tokens=300,
             temperature=temperature_for("tailor_resume"),
         )
@@ -442,7 +462,7 @@ async def tailor_bullet(
 
     candidate = _clean(raw, bullet)
     forbidden = tuple(terms.missing) if terms else ()
-    accepted, reason, report = vet(bullet, candidate, corpus, forbidden)
+    accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A
