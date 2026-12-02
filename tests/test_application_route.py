@@ -106,24 +106,29 @@ def test_a_url_no_adapter_understands_is_returned_unchanged() -> None:
 _LATE_FORM = """
 <body><div id="root">Loading…</div>
 <script>
-  setTimeout(function () {
-    document.getElementById('root').innerHTML =
-      '<form id="application-form">' +
-      '<li class="application-field"><label class="application-label">Full name</label>' +
-      '<input name="name" type="text" required /></li></form>';
-  }, 300);
+  window.renderFormIn = function (ms) {
+    setTimeout(function () {
+      document.getElementById('root').innerHTML =
+        '<form id="application-form">' +
+        '<li class="application-field"><label class="application-label">Full name</label>' +
+        '<input name="name" type="text" required /></li></form>';
+    }, ms);
+  };
 </script></body>
 """
+_LATE_FORM_DELAY_MS = 300
 
 
 async def test_the_adapter_waits_for_a_form_that_renders_late(page) -> None:
     """This is the whole defect: the fields arrive after the document does."""
     await page.set_content(_LATE_FORM)
 
-    # Without the wait there is nothing to enumerate.
+    # Without the wait there is nothing to enumerate. The form is not
+    # scheduled yet, so a slow runner cannot render it before this check.
     with pytest.raises(SiteError):
         await LeverAdapter().enumerate_fields(page)
 
+    await page.evaluate("ms => window.renderFormIn(ms)", _LATE_FORM_DELAY_MS)
     await LeverAdapter().wait_for_form(page)
 
     questions = await LeverAdapter().enumerate_fields(page)
