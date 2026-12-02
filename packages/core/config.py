@@ -217,6 +217,15 @@ class Settings(BaseSettings):
     #: nothing to gain. An enum, so a typo refuses to start: read as a string,
     #: "targetted" would have been neither and rewritten everything.
     tailor_mode: TailorMode = TailorMode.REWRITE
+    #: Whether the fabrication guard refuses a rewrite (CLAUDE.md §2.1,
+    #: amended 2026-12-01 at the owner's request). Off, a rewrite that takes
+    #: a posting term the résumé does not back, names something no source
+    #: has, joins facts the source kept apart or raises a bullet's claim is
+    #: kept, and what the guard found is recorded on the line for review.
+    #: What a rewrite drops, a placeholder, and the length and overlap bounds
+    #: are still refused. Shipped on; `tests/conftest.py` holds it on for the
+    #: suite, so the gate tests the guard and not the owner's `.env`.
+    tailor_fabrication_guard: bool = True
     #: Include a live GitHub coverage report during application review.
     tailor_live_github_code: bool = False
     #: The face a tailored résumé and its cover letter are set in

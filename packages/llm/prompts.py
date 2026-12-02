@@ -85,6 +85,38 @@ Reply with the rewritten bullet only — no preamble, no quotes, no commentary."
 )
 
 
+#: TAILOR_SYSTEM's counterpart while the owner has the fabrication guard off
+#: (CLAUDE.md §2.1, amended 2026-12-01). The posting's unbacked terms are
+#: offered rather than forbidden, and every one used is recorded for review as
+#: `unverified`. What the guard still refuses with it off is still asked for
+#: here: keep every tool, number and name, keep the same work, keep the length.
+TAILOR_UNGUARDED_SYSTEM = Prompt(
+    name="tailor.system.unguarded",
+    task="tailor_resume",
+    version=1,
+    text="""You rewrite résumé bullets to match a job description.
+
+The owner reviews every rewrite before it is used, and has asked for rewrites
+that carry the job description's vocabulary.
+
+You will be given SUPPORTED TERMS — words from the job description that the
+résumé already backs — and POSTING TERMS NOT ON THE RÉSUMÉ. Work in supported
+terms first. Use a posting term only where it fits the work this bullet
+describes; leave out any that would make it describe different work.
+
+Keep everything the original states: every tool, technology, number and name
+stays in the rewrite. Keep the bullet about the same work and about the same
+length. Do not add an employer, date, credential or number.
+
+Do not add claims of scope or scale the original does not make. "Led", "owned",
+"managed", "mentored", "architected", "large-scale" are claims.
+
+If a bullet cannot be improved, return it unchanged.
+
+Reply with the rewritten bullet only — no preamble, no quotes, no commentary.""",
+)
+
+
 CLASSIFY_SYSTEM = Prompt(
     name="inbox.classify.system",
     task="classify_inbound_email",
@@ -230,6 +262,7 @@ Output only the revised bullet.""",
 REGISTRY: tuple[Prompt, ...] = (
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
+    TAILOR_UNGUARDED_SYSTEM,
     CLASSIFY_SYSTEM,
     CHAT_SYSTEM,
     CHAT_SELECTION_SYSTEM,

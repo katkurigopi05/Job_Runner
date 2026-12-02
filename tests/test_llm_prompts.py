@@ -25,6 +25,11 @@ PINNED = [
         "501f8669ea159196ebc82e9388e49a6b70660f9c11f67fb286fbb75ea28d3769",
     ),
     (
+        "tailor.system.unguarded",
+        1,
+        "7514c3e6faae53daec6c463366819d9604bdd372054df095ac4afc645560d8e3",
+    ),
+    (
         "inbox.classify.system",
         1,
         "2fdebc22e4494764980b48065467286f1386ec34650a2ef6a10aa493d0be1ab0",

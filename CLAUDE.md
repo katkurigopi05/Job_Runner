@@ -35,26 +35,32 @@ Reference teardown of the commercial product this is modeled on: `docs/TSENTA_AR
 
 These are correctness requirements, not preferences. Violating any of them is a bug.
 
-1. **Résumé tailoring never invents facts.** Experience rewriting may rephrase, reorder,
-   re-emphasize, and inject keywords *that are already supported by that résumé entry or a
-   shared source section*. It may not borrow a project skill into an employer bullet. The
-   Projects section may add facts verified by GitHub's source-reported repository name,
-   description, primary language, and topics, and must keep them attributed to that project.
-   It may not add a skill, employer, date, credential, or metric absent from those sources.
-   There is a test suite for this (`tests/test_no_fabrication.py`) and it is a merge gate.
+1. **Résumé tailoring never invents facts while the guard is on.** Experience rewriting
+   may rephrase, reorder, re-emphasize, and inject keywords *that are already supported by
+   that résumé entry or a shared source section*. It may not borrow a project skill into
+   an employer bullet, or add a skill, employer, date, credential, or metric absent from
+   its sources. `tests/test_no_fabrication.py` is a merge gate, and runs with the guard on.
 
-   **Amended 2026-10-25, owner approved:** a repository the owner links to a résumé
-   Projects entry, on the dashboard only, is evidence for that entry's bullets: its primary
-   language, topics, and the tools its own dependency files declare, named through the fixed
-   table in `packages/github/manifests.py`. Never its description's prose, never another
-   entry, never an employer, never a fork. Details in `packages/tailor/CLAUDE.md`.
+   - **What a source is.** The résumé itself. For the Projects section, GitHub's
+     source-reported repository name, description, primary language and topics, kept
+     attributed to that project. For a repository the owner links to a Projects entry (on
+     the dashboard only), what its own files show, for that entry's bullets: the tools its
+     dependency, container and CI files declare; its source files' languages, by
+     extension; Excel, for a workbook holding a Solver model or at least 10 formulas; and
+     its notebooks' imports and kernel. Each is named through a fixed table
+     (`packages/github/manifests.py`, `file_evidence.py`). Never a README, a description's
+     prose, a document, a workbook of data alone, another entry, an employer, or a fork.
+   - **The owner can switch the guard off** (`TAILOR_FABRICATION_GUARD=false`; shipped
+     on). A résumé bullet rewrite that takes a posting term the résumé does not back,
+     names something no source has, joins facts the source kept apart, or raises a claim
+     is then kept, and listed on its line of the review diff as unverified. The rewrite
+     prompt offers the posting's unbacked terms instead of forbidding them. Still refused
+     with it off: dropping a technology, a figure or a fact, a placeholder, or replacing
+     the bullet. Cover letters and résumé edits made over MCP keep the guard. §2.2 and
+     §2.3 do not change.
 
-   **Amended 2026-12-01, at the owner's request:** a repository's evidence also
-   includes what its own work files show (`packages/github/file_evidence.py`): the
-   languages of its source files, by extension (`.R` is R); Excel, for a workbook
-   holding a Solver model or at least 10 formulas; and its notebooks' imports and
-   kernel, named through the same fixed table. Never a README, a document's prose, a
-   workbook of data alone, or a package the table does not name.
+   Owner decisions: linked-repository evidence 2026-10-25; the switch, the prompt and
+   work-file evidence 2026-12-01. Details in `packages/tailor/CLAUDE.md`.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the
