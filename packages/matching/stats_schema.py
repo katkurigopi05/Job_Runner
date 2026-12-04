@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from packages.matching.locality import bay_area_city_names
-from packages.matching.roles import ROLE_ALIASES, normalize, role_key
+from packages.matching.roles import ROLE_ALIASES, canonical, normalize
 
 DEFAULT_TOP = 10
 MAX_TOP = 50
@@ -63,7 +63,7 @@ class GroupBy(StrEnum):
 
 
 def _role_key(name: str) -> str:
-    key = role_key(name)
+    key = name if name in ROLE_ALIASES else canonical(name)
     if key is None:
         known = ", ".join(sorted(ROLE_ALIASES))
         raise ValueError(f"unknown role {name!r}; the role table knows {known}")

@@ -38,7 +38,7 @@ async def test_a_role_is_set_and_cleared(client: AsyncClient) -> None:
     assert cleared.json()["role"] is None
 
 
-async def test_a_title_is_read_as_its_role(client: AsyncClient) -> None:
+async def test_an_alias_is_read_as_its_role(client: AsyncClient) -> None:
     _, resume_id = await _uploaded(client)
 
     labelled = await client.put(f"/resumes/{resume_id}/role", json={"role": "Data Engineer"})

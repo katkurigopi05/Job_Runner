@@ -205,8 +205,13 @@ def canonical(title: str) -> str | None:
 
 
 def role_key(name: str) -> str | None:
-    """A role named by its key ("data_engineer") or by a title ("Data Engineer")."""
-    return name if name in ROLE_ALIASES else canonical(name)
+    """A role named by its key ("data_engineer") or by one of its aliases ("Data Engineer").
+
+    Not `canonical`: this reads what a person typed into a request, and
+    `_QUALIFIER_RE` is quadratic on a run of opening brackets. An alias is
+    matched whole, by linear patterns only.
+    """
+    return name if name in ROLE_ALIASES else exact_role(name)
 
 
 def exact_role(text: str) -> str | None:
