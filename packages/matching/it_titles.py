@@ -18,6 +18,18 @@ This only says a title is in the IT sector, so it may be broad.
 Some groups are IT-adjacent rather than IT (hardware design, product and
 program management, UX design, tech consulting and pre-sales). They have
 labels so a caller can see and count them, and are not IT unless named.
+
+**Anything related to software is read** (owner, 2026-12-03). Read against the
+47,730 open postings that day, the lists above missed titles employers post
+now (Forward Deployed Engineer, Prompt, Agent and Inference Engineer, GRC and
+Detection Engineer, Platform Architect, Research and Product Analyst) and
+reversed word orders ("Engineer, Cloud"). Those are named in their groups. The
+rest is `engineering`: an engineer, architect or researcher whose title names
+no field outside IT (`_NOT_IT_FIELD`: mechanical, manufacturing, facilities,
+clinical and the like). "Engineering Manager", "Product Engineer" and "Test
+Engineer" are software at one company and not at another, and the owner chose
+to read them rather than miss them. Hardware is tried first, so a chip title
+keeps its own label.
 """
 
 from __future__ import annotations
@@ -33,7 +45,8 @@ _NOT_IT = re.compile(
     r"(?<!technical )account (executive|manager)|"
     r"sales (representative|executive|specialist|manager|director|lead|operations)|"
     r"(director|head|vp|vice president),? (of )?sales|"
-    r"business development (manager|representative|director|executive|associate))\b",
+    r"business development (manager|representative|director|executive|associate)|"
+    r"(trust|financial|regulatory|tax|loan) reporting)\b",
     re.I,
 )
 #: "IT" is a word only in capitals; "it" is a pronoun.
@@ -44,7 +57,8 @@ ADJACENT: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "product_program",
         re.compile(
-            r"\b(product (manager|owner|management|lead)|technical program manage(r|ment)|"
+            r"\b(product (manager|owner|management|lead)|technical (program|project) "
+            r"manage(r|ment)|"
             r"program manager,? (it|software|technology|technical|data|cloud|engineering)|"
             r"scrum master|agile coach|release manager)\b",
             re.I,
@@ -89,10 +103,11 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(cyber\w*|information security|infosec|(application|cloud|network|product|"
             r"data|it|endpoint|offensive|threat|identity) security|security (engineer|analyst|"
-            r"architect|operations|consultant|specialist|researcher|administrator)|"
+            r"architect\w*|operations|consultant|specialist|researcher|administrator)|"
             r"penetration test\w*|pen ?test\w*|red team|blue team|soc analyst|"
             r"identity and access|\biam\b|vulnerability|incident response|it risk|"
-            r"threat (intelligence|hunt\w*|detection)|devsecops|grc analyst|"
+            r"threat (intelligence|hunt\w*|detection)|devsecops|grc|insider threat|"
+            r"(detection|privacy) engineer\w*|trust (and|&) safety engineer\w*|"
             r"technology (risk|compliance))\b",
             re.I,
         ),
@@ -102,7 +117,14 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(data (engineer\w*|scien\w*|analyst|analytics|architect\w*|platform|"
             r"warehous\w*|integration|modell?er|governance|infrastructure|ops|pipeline\w*|"
-            r"visualization|mining|quality engineer|product manager)|big data|analytics|"
+            r"visualization|mining|quality engineer|product manager|operations|management|"
+            r"migration|labell?ing|annotation|steward\w*)|big data|analytics|"
+            r"(research|product|reporting|insights?) analyst|decision scien\w*|"
+            r"quant(itative)? (analyst|research\w*|developer|strategist|operations|"
+            r"finance analyst)|prompt engineer\w*|agents? (engineer|developer)|ai agents?|"
+            r"inference|cuda|gpu (kernel|software|compute|performance|inference|systems)|"
+            r"kernel engineer|model (behavior|evaluation|training|serving|performance|policy)|"
+            r"evals|large language models?|"
             r"business intelligence|\bbi\b|\betl\b|database|\bdba\b|\bsql\b|"
             r"machine learning|\bml\b|\bmlops\b|deep learning|artificial intelligence|"
             r"\bai\b|gen ?ai|generative|\bllm\w*|\bnlp\b|natural language|computer vision|"
@@ -120,8 +142,8 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"consultant|engineer|architect|administrator|hcm|financials)|"
             r"oracle (developer|dba|ebs|cloud|fusion|apps|consultant|engineer)|"
             r"dynamics 365|\bd365\b|netsuite|\berp\b|\bcrm\b (developer|administrator|analyst)|"
-            r"sharepoint|guidewire|pega|mulesoft|business systems analyst|"
-            r"business analyst|business systems? analyst|systems analyst)\b",
+            r"sharepoint|guidewire|pega|mulesoft|business systems analyst|power platform|"
+            r"business analyst|business systems? analyst|systems analyst|technology analyst)\b",
             re.I,
         ),
     ),
@@ -137,7 +159,9 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"architect|programmer|integrator)|sysadmin|linux|unix|windows (engineer|"
             r"administrator)|storage (engineer|administrator)|data cent(er|re) "
             r"(technician|operator|engineer|operations)|vmware|citrix|"
-            r"active directory|middleware|mainframe|release engineer|build engineer)\b",
+            r"active directory|middleware|mainframe|release engineer|build engineer|"
+            r"observability|(platform|technology|enterprise|cloud|infrastructure) "
+            r"architect\w*|engineer\w*[,\s–-]+(cloud|devops|platform|infrastructure))\b",
             re.I,
         ),
     ),
@@ -147,7 +171,9 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(help ?desk|service desk|desktop support|end[- ]user (support|computing)|"
             r"technical support (engineer|specialist|analyst|technician)|tech support|"
             r"it support|computer (technician|operator|support)|field services? technician,? it|"
-            r"information technology|information systems|\bmis\b|deskside)\b",
+            r"information technology|information systems|\bmis\b|deskside|"
+            r"support engineer\w*|success engineer\w*|implementation (engineer|consultant|"
+            r"specialist))\b",
             re.I,
         ),
     ),
@@ -167,7 +193,10 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"computer (engineer|programmer|systems)|technical lead|tech lead|"
             r"java|python|\.net|c\+\+|c#|golang|javascript|typescript|react|node\.?js|"
             r"game (developer|programmer|engineer)|graphics engineer|compiler|"
-            r"robotics software|autonomy)\b",
+            r"robotics software|autonomy|forward[- ]deploy\w*|deployment strategist|"
+            r"(founding|growth) engineer|technical writer|documentation engineer|"
+            r"applications? development|\bfw\b|engineer\w*[,\s–-]+(software|embedded|"
+            r"firmware|full[- ]?stack|front[- ]?end|back[- ]?end))\b",
             re.I,
         ),
     ),
@@ -178,12 +207,31 @@ HARDWARE = (
     re.compile(
         r"\b(hardware|asic|fpga|silicon|\bsoc\b|\bic\b|rtl|vlsi|analog|mixed[- ]signal|"
         r"physical design|design verification|verification engineer|dft|chip|"
-        r"semiconductor|board design|pcb|signal integrity)\b",
+        r"semiconductor|board design|pcb|signal integrity|power integrity|digital design|"
+        r"circuit|layout design|\bcpu\b)\b",
         re.I,
     ),
 )
 
-IT_GROUPS: tuple[str, ...] = tuple(name for name, _ in IT)
+#: The last IT group: an engineer, architect or researcher in no named field.
+ENGINEERING = "engineering"
+_ENGINEERING = re.compile(r"\b(engineer\w*|architect\w*|research scientist|researcher)\b", re.I)
+
+#: A field outside IT, which keeps its engineers out of `ENGINEERING`.
+_NOT_IT_FIELD = re.compile(
+    r"\b(mechanical|manufactur\w*|electrical|electronics|industrial|process|chemical|civil|"
+    r"structural|facilit\w*|building|hvac|maintenance|field service|technician|supplier|"
+    r"quality control|project engineer\w*|distribution|controls?|commissioning|"
+    r"instrumentation|validation|equipment|tooling|packaging|materials?|environmental|"
+    r"construction|water|power|aerospace|propulsion|avionics|flight|vehicle|automotive|"
+    r"clinical|lab|laboratory|bio\w*|chemist\w*|drug|assay|immunolog\w*|pharm\w*|"
+    r"medical|food|nuclear|landscape|interior|licensed|cad|cnc|mechatronics|generator|"
+    r"rf|antenna|optical|geotechnical|petroleum|reservoir|drilling|sales|supervisor|shift|"
+    r"installation|safety|continuous improvement|recruit\w*|foundry|me)\b",
+    re.I,
+)
+
+IT_GROUPS: tuple[str, ...] = (*(name for name, _ in IT), ENGINEERING)
 ADJACENT_GROUPS: tuple[str, ...] = (*(name for name, _ in ADJACENT), HARDWARE[0])
 
 
@@ -202,7 +250,11 @@ def it_group(title: str | None) -> str | None:
     if _IT_WORD.search(title):
         return "it_support"
     name, pattern = HARDWARE
-    return name if pattern.search(title) else None
+    if pattern.search(title):
+        return name
+    if _ENGINEERING.search(title) and not _NOT_IT_FIELD.search(title):
+        return ENGINEERING
+    return None
 
 
 def check_adjacent(include: Iterable[str]) -> frozenset[str]:
