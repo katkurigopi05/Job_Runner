@@ -25,9 +25,11 @@ from packages.core.schemas import (
     ResumeOut,
     ResumeParsedOut,
     ResumePreviewOut,
+    ResumeRoleIn,
 )
 from packages.core.storage import get_storage, resume_key
 from packages.github.select import select_projects
+from packages.matching.roles import ROLE_ALIASES, role_key
 from packages.matching.skill_links import link_resume
 from packages.tailor.assemble import describe
 from packages.tailor.docx_export import render_docx
@@ -238,6 +240,34 @@ async def set_as_profile_base(
         raise ApiError(ErrorCode.INVALID_REQUEST, "resume belongs to a different candidate")
 
     profile.base_resume_id = resume.id
+    await session.commit()
+    await session.refresh(resume)
+    return resume
+
+
+@router.put("/{resume_id}/role", response_model=ResumeOut)
+async def set_role(resume_id: uuid.UUID, body: ResumeRoleIn, session: SessionDep) -> Resume:
+    """Name the role a base résumé is written for, or clear it with null.
+
+    `pick_resume` prefers a base for the role a posting's title names. A role
+    the role table does not know could never be matched, so it is refused.
+    """
+    resume = await session.get(Resume, resume_id)
+    if resume is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "resume not found")
+    if resume.tailored_for_posting_id is not None:
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST, "a tailored résumé is never a base, so it takes no role"
+        )
+    role = None
+    if body.role is not None:
+        role = role_key(body.role.strip())
+        if role is None:
+            known = ", ".join(sorted(ROLE_ALIASES))
+            raise ApiError(
+                ErrorCode.INVALID_REQUEST, f"unknown role {body.role!r}; roles are {known}"
+            )
+    resume.role = role
     await session.commit()
     await session.refresh(resume)
     return resume

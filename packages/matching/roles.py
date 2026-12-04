@@ -204,6 +204,16 @@ def canonical(title: str) -> str | None:
     return _lookup(_surface(title)) or _lookup(normalize(title))
 
 
+def role_key(name: str) -> str | None:
+    """A role named by its key ("data_engineer") or by one of its aliases ("Data Engineer").
+
+    Not `canonical`: this reads what a person typed into a request, and
+    `_QUALIFIER_RE` is quadratic on a run of opening brackets. An alias is
+    matched whole, by linear patterns only.
+    """
+    return name if name in ROLE_ALIASES else exact_role(name)
+
+
 def exact_role(text: str) -> str | None:
     """A complete role alias, without discarding level or skill constraints."""
     surface = _SPACE_RE.sub(" ", _PUNCT_RE.sub(" ", text.lower())).strip()

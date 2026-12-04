@@ -228,6 +228,11 @@ class Resume(Base):
     #: column existed. Never a guess: a wrong model name is worse than a blank,
     #: because the owner would have no reason to doubt it.
     tailored_by: Mapped[str | None] = mapped_column(String(120))
+    #: The role a base résumé is written for, a key of `roles.ROLE_ALIASES`.
+    #: `pick_resume` prefers it for a posting whose title names that role,
+    #: after coverage and before similarity. NULL on a general base and on
+    #: every tailored résumé; an owner's edit carries it (`revise.save_edit`).
+    role: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = _created_at()
 
 
