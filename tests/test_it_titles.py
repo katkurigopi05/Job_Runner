@@ -57,6 +57,80 @@ TODAYS_IT_TITLES = (
     "Sr. Threat Hunting Intelligence Analyst II",
 )
 
+#: Titles the rule missed on 2026-12-03, read from the open postings: newer
+#: AI-era names, security and architecture titles, word orders it never saw,
+#: and the analyst roles the owner asked after ("why there are no analyst or
+#: data scientist or research analyst").
+MISSED_IT_TITLES = (
+    "Forward Deployed Engineer",
+    "Forward Deployed Engineer (FDE)",
+    "Forward Deployment Engineer",
+    "Deployment Strategist",
+    "Agent Engineer",
+    "Prompt Engineer",
+    "Inference Engineer",
+    "GPU Kernel Engineer",
+    "Model Behavior Engineer",
+    "Large Language Model Architect",
+    "Data Labeling Specialist",
+    "GRC Engineer",
+    "Detection Engineer",
+    "Privacy Engineer",
+    "Trust and Safety Engineer",
+    "Insider Threat Program Hunt Analyst",
+    "Manager, Enterprise Security Architecture",
+    "Platform Architect",
+    "Technology Architect",
+    "Head of Enterprise Architecture",
+    "Observability Engineer",
+    "Network Production Engineer",
+    "Support Engineer",
+    "Customer Success Engineer",
+    "Implementation Engineer - Remote",
+    "Manager, Support Engineering",
+    "Manager, Data Operations",
+    "Director, Data Management",
+    "Data Migration Analyst",
+    "Engineer, Cloud",
+    "Engineer, Applications Development",
+    "Engineer, Embedded FW Development",
+    "Founding Engineer",
+    "Growth Engineer",
+    "Technical Writer",
+    "Research Analyst",
+    "Product Analyst",
+    "Quantitative Analyst",
+    "Client Quantitative Analyst",
+    "Quant Researcher",
+    "Reporting Analyst",
+    "Insights Analyst",
+    "Decision Scientist",
+    "Business Technology Analyst",
+    "Applications Development Technology Analyst",
+    "Analyst, Application Development and Maintenance",
+)
+
+#: Software at one company and something else at another. The owner's call,
+#: 2026-12-03: "any thing realted to software" is read.
+AMBIGUOUS_ENGINEERING = (
+    "Engineering Manager",
+    "Engineering Manager, Infrastructure",
+    "Product Engineer",
+    "Design Engineer",
+    "Production Engineer",
+    "Reliability Engineer",
+    "Performance Engineer",
+    "Test Engineer",
+    "System Test Engineer",
+    "Quality Engineer",
+    "Staff Engineer",
+    "Engineer II",
+    "Research Scientist",
+    "Researcher, Rolling Research (Slack)",
+    "Legal Engineer",
+    "Architect",
+)
+
 NOT_IT = (
     "(USA) Front End Coach",
     "Security Officer",
@@ -82,14 +156,48 @@ NOT_IT = (
     "Sr Scientist, Inflammation Biomarkers and Translational Research",
     "Senior Financial Analyst",
     "Senior Analyst, Supply Chain Planning",
+    "Credit Analyst",
+    "Billing Analyst",
+    "Customer Service Analyst",
+    # An engineer or scientist in a field that is not IT, 2026-12-03.
+    "Manufacturing Engineer",
+    "Process Engineer",
+    "Supplier Quality Engineer",
+    "Test Engineering Technician",
+    "Building Engineer",
+    "Facilities Engineer",
+    "Project Engineer",
+    "Distribution Engineer",
+    "Field Service Engineer",
+    "Controls Engineer",
+    "Commissioning Engineer",
+    "Scientist, Assay Development",
+    "Clinical Research Scientist",
+    "Clinical Lab Scientist",
+    # What the first draft of the 2026-12-03 rule wrongly added, read from the open postings.
+    "Trust Reporting Analyst, Collateralized Loan Obligation",
+    "Assistant Production Supervisor - Test Engineering",
+    "Shift Charge Engineer",
+    "System Safety Engineer",
+    "Continuous Improvement Engineer",
+    "Manager, Technical Recruiting - Engineering",
+    "Product Installation Engineer",
+    "GIS Field Engineer Supervisor",
+    "ME Engineer",
     "",
     None,
 )
 
 
-@pytest.mark.parametrize("title", SOC_EXAMPLES + TODAYS_IT_TITLES)
+@pytest.mark.parametrize("title", SOC_EXAMPLES + TODAYS_IT_TITLES + MISSED_IT_TITLES)
 def test_an_it_title_is_an_it_role(title):
     assert it_group(title) in IT_GROUPS
+    assert is_it_role(title)
+
+
+@pytest.mark.parametrize("title", AMBIGUOUS_ENGINEERING)
+def test_an_engineer_in_no_named_field_is_read_as_software(title):
+    assert it_group(title) == "engineering"
     assert is_it_role(title)
 
 
@@ -109,6 +217,12 @@ def test_a_title_outside_it_is_not_an_it_role(title):
         ("Technical Account Manager", "tech_sales_consulting"),
         ("ASIC DFT Engineer", "hardware"),
         ("IC Verification Engineer", "hardware"),
+        ("Technical Project Manager", "product_program"),
+        # Hardware keeps its label rather than reading as general engineering.
+        ("Signal and Power Integrity Engineer", "hardware"),
+        ("Digital Design Engineer", "hardware"),
+        ("Circuit Design Engineer", "hardware"),
+        ("CPU Performance Architect", "hardware"),
     ],
 )
 def test_an_it_adjacent_title_is_labelled_but_not_it_unless_named(title, group):
