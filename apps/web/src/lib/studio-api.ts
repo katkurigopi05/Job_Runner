@@ -99,6 +99,9 @@ export interface StudioAts {
   supported: string[];
   missing: string[];
   findings: string[];
+  /** The terms above that are skills the posting asks for by name. */
+  skills_supported: string[];
+  skills_missing: string[];
 }
 
 export interface StudioProject {

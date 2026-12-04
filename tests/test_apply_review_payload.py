@@ -103,6 +103,9 @@ async def test_the_ats_score_reaches_the_review_payload(db_session, monkeypatch)
         "keywords_after",
         "gained",
         "still_missing",
+        "skills_before",
+        "skills_after",
+        "skills_missing",
     ):
         assert key in ats, key
 
