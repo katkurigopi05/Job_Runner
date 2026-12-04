@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import String, cast, func, select, tuple_
+from sqlalchemy import String, cast, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -169,7 +169,8 @@ async def defer_if_zone_full(
             QueueTask.kind == claimed.task.kind,
             QueueTask.status == QueueTaskStatus.RUNNING.value,
             QueueTask.lease_expires_at > current,
-            tuple_(QueueTask.locked_at, QueueTask.id) < tuple_(claimed_at, claimed.task_id),
+            tuple_(QueueTask.locked_at, QueueTask.id)
+            < tuple_(claimed_at, literal(claimed.task_id, type_=QueueTask.id.type)),
             Company.ats_type == ats_type,
         )
     )
