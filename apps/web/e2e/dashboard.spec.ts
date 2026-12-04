@@ -117,6 +117,8 @@ test("Studio saves confirmed evidence, synthesizes a traced draft, and saves a v
   await page.getByLabel("Paste the job description").fill("Requirements: Python and Kubernetes.");
   await page.getByRole("button", { name: /Synthesize draft/ }).click();
   await expect(page.getByRole("heading", { name: "The draft, line by line" })).toBeVisible();
+  await expect(page.getByText("Named skills", { exact: true })).toBeVisible();
+  await expect(page.getByText("All posting terms", { exact: true })).toBeVisible();
   await expect(page.getByText("Engineering Intern, Example Labs  Jun 2025", { exact: true })).toBeVisible();
   await expect(page.getByText("No model was asked.", { exact: true })).toBeVisible();
   const previewFrame = page.locator('iframe[title="Print preview"]');

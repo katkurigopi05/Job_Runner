@@ -68,8 +68,9 @@ function Findings({ ats }: { ats: StudioAts }) {
  * word, "clients" and "teams" included, which no honest résumé fills.
  */
 function namedSkills(ats: StudioAts): number | null {
-  const asked = ats.skills_supported.length + ats.skills_missing.length;
-  return asked === 0 ? null : ats.skills_supported.length / asked;
+  const supported = ats.skills_supported ?? [];
+  const asked = supported.length + (ats.skills_missing ?? []).length;
+  return asked === 0 ? null : supported.length / asked;
 }
 
 export function Readout({ preview }: { preview: StudioPreview }) {
