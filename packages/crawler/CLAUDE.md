@@ -866,6 +866,11 @@ never reach every tenant at once again.
   the rest are handed back for `ZONE_RECHECK_S` and do not spend retries. With
   one counter, five interleaved boards put a 100-page board past the 1,800 s
   task limit, and every worker would wait on Workday while other boards queued.
+- **A board counts only the boards claimed before it** (`locked_at`, then id).
+  On 2026-12-03 the 20 boards left from a pass had all been handed back at
+  once, so they came due together, each saw the other 19 running, and all 20
+  were handed back every two minutes for over an hour without a board read.
+  Counted in claim order, the first two of a burst go ahead.
 - **Cost:** a full Workday read is about 3,200 requests (2,160 list pages,
   1,065 details), about 4.5 hours at 5 s. The description backfill is paced by
   the same zone counter, so a Workday backfill takes longer too.

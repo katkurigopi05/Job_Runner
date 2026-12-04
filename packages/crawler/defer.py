@@ -25,8 +25,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, cast, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from packages.core.enums import QueueTaskStatus
 from packages.core.models import Company, QueueTask
@@ -135,15 +136,31 @@ async def defer_if_zone_full(
     boards are one ATS's, so the boards being read are this kind's running
     tasks for that ATS, with a live lease: a worker that died holds no place.
 
+    **Only boards claimed before this one count** (`locked_at`, then id). On
+    2026-12-03 every waiting Workday board had been handed back at the same
+    moment, so all 20 came due together, were claimed together, and each saw
+    the other 19 running: all 20 were handed back again, every two minutes,
+    and nothing was read for over an hour. Counted in claim order, a burst
+    fills the places the boards already being read leave free, first claimed
+    first, and the rest wait. A board ahead that is about to be handed back,
+    here or by `defer_if_host_busy`, still counts, so a place can sit empty
+    for one recheck. `locked_at` is stamped when a claim is made but seen only
+    once it commits, so two claims a few milliseconds apart can still both
+    miss each other and a third board go ahead; the zone's counter paces it.
+    A claim whose own row is gone counts every board being read, as before.
+
     Not counted against `MAX_DEFERRALS`. That bound protects one company from
     being outrun on a busy host; here the boards ahead of it finish, so it
-    always gets its turn. Like the busy check it is a scheduling hint: two
-    tasks claimed in the same instant can both go ahead, and the zone's one
-    counter still paces every request they make.
+    always gets its turn. Like the busy check it is a scheduling hint, and the
+    zone's one counter still paces every request the boards make.
     """
     if budget_key(host_key(url)) == host_key(url):
         return
     current = now or datetime.now(UTC)
+    mine = aliased(QueueTask)
+    claimed_at = func.coalesce(
+        select(mine.locked_at).where(mine.id == claimed.task_id).scalar_subquery(), current
+    )
     reading = await session.scalar(
         select(func.count())
         .select_from(QueueTask)
@@ -152,7 +169,7 @@ async def defer_if_zone_full(
             QueueTask.kind == claimed.task.kind,
             QueueTask.status == QueueTaskStatus.RUNNING.value,
             QueueTask.lease_expires_at > current,
-            QueueTask.id != claimed.task_id,
+            tuple_(QueueTask.locked_at, QueueTask.id) < tuple_(claimed_at, claimed.task_id),
             Company.ats_type == ats_type,
         )
     )
