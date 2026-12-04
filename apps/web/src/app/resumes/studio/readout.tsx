@@ -62,22 +62,38 @@ function Findings({ ats }: { ats: StudioAts }) {
   );
 }
 
+/**
+ * Share of the skills the posting asks for by name that this draft backs, or
+ * null when it names none. "All posting terms" beside it counts every repeated
+ * word, "clients" and "teams" included, which no honest résumé fills.
+ */
+function namedSkills(ats: StudioAts): number | null {
+  const supported = ats.skills_supported ?? [];
+  const asked = supported.length + (ats.skills_missing ?? []).length;
+  return asked === 0 ? null : supported.length / asked;
+}
+
 export function Readout({ preview }: { preview: StudioPreview }) {
   const chosen = preview.projects.filter((p) => p.chosen);
   const held = preview.projects.filter((p) => !p.chosen && p.held_back);
+  const skillsBefore = namedSkills(preview.ats_before);
+  const skillsAfter = namedSkills(preview.ats_after);
   return (
     <section aria-labelledby="readout-heading" className="space-y-6">
       <h2 id="readout-heading" className="sr-only">
         How an ATS reads the draft
       </h2>
-      <dl className="grid grid-cols-2 gap-6">
+      <dl className="grid grid-cols-3 gap-6">
         <Score
           label="Parse"
           before={preview.ats_before.parse}
           after={preview.ats_after.parse}
         />
+        {skillsBefore != null && skillsAfter != null ? (
+          <Score label="Named skills" before={skillsBefore} after={skillsAfter} />
+        ) : null}
         <Score
-          label="Posting terms"
+          label="All posting terms"
           before={preview.ats_before.keywords}
           after={preview.ats_after.keywords}
         />

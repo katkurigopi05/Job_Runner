@@ -150,6 +150,10 @@ class StudioAts(BaseModel):
     supported: list[str]
     missing: list[str]
     findings: list[str]
+    #: The terms above that are skills the posting asks for by name. Both empty
+    #: when it names none. The studio leads with their share (`ats.py`).
+    skills_supported: list[str] = Field(default_factory=list)
+    skills_missing: list[str] = Field(default_factory=list)
 
 
 class StudioPreview(BaseModel):

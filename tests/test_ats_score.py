@@ -279,6 +279,65 @@ def test_score_change_reports_both_halves_and_what_was_gained() -> None:
         assert _supported(term, corpus), term
 
 
+NAMED_SKILLS_POSTING = """\
+Requirements:
+- 3+ years with Kubernetes and PostgreSQL
+- Experience with Kafka is required
+- Strong communication with clients and teams across the world
+"""
+
+
+def test_score_change_leads_with_the_named_skills_a_posting_asks_for() -> None:
+    """The share of named skills, apart from the share of every counted word.
+
+    The all-terms share counts "clients", "teams" and "world" against a
+    résumé, and on 2026-12-04 those were 95% of what the owner's résumé
+    missed across 200 software postings. The named-skills share is the part an
+    applicant can act on, so the review screen leads with it.
+    """
+    from packages.tailor.ats import score_change
+
+    before = parse_text(RESUME.replace("Python, PostgreSQL, Kubernetes", "Python"))
+    after = parse_text(RESUME)
+
+    delta = score_change(before, after, NAMED_SKILLS_POSTING)
+
+    assert delta.skills_before is not None and delta.skills_after is not None
+    assert delta.skills_after == round(2 / 3, 3)
+    assert delta.skills_before < delta.skills_after
+    assert delta.skills_missing == ["Kafka"]
+    # The all-terms share is still carried, and still counts the filler.
+    assert delta.keywords_after < delta.skills_after
+
+
+def test_named_skills_are_absent_when_the_posting_names_none() -> None:
+    """None is "the posting asked for no skill by name", never 0%."""
+    from packages.tailor.ats import score_change
+
+    posting = "We are a friendly team that values clients, teams and the world."
+    delta = score_change(parse_text(RESUME), parse_text(RESUME), posting)
+
+    assert delta.skills_before is None
+    assert delta.skills_after is None
+    assert delta.skills_missing == []
+
+
+def test_named_skills_reach_the_review_diff() -> None:
+    from packages.tailor.ats import score_change
+    from packages.tailor.diff import AtsChange
+
+    delta = score_change(parse_text(RESUME), parse_text(RESUME), NAMED_SKILLS_POSTING)
+    change = AtsChange(
+        skills_before=delta.skills_before,
+        skills_after=delta.skills_after,
+        skills_missing=delta.skills_missing,
+    )
+    assert change.skills_after == round(2 / 3, 3)
+    assert change.skills_missing == ["Kafka"]
+    # A diff written before the fields existed still loads.
+    assert AtsChange.model_validate({"parse_before": 1.0}).skills_after is None
+
+
 def test_a_parse_regression_is_reported_rather_than_averaged_away() -> None:
     """The failure mode the pair exists to catch."""
     from packages.tailor.ats import AtsDelta
@@ -434,3 +493,13 @@ def test_scoring_a_narrative_posting_finds_real_skills() -> None:
     vocabulary = {t.lower() for t in [*report.supported, *report.missing]}
     assert "python" in vocabulary
     assert "believe" not in vocabulary
+
+
+def test_the_studio_preview_carries_the_named_skills() -> None:
+    """The studio leads with the named-skills share, so its ATS object needs both lists."""
+    from packages.tailor.studio_preview import _ats
+
+    report = score(parse_text(RESUME), NAMED_SKILLS_POSTING)
+    out = _ats(report)
+    assert out.skills_supported == ["PostgreSQL", "Kubernetes"]
+    assert out.skills_missing == ["Kafka"]
