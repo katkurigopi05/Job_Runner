@@ -252,7 +252,7 @@ async def posting_ats(
     # The same haystack the apply pipeline builds, so the pick matches.
     haystack = "\n".join(part for part in (posting.title, posting.location, description) if part)
 
-    choice = await choose_base_resume(session, profile, haystack)
+    choice = await choose_base_resume(session, profile, haystack, title=posting.title)
     if choice is None:
         raise ApiError(
             ErrorCode.INVALID_REQUEST,

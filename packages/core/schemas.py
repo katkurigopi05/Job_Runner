@@ -386,7 +386,15 @@ class ResumeOut(BaseModel):
     version: int
     storage_ref: str
     is_default: bool
+    #: The role a base résumé is written for (`Resume.role`); None on a general one.
+    role: str | None = None
     created_at: datetime
+
+
+class ResumeRoleIn(BaseModel):
+    """The role a base résumé is for: a role key or a title, or null to clear it."""
+
+    role: str | None = Field(default=None, max_length=80)
 
 
 class ResumeContactEdit(BaseModel):

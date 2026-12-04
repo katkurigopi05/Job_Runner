@@ -509,8 +509,9 @@ async def _base_resume_id(
     # `posting` is a parsed page here, not a stored row — the parameter is
     # `Any` for that reason — so the text is assembled where that is known
     # rather than inside the selector.
-    haystack = f"{getattr(posting, 'title', '') or ''}\n{posting.description_raw or ''}"
-    choice = await choose_base_resume(session, profile, haystack)
+    title = getattr(posting, "title", None) or None
+    haystack = f"{title or ''}\n{posting.description_raw or ''}"
+    choice = await choose_base_resume(session, profile, haystack, title=title)
     if choice is None:
         return profile.base_resume_id
 

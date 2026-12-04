@@ -36,6 +36,19 @@ requirement more decides before any cosine is read. Between résumés that back
 the same number, similarity decides as above; with no direct requirement read,
 it decides alone. Résumé skills are `gaps.resume_skills`, what
 `skill_links.link_resume` saves.
+
+## A base written for the posting's role, before similarity (2026-12-04)
+
+The owner keeps one base per role (`Resume.role`), each made from one general
+base: the same Skills section, most of the same projects. Measured on 80 of
+their postings, the role bases tied the general one on coverage and sat inside
+`MIN_MARGIN` on similarity, so the profile's own résumé won 63 times and a
+posting got its role's base 6. The role a posting's title names
+(`roles.canonical`) now breaks that tie: among the résumés that back the most
+direct requirements, a base for that role is chosen, and between two bases for
+one role similarity decides as above. Coverage still comes first, so a base
+for the role never beats a résumé that backs more of what the posting
+requires. A title the role table does not know prefers nothing.
 """
 
 from __future__ import annotations
@@ -50,6 +63,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Profile, Resume
 from packages.matching.embed import Embedder, cosine, get_embedder
 from packages.matching.gaps import resume_skills, skill_label
+from packages.matching.roles import canonical, display_name
 from packages.matching.skill_links import direct_requirements
 
 #: A win narrower than this is not a win. Two résumés for adjacent roles score
@@ -98,6 +112,8 @@ class ResumeChoice:
     #: The posting's direct requirements, and those the chosen résumé does not back.
     required: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    #: The posting's role, when the chosen résumé is a base written for it.
+    role: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -112,7 +128,7 @@ class ResumeChoice:
             ],
             "required": [skill_label(key) for key in self.required],
             "missing": [skill_label(key) for key in self.missing],
-        }
+        } | ({"role": self.role} if self.role else {})
 
 
 def _resume_text(resume: Resume) -> str:
@@ -126,6 +142,7 @@ def _choice(
     reason: str,
     ranked: Sequence[tuple[float, Resume]],
     required: frozenset[str],
+    role: str | None = None,
 ) -> ResumeChoice:
     """The choice, with each résumé's coverage of `required` beside its similarity."""
     skills = {resume.id: resume_skills(_resume_text(resume)) for _, resume in ranked}
@@ -145,6 +162,7 @@ def _choice(
         ),
         required=tuple(sorted(required, key=skill_label)),
         missing=tuple(sorted(required - skills[chosen.id], key=skill_label)),
+        role=role if role is not None and chosen.role == role else None,
     )
 
 
@@ -210,6 +228,7 @@ async def choose_base_resume(
     profile: Profile,
     posting_text: str,
     *,
+    title: str | None = None,
     embedder: Embedder | None = None,
 ) -> ResumeChoice | None:
     """The résumé closest to this posting, or None when there is nothing to pick.
@@ -222,6 +241,9 @@ async def choose_base_resume(
 
     None means "carry on as before": no usable base résumés, so the caller
     keeps whatever `profile.base_resume_id` already said.
+
+    `title` is the posting's title, read for its role. It is in `posting_text`
+    too, but there it is one line among the rest and cannot be told apart.
     """
     resumes = await base_resumes(session, profile.candidate_id)
     if not resumes:
@@ -266,13 +288,16 @@ async def choose_base_resume(
         reverse=True,
     )
 
-    return _decide(scored, profile, required)
+    return _decide(scored, profile, required, canonical(title) if title else None)
 
 
 def _decide(
-    scored: list[tuple[float, Resume]], profile: Profile, required: frozenset[str]
+    scored: list[tuple[float, Resume]],
+    profile: Profile,
+    required: frozenset[str],
+    role: str | None = None,
 ) -> ResumeChoice:
-    """More direct requirements backed first; similarity among those that tie.
+    """More direct requirements backed first, then the posting's role; similarity last.
 
     `scored` is every readable résumé, most similar first, at least two.
     """
@@ -288,7 +313,11 @@ def _decide(
         score, best = leaders[0]
         next_cover = covered[ranked[1][1].id]
         reason = f"backs {of}, more than any other résumé (next {next_cover})"
-        return _choice(best, score, reason, ranked, required)
+        return _choice(best, score, reason, ranked, required, role)
+
+    for_role = [pair for pair in leaders if role is not None and pair[1].role == role]
+    if role is not None and for_role:
+        return _role_base(for_role, ranked, profile, required, role, of)
 
     best_score, best = leaders[0]
     runner_up = leaders[1][0]
@@ -313,3 +342,29 @@ def _decide(
         f"({best_score:.3f}, next {runner_up:.3f}){unbacked}"
     )
     return _choice(best, best_score, reason, ranked, required)
+
+
+def _role_base(
+    bases: list[tuple[float, Resume]],
+    ranked: list[tuple[float, Resume]],
+    profile: Profile,
+    required: frozenset[str],
+    role: str,
+    of: str,
+) -> ResumeChoice:
+    """One of the bases written for the posting's role, most similar first.
+
+    `bases` back as many direct requirements as any résumé does. Between two of
+    them a win inside `MIN_MARGIN` goes to the profile's own if it is one.
+    """
+    name = display_name(role)
+    backs = f"; backs {of}" if required else ""
+    score, best = bases[0]
+    if len(bases) == 1:
+        reason = f"the {name} base, for a {name} posting{backs}"
+        return _choice(best, score, reason, ranked, required, role)
+    if bases[0][0] - bases[1][0] < MIN_MARGIN:
+        standing = next((pair for pair in bases if pair[1].id == profile.base_resume_id), None)
+        score, best = standing or bases[0]
+    reason = f"the closest of {len(bases)} {name} bases to this {name} posting{backs}"
+    return _choice(best, score, reason, ranked, required, role)

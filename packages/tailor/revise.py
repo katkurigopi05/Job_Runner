@@ -139,6 +139,8 @@ async def save_edit(
         # `tailored_by` is dropped for the same reason: the model wrote the
         # document this was derived from, not this one.
         tailored_for_posting_id=source.tailored_for_posting_id,
+        # An edit of a role's base is still that role's base (`pick_resume`).
+        role=source.role,
     )
     session.add(resume)
     await session.flush()
