@@ -9,6 +9,7 @@ the pacing and the shared backoff; they do not claim Workday reads again.
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -152,6 +153,60 @@ async def test_a_third_workday_board_waits_while_two_are_read(committing_session
         assert task.status == QueueTaskStatus.PENDING.value
         assert task.attempts == 0
         assert task.run_after > datetime.now(UTC) + timedelta(seconds=defer.ZONE_RECHECK_S - 10)
+
+
+async def _burst(sessions, count: int) -> tuple[list, list]:
+    """Claim `count` boards at once, then check each before any deferral commits.
+
+    One session per worker, as `run_once` holds one: it commits its claim, then
+    runs the handler. Returns the claims, in claim order, and those that went ahead.
+    """
+    went_ahead = []
+    async with contextlib.AsyncExitStack() as stack:
+        held = [await stack.enter_async_context(sessions()) for _ in range(count)]
+        claims = []
+        for n, session in enumerate(held):
+            claims.append(
+                await claim_task(session, worker_id=f"burst-{n}", kinds=[CRAWL_COMPANY_TASK_KIND])
+            )
+            await session.commit()
+
+        for session, claimed in zip(held, claims, strict=True):
+            try:
+                await defer.defer_if_zone_full(session, claimed, ACME, ats_type="workday")
+            except TaskDeferred:
+                continue
+            went_ahead.append(claimed.task_id)
+        for session in held:
+            await session.commit()
+    return claims, went_ahead
+
+
+@pytest.mark.asyncio
+async def test_boards_claimed_together_let_the_first_two_go_ahead(committing_sessionmaker) -> None:
+    # Arrange: five boards that come due in the same instant. On 2026-12-03, 20
+    # Workday boards each saw the other 19 running, all 20 were handed back, and
+    # they came due together again two minutes later: none was read for an hour.
+    await _workday_tasks(committing_sessionmaker, 5)
+
+    # Act
+    claims, went_ahead = await _burst(committing_sessionmaker, 5)
+
+    # Assert: the two claimed first are read; the rest wait for the recheck.
+    assert went_ahead == [claims[0].task_id, claims[1].task_id]
+
+
+@pytest.mark.asyncio
+async def test_a_burst_fills_only_the_place_left_free(committing_sessionmaker) -> None:
+    # Arrange: one board already being read, then three come due together.
+    await _workday_tasks(committing_sessionmaker, 4)
+    assert await _claim(committing_sessionmaker, "already-reading") is not None
+
+    # Act
+    claims, went_ahead = await _burst(committing_sessionmaker, 3)
+
+    # Assert: one place was free, and the first claimed of the burst takes it.
+    assert went_ahead == [claims[0].task_id]
 
 
 @pytest.mark.asyncio
