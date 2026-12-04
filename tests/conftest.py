@@ -453,28 +453,42 @@ def _tmp_storage(tmp_path):
     set_storage(None)
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _fabrication_guard_on():
-    """The suite tests the guard, whatever the owner's `.env` says.
+#: The shipped value of every setting the owner's `.env` changes for how a
+#: résumé is tailored, who answers the assistant, or how it searches. Read from `.env`, the
+#: owner's choices would fail tests on their machine that pass in CI.
+SHIPPED_DEFAULTS = {
+    # §2.1 lets the owner turn the guard off (amended 2026-12-01), and
+    # `tests/test_no_fabrication.py` is still a merge gate.
+    "TAILOR_FABRICATION_GUARD": "true",
+    # §14 lets the owner make their Kaggle notebook the assistant's default.
+    "LLM_TASK_CHAT": "ollama",
+    "LLM_TASK_TAILOR": "auto",
+    "TAILOR_MODE": "rewrite",
+    # The assistant's search experiment (`.claude/rules/assistant-search.md`).
+    "CHAT_SEMANTIC_CANDIDATES": "false",
+}
 
-    §2.1 lets the owner turn the guard off (amended 2026-12-01), and
-    `tests/test_no_fabrication.py` is still a merge gate. Read from `.env`,
-    the owner's `TAILOR_FABRICATION_GUARD=false` would fail that gate on
-    their machine and pass it in CI. A test of the switch itself passes
-    `fabrication_guard=` or patches the setting.
+
+@pytest.fixture(scope="session", autouse=True)
+def _shipped_defaults():
+    """The suite tests what ships, whatever the owner's `.env` says.
+
+    A test of one of these settings patches it, or passes the value it means
+    (`vet(..., fabrication_guard=...)`).
     """
     import os
 
     from packages.core.config import get_settings
 
-    previous = os.environ.get("TAILOR_FABRICATION_GUARD")
-    os.environ["TAILOR_FABRICATION_GUARD"] = "true"
+    previous = {name: os.environ.get(name) for name in SHIPPED_DEFAULTS}
+    os.environ.update(SHIPPED_DEFAULTS)
     get_settings.cache_clear()
     yield
-    if previous is None:
-        os.environ.pop("TAILOR_FABRICATION_GUARD", None)
-    else:
-        os.environ["TAILOR_FABRICATION_GUARD"] = previous
+    for name, value in previous.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
     get_settings.cache_clear()
 
 
@@ -493,11 +507,22 @@ def _no_network_llm():
     """
     import os
 
-    from packages.core.config import get_settings
+    from packages.core.config import Settings, get_settings
+    from packages.llm.router import CHOOSABLE_TASKS
 
     previous = os.environ.get("LLM_PROVIDER")
     os.environ["LLM_PROVIDER"] = "stub"
     os.environ["LLM_CALL_INTERVAL_S"] = "0"
+    # A per-task route outranks both of the above. The owner's
+    # `LLM_TASK_TAILOR=kaggle` sent an apply-pipeline test to the Kaggle
+    # notebook and, when that failed, to the local model (2026-12-04). Every
+    # route the router reads is put back to what ships, which is "auto".
+    routes = {
+        setting.upper(): str(Settings.model_fields[setting].default)
+        for setting in CHOOSABLE_TASKS.values()
+    }
+    previous_routes = {name: os.environ.get(name) for name in routes}
+    os.environ.update(routes)
     get_settings.cache_clear()
 
     # Setting LLM_PROVIDER is not sufficient, and finding that out cost an
@@ -522,6 +547,11 @@ def _no_network_llm():
         os.environ.pop("LLM_PROVIDER", None)
     else:
         os.environ["LLM_PROVIDER"] = previous
+    for name, value in previous_routes.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
     get_settings.cache_clear()
 
 
