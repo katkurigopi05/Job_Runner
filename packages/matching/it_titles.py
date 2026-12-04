@@ -38,10 +38,14 @@ import re
 from collections.abc import Collection, Iterable
 
 #: Not IT whatever else the title says: a guard, a typist, a health plan's network, sales.
+#: A store's "front end" is its checkout lanes and a can plant's is the start of the
+#: line: 149 open postings on 2026-12-03 were read as software for those two words.
 _NOT_IT = re.compile(
     r"\b(security (officer|guard|agent)|loss prevention|data entry|provider network|"
     r"network (development|management) (manager|director|consultant)|"
-    r"front[- ]end (coach|associate|cashier|supervisor|service)|"
+    r"front[- ]?end (coach|associate|cashier|clerk|supervisor|service|entry|mechanic|operator|"
+    r"overhaul|coordinator|manager|team lead\w*|customer|retail)|"
+    r"mechanic\W+front[- ]?end|^front[- ]?end$|"
     r"(?<!technical )account (executive|manager)|"
     r"sales (representative|executive|specialist|manager|director|lead|operations)|"
     r"(director|head|vp|vice president),? (of )?sales|"

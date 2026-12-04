@@ -189,7 +189,44 @@ NOT_IT = (
 )
 
 
-@pytest.mark.parametrize("title", SOC_EXAMPLES + TODAYS_IT_TITLES + MISSED_IT_TITLES)
+#: A store's or a plant's "front end" is its checkout lanes or the start of a
+#: production line. Every one of these was an open posting on 2026-12-03 read as
+#: software (Albertsons alone had 125 "Front End Entry Level" postings).
+FRONT_END_STORE_AND_PLANT = (
+    "Front End Entry Level",
+    "Front End Mechanic",
+    "Cans Front End Mechanic",
+    "Front End Operator",
+    "Frontend Operator",
+    "Front End Operator-3",
+    "Frontend Overhaul Mechanic",
+    "OPERATIONS MECHANIC - FRONT END | 4 ON 4 OFF | 6P - 6A | STARTING WAGE",
+    "OPERATIONS MECHANIC \u2013 FRONT END | 4 ON 4 OFF | 6A \u2013 6P | STARTING WAGE",
+    "Front End Team Leader",
+    "Front end",
+    "PT Front End Retail Coordinator",
+    "Front End Coordinator",
+    "Retail Front End Coordinator",
+    "FT Retail Front End Coordinator",
+    "PART TIME FRONT END MANAGER",
+    "Front End Customer Experience Coordinator/Supervisor, Experience and Operations",
+)
+
+#: The same words as a software job, which must still read as one.
+FRONT_END_SOFTWARE = (
+    "Front End Engineer",
+    "Frontend Developer",
+    "Senior Front-End Software Engineer",
+    "Front End Engineering Manager",
+    "Frontend Lead Engineer",
+    "Staff Engineer, Frontend",
+    "Front-End Web Developer",
+)
+
+
+@pytest.mark.parametrize(
+    "title", SOC_EXAMPLES + TODAYS_IT_TITLES + MISSED_IT_TITLES + FRONT_END_SOFTWARE
+)
 def test_an_it_title_is_an_it_role(title):
     assert it_group(title) in IT_GROUPS
     assert is_it_role(title)
@@ -201,7 +238,7 @@ def test_an_engineer_in_no_named_field_is_read_as_software(title):
     assert is_it_role(title)
 
 
-@pytest.mark.parametrize("title", NOT_IT)
+@pytest.mark.parametrize("title", NOT_IT + FRONT_END_STORE_AND_PLANT)
 def test_a_title_outside_it_is_not_an_it_role(title):
     assert it_group(title) is None
     assert not is_it_role(title)
