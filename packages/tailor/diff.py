@@ -49,6 +49,12 @@ class AtsChange(BaseModel):
     #: Terms the posting asks for and the résumé still cannot back. Not a
     #: to-do list — writing one in would be fabrication.
     still_missing: list[str] = Field(default_factory=list)
+    #: Share of the skills the posting asks for by name that the résumé backs.
+    #: None when it names none, and on every diff written before the field.
+    skills_before: float | None = None
+    skills_after: float | None = None
+    #: The named skills the tailored résumé still does not back.
+    skills_missing: list[str] = Field(default_factory=list)
 
     @property
     def parse_regressed(self) -> bool:
@@ -194,6 +200,9 @@ def summarize(
             keywords_after=delta.keywords_after,
             gained=delta.gained,
             still_missing=delta.still_missing[:15],
+            skills_before=delta.skills_before,
+            skills_after=delta.skills_after,
+            skills_missing=delta.skills_missing,
         )
 
     recruiter: RecruiterChange | None = None

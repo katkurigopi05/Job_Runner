@@ -112,6 +112,14 @@ export interface ResumeDiff {
      * to-do list — writing one in would be fabrication under §2.1.
      */
     still_missing: string[];
+    /**
+     * Share of the skills the posting asks for by name that the résumé backs.
+     * Null when it names none; absent on every diff written before the field.
+     */
+    skills_before?: number | null;
+    skills_after?: number | null;
+    /** Named skills the tailored résumé still does not back. */
+    skills_missing?: string[];
   } | null;
   /**
    * What a person is likely to make of the résumé, before and after.

@@ -39,6 +39,8 @@ def _ats(report: AtsReport) -> StudioAts:
         supported=list(report.supported),
         missing=list(report.missing),
         findings=[str(finding) for finding in report.findings],
+        skills_supported=list(report.skills_supported),
+        skills_missing=list(report.skills_missing),
     )
 
 

@@ -55,6 +55,9 @@ function Score({ label, before, after }: { label: string; before: number; after:
  * worse in the way that matters most, because a résumé an ATS cannot segment is
  * a row of empty columns and no amount of keyword matching rescues it.
  *
+ * Named skills lead: "all terms" counts every repeated word of the posting,
+ * "clients" and "teams" included, and no honest résumé approaches 100% on it.
+ *
  * `gained` is the part worth reading. Coverage moving from 31% to 37% says
  * nothing about whether the terms it picked up were worth having; the list of
  * terms does. None of them is invented — tailoring can only surface vocabulary
@@ -67,7 +70,10 @@ function AtsPanel({ ats }: { ats: NonNullable<ResumeDiff["ats"]> }) {
         How an ATS reads this
       </p>
       <Score label="parse" before={ats.parse_before} after={ats.parse_after} />
-      <Score label="keywords" before={ats.keywords_before} after={ats.keywords_after} />
+      {ats.skills_before != null && ats.skills_after != null ? (
+        <Score label="named skills" before={ats.skills_before} after={ats.skills_after} />
+      ) : null}
+      <Score label="all terms" before={ats.keywords_before} after={ats.keywords_after} />
 
       {ats.parse_after < ats.parse_before ? (
         <p className="text-sm text-stop">
@@ -79,6 +85,13 @@ function AtsPanel({ ats }: { ats: NonNullable<ResumeDiff["ats"]> }) {
       {ats.gained.length > 0 ? (
         <p className="text-sm text-ink-soft">
           <span className="text-go">Now matching:</span> {ats.gained.join(", ")}
+        </p>
+      ) : null}
+
+      {ats.skills_missing && ats.skills_missing.length > 0 ? (
+        <p className="text-sm text-ink-soft">
+          <span className="text-stop">Named skills not on your résumé:</span>{" "}
+          {ats.skills_missing.join(", ")}
         </p>
       ) : null}
 

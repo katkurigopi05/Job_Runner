@@ -31,6 +31,14 @@ skills are also reported on their own, `skills_supported` and
 `skills_missing`: the part of the list an applicant can act on. They are a
 subset of the terms and carry the same verdicts, never a second opinion.
 
+On 2026-12-04 the owner's résumé, scored against 200 open software postings,
+missed 80 named skills and 4,954 other counted words: "clients", "teams",
+"minimum", an employer's own name. The keyword share cannot approach 100% for
+any honest résumé, so the review screen and the studio lead with the
+named-skills share (`AtsDelta.skills_after`, `AtsReport.skills`) and show the
+keyword share beside it as "all terms". The keyword share itself is unchanged:
+it is the second measure the module docstring's last section describes.
+
 ## What this is not
 
 It is not a real ATS. Greenhouse, Lever, Workday and Taleo each parse
@@ -870,6 +878,15 @@ class AtsDelta:
     #: there so the owner can judge fit, and edit their own history if a gap is
     #: real and simply unwritten.
     still_missing: list[str] = field(default_factory=list)
+    #: Share of the skills the posting asks for by name that the résumé backs
+    #: (`AtsReport.skills`), before and after. None when it names none, which
+    #: is "not stated" and not "none matched". The review screen leads with
+    #: this: the share above counts every repeated word of the posting.
+    skills_before: float | None = None
+    skills_after: float | None = None
+    #: The named skills the tailored résumé still does not back, required
+    #: first. Not a to-do list, for the reason `still_missing` is not.
+    skills_missing: list[str] = field(default_factory=list)
 
     @property
     def parse_regressed(self) -> bool:
@@ -897,6 +914,9 @@ def score_change(before: ParsedResume, after: ParsedResume, job_description: str
         keywords_after=second.keywords,
         gained=[term for term in second.supported if term.lower() not in had],
         still_missing=list(second.missing),
+        skills_before=first.skills if first.states_skills else None,
+        skills_after=second.skills if second.states_skills else None,
+        skills_missing=list(second.skills_missing),
     )
 
 

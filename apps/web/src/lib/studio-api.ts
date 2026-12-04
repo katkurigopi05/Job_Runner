@@ -99,6 +99,12 @@ export interface StudioAts {
   supported: string[];
   missing: string[];
   findings: string[];
+  /**
+   * The terms above that are skills the posting asks for by name. Absent from
+   * an API older than these fields, which the readout treats as none named.
+   */
+  skills_supported?: string[];
+  skills_missing?: string[];
 }
 
 export interface StudioProject {

@@ -158,7 +158,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /resumes/synthesize") {
     const added = evidence.internships.filter((item) => item.verified);
     const experience = added.flatMap((item) => [`${item.role}, ${item.company}  ${item.started}`, ...item.bullets]);
-    const ats = { parse: 1, keywords: 0.5, overall: 0.8, supported: ["Python"], missing: ["Kubernetes"], findings: [] };
+    const ats = { parse: 1, keywords: 0.5, overall: 0.8, supported: ["Python"], missing: ["Kubernetes"], findings: [], skills_supported: ["Python"], skills_missing: ["Kubernetes"] };
     return json({
       role_track: body.role_track, role_label: "Software Engineer", base_resume_id: resumeId, base_version: 1,
       contact: { ...parsed.contact, phone: null, links: [] },
