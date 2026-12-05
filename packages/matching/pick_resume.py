@@ -48,7 +48,18 @@ posting got its role's base 6. The role a posting's title names
 direct requirements, a base for that role is chosen, and between two bases for
 one role similarity decides as above. Coverage still comes first, so a base
 for the role never beats a résumé that backs more of what the posting
-requires. A title the role table does not know prefers nothing.
+requires.
+
+## The nearest role's base, when the posting's role has none (2026-12-04)
+
+The owner, the same day: "if any new role appears it should pick similar or
+nearest role". So among the résumés that back the most, a role base is chosen
+whenever one is on file, from the tiers `nearest_role.nearest_roles` reads in
+the title: its own role, a role named in it, a related role, the nearest roles
+for its IT group. Past the last tier the most similar role base is taken. The
+general base is chosen only when it backs more of the posting's direct
+requirements, or when no role base is on file. `ResumeChoice.role_basis` says
+which tier decided ("title", "named", "related", "group", "closest").
 """
 
 from __future__ import annotations
@@ -63,7 +74,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Profile, Resume
 from packages.matching.embed import Embedder, cosine, get_embedder
 from packages.matching.gaps import resume_skills, skill_label
-from packages.matching.roles import canonical, display_name
+from packages.matching.nearest_role import GROUP_NAMES, RoleTier, nearest_roles
+from packages.matching.roles import display_name
 from packages.matching.skill_links import direct_requirements
 
 #: A win narrower than this is not a win. Two résumés for adjacent roles score
@@ -112,8 +124,11 @@ class ResumeChoice:
     #: The posting's direct requirements, and those the chosen résumé does not back.
     required: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
-    #: The posting's role, when the chosen résumé is a base written for it.
+    #: The chosen base's role, when a role decided the choice, and which tier
+    #: of `nearest_role.nearest_roles` did ("title", "named", "related",
+    #: "group"), or "closest" (the role base most similar to the posting).
     role: str | None = None
+    role_basis: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -128,7 +143,7 @@ class ResumeChoice:
             ],
             "required": [skill_label(key) for key in self.required],
             "missing": [skill_label(key) for key in self.missing],
-        } | ({"role": self.role} if self.role else {})
+        } | ({"role": self.role, "role_basis": self.role_basis} if self.role else {})
 
 
 def _resume_text(resume: Resume) -> str:
@@ -142,9 +157,12 @@ def _choice(
     reason: str,
     ranked: Sequence[tuple[float, Resume]],
     required: frozenset[str],
-    role: str | None = None,
+    basis: str | None = None,
 ) -> ResumeChoice:
-    """The choice, with each résumé's coverage of `required` beside its similarity."""
+    """The choice, with each résumé's coverage of `required` beside its similarity.
+
+    `basis` is set when a role decided it (`ResumeChoice.role_basis`).
+    """
     skills = {resume.id: resume_skills(_resume_text(resume)) for _, resume in ranked}
     skills.setdefault(chosen.id, resume_skills(_resume_text(chosen)))
     return ResumeChoice(
@@ -162,7 +180,8 @@ def _choice(
         ),
         required=tuple(sorted(required, key=skill_label)),
         missing=tuple(sorted(required - skills[chosen.id], key=skill_label)),
-        role=role if role is not None and chosen.role == role else None,
+        role=chosen.role if basis else None,
+        role_basis=basis if chosen.role else None,
     )
 
 
@@ -288,14 +307,14 @@ async def choose_base_resume(
         reverse=True,
     )
 
-    return _decide(scored, profile, required, canonical(title) if title else None)
+    return _decide(scored, profile, required, nearest_roles(title))
 
 
 def _decide(
     scored: list[tuple[float, Resume]],
     profile: Profile,
     required: frozenset[str],
-    role: str | None = None,
+    tiers: tuple[RoleTier, ...] = (),
 ) -> ResumeChoice:
     """More direct requirements backed first, then the posting's role; similarity last.
 
@@ -313,11 +332,14 @@ def _decide(
         score, best = leaders[0]
         next_cover = covered[ranked[1][1].id]
         reason = f"backs {of}, more than any other résumé (next {next_cover})"
-        return _choice(best, score, reason, ranked, required, role)
+        own = tiers[0].roles if tiers and tiers[0].basis == "title" else ()
+        basis = "title" if best.role in own else None
+        return _choice(best, score, reason, ranked, required, basis)
 
-    for_role = [pair for pair in leaders if role is not None and pair[1].role == role]
-    if role is not None and for_role:
-        return _role_base(for_role, ranked, profile, required, role, of)
+    by_role = _role_bases(leaders, profile, required, tiers, of)
+    if by_role is not None:
+        score, best, reason, basis = by_role
+        return _choice(best, score, reason, ranked, required, basis)
 
     best_score, best = leaders[0]
     runner_up = leaders[1][0]
@@ -344,27 +366,54 @@ def _decide(
     return _choice(best, best_score, reason, ranked, required)
 
 
-def _role_base(
-    bases: list[tuple[float, Resume]],
-    ranked: list[tuple[float, Resume]],
+def _role_bases(
+    leaders: list[tuple[float, Resume]],
     profile: Profile,
     required: frozenset[str],
-    role: str,
+    tiers: tuple[RoleTier, ...],
     of: str,
-) -> ResumeChoice:
-    """One of the bases written for the posting's role, most similar first.
+) -> tuple[float, Resume, str, str] | None:
+    """A role base among `leaders`, from the nearest tier that has one, else the closest.
 
-    `bases` back as many direct requirements as any résumé does. Between two of
-    them a win inside `MIN_MARGIN` goes to the profile's own if it is one.
+    `leaders` back as many direct requirements as any résumé does, most similar
+    first. None when no role base is among them, which leaves the choice to
+    similarity and the profile's own as before.
     """
-    name = display_name(role)
     backs = f"; backs {of}" if required else ""
-    score, best = bases[0]
-    if len(bases) == 1:
-        reason = f"the {name} base, for a {name} posting{backs}"
-        return _choice(best, score, reason, ranked, required, role)
-    if bases[0][0] - bases[1][0] < MIN_MARGIN:
+    for tier in tiers:
+        bases = [pair for pair in leaders if pair[1].role in tier.roles]
+        if bases:
+            score, best = _closest(bases, profile)
+            return score, best, _tier_reason(tier, best, len(bases)) + backs, tier.basis
+    labelled = [pair for pair in leaders if pair[1].role]
+    if not labelled:
+        return None
+    score, best = _closest(labelled, profile)
+    why = "no base for the posting's role or a near one" if tiers else "no role in the title"
+    name = display_name(best.role or "")
+    lead = f"{why}, so the closest role base: the {name} base ({score:.3f})"
+    return score, best, lead + backs, "closest"
+
+
+def _tier_reason(tier: RoleTier, best: Resume, count: int) -> str:
+    """Why `best`, a base for one of `tier`'s roles, was chosen."""
+    name = display_name(best.role or "")
+    if tier.basis == "title":
+        if count == 1:
+            return f"the {name} base, for a {name} posting"
+        return f"the closest of {count} {name} bases to this {name} posting"
+    if tier.basis == "named":
+        return f"the title names a {name}: the {name} base"
+    if tier.basis == "related":
+        return f"no {display_name(tier.via or '')} base, so a related role's: the {name} base"
+    group = GROUP_NAMES.get(tier.via or "", tier.via or "")
+    return f"no role in the title; nearest for a {group} title: the {name} base"
+
+
+def _closest(bases: list[tuple[float, Resume]], profile: Profile) -> tuple[float, Resume]:
+    """The most similar of `bases`; inside `MIN_MARGIN` the profile's own, if it is one."""
+    if len(bases) > 1 and bases[0][0] - bases[1][0] < MIN_MARGIN:
         standing = next((pair for pair in bases if pair[1].id == profile.base_resume_id), None)
-        score, best = standing or bases[0]
-    reason = f"the closest of {len(bases)} {name} bases to this {name} posting{backs}"
-    return _choice(best, score, reason, ranked, required, role)
+        if standing is not None:
+            return standing
+    return bases[0]
