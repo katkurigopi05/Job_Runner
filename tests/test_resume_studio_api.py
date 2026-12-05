@@ -73,6 +73,30 @@ async def test_evidence_is_validated(client, complete_candidate) -> None:
     assert response.status_code == 422 or response.json()["error"]["code"] == "invalid_request"
 
 
+async def test_kaggle_preview_without_a_supported_target_skips_provider(
+    client, complete_candidate, monkeypatch
+):
+    from apps.api.routers import resume_studio
+
+    def forbidden(_name):
+        raise AssertionError("there is no supported bullet to send to Kaggle")
+
+    monkeypatch.setattr(resume_studio.llm_router, "build_provider", forbidden)
+    response = await client.post(
+        "/resumes/synthesize",
+        json={
+            "candidate_id": complete_candidate["candidate_id"],
+            "profile_id": complete_candidate["profile_id"],
+            "job_description": "Requirements:\nExperience with COBOL and payroll processing.",
+            "use_model": True,
+            "model_provider": "kaggle",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["calls"] == 0
+
+
 async def test_a_preview_writes_nothing_and_adds_only_confirmed_records(
     client, complete_candidate
 ) -> None:

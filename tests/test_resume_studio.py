@@ -263,6 +263,51 @@ async def test_without_a_model_nothing_is_rewritten_and_the_gaps_are_named() -> 
     assert "kubernetes" in gaps
 
 
+async def test_targeted_studio_rewrites_a_selected_projects_description() -> None:
+    """Owner, 2026-12-05: Studio on Kaggle rewrites project descriptions too."""
+    base = base_resume()
+    repo = project("kafka-integration", description="Routes data through Kafka.")
+    model = Scripted("Routes data through Kafka.")
+    built = []
+
+    def kaggle():
+        built.append(model)
+        return model
+
+    draft = await synthesize(
+        base,
+        build_source(base),
+        "Requirements:\nExperience with Kafka.",
+        RoleTrack.SWE,
+        projects=[repo],
+        selected_project_ids=[str(repo.id)],
+        targeted_provider=kaggle,
+    )
+    assert draft.projects and draft.projects[0].id == repo.id
+    assert built == [model] and len(model.calls) == 1
+    assert draft.calls == 1 and [r.project_id for r in draft.project_rewrites] == [repo.id]
+
+
+async def test_targeted_studio_builds_no_model_for_a_project_it_cannot_send() -> None:
+    base = base_resume()
+    repo = project("kafka-integration", description="")
+
+    def unavailable():
+        raise AssertionError("there is no supported bullet or description to revise")
+
+    draft = await synthesize(
+        base,
+        build_source(base),
+        "Requirements:\nExperience with Kafka.",
+        RoleTrack.SWE,
+        projects=[repo],
+        selected_project_ids=[str(repo.id)],
+        targeted_provider=unavailable,
+    )
+    assert draft.projects and draft.projects[0].id == repo.id
+    assert draft.calls == 0 and draft.project_rewrites == ()
+
+
 def test_a_saved_draft_may_hold_only_backed_lines() -> None:
     base = base_resume()
     source = build_source(base, [INTERNSHIP], [CERTIFICATION])

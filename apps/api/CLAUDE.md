@@ -11,7 +11,8 @@ the root file, which keeps every heading and says where each section went.
 
 **Kaggle GPU is an explicit remote choice.** `provider="kaggle"` uses the
 verified Qwen3.8 27B Q6_K model in the owner's running Kaggle notebook through its
-authenticated Jupyter connection. The default stays Ollama. The existing
+authenticated Jupyter connection. It is the default only when the owner sets
+`LLM_TASK_CHAT=kaggle` (below); otherwise Ollama is. The existing
 mail/history gate and protected-topic refusal apply unchanged. Session URLs
 contain credentials in their path and stay in an owner-private file under
 `storage/`, never in API errors or transport logs. Setup and session lifetime:
@@ -19,7 +20,7 @@ contain credentials in their path and stay in an owner-private file under
 Auto requires 27B and never falls back to 8B. It resolves and pins model
 identity before reply metadata is constructed; readiness never loads weights,
 and a request never switches to another model after resolution. Setup reuses
-27B or loads its pinned saved bundle. Local remains the default provider.
+27B or loads its pinned saved bundle. Local remains the shipped default.
 
 It was built after §9's phases and is not one of them. Three properties are
 load-bearing and easy to undo by accident.
@@ -38,15 +39,28 @@ quietly editing the rule away: this *is* a narrowing of §2.8, it was made
 knowingly, and a reader who finds recruiter mail in a Gemini log should be able
 to find out why here.
 
-What did not change is what happens when nobody asks:
+**And again on 2026-12-01: the owner's Kaggle notebook may be the default.**
+The owner asked for it once the notebook could answer chat beside résumé
+rewrites (`docs/KAGGLE_ASSISTANT.md`). `LLM_TASK_CHAT` is `ollama` (shipped) or
+`kaggle`, typed as a `Literal`, so no other provider can be made the default
+from `.env`. `GET /chat/defaults` tells the chat screen and the review dock, which
+open on that provider and say "Kaggle GPU · remote inference". A Kaggle default
+searches lexically (`retrieve(..., lexical_only=True)`) so no local embedding
+model is loaded beside it.
 
-- Omitting `provider` answers locally. The shipped default still costs nothing.
+What still holds when nobody asks:
+
+- Omitting `provider` answers with `LLM_TASK_CHAT`: locally as shipped, which
+  costs nothing, or with the owner's Kaggle notebook if they set it.
 - `apps/api/routers/chat.py` still ignores `LLM_PROVIDER` entirely, so nothing
   about tailoring configuration moves the assistant.
-- The assistant is still **not** in `CHOOSABLE_TASKS`. The choice is a
-  per-request field made in the UI for one question, not an environment
-  variable that silently redirects every future conversation — the `.env`
-  opt-out route §7 warns about stays closed.
+- The assistant is still **not** in `CHOOSABLE_TASKS`, so `auto` never
+  reaches it. `LLM_TASK_CHAT` is the one exception to "no environment
+  variable redirects the assistant", made knowingly: it names one provider,
+  the owner's own notebook, and the screen shows it on every conversation,
+  so the redirect is not silent.
+- Recruiter mail is withheld from Kaggle as from any remote provider: it goes
+  only when `share_mail` is set for the question.
 - **No fallback in either direction.** A local model that is down does not get
   promoted to a cloud provider, and a cloud provider that fails does not drop
   to the local one. `LLM_FALLBACK_LOCAL` covers tailoring and deliberately does

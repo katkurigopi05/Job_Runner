@@ -10,6 +10,7 @@ import pytest
 
 from packages.llm import kaggle, router
 from packages.llm.audit import is_local, read_trail
+from packages.llm.prompts import TAILOR_TARGETED_SYSTEM
 from packages.llm.provider import LLMError, PromptTooLong, StubProvider, build_provider
 
 MODEL = kaggle.QWEN38_MODEL
@@ -299,3 +300,47 @@ def test_notebook_helper_refuses_an_overlong_prompt_before_generating(monkeypatc
         )
     )
     assert result == {"model": kaggle.MODEL, "status": "too_long"}
+
+
+@pytest.mark.asyncio
+async def test_modern_kaggle_helper_queues_targeted_work_and_polls(connection, monkeypatch) -> None:
+    provider = kaggle.KaggleProvider(connection_file=connection)
+    events = []
+    monkeypatch.setattr(provider, "POLL_INTERVAL_S", 0)
+    monkeypatch.setattr(kaggle, "record", lambda *_args, **_kwargs: None)
+
+    async def exchange(expression: str, *, timeout: float) -> dict:
+        if expression == kaggle.HEALTH_EXPRESSION:
+            return {
+                "state": "ready",
+                "model": kaggle.QWEN38_MODEL,
+                "helper": "jobrunner_qwen38_complete",
+                "protocol": 1,
+                "context_tokens": 16384,
+                "gpu_count": 2,
+                "thinking": False,
+                "model_sha256": kaggle.QWEN38_SHA256,
+                "agent_slots": 3,
+            }
+        call = ast.parse(expression, mode="eval").body
+        assert isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+        events.append((call.func.attr, tuple(ast.literal_eval(arg) for arg in call.args)))
+        if call.func.attr == "submit":
+            return {"status": "pending"}
+        return {
+            "status": "ok",
+            "model": kaggle.QWEN38_MODEL,
+            "text": "A rewrite",
+            "context_tokens": 1024,
+        }
+
+    monkeypatch.setattr(provider, "_exchange", exchange)
+
+    assert (
+        await provider.complete(TAILOR_TARGETED_SYSTEM.text, "evidenced synthetic bullet")
+        == "A rewrite"
+    )
+    assert [event[0] for event in events] == ["submit", "poll"]
+    assert events[0][1][0] == events[1][1][0]
+    assert json.loads(events[0][1][1])["role"] == "resume"
+    assert provider.last_usage["context_tokens"] == 1024

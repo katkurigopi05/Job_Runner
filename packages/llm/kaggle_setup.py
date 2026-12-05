@@ -314,10 +314,10 @@ async def setup(
             cell = load_27b(QWEN38_HELPER_FILE.read_text(encoding="utf-8"))
             await _step(connection, cell, "Loading saved Qwen 27B", 1800, say)
         status = await provider.health()
-        if status.state != "ready":
+        if status.state != "ready" or not status.agent_slots:
             await _step(connection, helper_cell(qwen38=True), "Installing 27B helper", 180, say)
             status = await provider.health()
-        if status.state != "ready" or status.model != model:
+        if status.state != "ready" or status.model != model or not status.agent_slots:
             raise LLMError("Qwen 27B did not become ready; no other model was selected.")
     except BaseException:
         if created:

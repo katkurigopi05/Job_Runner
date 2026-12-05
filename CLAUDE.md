@@ -12,14 +12,9 @@ against the owner's profile, rewrites the résumé per posting, fills the real A
 headless browser, and holds for approval before submitting. Recruiter replies are ingested
 and routed back to the application record.
 
-**"Any company" is a direction, not a claim.** The registry in `seeds/companies.yaml` is a
-seed, not the boundary. Discovery ingests postings from aggregators, resolves each to a
-real ATS form where it can, and promotes the boards it finds into the registry so the
-crawler polls them first-hand from then on (`packages/crawler/discover.py`). The list grows
-itself from what it finds rather than being written up front. A commercial product in this
-space indexes 106,000 career portals; we index what we have promoted so far, and the
-mechanism that closes that gap is promotion, not a bigger hand-written file. See
-`docs/REFERENCE.md`.
+**"Any company" is a direction, not a claim.** The registry is a seed that grows by
+promoting the boards discovery finds (`packages/crawler/discover.py`); the reasoning is
+in `packages/crawler/CLAUDE.md`.
 
 **Filters are the owner's input, not a reading of their profile.** What the owner wants to
 see and what goes on their application are different things, and conflating them means
@@ -73,32 +68,16 @@ These are correctness requirements, not preferences. Violating any of them is a 
 6. **Crawler respects robots.txt and rate limits.** Between 5s and 60s between requests to
    the same host, 5s by default (`CRAWLER_MIN_DELAY_S`). Never below 5s. A site's own
    `Crawl-delay` and a `429`/`Retry-After` may ask for more than 60s, and win.
-
-   **Amended 2026-11-02, owner approved:** this read "Minimum 60s, configurable up, never
-   down" until a description backfill read job pages at 5 s a host with no `429` and
-   refusals no higher than at 60 s. The owner set the range to 5–60 s.
-   `ratelimit.MIN_DELAY_SECONDS` and `MAX_CONFIGURED_DELAY_SECONDS` hold the two numbers,
-   the setting is refused outside them, and the migration `c4e6a8b0d2f4` lowered the hosts
-   the crawler had stored at 60 s, since a stored delay only ratchets up.
-
-   **Amended:** a host that is *known* to be a multi-tenant ATS API — one endpoint
-   serving thousands of companies' boards, listed explicitly in
-   `ratelimit.SHARED_API_HOSTS` — has its own floor of 2s instead. The original rule
-   pictures a company's own careers page, where 60s is courtesy. Applied to
-   `boards-api.greenhouse.io` it protects nobody: it serializes every company in the
-   registry behind one counter, capping the crawler at 60 boards an hour regardless of
-   how many are listed. What makes this a narrowing rather than a loophole: the host
-   list is explicit so nothing is promoted by resembling it, the 2s floor is refused
-   below exactly like the 5s one, a site's own `Crawl-delay` still raises its host's
-   delay, and a `429`/`Retry-After` backs that host off for as long as it asks. Polling
-   faster is only defensible while also listening.
-
-   **Amended 2026-11-02, owner approved:** `make backfill-descriptions pace=5,10,15,20`
-   may read job pages (never lists) of Workday, Rippling and Breezy boards at 5 s a host,
-   for that command only. It steps to 10, 15 and 20 s when 30% of the last 60 pages are
-   refused, never steps back, and stops the run if refused at 20 s. A `Crawl-delay` and
-   a `429` still win. Since the range change above, the crawler's limiters refuse
-   anything under 5 s too, and without `pace=` the backfill uses them. `packages/crawler/backfill.py`, `Pace`.
+   The setting is refused outside `ratelimit.MIN_DELAY_SECONDS` and
+   `MAX_CONFIGURED_DELAY_SECONDS`, and a stored host delay only ratchets up. Hosts
+   listed in `ratelimit.SHARED_API_HOSTS` (multi-tenant ATS APIs) have a 2s floor
+   instead, refused below like the 5s one; nothing joins that list by resembling it.
+   `make backfill-descriptions pace=5,10,15,20` may read job pages (never lists) of
+   Workday, Rippling and Breezy boards at 5 s a host, for that command only: it steps
+   to 10, 15 and 20 s when 30% of the last 60 pages are refused, never steps back, and
+   stops the run if refused at 20 s (`packages/crawler/backfill.py`, `Pace`). The three
+   owner-approved amendments behind these numbers, and why, are in
+   `packages/crawler/CLAUDE.md`.
 7. **Secrets never touch the database in plaintext and never appear in logs.** ATS account
    passwords go through `packages/core/vault.py` (Fernet, key from OS keychain or `.env`
    outside the repo). `.env` is gitignored and stays gitignored.
@@ -109,9 +88,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
 
 ## 3. Stack (all free)
 
-Python 3.12 services and workers, a Next.js dashboard, Postgres with pgvector.
-Versions and tools are in `pyproject.toml`, `apps/web/package.json` and the
-`Makefile`. What those files do not say: the queue is Postgres
+What `pyproject.toml`, `apps/web/package.json` and the `Makefile` do not say:
+the queue is Postgres
 `FOR UPDATE SKIP LOCKED` (no Redis, one less service); LLMs sit behind the
 provider abstraction (§7); embeddings run locally (bge-small, 384-dim);
 storage is `./storage/` behind an S3-shaped interface; dashboard components
@@ -159,7 +137,7 @@ of these loads only when work touches the directory or the files it names:
 | `packages/llm/CLAUDE.md` | providers, routing, OpenRouter, the fallback (§7); the local model and Ollama's hosted models (§14) |
 | `packages/tailor/CLAUDE.md` | comparing two models (§7); tailoring, the guard, the cover letter, the cache, editing at review (§15) |
 | `packages/ats/CLAUDE.md` | the adapter contract (§8); reaching and filling a form (§15) |
-| `packages/crawler/CLAUDE.md` | the registry (§9, Phase 5); bespoke pages and the shared rate limiter (§15); duplicate boards (§25); noted companies and the deep dive (§28); registry repair and posting retention (§16) |
+| `packages/crawler/CLAUDE.md` | the discovery direction (§1) and the rate-limit amendments (§2.6); the registry (§9, Phase 5); bespoke pages and the shared rate limiter (§15); duplicate boards (§25); noted companies and the deep dive (§28); registry repair and posting retention (§16) |
 | `packages/matching/CLAUDE.md` | the search area, eligibility, experience, labelling, résumé selection (§15); unknown values, search preferences, merging, base and personalized scores (§16); the feed's authorization filters (§18) |
 | `packages/inbox/CLAUDE.md` | the reply alias and duplicate mail (§15) |
 | `packages/core/CLAUDE.md` | the doorbell (§15); the queue's claim order and its producers (§24); races (§27); retries, cancelling, time limits, finish times and pruning (§29) |
@@ -197,9 +175,11 @@ Every provider sits behind `LLMProvider` in `packages/llm/provider.py`, and
 
 - No test may hit a network LLM. Tests use `StubProvider`, and nothing in
   production falls back to it.
-- The assistant and inbound-email classification are not in
-  `CHOOSABLE_TASKS`: no environment variable moves them off the local model
-  (§2.8).
+- Inbound-email classification and the assistant are not in
+  `CHOOSABLE_TASKS`, and `LLM_PROVIDER` moves neither. Classification stays on
+  the local model (§2.8). The assistant has one setting of its own,
+  `LLM_TASK_CHAT`: `ollama` as shipped, or `kaggle`, the owner's own notebook
+  (owner's decision, 2026-12-01; §14).
 - `openrouter` and `ollama_cloud` answer only when named, and are absent from
   `router.QUALITY_ORDER`.
 
@@ -268,8 +248,7 @@ Do not build these. If a task seems to need one, stop and ask.
 ## 12. Start here
 
 Removed on 2026-10-11: these were the steps for creating the repository, which
-exists. The rule they ended on stands. Work one phase at a time, and do not
-start a phase until the gate before it passes (§9).
+exists. The phase rule is §9's.
 
 ---
 
@@ -293,17 +272,22 @@ The reasons are in `.github/CLAUDE.md`.
 ## 14. The assistant
 
 `/chat` in the dashboard, and a dock on the review screen. A chat surface over
-the owner's own data, answered by a model on this machine.
+the owner's own data, answered by a model on this machine unless the owner
+chose their Kaggle notebook.
 
 What has to hold, in one place:
 
-- **Local by default.** A remote provider is named per question in the UI
-  (`ChatRequest.provider`). `/chat` ignores `LLM_PROVIDER`, and the assistant
-  is not in `CHOOSABLE_TASKS`.
+- **Local unless the owner chooses Kaggle.** A question that names no
+  provider is answered by `LLM_TASK_CHAT`: Ollama as shipped, or the owner's
+  Kaggle notebook (owner's decision, 2026-12-01). Nothing else can be the
+  default, and the chat screen opens on it and says it is remote. Any other
+  remote provider is named per question in the UI (`ChatRequest.provider`).
+  `/chat` ignores `LLM_PROVIDER`, and the assistant is not in
+  `CHOOSABLE_TASKS`.
 - **No fallback in either direction**, and a hosted model is never given the
   local label.
-- **Recruiter mail is withheld from a remote provider** unless `share_mail` is
-  set for that question.
+- **Recruiter mail is withheld from a remote provider**, Kaggle included,
+  unless `share_mail` is set for that question.
 - **§2.2 is refused in code before any model is reached**: work
   authorization, sponsorship, employment history, salary.
 - **"Run crawler" is a command matched in code**, never inferred from a

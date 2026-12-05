@@ -46,6 +46,8 @@ async def test_a_request_that_names_no_provider_stays_local(
     """
     import apps.api.routers.chat as chat_module
 
+    monkeypatch.setattr(chat_module.get_settings(), "llm_task_chat", "ollama")
+
     asked: list[str] = []
 
     def only_local(name: str | None = None):
@@ -60,6 +62,35 @@ async def test_a_request_that_names_no_provider_stays_local(
     assert "Nothing was sent anywhere else" in answered.json()["error"]["message"]
     # Asked for ollama by name, and never retried with anything else.
     assert asked == ["ollama"]
+
+
+async def test_kaggle_default_uses_lexical_retrieval_and_remote_generation(client, monkeypatch):
+    import apps.api.routers.chat as chat_module
+
+    monkeypatch.setattr(chat_module.get_settings(), "llm_task_chat", "kaggle")
+    calls = []
+    retrieve = chat_module.retrieve
+
+    async def lexical_search(session, question, **options):
+        calls.append(options)
+        return await retrieve(session, question, **options)
+
+    class Kaggle(StubProvider):
+        name = "kaggle"
+
+    def build(name):
+        assert name == "kaggle"
+        return Kaggle({"": "A synthetic answer."})
+
+    monkeypatch.setattr(chat_module, "retrieve", lexical_search)
+    monkeypatch.setattr(chat_module.llm_router, "build_provider", build)
+    assert (await client.get("/chat/defaults")).json() == {"provider": "kaggle"}
+
+    answered = await client.post("/chat", json={"message": "how many are waiting on me?"})
+
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["provider"] == "kaggle"
+    assert calls == [{"lexical_only": True}]
 
 
 async def test_naming_a_cloud_provider_routes_there_and_says_so(

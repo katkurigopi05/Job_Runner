@@ -53,6 +53,16 @@ def with_description(project: Project, description: str) -> Project:
     )
 
 
+def sends_to_model(project: Project) -> bool:
+    """Whether `rewrite_project` would ask a model about this project.
+
+    Never a fork, never a private repository, and only a description there is.
+    """
+    return (
+        not project.is_fork and not project.is_private and bool((project.description or "").strip())
+    )
+
+
 async def rewrite_project(
     provider: LLMProvider, project: Project, job_description: str
 ) -> ProjectRewrite:

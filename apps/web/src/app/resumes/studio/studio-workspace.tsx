@@ -323,7 +323,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               onChange={(e) => setUseModel(e.target.checked)}
             />
             <span>
-              {liveCode
+              {liveCode || modelProvider === "kaggle"
                 ? "Revise supported résumé bullets for this job."
                 : "Rewrite selected project descriptions for this job and revise supported résumé bullets."}
               Each rewrite is checked against its own source; unsupported claims keep the original.
