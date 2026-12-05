@@ -38,6 +38,8 @@ const ROLES: Array<{ value: string; label: string }> = [
   { value: "machine_learning_engineer", label: "AI / ML engineer" },
   { value: "data_analyst", label: "data / BI analyst" },
   { value: "devops_engineer", label: "DevOps / SRE / platform" },
+  { value: "business_analyst", label: "business / systems analyst" },
+  { value: "solutions_engineer", label: "solutions / sales / forward-deployed engineer" },
 ];
 
 const EDUCATION: Array<{ value: string; label: string }> = [

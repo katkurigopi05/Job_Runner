@@ -9,7 +9,8 @@ What each filter reads:
 
 - **Role** is the role table (`roles.canonical`). It knows nine engineering
   and data roles, which on the owner's corpus on 2026-11-05 labelled 1,473 of
-  19,245 open postings. **Title** is a title's role words (`roles.normalize`)
+  19,245 open postings, and since 2026-12-04 business / systems analyst and
+  solutions / forward-deployed engineer. **Title** is a title's role words (`roles.normalize`)
   and reads every posting with a title: "Senior Product Manager, Payments"
   is a "product manager".
 - **Place** is the location reader the feed uses (`locality`), office by

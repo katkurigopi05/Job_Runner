@@ -286,14 +286,14 @@ async def test_a_posting_asked_for_by_title_still_goes_first(db_session, use) ->
     """§14: asked for outright, and no model's opinion of its text outranks that."""
     db_session.add(CorpusStats(revision=1, total_documents=100, counts_json={"streaming": 90}))
     company = await _company(db_session)
-    exact = await _posting(db_session, company, "Forward Deployed Engineer", "Customer work.")
+    exact = await _posting(db_session, company, "Deployment Strategist", "Customer work.")
     other = await _posting(
-        db_session, company, "Engineer", "Forward deployed engineer on Redpanda streaming."
+        db_session, company, "Engineer", "Deployment strategist on Redpanda streaming."
     )
     await embed_chunks(db_session)
     use(WordJudge("redpanda"))
 
-    found = await retrieve(db_session, "Forward Deployed Engineer")
+    found = await retrieve(db_session, "Deployment Strategist")
 
     assert [p.posting_id for p in found.passages][:2] == [exact.id, other.id]
 

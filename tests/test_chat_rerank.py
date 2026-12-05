@@ -171,13 +171,13 @@ async def test_it_never_adds_a_posting_the_search_did_not_find(db_session, use) 
 async def test_a_posting_asked_for_by_title_stays_first(db_session, use) -> None:
     """§14: a posting whose whole title is in the question goes first."""
     company = await _company(db_session)
-    exact = await _posting(db_session, company, "Forward Deployed Engineer", "Customer work.")
+    exact = await _posting(db_session, company, "Deployment Strategist", "Customer work.")
     other = await _posting(
-        db_session, company, "Engineer", "Forward deployed engineer streaming streaming."
+        db_session, company, "Engineer", "Deployment strategist streaming streaming."
     )
     use(WordReranker("streaming"))
 
-    found = await retrieve(db_session, "Forward Deployed Engineer")
+    found = await retrieve(db_session, "Deployment Strategist")
 
     assert [p.posting_id for p in found.passages][:2] == [exact.id, other.id]
 

@@ -90,6 +90,53 @@ def test_adjacent_roles_are_not_merged() -> None:
     assert not same_role("Data Analyst", "Data Engineer")
 
 
+def test_business_and_systems_analysts_are_one_role() -> None:
+    """Added 2026-12-04 for the owner's business / systems analyst base résumé."""
+    for title in (
+        "Business Analyst",
+        "Senior Business Systems Analyst",
+        "IT Business Analyst",
+        "Technical Business Analyst",
+        "Business Process Analyst",
+        "Systems Analyst II",
+    ):
+        assert canonical(title) == "business_analyst", title
+
+
+def test_solutions_sales_and_forward_deployed_engineers_are_one_role() -> None:
+    """Added 2026-12-04 for the owner's forward-deployed / solutions base résumé.
+
+    "Forward Deployed Software Engineer" names a software engineer too, and the
+    longer alias wins, as it does for every title.
+    """
+    for title in (
+        "Solutions Engineer",
+        "Senior Solution Engineer",
+        "Enterprise Sales Engineer",
+        "Presales Engineer",
+        "Forward Deployed Engineer",
+        "Forward Deployed Software Engineer",
+        "Forward Deployment Engineer",
+    ):
+        assert canonical(title) == "solutions_engineer", title
+
+
+def test_the_new_roles_take_no_title_from_an_old_one() -> None:
+    """Analysts of data stay data analysts; programmer analysts stay engineers.
+
+    Solutions architects and consultants are left out: an architect designs
+    the system and a consultant sells a service, so neither is the same job as
+    a solutions engineer, and "customer engineer" is also a field technician.
+    """
+    assert canonical("Business Intelligence Analyst") == "data_analyst"
+    assert canonical("Programmer Analyst") == "software_engineer"
+    assert canonical("Software Engineer") == "software_engineer"
+    for title in ("Solutions Architect", "Solutions Consultant", "Customer Engineer"):
+        assert canonical(title) is None, title
+    assert not same_role("Business Analyst", "Data Analyst")
+    assert not same_role("Solutions Engineer", "Software Engineer")
+
+
 def test_seniority_and_level_markers_are_not_part_of_the_role() -> None:
     """Seniority is already a filter of its own; it must not split a role."""
     for title in ("Senior Data Engineer", "Sr. Data Engineer", "Data Engineer III"):
