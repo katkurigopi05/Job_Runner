@@ -25,7 +25,7 @@ A draft is only a preview. Saving it is `saved_lines_check`, then the router.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -48,7 +48,12 @@ from packages.tailor.evidence import comparable_name
 from packages.tailor.guard import SourceCorpus, line_key, project_names
 from packages.tailor.kept_findings import STUDIO_STAMP as STUDIO_STAMP
 from packages.tailor.parse import ParsedResume
-from packages.tailor.project_rewrite import ProjectRewrite, rewrite_project, with_description
+from packages.tailor.project_rewrite import (
+    ProjectRewrite,
+    rewrite_project,
+    sends_to_model,
+    with_description,
+)
 from packages.tailor.projects import ProjectEntry
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult, vet
@@ -325,6 +330,7 @@ async def synthesize(
     selected_project_ids: Sequence[str] | None = None,
     project_limit: int = 4,
     provider: LLMProvider | None = None,
+    targeted_provider: Callable[[], LLMProvider] | None = None,
     replace_source_projects: bool = False,
     declared: Mapping[uuid.UUID, Collection[str]] | None = None,
     code_verified: Mapping[uuid.UUID, Collection[str]] | None = None,
@@ -351,6 +357,16 @@ async def synthesize(
     if replace_source_projects and chosen:
         working.sections.pop("projects", None)
 
+    plan = classify(
+        working,
+        job_description,
+        projects=chosen if code_verified is None else (),
+        linked=linked,
+        verified=source.verified,
+        kinds=source.kinds,
+    )
+    if targeted_provider is not None and plan.targets:
+        provider = targeted_provider()
     revision: Revision | None = None
     if provider is not None:
         revision = await revise(
@@ -358,33 +374,36 @@ async def synthesize(
             working,
             job_description,
             projects=chosen if code_verified is None else (),
+            plan=plan,
             linked=linked,
             verified=source.verified,
             kinds=source.kinds,
         )
         plan, result = revision.plan, revision.result
     else:
-        plan = classify(
-            working,
-            job_description,
-            projects=chosen if code_verified is None else (),
-            linked=linked,
-            verified=source.verified,
-            kinds=source.kinds,
-        )
         result = TailorResult(bullets=[BulletRewrite(original=b, tailored=b) for b in plan.bullets])
 
+    # Kaggle rewrites the chosen projects' descriptions too, for the owner to
+    # approve (owner, 2026-12-05), and is started only when one would be sent.
     project_rewrites = []
-    if provider is not None and code_verified is None:
+    rewriter = provider
+    if (
+        rewriter is None
+        and targeted_provider is not None
+        and code_verified is None
+        and any(sends_to_model(project) for project in chosen)
+    ):
+        rewriter = targeted_provider()
+    if rewriter is not None and code_verified is None:
         for project in chosen:
-            project_rewrites.append(await rewrite_project(provider, project, job_description))
+            project_rewrites.append(await rewrite_project(rewriter, project, job_description))
         descriptions = {item.project_id: item.tailored for item in project_rewrites}
         chosen = [with_description(project, descriptions[project.id]) for project in chosen]
 
     resume = apply_rewrites(working, result, posting_text=job_description)
     calls = revision.calls if revision else 0
     calls += sum(bool(item.original.strip()) for item in project_rewrites)
-    answered = getattr(provider, "answered_by", None) or getattr(provider, "name", None)
+    answered = getattr(rewriter, "answered_by", None) or getattr(rewriter, "name", None)
     return Draft(
         source=source,
         resume=resume,

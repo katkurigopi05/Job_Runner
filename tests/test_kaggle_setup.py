@@ -95,6 +95,7 @@ def serve(monkeypatch, session: FakeSession) -> None:
                     error = ("NameError", "name 'model' is not defined")
             elif "install(jobrunner27_engine" in code:
                 kernel["qwen38_helper"] = True
+                kernel["old_27b_helper"] = False
                 out.append("Installed the Jobrunner helper.")
             results = {}
             for name, expression in content["user_expressions"].items():
@@ -122,6 +123,7 @@ def serve(monkeypatch, session: FakeSession) -> None:
                                     "gpu_count": 2,
                                     "thinking": False,
                                     "model_sha256": kaggle.QWEN38_SHA256,
+                                    "agent_slots": 0 if kernel.get("old_27b_helper") else 3,
                                 }
                                 if kernel.get("qwen38_helper")
                                 else {}
@@ -221,6 +223,18 @@ async def test_loaded_27b_gets_only_its_helper(saved_file, monkeypatch):
     assert [code for _, code in session.cells] == [kaggle_setup.helper_cell(qwen38=True)]
     assert "Loading the model" not in said
     assert_private(said, session)
+
+
+async def test_serial_27b_helper_is_upgraded_without_reloading_weights(saved_file, monkeypatch):
+    session = FakeSession(
+        {SAVED: {"qwen38_model": True, "qwen38_helper": True, "old_27b_helper": True}}
+    )
+    serve(monkeypatch, session)
+
+    state, _ = await run(session, saved_file, model=kaggle.QWEN38_MODEL)
+
+    assert state == "ready"
+    assert session.cells == [(SAVED, kaggle_setup.helper_cell(qwen38=True))]
 
 
 async def test_a_kernel_holding_the_model_gets_only_the_helper(saved_file, monkeypatch):

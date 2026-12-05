@@ -2,6 +2,7 @@ import {
   ApiError,
   NEEDS_OWNER,
   api,
+  assistantDefault,
   type Application,
   type Profile,
   type ResumeParsed,
@@ -30,8 +31,11 @@ function attachedResumeId(application: Application, profiles: Profile[]): string
 export default async function ReviewPage() {
   let applications: Application[];
   let profiles: Profile[];
+  let defaultProvider: "ollama" | "kaggle";
   try {
-    [applications, profiles] = await Promise.all([api.applications(), api.profiles()]);
+    [applications, profiles, defaultProvider] = await Promise.all([
+      api.applications(), api.profiles(), assistantDefault(),
+    ]);
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
     throw error;
@@ -91,7 +95,7 @@ export default async function ReviewPage() {
         </div>
       )}
 
-      <AssistantDock />
+      <AssistantDock defaultProvider={defaultProvider} />
     </div>
   );
 }

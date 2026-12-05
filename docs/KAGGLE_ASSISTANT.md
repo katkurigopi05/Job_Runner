@@ -8,6 +8,22 @@ application/profile/skill context. Recruiter mail and mail-bearing history
 remain withheld unless **share mail** is enabled for that question. Protected
 profile questions are still refused in code. Nothing falls back to another model.
 
+## Run the assistant and targeted tailoring together
+
+Set `LLM_TASK_CHAT=kaggle`, `LLM_TASK_TAILOR=kaggle` and `TAILOR_MODE=targeted`
+in `.env`. Run `make kaggle-setup` to install the concurrent helper on the
+connected notebook. This reuses an already loaded, verified 27B model.
+Kaggle chat in this configuration uses lexical retrieval, which avoids loading
+a local embedding model. In Studio, model rewriting is opt-in. A draft with no
+supported bullet targets makes zero model calls.
+
+The helper shares one set of weights across a reserved 16,384-token chat context
+and one or two résumé contexts. Each résumé context is allocated from the exact
+prompt token count plus its answer allowance. A second résumé slot opens if work
+is waiting and both GPUs have memory headroom. Extra requests wait in the current
+notebook, within the request timeout. The notebook can run both roles without a
+second Kaggle session.
+
 The shared cloud guard masks known local profile/résumé names and email/phone
 patterns before the request reaches Kaggle, then restores exact returned
 placeholders locally. Identifying URLs are masked when they contain these

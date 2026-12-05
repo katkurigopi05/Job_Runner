@@ -924,3 +924,14 @@ What a later change could quietly undo (`tests/test_resume_studio.py`,
   project and back a linked entry; they are not printed in the generated
   Projects section, which §2.1 limits to name, description, language and
   topics.
+
+### Studio on Kaggle (2026-12-05)
+
+With `LLM_TASK_TAILOR=kaggle` or the Kaggle choice in Studio, bullets go
+through targeted revision (`targeted.revise`), up to
+`KaggleProvider.REWRITE_CONCURRENCY` (3) at a time on the notebook's agent
+slots. The chosen projects' descriptions are still rewritten for the owner to
+approve (owner, 2026-12-05), one call each. The Kaggle model is started only
+when a bullet can gain a term or a project would be sent
+(`project_rewrite.sends_to_model`: not a fork, not private, a description to
+rewrite). `tests/test_resume_studio.py`, `tests/test_project_tailoring.py`.

@@ -351,7 +351,7 @@ def _for_task(task: str, preferred: str | None = None) -> LLMProvider:
 
     if (
         get_settings().llm_fallback_local
-        and selected not in (LOCAL_PROVIDER, "stub")
+        and selected not in (LOCAL_PROVIDER, "stub", "kaggle")
         and _configured(LOCAL_PROVIDER)
     ):
         return FallbackProvider(provider, task)

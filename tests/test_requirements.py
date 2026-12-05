@@ -287,6 +287,16 @@ def test_an_unbulleted_item_line_does_not_reset_the_list_it_is_in() -> None:
     }
 
 
+def test_a_skill_after_example_abbreviation_stays_an_option() -> None:
+    reading = extract(
+        "🙌 You should apply if\n"
+        "You have experience integrating ML components (e.g. PyTorch models, CUDA, QNN)."
+    )
+
+    torch = next(m for m in reading.skills_by(Requirement.REQUIRED) if m.skill == "pytorch")
+    assert torch.option
+
+
 # --------------------------------------------------------------------------
 # Regressions found by sampling the live corpus (extractor version 2)
 # --------------------------------------------------------------------------

@@ -206,11 +206,17 @@ class Settings(BaseSettings):
     #: requires deleting the API key that every other task wants kept.
     #:
     #: Only these three are settable, and that is a §2.8 boundary rather than
-    #: an oversight: inbound-email classification and the assistant read
-    #: recruiter mail and chat context, which §2.8 does not permit uploading
-    #: and §14 pins to Ollama in code. A setting that could send them to a
-    #: third party would be a way to opt out of a non-negotiable.
+    #: an oversight: inbound-email classification reads recruiter mail, which
+    #: §2.8 does not permit uploading, and stays on Ollama in code. A setting
+    #: that could send it to a third party would be a way to opt out of a
+    #: non-negotiable. The assistant is not one of the three either; it has
+    #: `llm_task_chat` below.
     llm_task_tailor: str = "auto"
+    #: The assistant's provider when a question names none (§14, the owner's
+    #: decision 2026-12-01): Ollama as shipped, or the owner's Kaggle notebook,
+    #: and nothing else. The chat screen opens on it and says when it is
+    #: remote. Recruiter mail still goes only when shared for the question.
+    llm_task_chat: Literal["ollama", "kaggle"] = "ollama"
     #: How a résumé is tailored for a posting (`packages/tailor/dispatch.py`).
     #: `rewrite` sends every tailorable bullet to the model. `targeted` sends
     #: only the bullets with a supported term to gain, and none when there is

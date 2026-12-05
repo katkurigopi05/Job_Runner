@@ -16,6 +16,14 @@ const API = process.env.JOBRUNNER_API ?? "http://127.0.0.1:8000";
  */
 export const API_BASE = API;
 
+export async function assistantDefault(): Promise<"ollama" | "kaggle"> {
+  try {
+    return (await request<{ provider: "ollama" | "kaggle" }>("/chat/defaults")).provider;
+  } catch {
+    return "ollama";
+  }
+}
+
 export type ApplicationStatus =
   | "queued"
   | "running"

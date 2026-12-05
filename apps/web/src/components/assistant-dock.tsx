@@ -11,7 +11,13 @@ import { Assistant } from "./assistant";
  * a chat window sitting open beside it competes for the attention that
  * decision needs — so it stays out of the way until asked for.
  */
-export function AssistantDock({ applicationId }: { applicationId?: string }) {
+export function AssistantDock({
+  applicationId,
+  defaultProvider,
+}: {
+  applicationId?: string;
+  defaultProvider?: "ollama" | "kaggle";
+}) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -55,7 +61,7 @@ export function AssistantDock({ applicationId }: { applicationId?: string }) {
         </button>
       </div>
       <div className="min-h-0 flex-1 p-3">
-        <Assistant applicationId={applicationId} />
+        <Assistant applicationId={applicationId} defaultProvider={defaultProvider} />
       </div>
     </aside>
   );

@@ -118,7 +118,7 @@ function RepositoryRow({
           </p>
         ) : (
           <p className="mt-1 text-xs text-ink-faint">
-            no known tools in its dependency files
+            no known tools in its files
           </p>
         )}
       </div>
@@ -183,9 +183,10 @@ export function ProjectLinks({
           </h2>
           <p className="mt-1 text-sm text-ink-soft">
             Link a repository to the résumé project it backs. Tailoring may then name what that
-            repository&apos;s own dependency files declare, on that project&apos;s bullets and no
-            other&apos;s. Link only repositories whose code you wrote: a team project&apos;s
-            dependencies include your teammates&apos; parts.
+            repository&apos;s own files show (its dependency files, source languages, Excel models
+            and notebook imports) on that project&apos;s bullets and no other&apos;s. Link only
+            repositories whose code you wrote: a team project&apos;s files include your
+            teammates&apos; parts.
           </p>
         </div>
         <form action={sync} className="ml-auto flex flex-wrap items-center gap-2">

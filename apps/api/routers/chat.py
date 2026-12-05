@@ -1,20 +1,16 @@
 """The assistant.
 
-A chat surface over the owner's own data, answered by a model running on this
-machine. Three things about it are deliberate.
+A chat surface over the owner's own data. Three things about it are deliberate.
 
-**It is local by default, and remote only when asked, per question.** Chat
+**The owner chooses the provider.** Chat
 context carries application URLs, profile details, and recruiter
 correspondence. This route used to refuse remote providers outright, on the
 grounds that §2.8 permits exactly one third-party upload — the tailoring call —
 and a chat window is not it.
 
-The owner widened that deliberately. `ChatRequest.provider` may name Gemini,
-Anthropic or OpenRouter, and naming one sends the context to it. What has *not*
-changed is what happens when nobody asks: omitting the field answers locally,
-`LLM_PROVIDER` is still ignored here, and no failure path reaches for a cloud
-provider on its own. A remote answer requires someone to have chosen it for
-that question.
+`ChatRequest.provider` can select a remote model for a question. With no
+selection, the assistant uses the Ollama default or the owner's explicit
+`LLM_TASK_CHAT=kaggle` setting. A provider failure never changes the route.
 
 Per request rather than per environment, so the choice is visible where it is
 made instead of sitting in `.env` where a later reader would not connect it to
@@ -1049,7 +1045,9 @@ async def prepare(
     if asks_for_chart(question):
         return await chart_reply(session, question)
 
-    selected = (body.provider or LOCAL_PROVIDER).strip().lower()
+    settings = get_settings()
+    selected = (body.provider or settings.llm_task_chat).strip().lower()
+    lexical_only = settings.llm_task_chat == selected == "kaggle"
     if selected not in ALLOWED_PROVIDERS:
         raise ApiError(
             ErrorCode.INVALID_REQUEST,
@@ -1060,7 +1058,11 @@ async def prepare(
     # The model selects only existing paths; local rendering restores project
     # attribution without uploading project names or résumé prose.
     try:
-        intent = await graph_intent(question, session=session)
+        intent = (
+            await graph_intent(question, session=session, lexical_only=True)
+            if lexical_only
+            else await graph_intent(question, session=session)
+        )
     except TopicUnavailable as exc:
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
@@ -1146,11 +1148,12 @@ async def prepare(
     owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
     context = owner_facts.context
     try:
-        found = (
-            await retrieve(session, question, free_embedder=selected == LOCAL_PROVIDER)
-            if chunk_search.qwen_enabled(get_settings())
-            else await retrieve(session, question)
-        )
+        if lexical_only:
+            found = await retrieve(session, question, lexical_only=True)
+        elif chunk_search.qwen_enabled(settings):
+            found = await retrieve(session, question, free_embedder=selected == LOCAL_PROVIDER)
+        else:
+            found = await retrieve(session, question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
     # A rate of the owner's applications is computed here and handed over. If
@@ -1706,6 +1709,11 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
 def _gaps_shown(reply: ChatReply, labels: set[str]) -> list[GapEvidenceOut]:
     """The drill-downs of the gaps the answer lists: those its selection cites."""
     return [gap for gap in reply.graph_gaps if gap.source_label in labels]
+
+
+@router.get("/defaults")
+async def chat_defaults() -> dict[str, str]:
+    return {"provider": get_settings().llm_task_chat}
 
 
 @router.post("", response_model=ChatReply)

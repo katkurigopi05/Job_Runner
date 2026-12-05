@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Posting
 from packages.matching import chunk_search, locality, location_fields, roles
 from packages.matching.query_vectors import QueryEmbeddingError, embed_question
-from packages.matching.retrieve import resolve_company_name
+from packages.matching.retrieve import resolve_company_name, retrieve
 
 #: Open postings nearest a topic that a topic question reads, nearest first.
 TOPIC_NEAREST = 200
@@ -113,7 +113,7 @@ class GraphQuestion:
 
 
 async def graph_intent(
-    question: str, *, session: AsyncSession | None = None
+    question: str, *, session: AsyncSession | None = None, lexical_only: bool = False
 ) -> GraphQuestion | None:
     clean = " ".join(question.strip().rstrip("?.!").split())
     questions: tuple[tuple[GraphIntent, re.Pattern[str]], ...] = (
@@ -128,7 +128,11 @@ async def graph_intent(
         if base is None:
             continue
         suffix = clean[base.end() :]
-        constraint = await _constraint(suffix.strip(), session) if suffix.startswith(" ") else None
+        constraint = (
+            await _constraint(suffix.strip(), session, lexical_only=lexical_only)
+            if suffix.startswith(" ")
+            else None
+        )
         return GraphQuestion(intent, constraint) if constraint is not None else None
     return None
 
@@ -179,7 +183,9 @@ def _role_and_place(suffix: str) -> GraphConstraint | None:
     return None
 
 
-async def _constraint(suffix: str, session: AsyncSession | None) -> GraphConstraint | None:
+async def _constraint(
+    suffix: str, session: AsyncSession | None, *, lexical_only: bool = False
+) -> GraphConstraint | None:
     """Read the entire suffix as one supported constraint or a role and place."""
     if compound := _role_and_place(suffix):
         return compound
@@ -202,7 +208,13 @@ async def _constraint(suffix: str, session: AsyncSession | None) -> GraphConstra
             and len(topic) <= TOPIC_MAX_CHARS
             and not await _carries_another_constraint(session, topic)
         ):
-            nearest = await _nearest_postings(session, topic)
+            if lexical_only:
+                found = await retrieve(
+                    session, f"Jobs related to {topic}", limit=TOPIC_NEAREST, lexical_only=True
+                )
+                nearest = [passage.posting_id for passage in found.passages]
+            else:
+                nearest = await _nearest_postings(session, topic)
             return GraphConstraint(
                 f"related to {topic}", posting_ids=frozenset(nearest), ranked=tuple(nearest)
             )

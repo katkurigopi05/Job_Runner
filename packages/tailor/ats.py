@@ -69,8 +69,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from packages.matching.experience import Demand, heading_kind, inline_requirements
 from packages.matching.requirements import Requirement, extract
-from packages.matching.skill_vocab import BY_KEY, find_skills
+from packages.matching.skill_vocab import BY_KEY
 from packages.tailor.aliases import equivalents
 from packages.tailor.dates import contains_date, is_open_ended
 from packages.tailor.guard import SourceCorpus, normalize, singular
@@ -80,8 +81,8 @@ from packages.tailor.parse import ParsedResume, _match_section
 #: How `requirement_terms` builds its list. `targeted.classify` writes a
 #: document from that list, so the targeted cache key carries this
 #: (`cache.tailoring_key`): change the list, change the string. v2: R joined
-#: the skill vocabulary (2026-12-01).
-TERMS_REVISION = "asked-skills-first-v2"
+#: the skill vocabulary (2026-12-01); v3: qualification headings.
+TERMS_REVISION = "qualification-headings-v3"
 
 #: A bullet this long is one an ATS keeps and a human skips. Not a parse
 #: failure, so it costs little — but the owner's own résumé has one of 431
@@ -210,6 +211,9 @@ _BENEFITS_HEADING = re.compile(
     r"|salary"
     r"|why (?:join|work)"
     r"|life at\b"
+    r"|more about\b.*:\s*$"
+    r"|a note on ai\b"
+    r"|(?:the )?interview process\b"
     r")",
     re.I,
 )
@@ -276,10 +280,23 @@ def _requirements_text(job_description: str) -> str:
     """
     lines = job_description.split("\n")
 
-    start_line = next(
-        (i for i, line in enumerate(lines) if _REQUIREMENT_HEADING.match(line.strip())),
+    # An explicit qualifications heading takes precedence over a generic
+    # opener like "What You'll Achieve", which introduces duties.
+    explicit_start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if inline_requirements(line) is not None
+            or heading_kind(line) in (Demand.MANDATORY, Demand.PREFERRED)
+        ),
         None,
     )
+    start_line = explicit_start
+    if start_line is None:
+        start_line = next(
+            (i for i, line in enumerate(lines) if _REQUIREMENT_HEADING.match(line.strip())),
+            None,
+        )
     if start_line is None:
         return _without_footer(job_description)
 
@@ -298,11 +315,14 @@ def _requirements_text(job_description: str) -> str:
 
     # The heading line itself is dropped: "What We Value" contributed `What`
     # and `Value` to the term list, which is the same prose noise one line up.
-    section = "\n".join(lines[start_line + 1 : end_line])
+    first = inline_requirements(lines[start_line])
+    contents = [first] if first else []
+    contents.extend(inline_requirements(line) or line for line in lines[start_line + 1 : end_line])
+    section = "\n".join(contents)
     # A section this thin means the heading was a false positive — a one-line
     # aside rather than the requirements. Scoring almost nothing is worse than
     # scoring the whole posting, so fall back.
-    if len(section) < _MIN_REQUIREMENTS_CHARS:
+    if not section.strip() or (explicit_start is None and len(section) < _MIN_REQUIREMENTS_CHARS):
         return _without_footer(job_description)
     return _without_footer(section)
 
@@ -329,12 +349,6 @@ def _repeated(job_description: str, limit: int) -> list[str]:
     return _requirements(job_terms(_requirements_text(job_description), limit=limit))
 
 
-def _names_one_of(term: str, keys: frozenset[str]) -> bool:
-    """Whether `term` is one of these skills, in any spelling the alias table knows."""
-    forms = {term, *equivalents(" ".join(term.lower().split()))}
-    return any(skill.key in keys for form in forms for skill in find_skills(form))
-
-
 def _as_written(found: str) -> str:
     """A skill as the posting spells it, without a capital that only opens a line.
 
@@ -352,12 +366,18 @@ def _asked(job_description: str, repeated: list[str]) -> list[SkillAsk]:
     for mention in extract(job_description).skills:
         if mention.requirement is Requirement.UNCLASSIFIED:
             continue
-        key = frozenset({mention.skill})
-        # The repeated words name it already, more often than not, and that
-        # spelling is the one every caller of this list has been handed.
-        listed = next((term for term in repeated if _names_one_of(term, key)), None)
+        pattern = BY_KEY[mention.skill].pattern
+        # A substring can name a different skill: SQL Server is not the
+        # language SQL, and LLM/NLP names two things.
+        listed = next(
+            (
+                term
+                for term in repeated
+                if any(pattern.fullmatch(form) for form in (term, *equivalents(term)))
+            ),
+            None,
+        )
         if listed is None:
-            pattern = BY_KEY[mention.skill].pattern
             # The clause that made it a demand first; a quote is cut at a length.
             found = pattern.search(mention.quote) or pattern.search(job_description)
             listed = _as_written(found.group(0)) if found else mention.label
@@ -406,7 +426,13 @@ def _posting_terms(job_description: str, limit: int) -> tuple[list[str], frozens
         for word in ask.term.lower().split()
         for form in (word, singular(word))
     }
-    rest = [term for term in repeated if term.lower() not in used]
+    asked_names = {ask.term.lower() for ask in asked}
+    rest = [
+        term
+        for term in repeated
+        if term.lower() not in used
+        and not ("/" in term and all(part.lower() in asked_names for part in term.split("/")))
+    ]
     terms: list[str] = []
     seen: set[str] = set()
     for term in [*(ask.term for ask in asked), *rest]:
