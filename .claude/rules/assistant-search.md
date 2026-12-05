@@ -492,6 +492,12 @@ Three things to keep:
 - **Roles outside the table are not helped.** "Product manager jobs" is still
   a keyword search. The table is nine engineering and data roles, and it also
   feeds scoring and Gate 5, so extending it is a change of its own.
+  (2026-12-04, owner's request: business / systems analyst and solutions /
+  forward-deployed engineer joined, so a base résumé for each can be picked
+  by title. 94 and 241 open titles; one moved from software engineer. "Show
+  me forward deployed engineer jobs." became a role question; four of its
+  top five are the same. The owner's profile names neither role, so no
+  score moved.)
 
 Measured on the live database: the owner's question now returns role
 "machine learning engineer", 61 in the area, five shown and 56 listed, in

@@ -55,7 +55,8 @@ class WorkMode(StrEnum):
 
 
 class GroupBy(StrEnum):
-    #: The role table: nine engineering and data roles.
+    #: The role table: nine engineering and data roles, a business / systems
+    #: analyst and a solutions / forward-deployed engineer.
     ROLE = "role"
     #: A title's role words, with level and qualifiers removed.
     TITLE = "title"

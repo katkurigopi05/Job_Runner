@@ -124,6 +124,30 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "infrastructure engineer",
         "cloud engineer",
     ),
+    # The two below were added on 2026-12-04, when the owner kept a base résumé
+    # for each (`Resume.role`). On the open postings that day about 60 titles
+    # were the first and 180 the second, and none was any role above. Left out:
+    # solutions architect and solutions consultant (an architect designs the
+    # system, a consultant sells a service: about 200 titles) and customer
+    # engineer, which is also a field technician.
+    "business_analyst": (
+        "business analyst",
+        "business systems analyst",
+        "it business analyst",
+        "technical business analyst",
+        "business process analyst",
+        "systems analyst",
+    ),
+    "solutions_engineer": (
+        "solutions engineer",
+        "solution engineer",
+        "sales engineer",
+        "presales engineer",
+        "pre sales engineer",
+        "forward deployed engineer",
+        "forward deployed software engineer",
+        "forward deployment engineer",
+    ),
 }
 
 #: Surface form -> canonical role. Built once; the table above is the source.
@@ -249,7 +273,11 @@ def named_in(text: str) -> dict[str, set[str]]:
 #: What a role is called on screen, where its key does not say it. One role in
 #: the table is two words to the owner: asked for "AI engineer" on 2026-10-06
 #: the assistant answered about "machine learning engineer" postings.
-_DISPLAY_NAMES = {"machine_learning_engineer": "AI / ML engineer"}
+_DISPLAY_NAMES = {
+    "machine_learning_engineer": "AI / ML engineer",
+    "business_analyst": "business / systems analyst",
+    "solutions_engineer": "solutions / forward-deployed engineer",
+}
 
 #: Written as initials, however an alias spells them.
 _INITIALS = {
@@ -265,6 +293,7 @@ _INITIALS = {
     "api": "API",
     "ui": "UI",
     "devops": "DevOps",
+    "it": "IT",
 }
 
 
@@ -314,6 +343,8 @@ _RELATED = {
     "machine_learning_engineer": ("data_scientist", "data_engineer"),
     "data_analyst": ("data_scientist", "data_engineer"),
     "devops_engineer": ("backend_engineer", "software_engineer"),
+    "business_analyst": ("data_analyst",),
+    "solutions_engineer": ("software_engineer",),
 }
 
 

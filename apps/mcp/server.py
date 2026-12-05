@@ -217,8 +217,8 @@ async def posting_stats(
     yourself. Repeat `total`, `matching` and `percentage` as returned, and say
     `scope` and `share_of` so the answer names what was counted.
 
-    The postings counted: `roles` (the role table's nine engineering and data
-    roles, such as "data engineer" or "ML engineer"), `title` (the role words
+    The postings counted: `roles` (the role table's eleven roles, such as
+    "data engineer", "ML engineer" or "business analyst"), `title` (the role words
     of any title, such as "product manager"), `place`, `cities` (Bay Area
     cities, with place "bay_area") and `work_mode`. `place` defaults to the
     owner's search area; "california" means an office in California.
