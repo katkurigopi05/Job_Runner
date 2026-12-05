@@ -376,6 +376,21 @@ one more requirement backed; postings fully backed 107 to 112, mean share
 backed 75% to 76%. Small because only v14, v15 and v2 pass the sendability
 gate and they list nearly the same skills. `tests/test_pick_resume_coverage.py`.
 
+#### A base per role, and the nearest role's (2026-12-04)
+
+The owner keeps one base résumé per role (`Resume.role`, set with
+`PUT /resumes/{id}/role`). Among the résumés that back the most direct
+requirements, the posting's role decides before similarity, because the role
+bases share most of their text and sit inside `MIN_MARGIN` of each other.
+Owner, the same day: "if any new role appears it should pick similar or
+nearest role". So a role base is chosen whenever one is on file, from the
+nearest tier that has one (`nearest_role.nearest_roles`): the title's own
+role, a role named past its qualifiers, a related role, the nearest roles for
+its IT group (`GROUP_ROLES`), and past those the most similar role base. The
+general base is chosen on coverage, or when no role base is on file. The
+review screen's reason names the tier. `tests/test_nearest_role.py`,
+`tests/test_pick_resume_role.py`.
+
 ### One regex was answering three questions about work authorization
 
 Also reported from the source, also confirmed by running it. `filters.py` had a
