@@ -62,7 +62,7 @@
       "minimatch": "$minimatch"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "next": {
       "postcss": "8.5.26"
