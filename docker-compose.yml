@@ -60,5 +60,50 @@ services:
     # Derived Qwen vectors only (QWEN_VECTOR_BACKEND=redis_hnsw). Rebuild with
     # packages/matching/qwen_redis.sync after recreation.
 
+  grafana:
+    # Optional read-only telemetry sidecar (`make grafana-up`). Connects as the
+    # least-privilege `jobrunner_grafana` role scoped to curated `telemetry.*`
+    # views (no PII tables, `default_transaction_read_only = on`). Off by
+    # default so `make up` stays Postgres-only.
+    image: grafana/grafana:12.4.16
+    container_name: jobrunner-grafana
+    profiles: [grafana]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    # Loopback only. Port 3000 is taken on the owner's machine and 3001 holds
+    # apps/web, so Grafana defaults to 127.0.0.1:3002 (override via GRAFANA_PORT).
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3002}:3000"
+    environment:
+      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-jobrunner_grafana}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+      GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-jobrunner}
+      GF_SERVER_HTTP_ADDR: "0.0.0.0"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_VIEWERS_CAN_EDIT: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/crawler-worker-ops.json
+    volumes:
+      - ./apps/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./apps/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - jobrunner-grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   jobrunner-pgdata:
+  jobrunner-grafana-data:

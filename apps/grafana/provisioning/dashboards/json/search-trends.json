@@ -1,0 +1,913 @@
+{
+  "uid": "jobrunner-search-trends",
+  "title": "Jobrunner — Long-Horizon Search Trends",
+  "description": "Read-only long-horizon search analytics: postings crawled per day, crawl ingestion lag, match score distribution drift, reply-latency histograms, funnel buckets with sample-size guardrails, and Kaggle/LLM call usage over time.",
+  "tags": ["jobrunner", "analytics", "search", "llm", "kaggle"],
+  "timezone": "browser",
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "refresh": "5m",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "profile",
+        "label": "Profile",
+        "type": "query",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+        "definition": "SELECT DISTINCT label FROM telemetry.profiles_dim ORDER BY 1",
+        "query": "SELECT DISTINCT label FROM telemetry.profiles_dim ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "__ALL__",
+        "current": { "selected": true, "text": ["All"], "value": ["__ALL__"] },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "ats",
+        "label": "ATS Vendor",
+        "type": "query",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+        "definition": "SELECT DISTINCT ats_type FROM telemetry.postings_facts ORDER BY 1",
+        "query": "SELECT DISTINCT ats_type FROM telemetry.postings_facts ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "__ALL__",
+        "current": { "selected": true, "text": ["All"], "value": ["__ALL__"] },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "provider",
+        "label": "LLM Provider",
+        "type": "query",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+        "definition": "SELECT DISTINCT provider FROM telemetry.llm_audit_events ORDER BY 1",
+        "query": "SELECT DISTINCT provider FROM telemetry.llm_audit_events ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "__ALL__",
+        "current": { "selected": true, "text": ["All"], "value": ["__ALL__"] },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "1. Search Corpus, Pipeline & Quota Overview",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Open Postings",
+      "description": "Currently open job postings (closed_at IS NULL) for the selected ATS filter.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.postings_facts WHERE closed_at IS NULL AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Postings Crawled (Range)",
+      "description": "New postings first seen in the selected time range.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.postings_facts WHERE $__timeFilter(first_seen_at) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Applications Submitted (Range)",
+      "description": "Submitted applications created during the selected time range.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.applications_facts WHERE is_submitted AND $__timeFilter(created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Employer Engagements (Range)",
+      "description": "Submitted applications that reached interview, offer, assessment, or info_requested (including alias-linked history).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.applications_facts WHERE is_engaged AND $__timeFilter(created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Kaggle Calls Today (UTC)",
+      "description": "Audited Kaggle calls recorded today (UTC) in the synced llm-audit.jsonl mirror. Run `make grafana-sync` to refresh.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 300 },
+              { "color": "red", "value": 450 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.llm_audit_events WHERE provider = 'kaggle' AND left_machine AND (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Kaggle Daily Quota Used",
+      "description": "Share of LLM_DAILY_REMOTE_CALLS consumed by Kaggle calls today (UTC).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.75 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE((SELECT COUNT(*)::double precision FROM telemetry.llm_audit_events WHERE provider = 'kaggle' AND left_machine AND (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date) / NULLIF((SELECT daily_remote_limit FROM telemetry.llm_quota_snapshot WHERE id = 1), 0), 0.0) AS value",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "2. Postings Crawled per Day & Ingestion Lag",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Postings Crawled vs Closed per Day",
+      "description": "Daily inflow (first_seen_at) vs churn (closed_at) across crawled boards.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 15 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Crawled" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Closed" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "mean"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH crawled AS (SELECT date_trunc('day', first_seen_at) AS day, COUNT(*)::bigint AS cnt FROM telemetry.postings_facts WHERE $__timeFilter(first_seen_at) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1), closed AS (SELECT date_trunc('day', closed_at) AS day, COUNT(*)::bigint AS cnt FROM telemetry.postings_facts WHERE closed_at IS NOT NULL AND $__timeFilter(closed_at) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1) SELECT COALESCE(cr.day, cl.day) AS \"time\", COALESCE(cr.cnt, 0)::bigint AS \"Crawled\", COALESCE(cl.cnt, 0)::bigint AS \"Closed\" FROM crawled cr FULL OUTER JOIN closed cl ON cr.day = cl.day ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Postings Crawled per Day by ATS Vendor",
+      "description": "Sudden drops for a single vendor indicate extractor regressions or rate-limit blocks.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', first_seen_at) AS \"time\", ats_type AS metric, COUNT(*)::bigint AS value FROM telemetry.postings_facts WHERE $__timeFilter(first_seen_at) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Crawl Ingestion Lag: First Seen vs Published (p50 / p95)",
+      "description": "Hours between employer published_at and crawler first_seen_at — measures whether poll_interval_s is fresh.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 14, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "custom": { "drawStyle": "line", "lineWidth": 2 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', first_seen_at) AS \"time\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY ingest_lag_hours) AS \"p50 lag (h)\", PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ingest_lag_hours) AS \"p95 lag (h)\" FROM telemetry.postings_facts WHERE ingest_lag_hours IS NOT NULL AND $__timeFilter(first_seen_at) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1 ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Open Corpus Quality by ATS Vendor",
+      "description": "Open posting counts, remote share, description availability, and structured-requirement extraction coverage.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 10, "x": 14, "y": 14 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "description_coverage" }, "properties": [{ "id": "unit", "value": "percentunit" }] }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "open_postings", "desc": true }]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT ats_type, COUNT(*)::bigint AS open_postings, COUNT(*) FILTER (WHERE is_remote IS TRUE)::bigint AS remote_postings, COUNT(*) FILTER (WHERE has_requirements)::bigint AS with_requirements, CASE WHEN COUNT(*) > 0 THEN (COUNT(*) FILTER (WHERE has_description))::double precision / COUNT(*) ELSE 0.0 END AS description_coverage FROM telemetry.postings_facts WHERE closed_at IS NULL AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY ats_type ORDER BY open_postings DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "3. Match Score Distribution Drift & Calibration",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Daily Match Score Drift (p25 / p50 / p75 / p90)",
+      "description": "Tracks scorer distribution drift over time so shifts from rescoring, corpus changes, or embedding updates stand out.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "decimals": 3,
+          "custom": { "drawStyle": "line", "lineWidth": 2 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "lastNotNull"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', created_at) AS \"time\", PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY score) AS \"p25\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY score) AS \"p50\", PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY score) AS \"p75\", PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY score) AS \"p90\" FROM telemetry.matches_facts WHERE $__timeFilter(created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1 ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Swipe Calibration Over Time (Kept vs Skipped Mean Score)",
+      "description": "Weekly average score of owner-kept (interested) vs skipped matches — wider separation indicates better ranking alignment.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "decimals": 3,
+          "custom": { "drawStyle": "line", "lineWidth": 2 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "interested" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "skipped" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "lastNotNull"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('week', decided_at) AS \"time\", decision AS metric, AVG(score)::double precision AS value FROM telemetry.matches_facts WHERE decided_at IS NOT NULL AND decision IN ('interested', 'skipped') AND $__timeFilter(decided_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "barchart",
+      "title": "Match Score Band Distribution",
+      "description": "Counts of scored matches across packages/analytics/funnel.py score bands.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 31 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH bands(ord, bucket) AS (VALUES (1, '0.00–0.50'), (2, '0.50–0.65'), (3, '0.65–0.80'), (4, '0.80–1.00')) SELECT b.bucket AS \"Score band\", COUNT(m.id)::bigint AS \"Matches\" FROM bands b LEFT JOIN telemetry.matches_facts m ON m.score_bucket = b.bucket AND $__timeFilter(m.created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR m.profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR m.ats_type IN (${ats:sqlstring})) GROUP BY b.ord, b.bucket ORDER BY b.ord",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "barchart",
+      "title": "Skip Reasons Breakdown",
+      "description": "Why postings were skipped in /swipe during the selected range.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 31 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "legend": { "displayMode": "hidden" },
+        "tooltip": { "mode": "single" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(skip_reason, 'unspecified') AS reason, COUNT(*)::bigint AS skipped FROM telemetry.matches_facts WHERE decision = 'skipped' AND $__timeFilter(decision_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY 1 ORDER BY 2 DESC LIMIT 15",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Owner Relevance Grades (0–3) vs Ranker Score",
+      "description": "Checks whether higher human relevance labels in posting_labels correspond to higher ranker score_at_label.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 31 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT relevance, COUNT(*)::bigint AS labels, ROUND(AVG(score_at_label)::numeric, 3)::double precision AS mean_score_at_label, ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY score_at_label))::numeric, 3)::double precision AS p50_score_at_label FROM telemetry.posting_labels_facts WHERE $__timeFilter(created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) GROUP BY relevance ORDER BY relevance DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "4. Reply-Latency Histograms & Outcome Funnel",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 39 }
+    },
+    {
+      "id": 20,
+      "type": "barchart",
+      "title": "Reply-Latency Histogram (Engaged vs Rejected)",
+      "description": "Days from application creation to employer outcome, split into Engaged vs Rejected to calibrate follow-up cadence.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Engaged" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Rejected" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "vertical",
+        "stacking": "none",
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH buckets(ord, bucket) AS (VALUES (1, '0–2d'), (2, '3–7d'), (3, '8–14d'), (4, '15–30d'), (5, '31–60d'), (6, '60d+')), classified AS (SELECT CASE WHEN reply_latency_days < 3 THEN '0–2d' WHEN reply_latency_days < 8 THEN '3–7d' WHEN reply_latency_days < 15 THEN '8–14d' WHEN reply_latency_days < 31 THEN '15–30d' WHEN reply_latency_days < 61 THEN '31–60d' ELSE '60d+' END AS bucket, reply_category FROM telemetry.applications_facts WHERE reply_latency_days IS NOT NULL AND reply_category IN ('engaged', 'rejected') AND $__timeFilter(outcome_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring}))) SELECT b.bucket AS \"Days to reply\", COUNT(*) FILTER (WHERE c.reply_category = 'engaged')::bigint AS \"Engaged\", COUNT(*) FILTER (WHERE c.reply_category = 'rejected')::bigint AS \"Rejected\" FROM buckets b LEFT JOIN classified c ON c.bucket = b.bucket GROUP BY b.ord, b.bucket ORDER BY b.ord",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Weekly Inbound Replies by Classification",
+      "description": "Employer inbound message volume over time by classifier label (excluding noise and OTP codes).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('week', at) AS \"time\", classification AS metric, COUNT(*)::bigint AS value FROM telemetry.inbound_classification_facts WHERE classification NOT IN ('noise', 'otp') AND $__timeFilter(at) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Score-Band Funnel (Rate Shown Only When Submitted >= 5)",
+      "description": "Mirrors packages/analytics/funnel.py: rates are withheld (NULL) when fewer than 5 submitted applications sit in a band.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 48 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "engagement_rate" }, "properties": [{ "id": "unit", "value": "percentunit" }] },
+          { "matcher": { "id": "byName", "options": "answer_rate" }, "properties": [{ "id": "unit", "value": "percentunit" }] }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH bands(ord, bucket) AS (VALUES (1, '0.80–1.00'), (2, '0.65–0.80'), (3, '0.50–0.65'), (4, '0.00–0.50'), (5, 'unscored')) SELECT b.bucket AS score_bucket, COUNT(a.id)::bigint AS applications, COUNT(a.id) FILTER (WHERE a.is_submitted)::bigint AS submitted, COUNT(a.id) FILTER (WHERE a.is_answered)::bigint AS answered, COUNT(a.id) FILTER (WHERE a.is_engaged)::bigint AS engaged, CASE WHEN COUNT(a.id) FILTER (WHERE a.is_submitted) >= 5 THEN (COUNT(a.id) FILTER (WHERE a.is_answered))::double precision / (COUNT(a.id) FILTER (WHERE a.is_submitted)) ELSE NULL END AS answer_rate, CASE WHEN COUNT(a.id) FILTER (WHERE a.is_submitted) >= 5 THEN (COUNT(a.id) FILTER (WHERE a.is_engaged))::double precision / (COUNT(a.id) FILTER (WHERE a.is_submitted)) ELSE NULL END AS engagement_rate FROM bands b LEFT JOIN telemetry.applications_facts a ON a.score_bucket = b.bucket AND $__timeFilter(a.created_at) AND ('__ALL__' IN (${profile:sqlstring}) OR a.profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR a.ats_type IN (${ats:sqlstring})) GROUP BY b.ord, b.bucket ORDER BY b.ord",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "Reply Latency Summary (Days)",
+      "description": "Fastest, median, p90, and slowest employer reply times split by engaged vs rejected outcomes.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 48 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "fastest_days" }, "properties": [{ "id": "unit", "value": "d" }] },
+          { "matcher": { "id": "byName", "options": "median_days" }, "properties": [{ "id": "unit", "value": "d" }] },
+          { "matcher": { "id": "byName", "options": "p90_days" }, "properties": [{ "id": "unit", "value": "d" }] },
+          { "matcher": { "id": "byName", "options": "slowest_days" }, "properties": [{ "id": "unit", "value": "d" }] }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT reply_category, COUNT(*)::bigint AS samples, ROUND(MIN(reply_latency_days)::numeric, 1)::double precision AS fastest_days, ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY reply_latency_days))::numeric, 1)::double precision AS median_days, ROUND((PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY reply_latency_days))::numeric, 1)::double precision AS p90_days, ROUND(MAX(reply_latency_days)::numeric, 1)::double precision AS slowest_days FROM telemetry.applications_facts WHERE reply_latency_days IS NOT NULL AND $__timeFilter(outcome_at) AND ('__ALL__' IN (${profile:sqlstring}) OR profile_label IN (${profile:sqlstring})) AND ('__ALL__' IN (${ats:sqlstring}) OR ats_type IN (${ats:sqlstring})) GROUP BY reply_category ORDER BY samples DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "5. Kaggle & LLM Call Usage Over Time",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 55 }
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Daily LLM Calls by Provider & Model",
+      "description": "Mirrored from llm-audit.jsonl via `make grafana-sync` (zero prompt/résumé content).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 56 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "max"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", CASE WHEN model IS NOT NULL AND model <> '' THEN provider || ' / ' || model ELSE provider END AS metric, COUNT(*)::bigint AS value FROM telemetry.llm_audit_events WHERE $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Daily LLM Calls: Local vs Left Machine (§2.8)",
+      "description": "Audits how many calls stayed local on this machine vs crossed the network to Kaggle or remote providers.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 56 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Local" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Left machine" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", COUNT(*) FILTER (WHERE NOT left_machine)::bigint AS \"Local\", COUNT(*) FILTER (WHERE left_machine)::bigint AS \"Left machine\" FROM telemetry.llm_audit_events WHERE $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1 ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Daily LLM Prompt Volume by Task (Characters)",
+      "description": "Total system + user prompt characters sent per task (chat, tailor, cover_letter, classify, etc.).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 64 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", task AS metric, SUM(user_chars + system_chars)::bigint AS value FROM telemetry.llm_audit_events WHERE $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Local LLM Latency Over Time (p50 TTFT & Total)",
+      "description": "Daily p50 before-first-token and total call latency from llm-timings.jsonl (Ollama daemon measurements).",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 64 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "drawStyle": "line", "lineWidth": 2 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY before_first_token_ms) AS \"p50 before first token (ms)\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_ms) AS \"p50 total (ms)\" FROM telemetry.llm_call_timings WHERE total_ms IS NOT NULL AND $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1 ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "LLM Timing & Context-Cap Summary by Model",
+      "description": "Median latency, token generation rate, and context_full warnings (silent prompt truncation) from llm-timings.jsonl.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 72 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "p50_ttft_ms" }, "properties": [{ "id": "unit", "value": "ms" }] },
+          { "matcher": { "id": "byName", "options": "p50_total_ms" }, "properties": [{ "id": "unit", "value": "ms" }] },
+          {
+            "matcher": { "id": "byName", "options": "context_full_calls" },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "red", "value": 1 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT provider, COALESCE(model, 'default') AS model, COUNT(*)::bigint AS calls, ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY before_first_token_ms))::numeric, 0)::double precision AS p50_ttft_ms, ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_ms))::numeric, 0)::double precision AS p50_total_ms, ROUND(AVG(answer_tokens_per_s)::numeric, 1)::double precision AS avg_tok_per_s, COUNT(*) FILTER (WHERE context_full)::bigint AS context_full_calls FROM telemetry.llm_call_timings WHERE $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1, 2 ORDER BY calls DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Tailored Résumés Produced by Model (Weekly)",
+      "description": "Direct Postgres attribution from resumes.tailored_by — tracks fallback rates across models.",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 72 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('week', created_at) AS \"time\", tailored_by AS metric, COUNT(*)::bigint AS value FROM telemetry.tailored_resumes_facts WHERE $__timeFilter(created_at) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

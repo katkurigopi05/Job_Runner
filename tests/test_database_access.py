@@ -94,6 +94,7 @@ def test_only_privileged_entrypoints_resolve_the_maintenance_credential() -> Non
         "migrations/env.py",
         "scripts/backup.py",
         "scripts/database_roles.py",
+        "scripts/grafana_setup.py",
         "scripts/prune_postings.py",
     }
     readers = {
