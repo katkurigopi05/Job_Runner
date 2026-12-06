@@ -21,6 +21,8 @@ same corpus, around a years line that did not sit there.
 from __future__ import annotations
 
 import json
+import re
+import time
 import uuid
 from pathlib import Path
 
@@ -410,3 +412,63 @@ def test_the_patch_route_can_reach_the_column() -> None:
     from apps.api.routers.profiles import _UPDATE_FIELDS
 
     assert _UPDATE_FIELDS["max_required_experience_years"] == "max_required_experience_years"
+
+
+#: The two patterns before their whitespace was made unambiguous: `\s*\+?\s*`
+#: and `\s*[-–—]?\s*` split one run of spaces three ways, so a number followed
+#: by a long run took cubic time (800 spaces, a second; 2,000, sixteen).
+#: CodeQL py/polynomial-redos alerts #29 and #30.
+_OLD_YEARS = r"(?P<years>\d{1,2})\s*(?:[-–—]\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b"
+_OLD_NOT_A_DEMAND = (
+    r"\b(?:"
+    r"\d{1,2}\s*(?:[-–—]\s*\d{1,2})?\s*\+?\s*years?\s+ago"
+    r"|(?:past|last|next|coming|first)\s+\d{1,2}\s*\+?\s*years?"
+    r"|within\s+\d{1,2}\s*\+?\s*years?"
+    r"|every\s+\d{1,2}\s*\+?\s*years?"
+    r"|\d{1,2}\s*[-–—]?\s*year\s+(?:degree|program|programme|contract|course|rotation|visa)"
+    r"|commit(?:ment)?\s+to\s+\d{1,2}\s*\+?\s*years?"
+    r")"
+)
+
+
+@pytest.mark.parametrize("gap", [" " * 2_000, "\t" * 2_000], ids=["spaces", "tabs"])
+def test_a_long_run_of_spaces_after_a_number_is_read_at_once(gap: str) -> None:
+    text = f"Requirements\n5{gap}x years of Python experience\n3{gap}x years ago, every 2{gap}x"
+
+    started = time.perf_counter()
+    read_posting(text)
+
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "5+ years of Python",
+        "5 + years of Python",
+        "5 +years of Python",
+        "5years of Python",
+        "3-5 years of experience",
+        "3 – 5+ yrs experience",
+        "3 —5 + years experience",
+        "10   years of experience",
+        "2 years ago we launched",
+        "3 - 4 + years ago",
+        "a 4-year degree",
+        "a 4 - year degree",
+        "a 4 year programme",
+        "within the last 3 years",
+        "within 3+ years",
+        "every 2 + years",
+        "over the past 5 years",
+        "commitment to 2 years",
+        "1 2 years",
+        "3 -  years",
+    ],
+)
+def test_the_patterns_read_what_the_old_ones_read(line: str) -> None:
+    from packages.matching.experience import _NOT_A_DEMAND, _YEARS
+
+    for new, old in ((_YEARS, _OLD_YEARS), (_NOT_A_DEMAND, _OLD_NOT_A_DEMAND)):
+        before = [(m.span(), m.group(0)) for m in re.finditer(old, line, re.I)]
+        assert [(m.span(), m.group(0)) for m in new.finditer(line)] == before
