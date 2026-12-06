@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
@@ -29,6 +29,21 @@ from packages.tracking.tasks import checklist
 
 TASK_KIND = "interview_prep"
 INVITE_KINDS = ("interview", "assessment")
+#: Names the request the inbox makes when it starts prep for an invitation
+#: (`autostart`), so a redelivery finds that plan and the owner's own
+#: confirmation can tell it from theirs.
+_STARTED_FOR = UUID("6f1c4a2e-9b7d-5e3a-8c1f-2d4b6a8e0c17")
+
+
+def started_for(message_id: UUID) -> UUID:
+    """The request id of the prep the inbox started for this invitation."""
+    return uuid5(_STARTED_FOR, str(message_id))
+
+
+def _started_by_inbox(plan: InterviewPlan) -> bool:
+    """Whether the inbox started `plan`, for whichever delivery of the invitation."""
+    invitation = (plan.inputs or {}).get("invitation_id")
+    return bool(invitation) and plan.request_id == started_for(UUID(str(invitation)))
 
 
 class PrepInputError(ValueError):
@@ -277,6 +292,10 @@ async def confirm(
             .order_by(InterviewPlan.created_at.desc())
             .limit(1)
         )
+        if duplicate and selected is None and _started_by_inbox(duplicate):
+            # The inbox started this round for the owner. Their confirmation of
+            # the same invitation is its next revision, not that plan again.
+            selected = next(row for row in rounds if row.id == duplicate.round_id)
         if duplicate and selected is None:
             return duplicate
         if duplicate and selected and duplicate.round_id != selected.id:

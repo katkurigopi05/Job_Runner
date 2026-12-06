@@ -85,6 +85,8 @@ class RoutingResult:
     link_confidence: float | None = None
     #: Signals behind an inferred link, for the owner to sanity-check.
     link_signals: list[str] = field(default_factory=list)
+    #: The interview prep plan this invitation started (`interview.autostart`).
+    interview_plan_id: str | None = None
 
     @property
     def inferred(self) -> bool:
@@ -280,6 +282,13 @@ async def route_message(
         )
         if not duplicate:
             await ensure_task_for_outcome(session, application, routing.outcome_set)
+            # Prep starts on the task just opened (owner, 2026-12-06): local,
+            # and with nothing read out of the invitation's prose.
+            if routing.outcome_set == "interview" and message_row_id:
+                from packages.interview.autostart import start_from_invitation
+
+                plan = await start_from_invitation(session, application, message_row_id)
+                routing.interview_plan_id = str(plan.id) if plan else None
 
     await session.flush()
     log.info(
@@ -287,6 +296,7 @@ async def route_message(
         application_id=routing.application_id,
         classification=verdict.classification.value,
         outcome=routing.outcome_set,
+        interview_plan_id=routing.interview_plan_id,
     )
     return routing
 

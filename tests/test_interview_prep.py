@@ -63,8 +63,14 @@ async def test_invitation_to_mock_and_following_round(client, worker_session):
         "invitation_id": invitation["id"],
         "details": invitation["suggested"],
     }
+    # The invitation started a plan when it arrived (interview.autostart); the
+    # owner's confirmation is that round's next revision, and both run.
+    started = data["rounds"][0]["plans"][0]
+    assert invitation["round_id"] == started["round_id"]
     first = await post(client, path, body)
+    assert first["id"] != started["id"] and first["round_id"] == started["round_id"]
     assert (await post(client, path, {**body, "request_id": str(uuid4())}))["id"] == first["id"]
+    assert await run_once(worker_id="interview-test")
     assert await run_once(worker_id="interview-test")
     data = (await client.get(path)).json()
     round_ = data["rounds"][0]
@@ -150,7 +156,11 @@ async def test_invitation_to_mock_and_following_round(client, worker_session):
     data = (await client.get(path)).json()
     assert len(data["rounds"]) == 2
     first_round = next(item for item in data["rounds"] if item["id"] == first["round_id"])
-    assert [item["id"] for item in first_round["plans"]] == [updated["id"], first["id"]]
+    assert [item["id"] for item in first_round["plans"]] == [
+        updated["id"],
+        first["id"],
+        started["id"],
+    ]
     assert first_round["plans"][1]["inputs"]["details"]["date"] == "2026-12-03"
     assert any(item["kind"] == "round notes" for item in follow["progress"]["evidence"])
     assert (
@@ -189,7 +199,7 @@ async def test_phone_and_missing_resume(client, worker_session):
 
 
 async def test_interruption_resumes_last_committed_batch(client, worker_session, monkeypatch):
-    app = await seed(worker_session)
+    app = await seed(worker_session, invite=False)
     app.receipt_json = None
     await worker_session.commit()
     path = f"/applications/{app.id}/interview"
