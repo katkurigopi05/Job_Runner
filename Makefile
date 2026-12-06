@@ -1,5 +1,5 @@
 .PHONY: install rust lock up down migrate revision test lint fmt typecheck check \
-        check-crawler-locations check-migrations api worker workers mcp dab web web-install validate-seeds discover rescore fit-topics import-portals \
+        check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
         bench-matching eval-retrieval eval-paraphrased judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
@@ -98,6 +98,24 @@ mcp:
 # JOBRUNNER_DAB_PORT=5099 make dab
 dab:
 	$(PY)/python -m scripts.run_dab
+
+# Optional read-only Grafana telemetry sidecar (`127.0.0.1:3002`, off by default).
+# Provisions the `telemetry` schema (non-PII views) and least-privilege
+# `jobrunner_grafana` read-only role, mirrors llm-audit/llm-timings metadata,
+# and starts Grafana with three provisioned dashboards.
+grafana-setup:
+	$(PY)/python -m scripts.grafana_setup
+
+grafana-sync:
+	$(PY)/python -m scripts.grafana_setup --sync-only
+
+grafana-up:
+	docker compose up -d --wait postgres
+	$(PY)/python -m scripts.grafana_setup
+	docker compose --profile grafana up -d grafana
+
+grafana-down:
+	docker compose --profile grafana stop grafana
 
 # Sequential live validation. A Greenhouse API 404 is checked against the
 # rendered board before the slug is reported missing. Expect ~50 minutes.

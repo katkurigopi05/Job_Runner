@@ -1,0 +1,15 @@
+apiVersion: 1
+
+providers:
+  - name: Jobrunner Telemetry
+    orgId: 1
+    folder: Jobrunner
+    folderUid: jobrunner-telemetry
+    type: file
+    disableDeletion: true
+    editable: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards/json
+      foldersFromFilesStructure: false

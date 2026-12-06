@@ -1,0 +1,892 @@
+{
+  "uid": "jobrunner-crawler-worker-ops",
+  "title": "Jobrunner — Crawler & Worker Ops",
+  "description": "Read-only operational telemetry for queue_tasks throughput/failures/retries, worker heartbeats, per-host request budgets (§2.6), crawl runs, and company_issues.",
+  "tags": ["jobrunner", "ops", "crawler", "worker"],
+  "timezone": "browser",
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "kind",
+        "label": "Task kind",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "jobrunner-postgres"
+        },
+        "definition": "SELECT DISTINCT kind FROM telemetry.queue_tasks ORDER BY 1",
+        "query": "SELECT DISTINCT kind FROM telemetry.queue_tasks ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": ["All"],
+          "value": ["__ALL__"]
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "stage",
+        "label": "Issue stage",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "jobrunner-postgres"
+        },
+        "definition": "SELECT DISTINCT stage FROM telemetry.company_issues ORDER BY 1",
+        "query": "SELECT DISTINCT stage FROM telemetry.company_issues ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": ["All"],
+          "value": ["__ALL__"]
+        },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "1. Fleet & Queue Health",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Alive Workers",
+      "description": "Workers with a heartbeat within STALE_AFTER_S (90s) that have not cleanly stopped.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.worker_heartbeats WHERE state = 'alive'",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Stale Workers (>90s)",
+      "description": "Workers silent for more than 90 seconds without recording stopped_at (crashed, killed, or host slept).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.worker_heartbeats WHERE state = 'stale'",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pending Queue Depth",
+      "description": "Pending tasks currently waiting in queue_tasks (filtered by Task kind).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 250 },
+              { "color": "red", "value": 1500 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.queue_tasks WHERE status = 'pending' AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Expired Leases (Stuck)",
+      "description": "Running tasks whose lease_expires_at is in the past and awaiting reclaim.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.queue_tasks WHERE is_lease_expired AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Failed Tasks (Range)",
+      "description": "Tasks that exhausted retries and ended in status = 'failed' during the selected time range.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 25 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.queue_tasks WHERE status = 'failed' AND $__timeFilter(activity_at) AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Issues Needing Owner",
+      "description": "Unresolved company_issues where automated deep dive could not fix the board.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 10 },
+              { "color": "red", "value": 50 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*)::bigint AS value FROM telemetry.company_issues WHERE status = 'needs_owner' AND ('__ALL__' IN (${stage:sqlstring}) OR stage IN (${stage:sqlstring}))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "2. Queue Throughput, Retries & Latency",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Queue Completions by Status (Hourly)",
+      "description": "Finished queue_tasks per hour broken down by terminal status (done, failed, cancelled).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "done" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "failed" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "cancelled" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "max"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('hour', finished_at) AS \"time\", status AS metric, COUNT(*)::bigint AS value FROM telemetry.queue_tasks WHERE finished_at IS NOT NULL AND $__timeFilter(finished_at) AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring})) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Task Duration p50 & p95 by Kind",
+      "description": "Execution duration (finished_at - locked_at) percentiles for completed tasks in the selected range.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 60 },
+              { "color": "red", "value": 300 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "none",
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT kind, PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY duration_seconds) AS \"p50 (s)\", PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_seconds) AS \"p95 (s)\" FROM telemetry.queue_tasks WHERE duration_seconds IS NOT NULL AND $__timeFilter(finished_at) AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring})) GROUP BY kind ORDER BY 3 DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Queue Outcomes & Retries by Task Kind (Range)",
+      "description": "Volume, failure count, retry rate (attempts > 1), and average attempt duration per task kind.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "retry_rate" },
+            "properties": [
+              { "id": "unit", "value": "percentunit" },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "yellow", "value": 0.05 },
+                    { "color": "red", "value": 0.2 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "avg_duration_s" },
+            "properties": [{ "id": "unit", "value": "s" }]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "total", "desc": true }]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT kind, COUNT(*)::bigint AS total, COUNT(*) FILTER (WHERE status = 'done')::bigint AS done, COUNT(*) FILTER (WHERE status = 'failed')::bigint AS failed, COUNT(*) FILTER (WHERE status = 'pending')::bigint AS pending, COUNT(*) FILTER (WHERE status = 'running')::bigint AS running, COUNT(*) FILTER (WHERE attempts > 1)::bigint AS retried, CASE WHEN COUNT(*) > 0 THEN (COUNT(*) FILTER (WHERE attempts > 1))::double precision / COUNT(*) ELSE 0.0 END AS retry_rate, MAX(attempts) AS max_attempts, ROUND(AVG(duration_seconds)::numeric, 2)::double precision AS avg_duration_s FROM telemetry.queue_tasks WHERE $__timeFilter(activity_at) AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring})) GROUP BY kind ORDER BY total DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Recent Failed & Retried Tasks",
+      "description": "Latest tasks that failed or required multiple attempts, with truncated error summaries.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "duration_seconds" },
+            "properties": [{ "id": "unit", "value": "s" }]
+          }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(finished_at, locked_at, created_at) AS at, kind, status, attempts, ROUND(duration_seconds::numeric, 2)::double precision AS duration_seconds, NULLIF(error_summary, '') AS error_summary FROM telemetry.queue_tasks WHERE (status = 'failed' OR attempts > 1) AND $__timeFilter(activity_at) AND ('__ALL__' IN (${kind:sqlstring}) OR kind IN (${kind:sqlstring})) ORDER BY 1 DESC LIMIT 50",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "3. Worker Heartbeats & Crawl Runs",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Worker Fleet Heartbeats",
+      "description": "Every worker in worker_heartbeats with live/stale/stopped classification matching packages/core/heartbeat.py.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 23 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "seconds_since_seen" },
+            "properties": [{ "id": "unit", "value": "s" }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "state" },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "alive": { "color": "green", "text": "alive" },
+                      "stale": { "color": "red", "text": "stale" },
+                      "stopped": { "color": "orange", "text": "stopped" }
+                    }
+                  }
+                ]
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT worker_id, state, current_task_kind, ROUND(seconds_since_seen::numeric, 1)::double precision AS seconds_since_seen, tasks_completed, last_error_kind, pid, last_seen_at FROM telemetry.worker_heartbeats ORDER BY last_seen_at DESC",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Crawl Run Postings Delta",
+      "description": "Postings added, updated, and closed per crawl_runs cycle.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 23 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 15 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "mean"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT started_at AS \"time\", postings_new AS \"New\", postings_updated AS \"Updated\", postings_closed AS \"Closed\" FROM telemetry.crawl_runs WHERE $__timeFilter(started_at) ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Recent Crawl Runs",
+      "description": "Cycle completion status, company coverage, failure counts, and suspect empty-parse refusals.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 30 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "duration_seconds" },
+            "properties": [{ "id": "unit", "value": "s" }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "suspect_count" },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "red", "value": 1 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT started_at, trigger, status, ROUND(duration_seconds::numeric, 1)::double precision AS duration_seconds, companies_total, companies_fetched, companies_skipped, companies_failed, postings_new, postings_updated, postings_closed, suspect_count FROM telemetry.crawl_runs WHERE $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 30",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "4. Per-Host Rate Limits & Request Budgets (§2.6)",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 37 }
+    },
+    {
+      "id": 18,
+      "type": "piechart",
+      "title": "Crawl Time: Rate-Limit Wait vs Network",
+      "description": "Answers scripts/crawl_metrics.py: time spent obeying the §2.6 politeness floor vs actual network round-trip time.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 38 },
+      "fieldConfig": {
+        "defaults": { "unit": "s" },
+        "overrides": []
+      },
+      "options": {
+        "pieType": "donut",
+        "legend": { "displayMode": "table", "placement": "bottom", "values": ["value", "percent"] },
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT 'Waiting on §2.6 rate limit' AS bucket, COALESCE(SUM(waited_seconds), 0.0) AS seconds FROM telemetry.crawler_host_budgets WHERE requests > 0 UNION ALL SELECT 'In network request' AS bucket, COALESCE(SUM(network_seconds), 0.0) AS seconds FROM telemetry.crawler_host_budgets WHERE requests > 0",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Current Window Requests",
+      "description": "Shared request counter from crawler_request_budgets for the active global budget window.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 4, "x": 8, "y": 38 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "blue", "value": null }]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(requests), 0)::bigint AS value FROM telemetry.crawler_request_budgets",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "barchart",
+      "title": "Top 15 Hosts: Wait vs Network Time",
+      "description": "Cumulative rate-limit wait seconds vs network seconds on the busiest crawled hosts.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 38 },
+      "fieldConfig": {
+        "defaults": { "unit": "s" },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT host, ROUND(waited_seconds::numeric, 1)::double precision AS \"Waited (s)\", ROUND(network_seconds::numeric, 1)::double precision AS \"Network (s)\" FROM telemetry.crawler_host_budgets WHERE requests > 0 ORDER BY requests DESC LIMIT 15",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Per-Host Request Budgets & Pacing",
+      "description": "Cumulative requests, active delay floor, average network latency, and rate-limit wait share per host.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 46 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "delay_seconds" }, "properties": [{ "id": "unit", "value": "s" }] },
+          { "matcher": { "id": "byName", "options": "waited_seconds" }, "properties": [{ "id": "unit", "value": "s" }] },
+          { "matcher": { "id": "byName", "options": "network_seconds" }, "properties": [{ "id": "unit", "value": "s" }] },
+          { "matcher": { "id": "byName", "options": "avg_network_ms" }, "properties": [{ "id": "unit", "value": "ms" }] },
+          { "matcher": { "id": "byName", "options": "wait_share" }, "properties": [{ "id": "unit", "value": "percentunit" }] }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "requests", "desc": true }]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT host, requests, delay_seconds, ROUND(waited_seconds::numeric, 1)::double precision AS waited_seconds, ROUND(network_seconds::numeric, 1)::double precision AS network_seconds, ROUND(avg_network_ms::numeric, 0)::double precision AS avg_network_ms, wait_share, next_allowed_at, updated_at FROM telemetry.crawler_host_budgets ORDER BY requests DESC, updated_at DESC LIMIT 50",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "5. Company Issues & Failing Boards",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 54 }
+    },
+    {
+      "id": 23,
+      "type": "barchart",
+      "title": "Open Company Issues by Category & Status",
+      "description": "Breakdown of unresolved company_issues (noted, queued, needs_owner) by failure category.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 55 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT category, COUNT(*) FILTER (WHERE status = 'noted')::bigint AS noted, COUNT(*) FILTER (WHERE status = 'queued')::bigint AS queued, COUNT(*) FILTER (WHERE status = 'needs_owner')::bigint AS needs_owner FROM telemetry.company_issues WHERE status <> 'fixed' AND ('__ALL__' IN (${stage:sqlstring}) OR stage IN (${stage:sqlstring})) GROUP BY category ORDER BY (COUNT(*)) DESC LIMIT 20",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Company Issues Opened vs Resolved (Daily)",
+      "description": "Daily issue inflow against automated/manual resolution rate.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 55 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "bars", "fillOpacity": 65 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Opened" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Resolved" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH opened AS (SELECT date_trunc('day', noted_at) AS day, COUNT(*)::bigint AS cnt FROM telemetry.company_issues WHERE $__timeFilter(noted_at) AND ('__ALL__' IN (${stage:sqlstring}) OR stage IN (${stage:sqlstring})) GROUP BY 1), resolved AS (SELECT date_trunc('day', resolved_at) AS day, COUNT(*)::bigint AS cnt FROM telemetry.company_issues WHERE resolved_at IS NOT NULL AND $__timeFilter(resolved_at) AND ('__ALL__' IN (${stage:sqlstring}) OR stage IN (${stage:sqlstring})) GROUP BY 1) SELECT COALESCE(o.day, r.day) AS \"time\", COALESCE(o.cnt, 0)::bigint AS \"Opened\", COALESCE(r.cnt, 0)::bigint AS \"Resolved\" FROM opened o FULL OUTER JOIN resolved r ON o.day = r.day ORDER BY 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Actionable Open Company Issues",
+      "description": "Prioritized open issues (needs_owner first, then highest times_noted) with deep-dive diagnosis and fix guidance.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 14, "x": 0, "y": 63 },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT company_name, ats_type, stage, status, category, times_noted, diagnosis, fix, last_noted_at FROM telemetry.company_issues WHERE status <> 'fixed' AND ('__ALL__' IN (${stage:sqlstring}) OR stage IN (${stage:sqlstring})) ORDER BY (status = 'needs_owner') DESC, times_noted DESC, last_noted_at DESC LIMIT 100",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "table",
+      "title": "Boards with Consecutive Crawl Failures",
+      "description": "Verified or active company boards currently failing crawls and how long since last success.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": { "h": 8, "w": 10, "x": 14, "y": 63 },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "failing_hours" }, "properties": [{ "id": "unit", "value": "h" }] }
+        ]
+      },
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT company_name, ats_type, consecutive_failures, last_status, ROUND(failing_hours::numeric, 1)::double precision AS failing_hours, last_attempt_at, NULLIF(error_summary, '') AS error_summary FROM telemetry.company_crawl_health WHERE consecutive_failures > 0 ORDER BY consecutive_failures DESC, last_attempt_at DESC LIMIT 50",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}
