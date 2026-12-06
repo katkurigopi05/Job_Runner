@@ -1,49 +1,159 @@
-# Job_Runner
+# Jobrunner
 
-A local job-search and application workbench that turns postings into evidence-backed matches, tailored résumés, and reviewable application packets. You own the data and approve what gets submitted.
+A local, single-user job-application agent. It finds postings on company careers pages, scores them against your profile, tailors your résumé for each one, fills the employer's real application form in a headless browser, and then **waits for you**. Nothing is submitted until you approve it.
 
-Built to explore the engineering behind dependable AI workflows: async ingestion, retrieval evaluation, source attribution, browser automation, durable queues, and human review.
+It runs on your own machine at no recurring cost. Résumés, browser sessions and screenshots stay in local storage.
 
-**Measured retrieval result ([500-query paraphrased evaluation report](docs/evaluations/paraphrased-500-results-2026-11-03.md)):** on 500 paraphrased queries, **original posting found in the top five** rose from **330 / 500 (66.0%)** with the shipped baseline to **358 / 500 (71.6%)** with Qwen semantic candidates (**+5.6 percentage points**). The benchmark measured whether the exact source posting each paraphrased question was written from appeared in the five results shown across a read-only snapshot of 19,245 open postings.
+<p align="center">
+  <a href="docs/media/jobrunner-brag.mp4"><img src="docs/media/jobrunner-brag.gif" alt="Jobrunner in 22 seconds: scored match cards, a tailored résumé line, a question the agent would not guess, and the Approve & submit button" width="880"></a>
+  <br>
+  <sub>22 seconds, recorded from <code>make demo</code>'s synthetic data. <a href="docs/media/jobrunner-brag.mp4">Watch with sound (MP4)</a>.</sub>
+</p>
+
+## What it does
+
+| Step | What happens | Where |
+| --- | --- | --- |
+| **Find** | Reads careers pages and ATS job boards (Greenhouse, Lever, Ashby, Workable, Workday, Rippling, Breezy, iCIMS, and pages with schema.org job data), and discovers new boards to add to the registry. | `packages/crawler` |
+| **Score** | Scores each posting against your profile and shows its working: title and body match, the skills you already have, work authorization, required years. | `packages/matching` |
+| **Tailor** | Rewrites résumé bullets and a cover letter for the posting. With the fabrication guard on (the default), a rewrite may not add a skill, employer, date, credential or metric that its source does not support. | `packages/tailor` |
+| **Fill** | Opens the employer's apply form in Playwright and fills it through a per-ATS adapter. A question it cannot answer from your profile parks the application with the employer's exact wording. | `packages/ats` |
+| **Hold** | Every filled application waits in the review queue. You read the diff, answer what it would not guess, and approve or reject. | `apps/web`, `/review` |
+| **Track** | Recruiter replies arrive at a per-application `+alias` address, are classified on your machine, and are routed back to the application as an outcome and a task. An interview invitation starts a local prep plan. | `packages/inbox`, `packages/tracking`, `packages/interview` |
+
+## What it will not do
+
+These are correctness rules, enforced in code and covered by tests:
+
+- **Submit without you.** `AUTO_SUBMIT=false` is the shipped default. Auto-submit is an opt-in per profile, and only above a match-score threshold.
+- **Generate legal answers.** Work-authorization, sponsorship and employment-history answers are copied word for word from your profile, never written by a model.
+- **Guess.** A question it cannot answer sets the status to `needs_review` and shows you the exact question. It is never left blank or made up.
+- **Get around a block.** No captcha solving, bot-detection evasion or proxy rotation. A blocked site ends as `manual_completion_required`, and you finish that application by hand.
+- **Crawl rudely.** It honours `robots.txt`, `Crawl-delay` and `Retry-After`, and waits at least 5 seconds between requests to the same host.
+- **Leak.** Everything binds to `127.0.0.1`. ATS passwords are encrypted (Fernet), and secrets never reach the database in plain text or the logs. The only text that leaves the machine is a model call to a provider you chose, and that call is logged.
 
 ## Architecture
 
+### System
+
 ```mermaid
-flowchart LR
-    UI[Next.js 15 dashboard] --> API[FastAPI · loopback only]
-    API --> DB[(PostgreSQL · asyncpg · pgvector)]
-    DB --> Q[Postgres queue · SKIP LOCKED]
-    Q --> W[Playwright worker · ATS adapters]
-    W --> R[Pluggable LLM Router]
-    R --> G[Fabrication Guard]
-    G --> H[Human review · AUTO_SUBMIT=false]
-    H --> W
-    API --> S[Grounded retrieval and Q&A]
-    S --> DB
-    I[Linked invitation or phone note] --> UI
-    API --> IP[Interview rounds and prep plans]
-    IP --> DB
-    Q --> IW[Interview worker checkpoints]
-    IW --> PUB[Public search, URLs and GitHub excerpts]
-    IW --> K[Kaggle Qwen 27B]
-    IW --> QE[Local Qwen 4B embeddings]
-    IW --> DB
-    QE --> DB
-    DB --> RC[(Optional Redis HNSW cache)]
+flowchart TB
+    browser["Browser"] --> web
+    mcpclient["MCP client"] --> mcp
+
+    subgraph local["Your machine · everything binds 127.0.0.1"]
+        web["Next.js dashboard · :3001"] -- "/api proxy" --> api["FastAPI · :8000"]
+        mcp["MCP server"] --> api
+        api <--> db[("PostgreSQL + pgvector<br/>data and task queue")]
+        db <--> worker["Worker processes<br/>FOR UPDATE SKIP LOCKED"]
+        api --> llm["LLM router"]
+        worker --> llm
+        llm --> ollama["Ollama · local models"]
+        worker --> store["./storage and Fernet vault<br/>résumés · PDFs · screenshots · ATS passwords"]
+    end
+
+    worker -- "robots.txt · ≥5 s per host" --> boards["Careers pages<br/>and ATS boards"]
+    worker -- "Playwright · ATS adapters" --> forms["Employer<br/>apply forms"]
+    worker --> mail["Gmail inbox · IMAP<br/>+alias per application"]
+    api --> github["GitHub API"]
+    llm -. "only when you name it" .-> remote["Remote models"]
 ```
 
-PostgreSQL is the system of record. Résumés, browser sessions, and screenshots stay in local storage. The dashboard proxies API requests over loopback. This is a single-user development tool; it has no network-facing authentication layer.
+There is no message broker: PostgreSQL holds both the data and the work queue. The API and the workers are separate processes that meet in the database. The dashboard's live status comes from the API tailing `application_events`, the log every status change writes.
 
-## Engineering highlights
+### The worker's task kinds
 
-- **Adversarial Tailoring Guard:** source-scoped evidence checks reject invented skills, dates, credentials, metrics, and claims borrowed from another résumé entry. Tests include adversarial rewrites; review exposes accepted changes and rejected attempts.
-- **ATS Contract:** adapters in `packages/ats/` share inspection, field mapping, fill reports, and explicit failure reasons. Unknown answers park the application with the employer's exact question. CAPTCHA and unsupported flows require manual completion.
-- **Grounded Q&A:** keyword constraints, model-specific chunk retrieval, reciprocal rank fusion, and citations tie answers to stored postings. Counts and application states come from SQL. Retrieval benchmarks measure fidelity separately from human relevance.
-- **Graph retrieval:** project technologies connect to directly required job skills, with source-backed paths and recurring résumé skill gaps in the assistant. See [GraphRAG scope and sources](docs/GRAPH_RAG.md).
-- **Job-first project tailoring:** Resume Studio can check current public projects through GitHub MCP, rank by direct requirement coverage, and preview guarded description rewrites using Kaggle 27B. Saving retains the approved wording for PDF and DOCX without changing imported project records.
-- **Live GitHub code evidence:** Resume Studio can match a posting to bounded, commit-pinned source checks and propose project claims for your approval. See [Live GitHub code evidence](#live-github-code-evidence).
-- **Durable execution:** PostgreSQL leases and `FOR UPDATE SKIP LOCKED` support retries; a state machine and append-only events record progress. A submission ledger fences duplicate attempts.
-- **Replaceable model providers:** local and explicitly selected remote providers share routing and audit boundaries. No production request silently falls back to test stubs.
+Every handler is idempotent, because delivery is at least once. Retries back off by kind, a handler past its kind's time limit is stopped, and finished tasks are pruned after a week.
+
+| Kind | Does |
+| --- | --- |
+| `crawl`, `crawl_company` | Read each verified board in the registry; record new, changed and closed postings |
+| `discover`, `discover_company` | Find a company's careers board and verify it before it joins the registry |
+| `deep_dive_company` | Look into companies a crawl could not read. Runs only when you ask (`make deep-dive`) |
+| `rescore` | Score postings against each profile |
+| `apply` | Pick the résumé, tailor it, open the form, fill it, and hold it for review |
+| `inbox` | Poll the inbox, classify replies (rules first, then a local model), and route them |
+| `interview_prep` | Build or research an interview plan for a confirmed round |
+
+Discovery runs only when nothing else is waiting.
+
+### An application's life
+
+Every status change goes through `packages/core/state.py::transition()`, which checks the edge and appends an `ApplicationEvent`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running: a worker claims it
+    running --> needs_review: filled, held for you
+    running --> needs_otp: the site sent a code
+    running --> submitted: auto-submit (opt-in)
+    running --> failed: blocked or unsupported
+    needs_otp --> running: you enter the code
+    needs_review --> running: you approve
+    needs_review --> failed: you reject
+    needs_review --> submitted: you sent it yourself
+    failed --> submitted: you finished it by hand
+    submitted --> [*]
+```
+
+The two edges into `submitted` from `needs_review` and `failed` are owner-only: the worker can never take them, so a redelivered task cannot revive a finished application.
+
+### From posting to reply
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Job board
+    participant W as Worker
+    participant DB as PostgreSQL
+    participant M as Model (local by default)
+    participant You
+    participant E as Employer form
+    participant I as Inbox
+
+    W->>B: crawl (robots.txt, 5 s per host)
+    W->>DB: postings, requirements, scores
+    You->>DB: queue an application from Matches
+    W->>M: rewrite bullets for this posting
+    M-->>W: rewrite, checked by the fabrication guard
+    W->>E: fill the form (Playwright adapter)
+    W->>DB: needs_review, with the diff and any unanswered question
+    You->>DB: approve
+    W->>E: submit
+    I-->>W: a reply to the application's +alias address
+    W->>M: classify locally
+    W->>DB: outcome, task, interview prep plan
+```
+
+### Code map
+
+| Path | Holds |
+| --- | --- |
+| `apps/api` | FastAPI app: one router per resource, the assistant (`/chat`), and the live status stream |
+| `apps/worker` | The worker loop, its handlers and the apply pipeline |
+| `apps/web` | Next.js 15 dashboard with hand-rolled components; proxies `/api/*` to the API over loopback |
+| `apps/mcp` | MCP server; every tool goes through the HTTP API, and none submits |
+| `apps/dab` | Optional read-only Data API Builder on 127.0.0.1:5050 |
+| `packages/core` | Models, the state machine, the queue, the vault, settings |
+| `packages/crawler` | Board readers, discovery, the registry, robots.txt and the per-host rate limiter |
+| `packages/matching` | Scoring, eligibility and experience reading, filters, résumé choice, retrieval |
+| `packages/tailor` | Bullet and cover-letter rewriting, the fabrication guard, the review diff, PDF and DOCX output |
+| `packages/ats` | The adapter contract (`base.py`) and one adapter per ATS: Greenhouse, Lever, Ashby, Workable |
+| `packages/llm` | The provider interface, task routing, and the local and opt-in remote providers |
+| `packages/inbox` | IMAP polling, the `+alias` address, classification, routing |
+| `packages/tracking`, `packages/interview` | Outcomes, tasks and reminders; interview rounds and plans |
+| `packages/github` | Project import, and the repository evidence the résumé guard may cite |
+| `rust/pattern-search-rs` | Optional Rust skill matcher (`make rust`); Python's `re` gives the same answers, slower |
+
+### Models
+
+All model calls go through `LLMProvider` (`packages/llm/provider.py`) and a task router.
+
+- **Local by default.** The assistant answers from Ollama on your machine unless you choose otherwise, and inbox classification never leaves it.
+- **Remote only when named.** Gemini, OpenRouter, Anthropic, Ollama's hosted models or your own Kaggle notebook answer only a task you route to them. Nothing falls back silently, and a hosted model is never labelled local.
+- **Recruiter mail stays local** unless you share it for one question.
+- **Tests never reach a network model.** They use `StubProvider`, which production never falls back to.
 
 ## Quickstart
 
@@ -53,59 +163,13 @@ Prerequisites: Python 3.12, Node.js 22, npm, Docker with Compose v2, and native 
 make demo
 ```
 
-This installs missing dependencies, starts loopback-only PostgreSQL, migrates a separate `jobrunner_demo` database, seeds synthetic fixtures, and starts the API and dashboard. Open **http://127.0.0.1:3001**. Ports 8000 and 3001 must be available. Ctrl-C stops the foreground demo services; `make down` stops the database without deleting its volume.
+This installs missing dependencies, starts loopback-only PostgreSQL, migrates a separate `jobrunner_demo` database, seeds synthetic fixtures, and starts the API and dashboard. Open **http://127.0.0.1:3001**. Ports 8000 and 3001 must be free; if they are not, use `DEMO_API_PORT=18000 DEMO_WEB_PORT=13001 make demo`. Ctrl-C stops the demo; `make down` stops the database without deleting its volume.
 
-Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes` (internships, certifications, and three synthetic GitHub imports), and `/tracker` (interview, assessment, awaiting, and rejected outcomes). Rerunning preserves reviewer edits. All job links use reserved `demo.invalid`; nothing is sent. Fixture scores are illustrative. The demo starts no worker and needs no LLM or GitHub credentials. Live assistant generation requires a configured local model.
+Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes`, and `/tracker` (interview, assessment, awaiting and rejected outcomes). All job links use the reserved `demo.invalid` domain, so nothing is sent. The demo starts no worker and needs no model or GitHub credentials. `DEMO_INTERVIEW=1 make demo` adds an interview round: see [Interview prep](docs/INTERVIEW_PREP.md).
 
-To prepare without starting servers: `DEMO_PREPARE_ONLY=1 make demo`. The isolated settings and artifacts live under ignored `storage/demo/`. Set `DEMO_ROOT` to an absolute temporary directory to keep all demo files outside the checkout. If the default ports are occupied, use `DEMO_API_PORT=18000 DEMO_WEB_PORT=13001 make demo`.
+## Running it on your own profile
 
-## Interview prep
-
-```bash
-DEMO_INTERVIEW=1 make demo
-```
-
-1. In **Tracker**, open **Prepare for interview** on the synthetic application at `interview-demo.example.com`. Its invitation has already started a round, with "Schedule details are open." Choose **Reschedule or correct this round**, select the fixture invitation, and confirm its suggested date, time zone, and topics.
-2. Open **What should I practice in the next hour?** and **Requirement coverage**. The synthetic guide supports Python practice, the repository excerpt supports a project discussion, and production Kubernetes appears as a gap. Expand **Research and sources** to see why the senior system-design report was discounted.
-3. Start a mock interview, answer the question and follow-up, then review the three rubric comments. Record what was actually asked under **After the interview**. Use **Reschedule or correct this round** to preserve the earlier revision. Open **Research decisions and checkpoints** to inspect the worker's selected action and evidence count.
-
-For a live application, an interview invitation that reaches the inbox starts a local plan by itself: no research, no model, and no date or topics until you confirm them. Use the same tracker action to confirm the round, or to start one from a phone note. With older submissions, select the version actually sent or mark it unknown. If the posting record is missing or changed, paste the description from your original copy. To run just interview work, start `.venv/bin/python -m apps.worker.run --only interview_prep`. Existing custom worker allowlists need **Interview prep** enabled in **Worker controls**.
-
-Configure [Kaggle Qwen 27B](docs/KAGGLE_ASSISTANT.md) and opt in on the confirmation form to use live planning and synthesis. The separate recruiter-mail checkbox controls inclusion of invitation or phone-note excerpts. The mock has its own per-turn sharing control. The browser shows the saved local plan and evidence during a provider outage. A queued retry continues from the last saved batch. After retries are exhausted, **Resume research** can enqueue that revision again. Set `INTERVIEW_BRAVE_API_KEY` for search, or supply public URLs for research without a search key.
-
-For a reproducible Chromium check against the running demo, run
-`cd apps/web && node e2e/interview-live.mjs`. Use `CHROMIUM_EXECUTABLE` to point at an existing Chromium binary.
-
-### Compare retrieval and inspect recovery
-
-```bash
-# Local PostgreSQL migrated to head, with the Docker Compose Redis profile running.
-.venv/bin/python -m pip install -e '.[redis]'
-docker compose --profile redis up -d redis
-# Use a clean demo database for the seeded comparison.
-JOBRUNNER_ENV_FILE=storage/demo/demo.env .venv/bin/python -m scripts.interview_vectors compare --synthetic
-RUN_REDIS_TESTS=1 .venv/bin/pytest -q tests/test_interview_prep.py tests/test_vector_backends.py
-JOBRUNNER_ENV_FILE=storage/demo/demo.env .venv/bin/python -m scripts.eval_interview
-```
-
-Redis is optional. Set `INTERVIEW_QWEN_EMBEDDINGS=true` with the [local Qwen query embedder](docs/VECTOR_BACKENDS.md) to index new evidence. For saved plans, run `python -m scripts.interview_vectors embed PLAN_ID`. The two cache namespaces are independent of the 384-dimensional posting index. Run `python -m scripts.interview_vectors sync postings` and `… sync interviews` to reconcile updates and deletions. Use `--batch-size` and `--max-batches` to checkpoint a partial pass, and `--rebuild` to recreate the selected cache. Set `QWEN_VECTOR_BACKEND=redis_hnsw` after syncing, and switch it back to `pgvector` to use the default PostgreSQL paths. The live comparator accepts `compare --application APP_ID --round ROUND_ID --company COMPANY_ID --query "a retrieval question"`, with repeatable `--query` flags.
-
-**Measured in the local Linux workspace** with PostgreSQL 17.12, pgvector 0.8.0, Redis 7.4.7 and RediSearch 2.10.20. The three-vCPU AMD EPYC 9V74 seed-42 run used 512 synthetic 2,560-dimensional vectors per index and 24 queries per group. Times include PostgreSQL validation of Redis hits.
-
-| Query group | Recall@10 | Exact PG p50 / p95 | Redis p50 / p95 |
-| --- | ---: | ---: | ---: |
-| Posting chunks | 1.000 | 10.95 / 13.25 ms | 5.83 / 9.07 ms |
-| Company-filtered chunks | 1.000 | 6.09 / 9.27 ms | 4.86 / 8.54 ms |
-| Application evidence | 1.000 | 6.22 / 8.92 ms | 6.50 / 9.30 ms |
-| Application, company and round | 1.000 | 4.92 / 5.77 ms | 5.02 / 7.03 ms |
-
-Sync took 0.73 s for postings and 0.57 s for interview evidence. Redis memory increased by 40.2 MB across both indexes and their hashes. Each vector index reported 10.28 MiB. PostgreSQL reported 3.38 MB for the posting vector relation and 3.30 MB for the interview vector relation. The queries reuse a small set of generated vectors. This run measures index fidelity and loopback cost. Representative production-corpus recall, end-to-end relevance, and live Kaggle latency need live data. PostgreSQL remains the default.
-
-`tests/test_interview_prep.py` exercises the fixture's cited Python project, the unsupported production requirement, and interruption recovery. In the recovery case, the second worker attempt reuses the public excerpt checkpoint and completes the plan without re-reading it. Grade evidence from **Grade evidence relevance** on a plan. The evaluation command reports citation resolution, relevance of judged coverage excerpts, and the independent live label count separately from ANN recall. With at least 30 independent labels across five companies, it compares a ridge ranker and the baseline on a company-held-out judged pool in shadow. The workspace had **zero independent live labels**. No ranker was trained or promoted.
-
-## Configuration
-
-For your own profile, copy `.env.example` to `.env`, then run:
+Copy `.env.example` to `.env`, then:
 
 ```bash
 make install
@@ -121,62 +185,31 @@ make web
 make worker  # starts real queued work; configure your profile first
 ```
 
-Select `LLM_PROVIDER=ollama` (and install/pull the local model) before real tailoring; `.env.example` sets `LLM_PROVIDER=stub` for tests and offline checks. See [docs/USAGE.md](docs/USAGE.md) for provider setup, dashboard routes, and troubleshooting.
-
-The complete environment template is [.env.example](.env.example); defaults are defined in `packages/core/config.py`.
+Select `LLM_PROVIDER=ollama` (and pull the local model) before real tailoring; `.env.example` sets `LLM_PROVIDER=stub` for tests and offline checks. [docs/USAGE.md](docs/USAGE.md) covers provider setup, dashboard routes and troubleshooting. The full template is [.env.example](.env.example); defaults live in `packages/core/config.py`.
 
 | Setting | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL with pgvector; Compose uses a public local-development credential |
 | `AUTO_SUBMIT=false` | Keep the approval gate; profiles also have their own opt-in |
-| `LLM_PROVIDER`, `LLM_TASK_*` | Select model routing; `stub` is for tests/demo fixtures, `ollama` for local inference |
-| `OLLAMA_*`, provider API keys | Configure only providers you explicitly choose; remote calls can transmit résumé text |
-| `GITHUB_USERNAME`, `GITHUB_TOKEN` | Project import. The existing read-only token also enables indexed code search and permitted private repository reads. |
-| `TAILOR_LIVE_GITHUB_CODE` | Add live GitHub coverage to automatic application review. Defaults to `false`. |
+| `LLM_PROVIDER`, `LLM_TASK_*` | Model routing; `stub` for tests and the demo, `ollama` for local inference |
+| `TAILOR_FABRICATION_GUARD` | On by default. Off, a rewrite the guard would refuse is kept and marked unverified in the review diff |
+| `OLLAMA_*`, provider API keys | Configure only providers you choose; remote calls can carry résumé text |
+| `GITHUB_USERNAME`, `GITHUB_TOKEN` | Project import, and the code evidence Resume Studio can cite |
 | `VAULT_KEY`, `VAULT_ROOT` | Encrypt ATS credentials; generate a key with `make vault-key` |
-| `STORAGE_ROOT` | Local résumés, artifacts, and browser state; excluded from git and Docker |
+| `STORAGE_ROOT` | Local résumés, artifacts and browser state; excluded from git and Docker |
 | `JOBRUNNER_ENV_FILE` | Select a private settings file outside the checkout |
-| `QWEN_VECTOR_BACKEND` | `pgvector` (exact default) or optional `redis_hnsw` for the Qwen chunk vectors |
+| `QWEN_VECTOR_BACKEND` | `pgvector` (default) or the optional `redis_hnsw` cache for Qwen chunk vectors |
 
-Optional vector setup, and the latency/Recall@10 benchmark run before bge-small's chunk vectors were dropped: [docs/VECTOR_BACKENDS.md](docs/VECTOR_BACKENDS.md). For live workflows, see [docs/USAGE.md](docs/USAGE.md). Architecture specifications live in [CLAUDE.md](CLAUDE.md); design experiments and limitations live under `docs/`.
+## Engineering notes
 
-## Live GitHub code evidence
+- **Measured retrieval.** On 500 paraphrased queries over a read-only snapshot of 19,245 open postings, the original posting appeared in the top five for **330 (66.0%)** with the shipped baseline and **358 (71.6%)** with Qwen semantic candidates. [Report](docs/evaluations/paraphrased-500-results-2026-11-03.md).
+- **Grounded assistant.** Counts and application states come from SQL, and answers cite stored postings. It combines keyword constraints, chunk retrieval and reciprocal rank fusion, and adds [graph retrieval](docs/GRAPH_RAG.md) for recurring skill gaps. It is one model call over text the application read first, not an agent with tools.
+- **ATS contract.** Adapters share inspection, field mapping, fill reports and explicit failure reasons; selectors live in one `SELECTORS` table per adapter.
+- **Durable execution.** Postgres leases with `SKIP LOCKED`, per-kind retries and time limits, an append-only event log, and a submission ledger that fences duplicate attempts.
+- **Resume Studio.** Ranks your GitHub projects against a posting and checks claims against [commit-pinned source files](docs/GITHUB_CODE_EVIDENCE.md) before you approve them.
+- **Interview prep.** An invitation starts a local plan; research and Kaggle synthesis are opt-in per round. [Details and benchmarks](docs/INTERVIEW_PREP.md).
 
-Sync projects through the existing GitHub connection. Open **Resume Studio**
-at `/resumes/studio`, paste the job description, select **Use live GitHub code
-evidence**, and synthesize a draft. Turn on model rewriting if you also want
-guarded revisions to bullets from your résumé and confirmed records.
-
-Studio prioritizes required skills, shows preferred skills and alternatives, and
-compares them with the résumé and confirmed internship and certification records.
-The GitHub check ranks relevant imported repositories, reads their current
-default-branch commit and tree, and verifies only selected file blobs. GitHub's
-indexed code-search results suggest paths. If the index is unavailable the
-pinned tree can still provide verifiable matches. Each finding is labeled
-**Declared**, **Implemented**, **Documented**, or **Insufficient**.
-
-Choose wording and confirm your contribution for each Projects claim you want to
-keep. Leave a claim unchecked to skip it. Saving rechecks approved claims at the
-current commit and reads back the rendered PDF before creating a new version.
-Approved claims become Projects bullets in that version.
-For example, a Python handler with an AWS Lambda response in
-`src/lambda.py` supports the suggestion “Implemented a Python handler for AWS
-Lambda.” The file and line range appear in Studio. Only the approved wording
-appears in the résumé.
-
-The check reads up to four repositories and ten files per repository, with a
-64 KiB limit per source file. Forks and excluded repositories are skipped.
-Private repositories need a token with read access and remain subject to the
-existing Projects inclusion rules. Repository code stays out of model prompts,
-and private permalinks stay out of résumé output. A small in-memory cache holds
-derived signals for public files and uses the current commit in its key.
-
-Implementation detection covers selected Python, FastAPI, AWS, Docker,
-Kubernetes, and GitHub Actions patterns. Static checks cannot establish runtime
-behavior, production deployment, or authorship. Source the rules cannot validate
-may still appear as a declaration or documentation. The optional worker setting
-adds a coverage report to application review. New code-backed claims are approved
-in Studio through the existing résumé version workflow.
+More: [vector backends](docs/VECTOR_BACKENDS.md), [ML evaluation](docs/ML_EVALUATION.md), [build phases](docs/BUILD_PHASES.md). Design notes for contributors are in [CLAUDE.md](CLAUDE.md) and the `CLAUDE.md` beside each package.
 
 ## Development and license
 
