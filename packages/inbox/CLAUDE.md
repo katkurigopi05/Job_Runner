@@ -186,3 +186,17 @@ checkpoint and still create only one pending successor.
 This schedule also belongs in the main PostgreSQL database. A separate timer
 database would add a second durability boundary and could lose the next poll
 after committing mail, or poll twice after committing only the timer.
+
+### An interview invitation starts prep (2026-12-06)
+
+Owner: "the interview preparation should start any companies send ready for
+interview". When a reply routes as an interview, and is not a redelivery of one
+already recorded, `route_message` opens the interview task as before and then
+`interview.autostart.start_from_invitation` starts a round on it, with its first
+plan. Local only: no web research, no model, nothing of the mail sent anywhere.
+Nothing is read out of the prose either, because the owner confirms the date,
+time and topics, and the task's due date stays theirs. Their confirmation of the
+same invitation becomes that round's next revision (`service._started_by_inbox`)
+rather than returning the started plan. It runs in a savepoint, so a prep
+failure is logged by kind and the reply keeps its record and task. An
+assessment opens its task only, as before. `tests/test_interview_autoprep.py`.

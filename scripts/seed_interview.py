@@ -38,7 +38,8 @@ DESCRIPTION = (
 )
 
 
-async def seed(session: AsyncSession, *, commit: bool = True) -> Application:
+async def seed(session: AsyncSession, *, commit: bool = True, invite: bool = True) -> Application:
+    """The demo application; with `invite`, its invitation routed (which starts prep)."""
     await session.execute(text("SELECT pg_advisory_xact_lock(731942117)"))
 
     async def add(model, record_key, **values):
@@ -129,6 +130,10 @@ async def seed(session: AsyncSession, *, commit: bool = True) -> Application:
         description="Implemented Python regression tests for an offline model evaluation harness.",
         dependency_technologies=["pytest"],
     )
+    if not invite:
+        if commit:
+            await session.commit()
+        return app
     await route_message(
         session,
         InboundEmail(
