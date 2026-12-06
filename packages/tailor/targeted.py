@@ -54,6 +54,7 @@ PDF that comes out.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -723,24 +724,33 @@ async def revise(
     )
     corpus = SourceCorpus.from_resume(parsed, linked=linked, verified=verified, kinds=kinds)
 
-    rewrites: list[BulletRewrite] = []
-    outcomes: list[Outcome] = []
-    for index, bullet in enumerate(plan.bullets):
+    async def revise_one(index: int, bullet: str) -> tuple[BulletRewrite, Outcome | None]:
         targets = plan.targets.get(index)
         if not targets:
-            rewrites.append(BulletRewrite(original=bullet, tailored=bullet))
-            continue
+            return BulletRewrite(original=bullet, tailored=bullet), None
         asked = {target.term for target in targets}
         off_limits = tuple(term.term for term in plan.terms if term.term not in asked)
         spelled = _spelled_out(index, bullet, targets, corpus, off_limits)
         if spelled is not None:
-            rewrite, outcome = spelled
+            return spelled
+        return await _revise_bullet(provider, index, bullet, targets, corpus, off_limits)
+
+    rows: list[tuple[BulletRewrite, Outcome | None]] = []
+    concurrency = getattr(provider, "REWRITE_CONCURRENCY", 1)
+    if type(concurrency) is not int or concurrency < 1:
+        concurrency = 1
+    for start in range(0, len(plan.bullets), concurrency):
+        batch = enumerate(plan.bullets[start : start + concurrency], start=start)
+        if concurrency == 1:
+            index, bullet = next(batch)
+            rows.append(await revise_one(index, bullet))
         else:
-            rewrite, outcome = await _revise_bullet(
-                provider, index, bullet, targets, corpus, off_limits
+            rows.extend(
+                await asyncio.gather(*(revise_one(index, bullet) for index, bullet in batch))
             )
-        rewrites.append(rewrite)
-        outcomes.append(outcome)
+
+    rewrites = [rewrite for rewrite, _ in rows]
+    outcomes = [outcome for _, outcome in rows if outcome is not None]
 
     return Revision(
         plan=plan,

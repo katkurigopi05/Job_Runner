@@ -231,6 +231,17 @@ def test_the_line_outranks_the_heading_in_both_directions() -> None:
     assert under_preferred.mandatory_minimum == 8
 
 
+def test_different_degree_routes_keep_their_own_years() -> None:
+    read = read_posting(
+        "Required Qualifications, Capabilities, and Skills:\n"
+        "- Master's degree with 2+ years or Bachelor's with 4+ years in Computer Science, "
+        "with training and work experience in machine learning."
+    )
+
+    assert [d.years for d in read.demands] == [2, 4]
+    assert read.mandatory_minimum == 2
+
+
 def test_an_unrecognised_heading_clears_the_previous_one() -> None:
     """The reset is load-bearing, not tidiness.
 

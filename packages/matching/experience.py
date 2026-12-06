@@ -77,6 +77,11 @@ _YEARS = re.compile(
 #: A noun that makes a duration a statement about the applicant's background.
 _EXPERIENCE_NOUN = re.compile(r"\b(?:experience|expertise|background)\b", re.I)
 
+# In paired degree routes, the experience wording can follow the second duration.
+_DEGREE_ROUTE = r"(?:master|bachelor)(?:['’]s)?(?:\s+degree)?\s+with\s+"
+_DEGREE_BEFORE_YEARS = re.compile(rf"\b{_DEGREE_ROUTE}$", re.I)
+_DEGREE_ALTERNATIVE = re.compile(rf"\s+or\s+(?:a\s+)?{_DEGREE_ROUTE}\d", re.I)
+
 #: Read immediately after the years token. `years of`, `years in`, `years’`.
 _CONNECTOR = re.compile(r"\s*(?:of|in|with|as)\b|\s*['’]s?\b", re.I)
 
@@ -107,6 +112,7 @@ _NOT_A_DEMAND = re.compile(
 _MANDATORY_HEADING = re.compile(
     r"^(?:"
     r"requirements?"
+    r"|special\s+skills?\s+requirements?"
     r"|qualifications?"
     r"|essential(?:\s+(?:qualifications?|requirements?|skills?))?$"
     r"|(?:minimum|basic|required|core|must[- ]have)\s+(?:qualifications?|requirements?|skills?)"
@@ -117,6 +123,8 @@ _MANDATORY_HEADING = re.compile(
     r"|what\s+we\s+(?:require|need)"
     r"|what\s+you(?:['’]ll|\s+will)?\s+(?:need|bring)"
     r"|what\s+you\s+bring"
+    r"|skills?\s+you(?:['’]ll|\s+will)\s+need\s+to\s+bring$"
+    r"|you\s+should\s+apply\s+if$"
     r"|skills?\s+(?:and|&)\s+experience"
     r"|experience\s+(?:and|&)\s+skills?"
     r")\b",
@@ -138,7 +146,7 @@ _PREFERRED_HEADING = re.compile(
     r"^(?:"
     r"(?:preferred|desired|desirable|additional|ideal|bonus)"
     r"(?:\s+(?:qualifications?|requirements?|skills?|experience))?"
-    r"|nice\s+to\s+have"
+    r"|nice\s+to\s+haves?"
     r"|good\s+to\s+have"
     r"|bonus\s+points"
     r"|pluses?"
@@ -160,6 +168,13 @@ _MAX_HEADING_WORDS = 8
 #: "Observability: Datadog, Splunk, AppD, New Relic or Dynatrace" is read as a
 #: bullet rather than as a heading that would reset the context.
 _NOT_IN_A_HEADING = frozenset(",;()[]0123456789•·▪|")
+
+# These qualification labels contain commas even when they stand alone.
+_COMPOUND_QUALIFICATIONS = re.compile(
+    r"(required|preferred)\s+qualifications,\s+capabilities,?\s+and\s+skills", re.I
+)
+_HEADING_ICONS = re.compile(r"^[\U0001F300-\U0001FAFF\u2600-\u27bf\ufe0f\u200d\s]+")
+_INLINE_REQUIREMENTS = re.compile(r"(?:special\s+skills?\s+)?requirements?\s*:\s*(.+)", re.I)
 
 
 #: Wording inside the line itself, which outranks the heading it sits under:
@@ -267,6 +282,8 @@ def _is_demand(line: str, match: re.Match[str]) -> bool:
     after = line[match.end() : match.end() + _ATTACHMENT_CHARS]
     if _EXPERIENCE_NOUN.search(after):
         return True
+    if _DEGREE_ALTERNATIVE.match(after) and _DEGREE_BEFORE_YEARS.search(line[: match.start()]):
+        return True
     # The years phrase opens the line: how a qualification bullet is written.
     return _BULLET.sub("", line).lower().startswith(line[match.start() : match.end()].lower())
 
@@ -281,6 +298,10 @@ def _heading_kind(line: str) -> Demand | None:
     stripped = line.strip().rstrip(":").strip()
     if not stripped or len(stripped.split()) > _MAX_HEADING_WORDS:
         return None
+    stripped = _HEADING_ICONS.sub("", stripped)
+    compound = _COMPOUND_QUALIFICATIONS.fullmatch(stripped)
+    if compound:
+        return Demand.PREFERRED if compound[1].lower() == "preferred" else Demand.MANDATORY
     if stripped.endswith((".", ",", ";", "!", "?")):
         return None
     if not _NOT_IN_A_HEADING.isdisjoint(stripped):
@@ -290,6 +311,12 @@ def _heading_kind(line: str) -> Demand | None:
     if _MANDATORY_HEADING.match(stripped):
         return Demand.MANDATORY
     return Demand.AMBIGUOUS
+
+
+def inline_requirements(line: str) -> str | None:
+    """Content after a required label on the same line, if present."""
+    match = _INLINE_REQUIREMENTS.fullmatch(line.strip())
+    return match[1] if match else None
 
 
 def _demand_of(line: str, heading: Demand) -> Demand:
@@ -325,10 +352,14 @@ def read_posting(text: str | None) -> PostingExperience:
         line = raw.strip()
         if not line:
             continue
-        kind = _heading_kind(line)
-        if kind is not None:
-            heading = kind
-            continue
+        inline = inline_requirements(line)
+        if inline is not None:
+            heading, line = Demand.MANDATORY, inline
+        else:
+            kind = _heading_kind(line)
+            if kind is not None:
+                heading = kind
+                continue
 
         if not _mentions_years(line):
             continue
@@ -366,6 +397,7 @@ __all__ = [
     "PostingExperience",
     "YearsDemand",
     "heading_kind",
+    "inline_requirements",
     "line_demand",
     "read_posting",
 ]

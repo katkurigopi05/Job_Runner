@@ -13,6 +13,48 @@ Moved here from the root `CLAUDE.md` on 2026-10-11, word for word, so they
 load only when work touches this directory. "§N" below is a section of
 the root file, which keeps every heading and says where each section went.
 
+## §1 and §2.6: moved from the root on 2026-12-01
+
+Moved word for word to keep the root file short. The root keeps a one-line
+pointer for §1 and every operative number of rule §2.6.
+
+**From §1. "Any company" is a direction, not a claim.** The registry in `seeds/companies.yaml` is a
+seed, not the boundary. Discovery ingests postings from aggregators, resolves each to a
+real ATS form where it can, and promotes the boards it finds into the registry so the
+crawler polls them first-hand from then on (`packages/crawler/discover.py`). The list grows
+itself from what it finds rather than being written up front. A commercial product in this
+space indexes 106,000 career portals; we index what we have promoted so far, and the
+mechanism that closes that gap is promotion, not a bigger hand-written file. See
+`docs/REFERENCE.md`.
+
+**From §2.6, the three amendments to the rate-limit rule:**
+
+**Amended 2026-11-02, owner approved:** this read "Minimum 60s, configurable up, never
+down" until a description backfill read job pages at 5 s a host with no `429` and
+refusals no higher than at 60 s. The owner set the range to 5–60 s.
+`ratelimit.MIN_DELAY_SECONDS` and `MAX_CONFIGURED_DELAY_SECONDS` hold the two numbers,
+the setting is refused outside them, and the migration `c4e6a8b0d2f4` lowered the hosts
+the crawler had stored at 60 s, since a stored delay only ratchets up.
+
+**Amended:** a host that is *known* to be a multi-tenant ATS API — one endpoint
+serving thousands of companies' boards, listed explicitly in
+`ratelimit.SHARED_API_HOSTS` — has its own floor of 2s instead. The original rule
+pictures a company's own careers page, where 60s is courtesy. Applied to
+`boards-api.greenhouse.io` it protects nobody: it serializes every company in the
+registry behind one counter, capping the crawler at 60 boards an hour regardless of
+how many are listed. What makes this a narrowing rather than a loophole: the host
+list is explicit so nothing is promoted by resembling it, the 2s floor is refused
+below exactly like the 5s one, a site's own `Crawl-delay` still raises its host's
+delay, and a `429`/`Retry-After` backs that host off for as long as it asks. Polling
+faster is only defensible while also listening.
+
+**Amended 2026-11-02, owner approved:** `make backfill-descriptions pace=5,10,15,20`
+may read job pages (never lists) of Workday, Rippling and Breezy boards at 5 s a host,
+for that command only. It steps to 10, 15 and 20 s when 30% of the last 60 pages are
+refused, never steps back, and stops the run if refused at 20 s. A `Crawl-delay` and
+a `429` still win. Since the range change above, the crawler's limiters refuse
+anything under 5 s too, and without `pace=` the backfill uses them. `packages/crawler/backfill.py`, `Pace`.
+
 ## §9, Phase 5: the registry
 
 The registry started at 50. `make validate-seeds` found that 21 of those

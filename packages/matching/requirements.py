@@ -37,11 +37,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from packages.matching.experience import Demand, heading_kind, line_demand
+from packages.matching.experience import Demand, heading_kind, inline_requirements, line_demand
 from packages.matching.skill_vocab import SKILLS, Skill, find_skills
 
 #: Bump when extraction changes, so the backfill knows which rows to redo.
-EXTRACTOR_VERSION = 7
+EXTRACTOR_VERSION = 8
 #: Version history, because a bump re-reads every stored posting:
 #:   1 — first reading.
 #:   2 — found by sampling the live corpus: "€95.000" read as 95, benefit
@@ -57,6 +57,7 @@ EXTRACTOR_VERSION = 7
 #:       and a list ending "or similar" as alternatives (`evidence.is_option`).
 #:   7 — R is in the skill vocabulary, only where it cannot be a letter
 #:       ("Python/R", "SQL, R, Python", "RStudio"): 155 of 14,083 open postings.
+#:   8 — recognize compound, inline and icon-prefixed qualification headings.
 
 #: Evidence is a quote for a person to check, not a copy of the posting.
 MAX_QUOTE = 240
@@ -84,6 +85,7 @@ _NOT_REQUIRED = re.compile(
     r"|\bno\s+[^.;!?\n]{0,100}\b(?:required|needed|necessary|mandatory)\b",
     re.I,
 )
+_CLAUSE_BREAK = re.compile(r"[;!?]|(?<!\be\.g)(?<!\bi\.e)\.(?=\s|$)|\bbut\b", re.I)
 
 EDUCATION_LEVELS = ("high_school", "associate", "bachelor", "master", "phd")
 
@@ -404,14 +406,18 @@ def extract(text: str | None, *, vocabulary: Sequence[Skill] = SKILLS) -> Postin
         line = raw.strip()
         if not line:
             continue
-        kind = None if _is_content(line, vocabulary) else heading_kind(line)
-        if kind is not None:
-            heading = kind
-            continue
+        inline = inline_requirements(line)
+        if inline is not None:
+            heading, line = Demand.MANDATORY, inline
+        else:
+            kind = None if _is_content(line, vocabulary) else heading_kind(line)
+            if kind is not None:
+                heading = kind
+                continue
         requirement = _FROM_DEMAND[line_demand(line, heading)]
         # Demand/negation belongs to the clause naming this skill. A denied
         # Python demand must not erase required Kafka in the preceding clause.
-        for clause in re.split(r"[;!?]|\.(?=\s|$)|\bbut\b", line, flags=re.I):
+        for clause in _CLAUSE_BREAK.split(line):
             skill_requirement = _FROM_DEMAND[line_demand(clause, heading)]
             if _NOT_REQUIRED.search(clause):
                 skill_requirement = Requirement.UNCLASSIFIED

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.studio_projects import refresh_projects
+from packages.core.config import get_settings
 from packages.core.enums import ErrorCode
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeOut
@@ -30,7 +31,7 @@ from packages.core.schemas_studio import (
 )
 from packages.core.storage import get_storage, resume_key
 from packages.llm import router as llm_router
-from packages.llm.provider import LLMError
+from packages.llm.provider import LLMError, LLMProvider
 from packages.matching.skill_links import link_resume
 from packages.tailor.assemble import assemble_pdf
 from packages.tailor.code_evidence import (
@@ -98,12 +99,19 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     provider = None
+    targeted_provider = None
     if body.use_model:
-        provider = (
-            llm_router.build_provider("kaggle")
-            if body.model_provider == "kaggle"
-            else llm_router.tailor_resume()
-        )
+        if body.model_provider == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle":
+
+            def kaggle_provider() -> LLMProvider:
+                try:
+                    return llm_router.build_provider("kaggle")
+                except LLMError as exc:
+                    raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+
+            targeted_provider = kaggle_provider
+        else:
+            provider = llm_router.tailor_resume()
     if body.live_code:
         code = await retrieve_evidence(body.job_description, projects)
         return await assemble_live_code_preview(
@@ -117,6 +125,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             selected_project_ids=body.selected_project_ids,
             project_limit=body.project_limit,
             provider=provider,
+            targeted_provider=targeted_provider,
         )
     draft = await synthesize(
         base,
@@ -132,6 +141,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         ),
         project_limit=body.project_limit,
         provider=provider,
+        targeted_provider=targeted_provider,
         replace_source_projects=body.replace_source_projects,
         declared=None if body.live_projects else await saved_declarations(session, projects),
         code_verified=None,

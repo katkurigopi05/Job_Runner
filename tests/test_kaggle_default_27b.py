@@ -50,6 +50,7 @@ def fake_runtime(monkeypatch, session, *, fail=False):
                 state="ready" if ready else "model_not_ready",
                 model=model,
                 detail="Ready" if ready else "Not ready",
+                agent_slots=3 if ready and model == MODEL27 else 0,
             )
 
     async def step(connection, code, name, timeout, say):
@@ -137,7 +138,7 @@ async def test_ready_wrong_model_cannot_complete_setup(saved_file, monkeypatch):
     fake_runtime(monkeypatch, session)
 
     async def wrong_model(self):
-        return SimpleNamespace(state="ready", model=kaggle.MODEL, detail="8B ready")
+        return SimpleNamespace(state="ready", model=kaggle.MODEL, detail="8B ready", agent_slots=0)
 
     monkeypatch.setattr(kaggle_setup.KaggleProvider, "health", wrong_model)
     before = saved_file.read_bytes()

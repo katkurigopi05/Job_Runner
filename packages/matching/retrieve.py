@@ -2790,18 +2790,30 @@ async def _requiring_skill(
 
 @traced
 async def retrieve(
-    session: AsyncSession, question: str, *, limit: int = DEFAULT_LIMIT, free_embedder: bool = False
+    session: AsyncSession,
+    question: str,
+    *,
+    limit: int = DEFAULT_LIMIT,
+    free_embedder: bool = False,
+    lexical_only: bool = False,
 ) -> Retrieval:
     """The open postings `question` is about, and how much of the corpus was read."""
     async with chunk_search.Question(free_embedder=free_embedder) as search:
-        found = await _retrieve(session, question, limit=limit, search=search)
+        found = await _retrieve(
+            session, question, limit=limit, search=search, lexical_only=lexical_only
+        )
     from packages.matching.repeats import collapse
 
     return await collapse(session, found, question, limit)
 
 
 async def _retrieve(
-    session: AsyncSession, question: str, *, limit: int, search: chunk_search.Question
+    session: AsyncSession,
+    question: str,
+    *,
+    limit: int,
+    search: chunk_search.Question,
+    lexical_only: bool = False,
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
@@ -2961,8 +2973,12 @@ async def _retrieve(
         )
     # CHAT_QWEN_ONLY: no bge-small or lexical space is encoded or scanned.
     # Qwen orders what the keywords find and finds what they do not.
-    strict = get_settings().chat_qwen_only
+    settings = get_settings()
+    qwen_enabled = not lexical_only and chunk_search.qwen_enabled(settings)
+    strict = not lexical_only and settings.chat_qwen_only
     spaces = [] if strict else await _posting_spaces(session)
+    if lexical_only:
+        spaces = [space for space in spaces if space[0] != SentenceTransformerEmbedder.name]
     # Off the event loop: the first call loads bge-small, which takes seconds,
     # and every encode is CPU work. §10 wants nothing blocking a handler.
     encoders = await asyncio.to_thread(_encoders, spaces, frequencies, active_revision)
@@ -2985,7 +3001,7 @@ async def _retrieve(
         if discovery_queries is None:
             discovery_queries = await search.queries(
                 question,
-                enabled=chunk_search.qwen_enabled(get_settings()),
+                enabled=qwen_enabled,
                 session=session,
                 posting_spaces=list(vectors),
                 strict=strict,
@@ -3153,7 +3169,9 @@ async def _retrieve(
     )
     matching_ids: list[uuid.UUID] | None = None
     # Loading the model blocks for seconds the first time, so off the loop.
-    reranker = None if only_names_a_company else await asyncio.to_thread(get_reranker)
+    reranker = (
+        None if only_names_a_company or lexical_only else await asyncio.to_thread(get_reranker)
+    )
     reranked_by: str | None = None
     more_hits: list[_Hit] = []
     if terms or titled or role_pool is not None or only_constraints:
@@ -3308,14 +3326,14 @@ async def _retrieve(
         semantic: list[_Hit] = []
         semantic_spans: dict[uuid.UUID, tuple[int, int]] = {}
         if (
-            get_settings().chat_semantic_candidates
+            settings.chat_semantic_candidates
             and role_pool is None
             and not only_names_a_company
             # Only beside what the keywords found (§20), and only by Qwen: the
             # chunk vectors are Qwen's, and bge-small's, which once filled an
             # empty keyword pool here, went on 2026-11-22.
             and bool(keyword)
-            and chunk_search.qwen_enabled(get_settings())
+            and qwen_enabled
         ):
             # Unlike the lexical subject, sentence meaning includes the
             # relationships between words. Preserve those for discovery.
@@ -3429,9 +3447,7 @@ async def _retrieve(
         # postings, counted and listed by kind.
         added: list[_Hit] = []
         if reranker is not None and reranker.judges and role_pool is None and keyword:
-            unfound = (
-                await discovery() if chunk_search.qwen_enabled(get_settings()) else chunk_queries
-            )
+            unfound = await discovery() if qwen_enabled else chunk_queries
             added, added_spans = await _nearest_unfound(
                 session,
                 unfound.vectors,
@@ -3500,7 +3516,7 @@ async def _retrieve(
         # are otherwise an answer of none.
         chunk_queries = await search.queries(
             subject,
-            enabled=chunk_search.qwen_enabled(get_settings()),
+            enabled=qwen_enabled,
             session=session,
             posting_spaces=list(vectors),
             strict=strict,

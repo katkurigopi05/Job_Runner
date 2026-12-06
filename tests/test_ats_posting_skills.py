@@ -126,6 +126,25 @@ def test_an_asked_skill_that_is_a_word_of_another_is_still_asked() -> None:
     assert requirement_terms(posting) == ["Ruby", "Rails"]
 
 
+def test_a_longer_technology_name_does_not_replace_a_required_skill() -> None:
+    posting = (
+        "Requirements\n"
+        "- Experience querying databases with SQL.\n"
+        "- SQL Server knowledge is a plus. SQL Server tuning is a plus.\n"
+    )
+
+    ask = next(ask for ask in posting_skills(posting) if ask.key == "sql")
+    assert ask.required
+    assert ask.term == "SQL"
+
+
+def test_a_slash_separated_pair_keeps_the_two_skill_names() -> None:
+    posting = "Requirements\n- Experience shipping LLM/NLP systems.\n"
+
+    assert {ask.key: ask.term for ask in posting_skills(posting)} == {"llm": "LLM", "nlp": "NLP"}
+    assert "LLM/NLP" not in requirement_terms(posting)
+
+
 def test_a_second_spelling_of_an_asked_skill_is_still_scanned_for() -> None:
     """A posting that writes both is read for both, as it was before."""
     posting = "Requirements\n- Kubernetes is required; K8s operators, K8s upgrades.\n"
@@ -149,6 +168,62 @@ def test_required_and_preferred_are_told_apart() -> None:
     asks = {ask.key: ask.required for ask in posting_skills(CROWDED_POSTING)}
 
     assert asks == {"python": True, "kubernetes": True, "terraform": False}
+
+
+def test_compound_qualification_headings_classify_the_skills_below_them() -> None:
+    posting = (
+        "Required Qualifications, Capabilities, and Skills\n"
+        "Hands-on experience developing and maintaining Python services.\n"
+        "Preferred Qualifications, Capabilities, and Skills:\n"
+        "Experience shipping ML models with PyTorch.\n"
+    )
+
+    asks = {ask.key: ask.required for ask in posting_skills(posting)}
+    assert asks["python"] is True
+    assert asks["pytorch"] is False
+
+
+def test_inline_requirements_keep_the_technologies_after_the_label() -> None:
+    posting = (
+        "Job Duties: Work with product managers.\n"
+        "Requirements: Experience building data pipelines.\n"
+        "Special Skill Requirements: 1. Python; 2. Spark; 3. Kafka.\n"
+        "Benefits: Paid leave and medical insurance.\n"
+    )
+
+    assert {ask.key for ask in posting_skills(posting) if ask.required} == {
+        "python",
+        "spark",
+        "kafka",
+    }
+    terms = _lowered(requirement_terms(posting))
+    assert "product" not in terms and "insurance" not in terms
+
+
+def test_qualification_heading_takes_precedence_over_duties_and_ends_at_company_info() -> None:
+    posting = (
+        "What You'll Achieve:\nManage roadmaps and vendors.\n"
+        "🙌 You should apply if\nYou have shipped production software in Python.\n"
+        "Nice to have:\nExperience integrating components using Docker.\n"
+        "More about Acme:\nPioneering technology for a changing world.\n"
+        "The Interview Process:\nTwo interviews taking one hour each.\n"
+    )
+
+    asks = {ask.key: ask.required for ask in posting_skills(posting)}
+    assert asks == {"python": True, "docker": False}
+    terms = _lowered(requirement_terms(posting))
+    assert {"roadmaps", "acme", "interviews"}.isdisjoint(terms)
+
+
+def test_skills_you_need_to_bring_is_a_qualification_heading() -> None:
+    posting = (
+        "What You'll Achieve:\nMentor junior engineers.\n"
+        "Skills You'll Need to Bring:\nExperience deploying LLM systems.\n"
+        "Nice to Haves:\nFamiliarity with PyTorch.\n"
+    )
+
+    assert [ask.required for ask in posting_skills(posting)] == [True, False]
+    assert "mentor" not in _lowered(requirement_terms(posting))
 
 
 def test_a_skill_the_posting_repeats_is_listed_once() -> None:

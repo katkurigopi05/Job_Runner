@@ -14,6 +14,8 @@ import logging
 import os
 import re
 import stat
+from contextlib import suppress
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -24,6 +26,7 @@ from websockets.asyncio.client import connect as WebSocketConnect
 from websockets.exceptions import InvalidStatus
 
 from packages.llm.audit import record
+from packages.llm.prompts import identify
 from packages.llm.provider import DEFAULT_TEMPERATURE, LLMError, PromptTooLong
 
 MODEL = "unsloth/Qwen3-8B-bnb-4bit"
@@ -157,6 +160,7 @@ class KaggleStatus(BaseModel):
     kernel_options: list[KaggleKernelOption] = Field(default_factory=list)
     model: str | None = None
     context_tokens: int | None = None
+    agent_slots: int = 0
 
 
 class ConnectionFailure(LLMError):
@@ -193,6 +197,8 @@ class KaggleProvider:
     name = "kaggle"
     model: str | None = None
     REQUEST_TIMEOUT_S = 300.0
+    REWRITE_CONCURRENCY = 3
+    POLL_INTERVAL_S = 0.5
 
     def __init__(
         self,
@@ -209,7 +215,11 @@ class KaggleProvider:
         self._preferred_model = model
         self._audit_task = audit_task
         self._helper: str | None = None
-        self.last_usage: dict[str, int] = {}
+        self._usage: ContextVar[dict[str, int] | None] = ContextVar("kaggle_usage", default=None)
+
+    @property
+    def last_usage(self) -> dict[str, int]:
+        return self._usage.get() or {}
 
     async def _exchange(self, expression: str, *, timeout: float) -> dict[str, Any]:
         message_id = uuid4().hex
@@ -310,12 +320,16 @@ class KaggleProvider:
         if chosen is not None and chosen in ready:
             self.model = chosen
             self._helper = HELPERS[chosen]
+            slots = ready[chosen].get("agent_slots")
             return KaggleStatus(
                 state="ready",
                 detail=f"Auto selected {MODEL_LABELS[chosen]} on Kaggle GPU. The helper is ready.",
                 kernel_id=self.connection.kernel_id,
                 model=chosen,
                 context_tokens=CONTEXT_TOKENS[chosen],
+                agent_slots=slots
+                if chosen == QWEN38_MODEL and type(slots) is int and slots >= 2
+                else 0,
             )
         states = {row.get("state") for row in reports if isinstance(row.get("state"), str)}
         state: State = (
@@ -331,6 +345,26 @@ class KaggleProvider:
             kernel_id=self.connection.kernel_id,
         )
 
+    async def _complete_with_agents(self, payload: str) -> dict[str, Any]:
+        key = str(uuid4())
+        terminal = False
+        try:
+            async with asyncio.timeout(self.REQUEST_TIMEOUT_S):
+                result = await self._exchange(
+                    f"{self._helper}.submit({key!r}, {payload!r})", timeout=20
+                )
+                while result.get("status") == "pending":
+                    await asyncio.sleep(self.POLL_INTERVAL_S)
+                    result = await self._exchange(f"{self._helper}.poll({key!r})", timeout=20)
+                terminal = True
+                return result
+        except TimeoutError:
+            raise LLMError("The Kaggle inference request exceeded its time limit.") from None
+        finally:
+            if not terminal:
+                with suppress(LLMError):
+                    await self._exchange(f"{self._helper}.cancel({key!r})", timeout=2)
+
     async def complete(
         self,
         system: str,
@@ -339,13 +373,16 @@ class KaggleProvider:
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
-        self.last_usage = {}
+        self._usage.set(None)
         if not 1 <= max_tokens <= 1024 or not 0 <= temperature <= 2:
             raise LLMError("Kaggle answer budget or temperature is outside the supported range.")
         health = await self.health()
         if health.state != "ready":
             raise LLMError(health.detail) from None
         assert self.model is not None and self._helper in HELPERS.values()
+        prompt = identify(system)
+        task = self._audit_task or (prompt.task if prompt else None)
+        role = "resume" if task == "tailor_resume" else "assistant"
         payload = json.dumps(
             dict(
                 model=self.model,
@@ -353,11 +390,16 @@ class KaggleProvider:
                 user=user,
                 max_tokens=max_tokens,
                 temperature=temperature,
+                **({"role": role} if health.agent_slots else {}),
             )
         )
         record(self.name, system, user, model=self.model, task=self._audit_task)
-        result = await self._exchange(
-            f"{self._helper}({payload!r})", timeout=self.REQUEST_TIMEOUT_S
+        result = (
+            await self._complete_with_agents(payload)
+            if health.agent_slots
+            else await self._exchange(
+                f"{self._helper}({payload!r})", timeout=self.REQUEST_TIMEOUT_S
+            )
         )
         if result.get("model") != self.model:
             raise LLMError("The Kaggle model changed during this request. Check the connection.")
@@ -366,16 +408,28 @@ class KaggleProvider:
                 f"Kaggle's {CONTEXT_TOKENS[self.model]}-token context cannot fit the prompt "
                 "and answer."
             )
+        if result.get("status") in {"busy", "capacity", "expired"}:
+            raise LLMError(
+                "The Kaggle inference queue has no available capacity. Try again shortly."
+            )
         text = result.get("text")
         if result.get("status") != "ok" or not isinstance(text, str) or not text.strip():
             raise LLMError(
                 "The loaded Kaggle model returned no usable answer. Check its helper cell."
             )
-        self.last_usage = {
-            name: result[name]
-            for name in ("prompt_tokens", "completion_tokens")
-            if type(result.get(name)) is int and result[name] >= 0
-        }
+        self._usage.set(
+            {
+                name: result[name]
+                for name in (
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "context_tokens",
+                    "queue_ms",
+                    "generation_ms",
+                )
+                if type(result.get(name)) is int and result[name] >= 0
+            }
+        )
         return text.strip()
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:

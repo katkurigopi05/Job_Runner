@@ -429,21 +429,27 @@ function answeredBy(body: Reply): string {
   return `answered by ${body.model ?? body.provider} · ${where}${remembered(body)}`;
 }
 
-export function Assistant({ applicationId }: { applicationId?: string }) {
+export function Assistant({
+  applicationId,
+  defaultProvider = "ollama",
+}: {
+  applicationId?: string;
+  defaultProvider?: "ollama" | "kaggle";
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   // The conversation on screen, by the id it is kept under in Recents.
   const [chatId, setChatId] = useState(newChatId);
   const recents = useRecents<Turn>(applicationId);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  // Defaults local, and resets to nothing else on reload. The choice belongs to
-  // a question, not to the app.
-  const [provider, setProvider] = useState<string>("ollama");
+  const [provider, setProvider] = useState<string>(defaultProvider);
   // Whether recruiter mail may go to a remote model. Off by default and never
   // remembered — a decision about other people's correspondence should be made
   // again each time, not inherited from an earlier session.
   const [shareMail, setShareMail] = useState(false);
-  const [status, setStatus] = useState("local model · nothing sent anywhere");
+  const [status, setStatus] = useState(
+    defaultProvider === "kaggle" ? "Kaggle GPU · remote inference" : "local model · nothing sent anywhere",
+  );
 
   const chosen = PROVIDERS.find((entry) => entry.value === provider) ?? PROVIDERS[0];
   const endRef = useRef<HTMLDivElement>(null);

@@ -8,7 +8,7 @@ importing FastAPI route code into `packages/`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeContactEdit
@@ -132,6 +132,7 @@ async def assemble_live_code_preview(
     selected_project_ids: Sequence[uuid.UUID] | None = None,
     project_limit: int = 4,
     provider: LLMProvider | None = None,
+    targeted_provider: Callable[[], LLMProvider] | None = None,
 ) -> StudioPreview:
     """Build the exact live-code StudioPreview from a verified SearchResult."""
     draft = await synthesize(
@@ -146,6 +147,7 @@ async def assemble_live_code_preview(
         ),
         project_limit=project_limit,
         provider=provider,
+        targeted_provider=targeted_provider,
         replace_source_projects=False,
         declared=None,
         code_verified=code.implemented(),

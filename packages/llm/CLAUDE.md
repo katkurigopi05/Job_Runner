@@ -105,9 +105,10 @@ able to move them would be a way to opt out of a non-negotiable by editing
 The assistant has since gained a cloud option, and it is worth being precise
 about what that did and did not change here. It is **still absent from
 `CHOOSABLE_TASKS`**, and `/chat` still ignores `LLM_PROVIDER`. The owner picks a
-provider per question in the UI (§14); no environment variable redirects the
-assistant, which is the property this list protects. Inbound-email
-classification did not move at all.
+provider per question in the UI (§14). Since 2026-12-01 one setting of its own,
+`LLM_TASK_CHAT`, may make the owner's Kaggle notebook the default (`ollama` or
+`kaggle`, nothing else; the owner's decision). Inbound-email classification did
+not move at all.
 
 **OpenRouter is a fourth provider, and it is opt-in by name.** One key reaches
 many upstream models, and `docs/PARITY.md` had it refused under §3's "no paid
@@ -387,8 +388,9 @@ the configuration that reads as having asked for it. §2.8 permits the upload;
 it does not permit it happening unnoticed.
 
 It is **not** in `CHOOSABLE_TASKS` either, so nothing about the list above
-moved: the assistant is still chosen per question in the UI, never by an
-environment variable.
+moved: the assistant is still chosen per question in the UI. The one
+environment variable that reaches it, `LLM_TASK_CHAT`, can name only Ollama or
+the owner's Kaggle notebook (2026-12-01).
 
 Unlike an OpenRouter `stealth/*` route, the recipient is nameable — Ollama's
 servers, running the tagged model — so the trail records where the résumé went
