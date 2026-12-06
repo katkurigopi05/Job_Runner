@@ -13,10 +13,10 @@ minimatch 11.0.1. The initial parser-only pin left legacy 3.1.5 installed
 and reduced the full audit from 14 to 13 moderate entries. The owner asked
 for complete remediation; no vulnerable engine remains in the lockfile.
 
-The parser still gets 11.0.1 directly. Scoped overrides route the six legacy
+The parser still gets minimatch directly, pinned in `overrides`. Scoped overrides route the six legacy
 ESLint consumers through the private `tooling/minimatch-compat` adapter.
 It preserves their callable CommonJS export while delegating all matching
-to upstream 11.0.1, installed as `minimatch-engine`. The alias keeps npm from
+to upstream minimatch, installed as `minimatch-engine`. The alias keeps npm from
 recursively applying a legacy override to the adapter's own engine. Both
 npm 10.9.4 (CI toolchain) and npm 12.0.1 clean installations passed without
 relaxing npm's remote-fetch policy. Existing platform metadata is preserved.
@@ -27,6 +27,12 @@ only uses `makeRe(pattern).test(path)`: the adapter supplies `.test()` through
 v11's nonrecursive matcher, not a RegExp or the removed regex engine. Seven
 Node tests cover the callable export, defaults/options, constructors, ESM
 interop and real React, accessibility and import lint rules. CI runs them.
+
+2026-12-06: both pins moved from 11.0.1 to 11.0.10 for Dependabot #55-#58
+(GHSA-cf2h-pxjq-68xw, fixed in 11.0.7; GHSA-c859-jr93-m5j4, fixed in
+11.0.8). 11.0.10 needs Node 20 or later. In the same change, cross-spawn
+went to 7.1.2 in the lock (#54, GHSA-ghv9-86vm-4v8m); eslint asks for
+`^7.0.6`, so no override was needed. After it, `npm audit` reported 0.
 
 Measured: full `npm audit` **zero vulnerabilities**, including development
 dependencies (previously 14 moderate); production audit also zero. The offline
