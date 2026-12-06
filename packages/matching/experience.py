@@ -69,8 +69,11 @@ class Demand(StrEnum):
 #: `8–12+ years`, `8-10 years`, `5+ yrs`. The first number is captured because
 #: a range's lower bound is the requirement — reading `8–12+ years` as twelve
 #: would exclude a posting that says eight.
+# Each optional part takes the spaces after it, so a run of spaces can be read
+# one way only. `\s*\+?\s*` read it three ways, in cubic time: CodeQL
+# py/polynomial-redos #29 and #30, a second at 800 spaces.
 _YEARS = re.compile(
-    r"(?P<years>\d{1,2})\s*(?:[-–—]\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b",
+    r"(?P<years>\d{1,2})(?:\s*[-–—]\s*\d{1,2})?\s*(?:\+\s*)?(?:years?|yrs?)\b",
     re.I,
 )
 
@@ -89,12 +92,12 @@ _CONNECTOR = re.compile(r"\s*(?:of|in|with|as)\b|\s*['’]s?\b", re.I)
 #: pattern and none of them is a demand on the applicant.
 _NOT_A_DEMAND = re.compile(
     r"\b(?:"
-    r"\d{1,2}\s*(?:[-–—]\s*\d{1,2})?\s*\+?\s*years?\s+ago"
-    r"|(?:past|last|next|coming|first)\s+\d{1,2}\s*\+?\s*years?"
-    r"|within\s+\d{1,2}\s*\+?\s*years?"
-    r"|every\s+\d{1,2}\s*\+?\s*years?"
-    r"|\d{1,2}\s*[-–—]?\s*year\s+(?:degree|program|programme|contract|course|rotation|visa)"
-    r"|commit(?:ment)?\s+to\s+\d{1,2}\s*\+?\s*years?"
+    r"\d{1,2}(?:\s*[-–—]\s*\d{1,2})?\s*(?:\+\s*)?years?\s+ago"
+    r"|(?:past|last|next|coming|first)\s+\d{1,2}\s*(?:\+\s*)?years?"
+    r"|within\s+\d{1,2}\s*(?:\+\s*)?years?"
+    r"|every\s+\d{1,2}\s*(?:\+\s*)?years?"
+    r"|\d{1,2}\s*(?:[-–—]\s*)?year\s+(?:degree|program|programme|contract|course|rotation|visa)"
+    r"|commit(?:ment)?\s+to\s+\d{1,2}\s*(?:\+\s*)?years?"
     r")",
     re.I,
 )
