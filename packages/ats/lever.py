@@ -33,7 +33,7 @@ from packages.ats.base import (
     QuestionKind,
     Receipt,
 )
-from packages.ats.form import field_selector, fill_form, submit_form
+from packages.ats.form import ancestor_text, field_selector, fill_form, submit_form
 from packages.ats.greenhouse import _clean_label, _kind_for
 from packages.ats.navigate import (
     FORM_READY_TIMEOUT_MS,
@@ -66,6 +66,8 @@ SELECTORS: dict[str, str] = {
     ),
     "field_container": "li, .application-question, .application-field, div",
     "label": ".application-label, .application-question label, label, .text",
+    # Where a control's label is looked for: its nearest li or div ancestor.
+    "label_scope": "li, div",
     "submit_button": "button[type='submit'], input[type='submit'], .template-btn-submit",
     "confirmation": ".application-confirmation, [class*='confirmation'], [class*='thank']",
     # Lever posts a captcha on its application forms too. §2.5 — stop, never
@@ -259,13 +261,11 @@ class LeverAdapter:
         `cards[<uuid>]` name is not a question — §2.4 wants the employer's text,
         so an unlabelled field is reported as such rather than dressed up.
         """
-        container = control.locator("xpath=ancestor::*[self::li or self::div][1]")
-        if await container.count():
-            label = container.locator(SELECTORS["label"]).first
-            if await label.count():
-                text = _clean_label(await label.inner_text())
-                if text:
-                    return text
+        label = await ancestor_text(control, SELECTORS["label_scope"], inner=SELECTORS["label"])
+        if label is not None:
+            text = _clean_label(label)
+            if text:
+                return text
 
         if key.startswith("cards["):
             return "(this question's wording could not be read from the page)"

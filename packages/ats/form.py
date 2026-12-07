@@ -26,6 +26,7 @@ Two rules in here carry the product's guarantees rather than its convenience:
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import structlog
@@ -82,6 +83,81 @@ def field_selector(element_id: str | None, name: str | None) -> str | None:
             escaped = value.replace("\\", "\\\\").replace('"', '\\"')
             return f'[{attribute}="{escaped}"]'
     return None
+
+
+#: Walks up with `closest()` rather than an XPath `ancestor::` locator. Obscura
+#: 0.2.8, driven over CDP, answers no XPath that starts from an element, not
+#: even `..`, and every label read through one came back empty: Lever, Ashby and
+#: Workable reported the employer's question as unreadable (§2.4).
+_ANCESTOR_TEXT_JS = """(el, [ancestor, inner, nth]) => {
+  let node = el;
+  for (let i = 0; i < nth && node; i++) {
+    node = node.parentElement ? node.parentElement.closest(ancestor) : null;
+  }
+  if (!node) return null;
+  const target = inner ? node.querySelector(inner) : node;
+  return target ? target.innerText : null;
+}"""
+
+
+async def ancestor_text(
+    control: Any, ancestor: str, *, inner: str | None = None, nth: int = 1
+) -> str | None:
+    """The text of `control`'s nth nearest ancestor matching `ancestor`.
+
+    With `inner`, the text of the first match for `inner` inside that ancestor
+    instead. None when either is missing. `ancestor` and `inner` are CSS, and
+    `nth=1` is XPath's `ancestor::<x>[1]`: the control itself never counts.
+    """
+    text = await control.evaluate(
+        _ANCESTOR_TEXT_JS, [ancestor, inner, nth], timeout=FIELD_ACTION_TIMEOUT_MS
+    )
+    return None if text is None else str(text)
+
+
+#: Marks the input for the one CDP lookup in `attach_file`, then is removed.
+_ATTACH_ATTRIBUTE = "data-jobrunner-attach"
+
+
+async def attach_file(page: Any, locator: Any, path: str) -> None:
+    """Put the file at `path` on a file input.
+
+    Playwright's `set_input_files` whenever the page has `DataTransfer`. A
+    browser driven over CDP gets the file as an in-memory payload, which
+    Playwright attaches by building a `DataTransfer`; Obscura 0.2.8 has none,
+    so every résumé failed to attach. There the file goes through
+    `DOM.setFileInputFiles`, the call Playwright itself makes for a Chromium it
+    launched, and it fires the same `input` and `change` events.
+    """
+    if await locator.evaluate(
+        "() => typeof DataTransfer !== 'undefined'", timeout=FIELD_ACTION_TIMEOUT_MS
+    ):
+        await locator.set_input_files(path, timeout=FIELD_ACTION_TIMEOUT_MS)
+        return
+
+    token = uuid.uuid4().hex
+    await locator.evaluate(
+        "(el, [name, value]) => el.setAttribute(name, value)",
+        [_ATTACH_ATTRIBUTE, token],
+        timeout=FIELD_ACTION_TIMEOUT_MS,
+    )
+    cdp = await page.context.new_cdp_session(page)
+    try:
+        found = await cdp.send(
+            "Runtime.evaluate",
+            {"expression": f"document.querySelector('[{_ATTACH_ATTRIBUTE}=\"{token}\"]')"},
+        )
+        object_id = found.get("result", {}).get("objectId")
+        if not object_id:
+            raise SiteError("the file input is not in the page's top-level document")
+        await cdp.send("DOM.setFileInputFiles", {"files": [path], "objectId": object_id})
+    finally:
+        await cdp.detach()
+        await locator.evaluate(
+            "(el, name) => el.removeAttribute(name)",
+            _ATTACH_ATTRIBUTE,
+            timeout=FIELD_ACTION_TIMEOUT_MS,
+        )
 
 
 async def fill_form(
@@ -199,7 +275,7 @@ async def set_value(
 
     match question.kind:
         case QuestionKind.FILE:
-            await locator.set_input_files(str(value), timeout=FIELD_ACTION_TIMEOUT_MS)
+            await attach_file(page, locator, str(value))
 
         case QuestionKind.SINGLE_SELECT | QuestionKind.MULTI_SELECT:
             await _choose(page, locator, question, value, selectors=selectors)

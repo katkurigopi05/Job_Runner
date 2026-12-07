@@ -26,7 +26,7 @@ from packages.ats.base import (
     QuestionKind,
     Receipt,
 )
-from packages.ats.form import field_selector, fill_form, submit_form
+from packages.ats.form import ancestor_text, field_selector, fill_form, submit_form
 from packages.ats.navigate import (
     FORM_READY_TIMEOUT_MS,
     POSTING_READY_TIMEOUT_MS,
@@ -53,6 +53,8 @@ SELECTORS: dict[str, str] = {
         "input:not([type='hidden']):not([type='submit']):not([type='button']), textarea, select"
     ),
     "field_container": "div, fieldset, li",
+    # A label wrapping its control; walked up to with `closest()`, not XPath.
+    "label_ancestor": "label",
     "react_select_listbox": '[id^="react-select-"][id$="-listbox"]',
     "react_select_option": '[role="option"]',
     "submit_button": (
@@ -368,9 +370,9 @@ class GreenhouseAdapter:
             if await label.count():
                 return _clean_label(await label.inner_text())
 
-        ancestor = control.locator("xpath=ancestor::label[1]")
-        if await ancestor.count():
-            return _clean_label(await ancestor.first.inner_text())
+        wrapping = await ancestor_text(control, SELECTORS["label_ancestor"])
+        if wrapping is not None:
+            return _clean_label(wrapping)
 
         aria = await control.get_attribute("aria-label")
         if aria:

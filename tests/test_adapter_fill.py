@@ -216,6 +216,72 @@ async def test_the_resume_file_is_attached(page, adapter_cls, html, tmp_path) ->
 
 
 @pytest.mark.parametrize(("adapter_cls", "html"), ADAPTERS)
+async def test_the_resume_attaches_in_a_browser_without_datatransfer(
+    page, adapter_cls, html, tmp_path
+) -> None:
+    """Obscura 0.2.8 has no `DataTransfer`, and every résumé failed to attach.
+
+    Chromium with the constructor deleted is the same page to `attach_file`,
+    so this holds the CDP path in CI without Obscura installed.
+    """
+    await page.set_content(html)
+    await page.evaluate(
+        """() => { delete window.DataTransfer; window.__events = [];
+        const input = document.querySelector('[name="resume"]');
+        for (const t of ['input', 'change']) input.addEventListener(t, () => __events.push(t)); }"""
+    )
+    resume = tmp_path / "ada.pdf"
+    resume.write_bytes(b"%PDF-1.4 fake")
+
+    report = await adapter_cls().fill(page, {**ANSWERS, "resume": str(resume)})
+
+    attached = await page.evaluate(
+        """async () => { const input = document.querySelector('[name="resume"]');
+        const file = input.files[0];
+        return {name: file?.name, text: await file?.text(), events: window.__events,
+                marked: input.hasAttribute('data-jobrunner-attach')}; }"""
+    )
+    assert attached == {
+        "name": "ada.pdf",
+        "text": "%PDF-1.4 fake",
+        "events": ["input", "change"],
+        "marked": False,
+    }
+    assert "resume" in {f.key for f in report.filled}
+
+
+async def test_ancestor_text_counts_ancestors_like_xpath(page) -> None:
+    """`nth` is XPath's `ancestor::<x>[n]`: the control itself never counts."""
+    from packages.ats.form import ancestor_text
+
+    await page.set_content(
+        """<div id="outer">Outer <div id="mid">Mid <label>Why here?</label>
+        <div id="inner"><input id="c" /></div></div></div>"""
+    )
+    control = page.locator("#c")
+
+    assert await ancestor_text(control, "div", inner="label") is None
+    assert await ancestor_text(control, "div", nth=2, inner="label") == "Why here?"
+    assert (await ancestor_text(control, "div", nth=3)).startswith("Outer")
+    assert await ancestor_text(control, "div", nth=4) is None
+    assert await ancestor_text(control, "input") is None
+
+
+def test_no_adapter_reads_the_page_through_xpath() -> None:
+    """An XPath that starts from an element finds nothing in Obscura 0.2.8.
+
+    Every label read through `ancestor::` came back empty, and Lever, Ashby and
+    Workable then reported the employer's question as unreadable (§2.4).
+    `form.ancestor_text` does the same walk with `closest()`.
+    """
+    from pathlib import Path
+
+    ats = Path(__file__).resolve().parents[1] / "packages" / "ats"
+    using = sorted(p.name for p in ats.glob("*.py") if "xpath=" in p.read_text())
+    assert using == []
+
+
+@pytest.mark.parametrize(("adapter_cls", "html"), ADAPTERS)
 async def test_an_unanswered_required_question_carries_the_employers_words(
     page, adapter_cls, html
 ) -> None:

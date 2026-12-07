@@ -34,7 +34,7 @@ from packages.ats.base import (
     Receipt,
     SiteError,
 )
-from packages.ats.form import field_selector, fill_form, submit_form
+from packages.ats.form import ancestor_text, field_selector, fill_form, submit_form
 from packages.ats.greenhouse import _clean_label, _kind_for
 from packages.ats.navigate import (
     FORM_READY_TIMEOUT_MS,
@@ -73,6 +73,8 @@ SELECTORS: dict[str, str] = {
     ),
     "field_container": "[class*='_fieldEntry'], [class*='field'], div",
     "label": "label, [class*='_label']",
+    # Where a control's label is looked for: its nearest div ancestor.
+    "label_scope": "div",
     "submit_button": "button[type='submit'], button:has-text('Submit Application')",
     "confirmation": "[class*='confirmation'], [class*='thank'], [class*='_success']",
     "captcha": (
@@ -301,13 +303,11 @@ class AshbyAdapter:
         reported rather than dressed up — §2.4 wants the employer's text, and a
         uuid presented as a question is worse than admitting it is missing.
         """
-        container = control.locator("xpath=ancestor::div[1]")
-        if await container.count():
-            label = container.locator(SELECTORS["label"]).first
-            if await label.count():
-                text = _clean_label(await label.inner_text())
-                if text:
-                    return text
+        label = await ancestor_text(control, SELECTORS["label_scope"], inner=SELECTORS["label"])
+        if label is not None:
+            text = _clean_label(label)
+            if text:
+                return text
 
         if is_employer_question(key):
             return "(this question's wording could not be read from the page)"
