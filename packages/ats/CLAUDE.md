@@ -93,6 +93,30 @@ would only drift. Two rules in there carry guarantees rather than convenience:
   work-authorization answer that is recorded and one that silently is not. An
   answer nothing on the menu matches is refused, never typed in as free text.
 
+**No adapter reads the page through XPath.** On 2026-12-07 the browser tests
+were run on Obscura 0.2.8, a Rust engine Playwright drives over CDP. It passed
+127 of 143. It answers no XPath that starts from an element, not even `..`.
+Every `ancestor::` label lookup came back empty, so Lever, Ashby and Workable
+reported the employer's question as unreadable (§2.4). It also has no
+`DataTransfer`, the class Playwright builds to attach a file to a browser it
+did not launch, so no résumé attached.
+
+- `form.ancestor_text` now walks up with `closest()`.
+- `form.attach_file` uses `DOM.setFileInputFiles` when `DataTransfer` is
+  missing. That is the call Playwright makes for a Chromium it launched.
+- Chromium's behaviour is unchanged.
+- With the fix, Obscura passes all 149 browser tests.
+- `test_no_adapter_reads_the_page_through_xpath` keeps XPath out.
+
+**The worker still launches Chromium only, because of §2.5.** Obscura's build
+without `--stealth` already hides automation:
+- it reports `navigator.webdriver = false`, which a page script cannot set back;
+- it sends a Windows Chrome 143 user agent from a Mac.
+
+Chromium reports `true` and `HeadlessChrome`. `apps/worker/browser.py` promises
+a plain browser with no fingerprint spoofing, so pointing the worker at Obscura
+would need the owner to amend §2.5.
+
 **`profile_key_for` existed in three adapters and had no caller.** Each one
 states, authoritatively, that `_systemfield_name` is the full name and
 `urls[LinkedIn]` is the LinkedIn URL. `build_answers` matched a regex over the

@@ -28,7 +28,7 @@ from packages.ats.base import (
     QuestionKind,
     Receipt,
 )
-from packages.ats.form import field_selector, fill_form, submit_form
+from packages.ats.form import ancestor_text, field_selector, fill_form, submit_form
 from packages.ats.greenhouse import _clean_label, _kind_for
 from packages.ats.navigate import (
     FORM_READY_TIMEOUT_MS,
@@ -61,8 +61,9 @@ SELECTORS: dict[str, str] = {
         "input:not([type='hidden']):not([type='submit']):not([type='button'])"
         ":not([id^='iti-']), textarea, select"
     ),
-    "label_ancestor": "xpath=ancestor::label[1]",
-    "file_container": "xpath=ancestor::div[2]",
+    # Walked up to with `closest()`, not XPath: see `form.ancestor_text`.
+    "label_ancestor": "label",
+    "file_container": "div",
     "option": "option",
     "submit_button": "button[type='submit'], input[type='submit']",
     "confirmation": "[data-ui*='confirmation'], [class*='confirmation'], [class*='thank']",
@@ -262,16 +263,17 @@ class WorkableAdapter:
 
     async def _label_for(self, control: Any, key: str) -> str:
         """Return employer-visible wording, never meaning inferred from QA id."""
-        label = control.locator(SELECTORS["label_ancestor"]).first
-        if await label.count():
-            text = _clean_label(await label.inner_text())
+        label = await ancestor_text(control, SELECTORS["label_ancestor"])
+        if label is not None:
+            text = _clean_label(label)
             if text:
                 return text
 
         if (await control.get_attribute("type") or "").lower() == "file":
-            container = control.locator(SELECTORS["file_container"]).first
-            if await container.count():
-                text = _clean_label((await container.inner_text()).replace(_FILE_PROMPT, ""))
+            # The upload's wording sits two divs up, beside its drop zone.
+            container = await ancestor_text(control, SELECTORS["file_container"], nth=2)
+            if container is not None:
+                text = _clean_label(container.replace(_FILE_PROMPT, ""))
                 if text:
                     return text
 
