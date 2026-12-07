@@ -43,7 +43,7 @@ jobs:
         # Stop this advisory step before the job deadline, leaving time for
         # cleanup and an honest incomplete-review summary instead of cancellation.
         timeout-minutes: 20
-        uses: alibaba/open-code-review@d4f568f71d3a9d5c5ec972791b1509e40cd31ad1 # v1.14.4
+        uses: alibaba/open-code-review@90457245bcd4a0af3ad32856c8a4f03051c43e5f # v1.14.9
         with:
           ocr_version: '1.12.6'
           llm_url: https://openrouter.ai/api/v1
