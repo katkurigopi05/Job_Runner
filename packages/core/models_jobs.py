@@ -91,4 +91,31 @@ class PostingVersion(Base):
     )
 
 
-__all__ = ["CanonicalJob", "PostingVersion"]
+class PostingCopy(Base):
+    """Another listing of a posting: same company, title, place and text, its own id.
+
+    The owner's rule of 2026-12-07 is one row per post, so a twin is not a
+    posting. Its id and link are kept so the crawler knows it next time, the
+    job stays open while any listing of it is left, and the posting can take
+    this link when its own is withdrawn (`packages/crawler/copies.py`).
+    """
+
+    __tablename__ = "posting_copies"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    posting_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("postings.id", ondelete="CASCADE"), nullable=False
+    )
+    external_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("posting_id", "external_id", name="uq_posting_copies_posting_external"),
+    )
+
+
+__all__ = ["CanonicalJob", "PostingCopy", "PostingVersion"]

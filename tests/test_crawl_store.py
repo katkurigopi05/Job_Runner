@@ -38,7 +38,11 @@ def limiter() -> HostRateLimiter:
     return HostRateLimiter(clock=clock, sleeper=clock.sleep)
 
 
-def _job(job_id: int, title: str = "Senior Backend Engineer", content: str = "<p>Python</p>"):
+def _job(job_id: int, title: str = "Senior Backend Engineer", content: str | None = None):
+    # Its own requisition line: two jobs with the same title, place and text
+    # are one post, stored once (owner, 2026-12-07; packages/crawler/copies.py).
+    if content is None:
+        content = f"<p>Python</p><p>Requisition {job_id}</p>"
     return {
         "id": job_id,
         "title": title,
@@ -301,14 +305,16 @@ async def test_an_unchanged_posting_keeps_its_vector(db_session) -> None:
     from packages.matching.score import embed_postings
 
     seed = CompanySeed(name="Acme", slug="acme", poll_interval_s=0)
-    await crawl_company(db_session, seed, _fetcher({"jobs": [_job(1)]}), force=True)
+    # One word, so the vector is exact in float32 and survives the round trip.
+    job = _job(1, content="<p>Python</p>")
+    await crawl_company(db_session, seed, _fetcher({"jobs": [job]}), force=True)
     posting = await _posting(db_session, "1")
     await embed_postings(db_session, [posting], revision=1)
     await db_session.flush()
     original = list((await _posting(db_session, "1")).description_embedding)
 
     # A board whose response differs, but whose posting 1 is untouched.
-    await crawl_company(db_session, seed, _fetcher({"jobs": [_job(1), _job(2)]}), force=True)
+    await crawl_company(db_session, seed, _fetcher({"jobs": [job, _job(2)]}), force=True)
     db_session.expire_all()
 
     kept = await _posting(db_session, "1")

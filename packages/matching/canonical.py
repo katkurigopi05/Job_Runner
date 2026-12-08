@@ -13,7 +13,9 @@ contradiction refuses it:
 - **Never within one source.** Two listings on the same board with the same
   title are, far more often than not, two openings — headcount of two, or one
   per team. The board already told us they are separate by giving them
-  separate ids.
+  separate ids. Listings identical word for word (title, place and text) are
+  the exception, and are not this module's: the crawler stores them once
+  (owner, 2026-12-07; `packages/crawler/copies.py`), so they never reach it.
 - **Never when both state requisition ids and they differ.**
 - **Never when the owner split them** (`canonical_locked`).
 - **Never when a source lists the same title and location more than once.**

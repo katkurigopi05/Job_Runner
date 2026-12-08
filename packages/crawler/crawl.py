@@ -290,6 +290,22 @@ async def _store(
     )
     existing = {row.external_id: row for row in rows if row.external_id}
 
+    # A listing recorded as another listing of a posting is not stored again
+    # (owner, 2026-12-07: one row per post). It is noted as still listed, so the
+    # posting stays open on it, and nothing else (`copies.py`).
+    from packages.crawler import copies
+
+    held = await copies.held(session, company.id)
+    listed_copies = [
+        item for item in extracted if item.external_id not in existing and item.external_id in held
+    ]
+    if listed_copies:
+        await copies.stamp(session, held, listed_copies, current)
+        extracted = [item for item in extracted if item not in listed_copies]
+        if not extracted:
+            await session.flush()
+            return result
+
     # Too old to keep, unless already held (`Settings.posting_max_age_days`).
     # Only a new row is filtered: one already held must still be stamped as
     # seen below, or `_close_missing` would close a posting that is listed.
@@ -470,6 +486,16 @@ async def _store(
 
     await _record_versions(session, values, existing, new_ids, baselines, current)
     await _keep_chunks(session, unchanged_text)
+
+    # A posting whose text now repeats another open one word for word becomes
+    # that posting's copy, whether it is new here or its text was just read.
+    folded = (
+        await copies.fold(session, company.id, [*result.new, *result.updated, *result.reopened])
+    ).folded
+    if folded:
+        result.new = [i for i in result.new if i not in folded]
+        result.updated = [i for i in result.updated if i not in folded]
+        result.reopened = [i for i in result.reopened if i not in folded]
 
     from packages.matching.canonical import assign
 
@@ -717,6 +743,15 @@ async def _close_missing(
             action="left open; extractor is the likely fault",
         )
         return 0, True
+
+    # A posting whose own listing was withdrawn while a copy of it is still
+    # listed takes that copy's id and link, through the ordinary store, rather
+    # than closing with the job still open (`copies.take_over`).
+    from packages.crawler import copies
+
+    taken = await copies.take_over(session, company.id, extracted, seen_at)
+    if taken:
+        await _store(session, company, taken, now=seen_at)
 
     # One statement, and no `Posting` objects. This used to load every open
     # posting for the company — `description_raw` and a 384-dimension vector

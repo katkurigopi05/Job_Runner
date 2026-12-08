@@ -480,7 +480,8 @@ async def test_new_jobs_are_linked_when_a_board_replaces_or_reduces_its_list(
             url=f"https://boards.greenhouse.io/acme/jobs/{external_id}",
             title="Backend Engineer",
             location="San Francisco, CA",
-            description_raw=JOB,
+            # Its own text: identical listings are one post (packages/crawler/copies.py).
+            description_raw=f"{JOB}\n\nRequisition {external_id}.",
             content_hash=f"hash-{external_id}",
         )
 

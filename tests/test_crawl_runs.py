@@ -52,12 +52,14 @@ def limiter() -> HostRateLimiter:
 
 
 def _job(job_id: int):
+    # Its own requisition line: two jobs with the same title, place and text
+    # are one post, stored once (owner, 2026-12-07; packages/crawler/copies.py).
     return {
         "id": job_id,
         "title": "Senior Backend Engineer",
         "absolute_url": f"https://boards.greenhouse.io/acme/jobs/{job_id}",
         "location": {"name": "Remote"},
-        "content": "<p>Python</p>",
+        "content": f"<p>Python</p><p>Requisition {job_id}</p>",
     }
 
 

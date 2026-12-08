@@ -949,7 +949,10 @@ later change could quietly break.
   own table and `FILTER_KEYS` refuses anything the feed does not read.
 - **Merging is conservative.** Never across companies, never within one
   source, never with differing requisition ids, never after an owner split.
-  Grouping adds a link; no posting, match or application row changes.
+  Grouping adds a link; no posting, match or application row changes. Storage
+  is a separate rule: one company's listings with the same title, place and
+  text word for word are one post, stored once (owner, 2026-12-07;
+  `packages/crawler/copies.py`), so grouping never sees those twins.
 - **Base and personalized scores stay separate.** `Match.score` is never
   rewritten; `personalized_score` is computed on read and every adjustment is
   explained. `/ranking/evaluation` reports no learned model and refuses
