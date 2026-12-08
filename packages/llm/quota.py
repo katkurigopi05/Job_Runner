@@ -17,6 +17,10 @@ tomorrow or after the limit is raised.
 Local providers are never limited. Nothing leaves the machine, so there is no
 allowance to spend.
 
+Nor is the owner's own Kaggle notebook (owner, 2026-12-08): the GPU is theirs and
+has no per-call allowance, only weekly GPU hours, which a call count does not
+measure. Its calls still leave the machine and are still in the audit trail.
+
 ## Where the count comes from
 
 The audit trail, which already records every call with a timestamp and a
@@ -66,9 +70,15 @@ def used_today(provider: str) -> int:
     )
 
 
+#: Remote, audited, and never capped: the owner's own Kaggle notebook.
+UNCAPPED_REMOTE = frozenset({"kaggle"})
+
+
 def limit_for(provider: str, *, left_machine: bool | None = None) -> int | None:
     """The daily ceiling, or None when the provider is unlimited."""
     if left_machine is False or (left_machine is None and provider in LOCAL_PROVIDERS):
+        return None
+    if provider in UNCAPPED_REMOTE:
         return None
     limit = get_settings().llm_daily_remote_calls
     return limit if limit > 0 else None
