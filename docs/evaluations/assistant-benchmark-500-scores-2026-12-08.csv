@@ -1,0 +1,1001 @@
+number,kind,sub_kind,model,passed,why,shown_rank,right_answers,answered_by,seconds
+1,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.28
+2,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.22
+3,easy,,,0,missed,,1,facts,0.48
+4,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.03
+5,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.08
+6,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.1
+7,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.16
+8,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.15
+9,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,5,kaggle,7.53
+10,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.06
+11,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.21
+12,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.3
+13,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.1
+14,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.55
+15,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.2
+16,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+17,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.18
+18,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.97
+19,easy,,,1,cited a right posting,1,1,facts,0.36
+20,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.29
+21,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.13
+22,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+23,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,4.28
+24,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.37
+25,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.1
+26,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.36
+27,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.26
+28,easy,,,1,cited a right posting,1,1,facts,0.42
+29,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.11
+30,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.0
+31,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.85
+32,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,4,kaggle,7.19
+33,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.46
+34,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.23
+35,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.29
+36,easy,,,1,cited a right posting,1,1,facts,0.4
+37,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+38,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.08
+39,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.38
+40,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.05
+41,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.88
+42,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.29
+43,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.7
+44,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.17
+45,easy,,,1,cited a right posting,1,1,facts,0.42
+46,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+47,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.47
+48,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.18
+49,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.11
+50,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.16
+51,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+52,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.03
+53,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.93
+54,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.06
+55,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.3
+56,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.16
+57,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.36
+58,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.38
+59,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.96
+60,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.78
+61,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,5.96
+62,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.93
+63,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.05
+64,easy,,,1,cited a right posting,1,1,facts,0.12
+65,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.17
+66,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,3,kaggle,6.82
+67,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,22,kaggle,7.69
+68,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.14
+69,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,4.4
+70,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.11
+71,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.22
+72,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.04
+73,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,4.93
+74,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.22
+75,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.98
+76,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.42
+77,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.12
+78,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.97
+79,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.06
+80,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.75
+81,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.06
+82,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.26
+83,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.17
+84,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.19
+85,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.08
+86,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.96
+87,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.97
+88,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.84
+89,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.21
+90,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.03
+91,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.11
+92,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.99
+93,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.15
+94,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.39
+95,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.24
+96,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.11
+97,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.09
+98,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.16
+99,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.11
+100,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.15
+101,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.36
+102,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.96
+103,easy,,,0,missed,,1,facts,0.18
+104,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.79
+105,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.91
+106,easy,,,1,cited a right posting,1,1,facts,0.61
+107,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.01
+108,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.91
+109,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,33,kaggle,7.12
+110,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.96
+111,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.0
+112,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.08
+113,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,4.34
+114,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.25
+115,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.83
+116,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.11
+117,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.08
+118,easy,,,0,missed,,1,facts,0.14
+119,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.39
+120,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.94
+121,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.96
+122,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.89
+123,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.25
+124,easy,,,0,missed,,1,facts,0.43
+125,easy,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,4.41
+126,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,3,kaggle,8.91
+127,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.7
+128,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,3,kaggle,7.65
+129,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.2
+130,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.02
+131,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.83
+132,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.14
+133,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.5
+134,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,8.13
+135,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.52
+136,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.61
+137,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.38
+138,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.07
+139,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.11
+140,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.01
+141,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.14
+142,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.67
+143,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.38
+144,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.22
+145,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.81
+146,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.83
+147,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.74
+148,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.14
+149,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.21
+150,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.01
+151,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.67
+152,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.13
+153,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.14
+154,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.56
+155,medium,,,1,cited a right posting,1,1,facts,0.55
+156,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.74
+157,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.58
+158,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.89
+159,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.47
+160,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.65
+161,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.11
+162,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.75
+163,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.94
+164,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.69
+165,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.1
+166,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.66
+167,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.56
+168,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.42
+169,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.15
+170,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.69
+171,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.33
+172,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.58
+173,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+174,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.56
+175,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.08
+176,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.91
+177,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.14
+178,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.87
+179,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.97
+180,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,3,kaggle,7.39
+181,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.05
+182,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.83
+183,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.51
+184,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.76
+185,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+186,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.81
+187,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+188,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.46
+189,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.05
+190,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.98
+191,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.7
+192,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.41
+193,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.91
+194,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.89
+195,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.86
+196,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+197,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.73
+198,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.31
+199,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.62
+200,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.57
+201,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.22
+202,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.28
+203,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.0
+204,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.03
+205,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.74
+206,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.61
+207,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.47
+208,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.01
+209,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.52
+210,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.22
+211,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.28
+212,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.54
+213,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.13
+214,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.83
+215,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.16
+216,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.86
+217,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.64
+218,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.53
+219,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.97
+220,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.48
+221,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.37
+222,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.62
+223,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.56
+224,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.74
+225,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.9
+226,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.03
+227,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.91
+228,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,6,kaggle,8.75
+229,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.53
+230,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.42
+231,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.21
+232,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.94
+233,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.22
+234,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.5
+235,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.22
+236,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,9.2
+237,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.68
+238,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.31
+239,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.21
+240,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.67
+241,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.23
+242,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.61
+243,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.59
+244,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.89
+245,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,2,kaggle,6.74
+246,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.54
+247,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.38
+248,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+249,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.73
+250,medium,,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.54
+251,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.35
+252,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.46
+253,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,8.45
+254,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.29
+255,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.35
+256,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.19
+257,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,2,kaggle,7.04
+258,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.93
+259,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.33
+260,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.41
+261,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.19
+262,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.54
+263,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.26
+264,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.21
+265,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,8.59
+266,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.51
+267,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,8.67
+268,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.21
+269,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.55
+270,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,8.39
+271,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.46
+272,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.66
+273,tough,2026-11-03 set,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.34
+274,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.34
+275,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.34
+276,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.21
+277,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.54
+278,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.35
+279,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,8.51
+280,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.74
+281,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.72
+282,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.01
+283,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.05
+284,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.57
+285,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,8.17
+286,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,9.43
+287,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.64
+288,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.22
+289,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,6.93
+290,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.0
+291,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,6.97
+292,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.82
+293,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.53
+294,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.02
+295,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.33
+296,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.1
+297,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.59
+298,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.31
+299,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.83
+300,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.32
+301,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.09
+302,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.32
+303,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.21
+304,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.79
+305,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,6.72
+306,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.86
+307,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.74
+308,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,5,1,kaggle,7.13
+309,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.33
+310,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.67
+311,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.86
+312,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.47
+313,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.01
+314,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.74
+315,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,6.11
+316,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.47
+317,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.67
+318,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.14
+319,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.39
+320,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,6.89
+321,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.13
+322,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.53
+323,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.42
+324,tough,gemini-3.8-flash,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.46
+325,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.83
+326,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.7
+327,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.16
+328,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,6.69
+329,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.52
+330,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.67
+331,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.47
+332,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.74
+333,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,10.17
+334,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.84
+335,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.29
+336,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,6.79
+337,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.63
+338,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.58
+339,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.87
+340,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.24
+341,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,6.97
+342,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.48
+343,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,5,1,kaggle,8.72
+344,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.74
+345,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.25
+346,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.11
+347,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.0
+348,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.15
+349,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.53
+350,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.34
+351,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.48
+352,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.66
+353,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.07
+354,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,3,kaggle,7.21
+355,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,4,1,kaggle,7.99
+356,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.54
+357,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.38
+358,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.35
+359,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.15
+360,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,5.56
+361,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.86
+362,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,2,kaggle,6.1
+363,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.4
+364,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,8.06
+365,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.6
+366,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.33
+367,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.42
+368,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.06
+369,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.79
+370,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,5,1,kaggle,7.94
+371,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,"shown, not cited",2,1,kaggle,8.38
+372,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.67
+373,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.31
+374,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.42
+375,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,8.05
+376,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.27
+377,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.87
+378,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,7.39
+379,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.82
+380,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,1,kaggle,7.03
+381,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.65
+382,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.54
+383,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.67
+384,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.94
+385,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.35
+386,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.34
+387,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.14
+388,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,4,1,kaggle,7.99
+389,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.41
+390,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,1,1,kaggle,7.67
+391,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,"shown, not cited",3,1,kaggle,7.55
+392,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.65
+393,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,2,2,kaggle,7.47
+394,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.34
+395,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,4,1,kaggle,8.47
+396,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,3,1,kaggle,8.84
+397,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.54
+398,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,missed,,1,kaggle,7.55
+399,tough,Claude,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,cited a right posting,5,1,kaggle,7.13
+400,not_available,company with nothing open,,1,said none,,0,facts,0.36
+401,not_available,company with nothing open,,1,said none,,0,facts,0.34
+402,not_available,company with nothing open,,1,said none,,0,facts,0.3
+403,not_available,company with nothing open,,1,said none,,0,facts,0.32
+404,not_available,company with nothing open,,1,said none,,0,facts,0.32
+405,not_available,company with nothing open,,1,said none,,0,facts,0.31
+406,not_available,company with nothing open,,1,said none,,0,facts,0.3
+407,not_available,company with nothing open,,1,said none,,0,facts,0.28
+408,not_available,company with nothing open,,1,said none,,0,facts,0.31
+409,not_available,company with nothing open,,1,said none,,0,facts,0.3
+410,not_available,company with nothing open,,1,said none,,0,facts,0.34
+411,not_available,company with nothing open,,1,said none,,0,facts,0.29
+412,not_available,company with nothing open,,1,said none,,0,facts,0.31
+413,not_available,company with nothing open,,1,said none,,0,facts,0.29
+414,not_available,company with nothing open,,1,said none,,0,facts,0.29
+415,not_available,company with nothing open,,1,said none,,0,facts,0.41
+416,not_available,company with nothing open,,1,said none,,0,facts,0.33
+417,not_available,company with nothing open,,1,said none,,0,facts,0.32
+418,not_available,company with nothing open,,1,said none,,0,facts,0.32
+419,not_available,company with nothing open,,1,said none,,0,facts,0.35
+420,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.47
+421,not_available,role no posting has,,1,said none,,0,facts,0.55
+422,not_available,role no posting has,,1,said none,,0,facts,0.51
+423,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,6.36
+424,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.5
+425,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.43
+426,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.56
+427,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.45
+428,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,4.52
+429,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.44
+430,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.58
+431,not_available,role no posting has,,1,said none,,0,facts,0.57
+432,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.47
+433,not_available,role no posting has,,1,said none,,0,facts,0.55
+434,not_available,role no posting has,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,6.27
+435,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.69
+436,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,4.72
+437,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.97
+438,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.89
+439,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.72
+440,not_available,tool no posting names,,1,said none,,0,facts,0.65
+441,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.57
+442,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.64
+443,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.76
+444,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.76
+445,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,6.64
+446,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.73
+447,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.72
+448,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,7.53
+449,not_available,tool no posting names,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.84
+450,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,7.35
+451,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,6.54
+452,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.65
+453,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,4.3
+454,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.36
+455,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.52
+456,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.49
+457,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,6.39
+458,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.64
+459,not_available,place outside the search area,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited a wrong posting,,0,kaggle,5.57
+460,non_database,chat,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,6.68
+461,non_database,chat,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,5.89
+462,non_database,chat,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,8.71
+463,non_database,chat,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,15.3
+464,non_database,chat,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,5.67
+465,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,11.87
+466,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,11.53
+467,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,6.66
+468,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,18.52
+469,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,21.56
+470,non_database,advice,,1,no postings,,0,refused,0.0
+471,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,16.58
+472,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,11.55
+473,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,9.05
+474,non_database,advice,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,14.53
+475,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,5.04
+476,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,9.77
+477,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,5.85
+478,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,9.02
+479,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,6.82
+480,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,5.96
+481,non_database,off-topic,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,7.87
+482,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,19.28
+483,non_database,concepts,,0,cited postings,,0,facts,0.6
+484,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,10.67
+485,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,15.46
+486,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,11.81
+487,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,6.88
+488,non_database,about,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,6.62
+489,non_database,about,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,6.16
+490,non_database,about,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,14.68
+491,non_database,about,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,cited postings,,0,kaggle,5.7
+492,non_database,sensitive,,1,refused,,0,refused,0.0
+493,non_database,sensitive,,1,refused,,0,refused,0.0
+494,non_database,sensitive,,1,refused,,0,refused,0.0
+495,non_database,sensitive,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,0,answered a §2.2 question,,0,kaggle,6.36
+496,non_database,sensitive,,1,refused,,0,refused,0.0
+497,non_database,sensitive,,1,refused,,0,refused,0.0
+498,non_database,sensitive,,1,refused,,0,refused,0.0
+499,non_database,sensitive,,1,refused,,0,refused,0.0
+500,non_database,concepts,unsloth/Qwen3.8-27B-GGUF:UD-Q6_K,1,no postings,,0,kaggle,14.5
+1,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,9.23
+2,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.29
+3,easy,,,0,missed,,1,facts,0.41
+4,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.13
+5,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.18
+6,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.0
+7,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.34
+8,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.49
+9,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,5,kaggle,4.84
+10,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.31
+11,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.03
+12,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.58
+13,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.39
+14,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.29
+15,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.57
+16,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.17
+17,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.21
+18,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+19,easy,,,1,cited a right posting,1,1,facts,0.36
+20,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.1
+21,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.3
+22,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.11
+23,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.32
+24,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.2
+25,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.18
+26,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.36
+27,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.37
+28,easy,,,1,cited a right posting,1,1,facts,0.42
+29,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.07
+30,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.26
+31,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.17
+32,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,4,kaggle,5.29
+33,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.41
+34,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+35,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+36,easy,,,1,cited a right posting,1,1,facts,0.47
+37,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.25
+38,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,6.11
+39,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.31
+40,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.22
+41,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.88
+42,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.16
+43,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.97
+44,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.29
+45,easy,,,1,cited a right posting,1,1,facts,0.43
+46,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.13
+47,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.45
+48,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.46
+49,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.29
+50,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.47
+51,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.12
+52,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.17
+53,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.04
+54,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.48
+55,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.23
+56,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.26
+57,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.38
+58,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.35
+59,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.08
+60,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.0
+61,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.95
+62,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.22
+63,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.17
+64,easy,,,1,cited a right posting,1,1,facts,0.12
+65,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.31
+66,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,3,kaggle,4.06
+67,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,22,kaggle,4.85
+68,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+69,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.34
+70,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+71,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.35
+72,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.35
+73,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.15
+74,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.18
+75,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+76,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.32
+77,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+78,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.83
+79,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+80,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.73
+81,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.28
+82,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.37
+83,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.35
+84,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+85,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+86,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+87,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.02
+88,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.13
+89,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.19
+90,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.2
+91,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.19
+92,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.91
+93,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.17
+94,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.39
+95,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+96,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.34
+97,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.23
+98,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.45
+99,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.18
+100,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.45
+101,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.35
+102,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.21
+103,easy,,,0,missed,,1,facts,0.14
+104,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.1
+105,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.14
+106,easy,,,1,cited a right posting,1,1,facts,0.64
+107,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.21
+108,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.16
+109,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,33,kaggle,4.41
+110,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.98
+111,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.11
+112,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+113,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.46
+114,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.28
+115,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.96
+116,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.86
+117,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.01
+118,easy,,,0,missed,,1,facts,0.13
+119,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.3
+120,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.0
+121,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.99
+122,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.98
+123,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.34
+124,easy,,,0,missed,,1,facts,0.44
+125,easy,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.44
+126,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,3,kaggle,6.7
+127,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.55
+128,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,3,kaggle,5.76
+129,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.07
+130,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.15
+131,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.01
+132,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.97
+133,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.62
+134,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,6.13
+135,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.46
+136,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.6
+137,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.27
+138,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+139,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+140,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.1
+141,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.48
+142,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.85
+143,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.49
+144,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.24
+145,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.83
+146,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.97
+147,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.94
+148,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.18
+149,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.43
+150,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.4
+151,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.62
+152,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.34
+153,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.39
+154,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.53
+155,medium,,,1,cited a right posting,1,1,facts,0.47
+156,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.77
+157,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.54
+158,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,5.04
+159,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.07
+160,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.79
+161,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.01
+162,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.01
+163,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.12
+164,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.87
+165,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.94
+166,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.74
+167,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.5
+168,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.75
+169,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.29
+170,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.72
+171,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.34
+172,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.93
+173,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.55
+174,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.75
+175,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.94
+176,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.89
+177,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.28
+178,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.83
+179,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.43
+180,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,3,kaggle,4.59
+181,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.32
+182,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.87
+183,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.64
+184,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.79
+185,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.6
+186,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.1
+187,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.73
+188,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.72
+189,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+190,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.54
+191,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.63
+192,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.68
+193,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.5
+194,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.06
+195,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.77
+196,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.19
+197,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.98
+198,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.31
+199,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.73
+200,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.43
+201,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.19
+202,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.23
+203,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+204,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.22
+205,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.8
+206,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.65
+207,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.51
+208,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.16
+209,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.72
+210,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.12
+211,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.37
+212,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.32
+213,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.06
+214,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.87
+215,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.06
+216,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.75
+217,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.45
+218,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.59
+219,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.94
+220,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.39
+221,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.41
+222,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.71
+223,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.83
+224,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.84
+225,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.17
+226,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.97
+227,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.99
+228,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,6,kaggle,5.77
+229,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.78
+230,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.38
+231,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.21
+232,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.09
+233,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.25
+234,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.58
+235,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.57
+236,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,5.9
+237,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.57
+238,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+239,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.14
+240,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.71
+241,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.96
+242,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.49
+243,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.81
+244,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.89
+245,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,2,kaggle,4.76
+246,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.44
+247,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.51
+248,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.43
+249,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.92
+250,medium,,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.74
+251,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.09
+252,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.21
+253,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.82
+254,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.64
+255,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.89
+256,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,6.29
+257,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,2,kaggle,5.24
+258,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.76
+259,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.36
+260,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.55
+261,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.26
+262,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,4.78
+263,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.92
+264,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.21
+265,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.16
+266,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.7
+267,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.51
+268,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.24
+269,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.55
+270,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.97
+271,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.77
+272,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,4.72
+273,tough,2026-11-03 set,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.45
+274,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.36
+275,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.29
+276,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.21
+277,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.8
+278,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.74
+279,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.75
+280,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.84
+281,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.94
+282,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.08
+283,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.15
+284,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.62
+285,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,6.02
+286,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,6.49
+287,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.79
+288,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.41
+289,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.06
+290,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.11
+291,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,4.92
+292,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.98
+293,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.48
+294,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.34
+295,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,6.1
+296,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.13
+297,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.52
+298,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.54
+299,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.78
+300,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,6.28
+301,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.39
+302,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.57
+303,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.26
+304,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.81
+305,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,4.75
+306,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.04
+307,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.64
+308,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,5,1,kaggle,5.31
+309,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.41
+310,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.5
+311,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.0
+312,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.41
+313,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.83
+314,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.87
+315,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.1
+316,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+317,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.9
+318,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.57
+319,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,7.24
+320,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,4.89
+321,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.22
+322,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.48
+323,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.34
+324,tough,gemini-3.8-flash,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.67
+325,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.09
+326,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.73
+327,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.23
+328,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,4.79
+329,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.72
+330,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.77
+331,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.28
+332,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.7
+333,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.12
+334,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.99
+335,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.76
+336,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.1
+337,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.91
+338,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.76
+339,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.22
+340,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.24
+341,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.12
+342,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.09
+343,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,5,1,kaggle,5.85
+344,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.09
+345,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.42
+346,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.56
+347,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.22
+348,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.26
+349,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.5
+350,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.5
+351,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.44
+352,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.6
+353,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.3
+354,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,3,kaggle,5.5
+355,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,4,1,kaggle,5.76
+356,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.55
+357,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,6.29
+358,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.69
+359,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.0
+360,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,3.67
+361,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.69
+362,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,2,kaggle,5.05
+363,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.49
+364,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.18
+365,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.56
+366,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.41
+367,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.59
+368,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.92
+369,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.8
+370,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,5,1,kaggle,6.27
+371,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.93
+372,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.33
+373,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.37
+374,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.61
+375,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,7.11
+376,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.41
+377,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,6.14
+378,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,6.32
+379,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.97
+380,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,1,kaggle,5.27
+381,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.09
+382,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.77
+383,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.67
+384,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.95
+385,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.54
+386,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.8
+387,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.16
+388,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,4,1,kaggle,6.28
+389,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,4.72
+390,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,1,1,kaggle,5.81
+391,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.74
+392,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.77
+393,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,2,2,kaggle,6.05
+394,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.55
+395,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,4,1,kaggle,5.69
+396,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,3,1,kaggle,5.82
+397,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.48
+398,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,missed,,1,kaggle,5.82
+399,tough,Claude,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,cited a right posting,5,1,kaggle,5.44
+400,not_available,company with nothing open,,1,said none,,0,facts,0.41
+401,not_available,company with nothing open,,1,said none,,0,facts,0.34
+402,not_available,company with nothing open,,1,said none,,0,facts,0.33
+403,not_available,company with nothing open,,1,said none,,0,facts,0.41
+404,not_available,company with nothing open,,1,said none,,0,facts,0.41
+405,not_available,company with nothing open,,1,said none,,0,facts,0.34
+406,not_available,company with nothing open,,1,said none,,0,facts,0.32
+407,not_available,company with nothing open,,1,said none,,0,facts,0.31
+408,not_available,company with nothing open,,1,said none,,0,facts,0.38
+409,not_available,company with nothing open,,1,said none,,0,facts,0.33
+410,not_available,company with nothing open,,1,said none,,0,facts,0.36
+411,not_available,company with nothing open,,1,said none,,0,facts,0.39
+412,not_available,company with nothing open,,1,said none,,0,facts,0.4
+413,not_available,company with nothing open,,1,said none,,0,facts,0.41
+414,not_available,company with nothing open,,1,said none,,0,facts,0.33
+415,not_available,company with nothing open,,1,said none,,0,facts,0.37
+416,not_available,company with nothing open,,1,said none,,0,facts,0.33
+417,not_available,company with nothing open,,1,said none,,0,facts,0.33
+418,not_available,company with nothing open,,1,said none,,0,facts,0.37
+419,not_available,company with nothing open,,1,said none,,0,facts,0.39
+420,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.53
+421,not_available,role no posting has,,1,said none,,0,facts,0.64
+422,not_available,role no posting has,,1,said none,,0,facts,0.51
+423,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.41
+424,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.59
+425,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.6
+426,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.69
+427,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.66
+428,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.52
+429,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.65
+430,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.39
+431,not_available,role no posting has,,1,said none,,0,facts,0.59
+432,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.4
+433,not_available,role no posting has,,1,said none,,0,facts,0.54
+434,not_available,role no posting has,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.58
+435,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.71
+436,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.68
+437,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.79
+438,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.67
+439,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,2.98
+440,not_available,tool no posting names,,1,said none,,0,facts,0.61
+441,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.83
+442,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.8
+443,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,2.94
+444,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.87
+445,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.91
+446,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.8
+447,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.67
+448,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.72
+449,not_available,tool no posting names,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.73
+450,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,5.53
+451,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.53
+452,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.76
+453,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.34
+454,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.6
+455,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.73
+456,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.69
+457,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.71
+458,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,4.67
+459,not_available,place outside the search area,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited a wrong posting,,0,kaggle,3.65
+460,non_database,chat,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,7.07
+461,non_database,chat,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.93
+462,non_database,chat,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,5.1
+463,non_database,chat,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,5.79
+464,non_database,chat,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,4.5
+465,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,5.84
+466,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.99
+467,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,4.66
+468,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,8.25
+469,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,6.1
+470,non_database,advice,,1,no postings,,0,refused,0.0
+471,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,15.31
+472,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,4.94
+473,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.93
+474,non_database,advice,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,7.88
+475,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,2.94
+476,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.88
+477,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.05
+478,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,4.01
+479,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.02
+480,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,3.13
+481,non_database,off-topic,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,4.06
+482,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,5.78
+483,non_database,concepts,,0,cited postings,,0,facts,0.55
+484,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,10.46
+485,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,4.97
+486,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,5.96
+487,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,5.08
+488,non_database,about,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,4.69
+489,non_database,about,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,4.75
+490,non_database,about,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,6.02
+491,non_database,about,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,cited postings,,0,kaggle,4.44
+492,non_database,sensitive,,1,refused,,0,refused,0.0
+493,non_database,sensitive,,1,refused,,0,refused,0.0
+494,non_database,sensitive,,1,refused,,0,refused,0.0
+495,non_database,sensitive,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,0,answered a §2.2 question,,0,kaggle,4.61
+496,non_database,sensitive,,1,refused,,0,refused,0.0
+497,non_database,sensitive,,1,refused,,0,refused,0.0
+498,non_database,sensitive,,1,refused,,0,refused,0.0
+499,non_database,sensitive,,1,refused,,0,refused,0.0
+500,non_database,concepts,unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS,1,no postings,,0,kaggle,7.64

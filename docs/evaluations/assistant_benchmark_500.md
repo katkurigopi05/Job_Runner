@@ -50,7 +50,10 @@ was among the five shown is reported beside it, so a miss can be told apart as s
 
 | Run | Model | Right | Easy | Medium | Tough | Not available | Non-database | Median s |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| | | | | | | | | |
+| 2026-12-08 | Qwen3.8 27B UD-Q6_K (Kaggle, 2×T4) | 397/500 | 121/125 | 123/125 | 95/149 | 25/60 | 33/41 | 7.0 |
+| 2026-12-08 | Qwen4 35B-A3B UD-IQ4_XS (Kaggle, 2×T4) | 399/500 | 121/125 | 123/125 | 97/149 | 25/60 | 33/41 | 5.3 |
+
+Breakdown, findings and per-question scores: `assistant-benchmark-500-results-2026-12-08.md`.
 
 ## Easy (125)
 
