@@ -11,7 +11,7 @@ the owner began testing Qwen4 35B-A3B: "change the rule". The dashboard's
 Kaggle panel loads `unsloth/Qwen3.8-27B-GGUF:UD-Q6_K` or
 `unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`, and every Kaggle call answers with the
 one loaded last (`kaggle_choice`, `storage/kaggle-model.json`). Without a saved
-choice it is 27B. What must hold:
+choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must hold:
 
 - **Never a different model.** A loaded model that is not the chosen one is
   reported not ready, by name, and never answers; 8B is never chosen. A
@@ -33,8 +33,21 @@ Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
 owner's flags: 4,096 used 10.1/9.5 GB; 16,384 used 150 MiB a GPU more, left
 4.6/5.2 GiB free and answered a 15,554-token prompt correctly in 26 s; 32,768
 loaded but refused a 31,600-token prompt with HTTP 400, cause not found.
-`make kaggle-setup` still loads 27B. Legacy explicit 8B transport remains
-available for old experiments; the dashboard does not offer it.
+`make kaggle-setup` loads the saved choice, or the default. Legacy explicit 8B
+transport remains available for old experiments; the dashboard does not offer it.
+
+### Qwen4 is the default (owner, 2026-12-08)
+
+"Make new 35b as auto and keep the selection option." Asked for when nothing is
+saved, listed first and marked "(default)" in the panel, and loaded by
+`make kaggle-setup` with no choice saved. 27B is one choice away. The decision
+followed the 500-question benchmark: 399 against 397 right (they differed on 2),
+median 5.3 s against 7.0 s, and 4.5 / 5.1 GiB of the two GPUs left against
+5.7 / 2.6 (`docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`,
+PR #388). Qwen4 holds about 5 GiB more of the kernel's RAM (23 of 31 GiB still
+free) and takes longer to load: about 6 minutes when its files are in the
+session, plus a 32 GB download in a new one. Tests of 27B's own behaviour save
+27B as the choice first (`test_kaggle_setup_27b.py`).
 
 ### Kaggle is not capped (owner, 2026-12-08)
 

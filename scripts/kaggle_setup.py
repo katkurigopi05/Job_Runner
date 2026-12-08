@@ -1,5 +1,8 @@
 """`make kaggle-setup`: load the model and helper into the Kaggle session.
 
+The model is the one last loaded from the dashboard, or `kaggle.DEFAULT_MODEL`
+(Qwen4 35B-A3B since 2026-12-08) when none is saved.
+
 Uses the saved session link. When there is none, or it no longer answers (Kaggle
 issues a new link for every session), it asks for the current VSCode Compatible
 URL in a hidden prompt, which needs a real terminal. Nothing is saved unless

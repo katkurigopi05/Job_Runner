@@ -335,9 +335,13 @@ async def setup(
     *,
     fresh: bool = False,
     say: Say = print,
-    model: str = kaggle.QWEN38_MODEL,
+    model: str | None = None,
 ) -> str:
-    """Reuse or load the chosen model, stopping the other one first; never substitute."""
+    """Reuse or load the chosen model, stopping the other one first; never substitute.
+
+    With no model named it is the saved choice, or the default when none is saved.
+    """
+    model = model or kaggle_choice.read_choice()
     if model == kaggle.MODEL:
         return await _setup_8b(session, saved, destination, fresh=fresh, say=say)
     if model not in kaggle.LOADABLE:

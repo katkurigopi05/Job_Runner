@@ -1,7 +1,8 @@
 """Kaggle resolves the chosen loaded model without loading or switching weights.
 
 Since 2026-12-07 the owner chooses the model in the dashboard
-(`test_kaggle_model_switch.py`); without a saved choice it is 27B, as here.
+(`test_kaggle_model_switch.py`). These tests save 27B as that choice; without
+one it is Qwen4 since 2026-12-08.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from uuid import UUID
 import pytest
 from pydantic import SecretStr
 
-from packages.llm import kaggle, privacy
+from packages.llm import kaggle, kaggle_choice, privacy
 from packages.llm.audit import read_trail
 from packages.llm.provider import LLMError
 
@@ -32,6 +33,12 @@ def health(model=kaggle.QWEN38_MODEL, **changes):
         "model_sha256": kaggle.QWEN38_SHA256,
         **changes,
     }
+
+
+@pytest.fixture(autouse=True)
+def _chosen_27b():
+    """These tests are 27B's; Qwen4 is what is asked for when nothing is saved (2026-12-08)."""
+    kaggle_choice.save_choice(kaggle.QWEN38_MODEL)
 
 
 @pytest.fixture
@@ -88,7 +95,7 @@ def test_setup_probe_recognizes_loaded_qwen_without_running_it():
 
 
 @pytest.mark.parametrize("models", [[kaggle.MODEL], [kaggle.QWEN38_MODEL], list(kaggle.HELPERS)])
-async def test_without_a_choice_only_27b_answers(provider, monkeypatch, models):
+async def test_with_27b_chosen_only_27b_answers(provider, monkeypatch, models):
     monkeypatch.setattr(
         provider, "_exchange", AsyncMock(return_value={"helpers": [health(m) for m in models]})
     )

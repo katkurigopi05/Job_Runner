@@ -1,16 +1,25 @@
-"""Startup must release 8B before loading 27B; no real kernel or model."""
+"""Startup must release 8B before loading 27B; no real kernel or model.
+
+27B was the default until 2026-12-08 and is now the dashboard's other choice,
+so these tests save it as the choice; setup with no model named loads that.
+"""
 
 from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
 
-from packages.llm import kaggle, kaggle_setup
+from packages.llm import kaggle, kaggle_choice, kaggle_setup
 from packages.llm.kaggle_connection import save_connection
 from packages.llm.provider import LLMError
 from tests.test_kaggle_setup import SAVED, SERVER, FakeSession
 
 MODEL27 = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K"
+
+
+@pytest.fixture(autouse=True)
+def _chosen_27b():
+    kaggle_choice.save_choice(kaggle.QWEN38_MODEL)
 
 
 @pytest.fixture(autouse=True)

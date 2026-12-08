@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from packages.llm import kaggle, router
+from packages.llm import kaggle, kaggle_choice, router
 from packages.llm.audit import is_local, read_trail
 from packages.llm.prompts import TAILOR_TARGETED_SYSTEM
 from packages.llm.provider import LLMError, PromptTooLong, StubProvider, build_provider
@@ -17,6 +17,12 @@ MODEL = kaggle.QWEN38_MODEL
 SECRET = "synthetic-session-credential"
 SERVER = f"https://kkb-production.jupyter-proxy.kaggle.net/k/123/{SECRET}/proxy"
 KERNEL = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.fixture(autouse=True)
+def _chosen_27b():
+    """These tests are 27B's; Qwen4 is what is asked for when nothing is saved (2026-12-08)."""
+    kaggle_choice.save_choice(kaggle.QWEN38_MODEL)
 
 
 @pytest.fixture

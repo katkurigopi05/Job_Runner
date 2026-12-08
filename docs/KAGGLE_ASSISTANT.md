@@ -1,9 +1,10 @@
 # Kaggle GPU dashboard assistant
 
 Choose **Kaggle GPU (remote)** per question in the dashboard assistant.
-**Kaggle answers with the model chosen in the Kaggle panel**: Qwen3.8 27B Q6_K,
-or Qwen4 35B-A3B UD-IQ4_XS (owner's decision, 2026-12-07). Without a choice it
-is 27B. It never selects or falls back to another model, Qwen3 8B included:
+**Kaggle answers with the model chosen in the Kaggle panel**: Qwen4 35B-A3B
+UD-IQ4_XS, or Qwen3.8 27B Q6_K (owner's decision, 2026-12-07). Without a choice
+it is Qwen4, marked "(default)" in the panel (owner, 2026-12-08; it was 27B
+before), and `make kaggle-setup` loads the choice. It never selects or falls back to another model, Qwen3 8B included:
 if the chosen model is unavailable, it is reported not ready by name.
 The default remains local Ollama. Kaggle receives the question and retrieved
 application/profile/skill context. Recruiter mail and mail-bearing history

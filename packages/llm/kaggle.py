@@ -51,7 +51,14 @@ MODEL_LABELS = {
 #: What the dashboard can load. Kaggle calls answer with the one the owner
 #: loaded last (`kaggle_choice`, owner's decision 2026-12-07), never another.
 #: The legacy 8B protocol is available only by explicit selection.
-LOADABLE = (QWEN38_MODEL, QWEN4_MODEL)
+LOADABLE = (QWEN4_MODEL, QWEN38_MODEL)
+#: Asked for when the owner has saved no choice, and what `make kaggle-setup`
+#: loads then (owner, 2026-12-08). On the 500-question benchmark the two answered
+#: alike (399 against 397 of 500) and Qwen4 was faster (median 5.3 s against
+#: 7.0 s) with more of each GPU left (4.5 / 5.1 GiB against 5.7 / 2.6);
+#: `docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`. 27B stays
+#: one choice away in the dashboard.
+DEFAULT_MODEL = QWEN4_MODEL
 #: What each helper loads its model with; prompt and answer share it. 27B was
 #: 4,096 until 2026-11-12, when the two T4s were measured with it loaded at
 #: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,

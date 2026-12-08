@@ -55,9 +55,11 @@ def provider(model: str | None = None) -> kaggle.KaggleProvider:
 # --- the saved choice -------------------------------------------------------
 
 
-def test_without_a_saved_choice_the_shipped_model_is_27b():
-    assert kaggle_choice.read_choice() == QWEN27
-    assert provider()._preferred_model == QWEN27
+def test_without_a_saved_choice_the_default_is_qwen4():
+    """Owner, 2026-12-08, after the 500-question benchmark; 27B is still a choice."""
+    assert kaggle.DEFAULT_MODEL == QWEN4
+    assert kaggle_choice.read_choice() == QWEN4
+    assert provider()._preferred_model == QWEN4
 
 
 def test_a_saved_choice_is_read_back_and_kept_private(tmp_path):
@@ -74,10 +76,10 @@ def test_only_a_dashboard_model_can_be_saved(tmp_path, model):
 
 
 @pytest.mark.parametrize("content", ["not json", '{"model": "someone/else"}', '{"model": 4}'])
-def test_an_unreadable_choice_is_the_shipped_model(tmp_path, content):
+def test_an_unreadable_choice_is_the_default(tmp_path, content):
     path = tmp_path / "choice.json"
     path.write_text(content)
-    assert kaggle_choice.read_choice(path) == QWEN27
+    assert kaggle_choice.read_choice(path) == kaggle.DEFAULT_MODEL
 
 
 # --- the provider answers with the chosen model only ------------------------
@@ -283,6 +285,7 @@ async def test_a_server_without_the_helper_is_restarted_through_the_start_cell(
 
 
 async def test_a_model_answering_a_request_is_not_replaced(saved_file, monkeypatch):
+    kaggle_choice.save_choice(QWEN27)
     session = FakeSession({SAVED: {"qwen38_model": True, "helper27": True, "busy_model": True}})
     events = fake_kernel(monkeypatch, session)
     with pytest.raises(kaggle_setup.SetupRefused, match="still answering"):
@@ -293,6 +296,7 @@ async def test_a_model_answering_a_request_is_not_replaced(saved_file, monkeypat
 
 @pytest.mark.parametrize("fail", ["fetch", "start"])
 async def test_a_failed_switch_keeps_the_saved_choice_and_link(saved_file, monkeypatch, fail):
+    kaggle_choice.save_choice(QWEN27)
     session = FakeSession({SAVED: {"qwen38_model": True, "helper27": True}})
     fake_kernel(monkeypatch, session, fail=fail)
     before = saved_file.read_bytes()
@@ -344,17 +348,24 @@ async def dashboard(tmp_path, monkeypatch):
         await asyncio.wait_for(api._setup_task, timeout=5)
 
 
-async def test_models_lists_both_choices_and_the_saved_one(dashboard):
-    kaggle_choice.save_choice(QWEN4)
+async def test_models_lists_both_choices_the_saved_one_and_the_default(dashboard):
+    kaggle_choice.save_choice(QWEN27)
     body = (await dashboard.get("/chat/kaggle/models")).json()
-    assert body["chosen"] == QWEN4
-    assert [row["id"] for row in body["models"]] == [QWEN27, QWEN4]
+    assert body["chosen"] == QWEN27
+    assert body["default"] == QWEN4
+    assert [row["id"] for row in body["models"]] == [QWEN4, QWEN27]
     assert {row["context_tokens"] for row in body["models"]} == {16384}
-    assert body["models"][1]["label"] == kaggle.MODEL_LABELS[QWEN4]
+    assert body["models"][0]["label"] == kaggle.MODEL_LABELS[QWEN4]
 
 
-@pytest.mark.parametrize(("sent", "expected"), [({"model": QWEN4}, QWEN4), (None, QWEN27)])
-async def test_setup_loads_the_requested_model(dashboard, monkeypatch, sent, expected):
+@pytest.mark.parametrize(
+    ("saved", "sent", "expected"),
+    [(None, {"model": QWEN27}, QWEN27), (None, None, QWEN4), (QWEN27, None, QWEN27)],
+)
+async def test_setup_loads_the_requested_model(dashboard, monkeypatch, saved, sent, expected):
+    """Named, then the saved choice, then the default."""
+    if saved:
+        kaggle_choice.save_choice(saved)
     setup = AsyncMock(return_value="ready")
     monkeypatch.setattr(api.kaggle_setup, "setup", setup)
     response = await dashboard.post("/chat/kaggle/setup", json=sent)
@@ -385,3 +396,24 @@ async def test_a_refusal_is_shown_and_a_failure_names_the_model(dashboard, monke
     error = (await dashboard.get("/chat/kaggle/setup")).json()["error"]
     assert "Qwen4 35B-A3B" in error and "Internet" in error
     assert "synthetic-credential" not in error
+
+
+@pytest.mark.parametrize(("saved", "expected"), [(None, QWEN4), (QWEN27, QWEN27)])
+async def test_setup_with_no_model_named_loads_the_saved_choice_or_the_default(
+    saved_file, monkeypatch, saved, expected
+):
+    """`make kaggle-setup` names no model."""
+    if saved:
+        kaggle_choice.save_choice(saved)
+    loaded = {
+        QWEN4: {"qwen4_model": True, "helper4": True},
+        QWEN27: {"qwen38_model": True, "helper27": True},
+    }
+    session = FakeSession({SAVED: loaded[expected]})
+    events = fake_kernel(monkeypatch, session)
+    state = await kaggle_setup.setup(
+        session, kaggle.read_connection(saved_file), saved_file, say=lambda line: None
+    )
+    assert state == "ready"
+    assert events == []
+    assert kaggle_choice.read_choice() == expected
