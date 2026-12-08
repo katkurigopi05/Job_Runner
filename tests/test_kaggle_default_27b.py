@@ -39,8 +39,9 @@ def fake_runtime(monkeypatch, session, *, fail=False):
     class Provider:
         model = None
 
-        def __init__(self, *, connection):
+        def __init__(self, *, connection, model=None):
             self.connection = connection
+            self.model = model
 
         async def health(self):
             k = session.state[self.connection.kernel_id]

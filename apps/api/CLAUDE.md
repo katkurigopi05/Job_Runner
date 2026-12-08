@@ -10,17 +10,20 @@ the root file, which keeps every heading and says where each section went.
 ## §14: the assistant
 
 **Kaggle GPU is an explicit remote choice.** `provider="kaggle"` uses the
-verified Qwen3.8 27B Q6_K model in the owner's running Kaggle notebook through its
+model chosen in the dashboard's Kaggle panel (verified Qwen3.8 27B Q6_K, or
+Qwen4 35B-A3B since 2026-12-07) in the owner's running Kaggle notebook through its
 authenticated Jupyter connection. It is the default only when the owner sets
 `LLM_TASK_CHAT=kaggle` (below); otherwise Ollama is. The existing
 mail/history gate and protected-topic refusal apply unchanged. Session URLs
 contain credentials in their path and stay in an owner-private file under
 `storage/`, never in API errors or transport logs. Setup and session lifetime:
 `docs/KAGGLE_ASSISTANT.md`. No prompt change is needed for this transport.
-Auto requires 27B and never falls back to 8B. It resolves and pins model
+It answers with the chosen model only, 27B when none was chosen, and never
+falls back to another (`packages/llm/CLAUDE.md`). It resolves and pins model
 identity before reply metadata is constructed; readiness never loads weights,
 and a request never switches to another model after resolution. Setup reuses
-27B or loads its pinned saved bundle. Local remains the shipped default.
+the chosen model or loads it, stopping the other first. Local remains the
+shipped default.
 
 It was built after §9's phases and is not one of them. Three properties are
 load-bearing and easy to undo by accident.

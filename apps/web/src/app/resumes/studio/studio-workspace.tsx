@@ -334,7 +334,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               <select className="ml-2 rounded border border-rule bg-paper p-2"
                 value={modelProvider}
                 onChange={(e) => setModelProvider(e.target.value as "configured" | "kaggle")}>
-                <option value="kaggle">Kaggle 27B</option>
+                <option value="kaggle">Kaggle GPU (the model loaded in chat)</option>
                 <option value="configured">Configured tailoring model</option>
               </select>
             </label>

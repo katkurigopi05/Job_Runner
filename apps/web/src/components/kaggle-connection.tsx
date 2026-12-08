@@ -30,6 +30,11 @@ interface SetupStatus {
   error: string | null;
 }
 
+interface ModelChoices {
+  chosen: string;
+  models: { id: string; label: string; context_tokens: number }[];
+}
+
 const HEADINGS: Record<KaggleState, string> = {
   unconfigured: "Connect Kaggle",
   unreachable: "Kaggle connection unavailable",
@@ -37,7 +42,7 @@ const HEADINGS: Record<KaggleState, string> = {
   kernel_missing: "Kaggle notebook unavailable",
   helper_missing: "Load the Kaggle helper",
   helper_outdated: "Update the Kaggle helper",
-  model_not_ready: "Load Qwen3.8 27B",
+  model_not_ready: "Load the chosen Kaggle model",
   ready: "Kaggle ready",
   select_kernel: "Choose a Kaggle notebook",
 };
@@ -46,6 +51,12 @@ const BUTTON =
   "rounded-lg border border-rule px-2.5 py-1 text-xs text-ink-soft transition-colors hover:border-ink-soft hover:text-ink disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-soft";
 const INPUT =
   "min-w-0 rounded-lg border border-rule bg-paper px-2 py-1.5 text-xs text-ink disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-soft";
+
+async function readModels(signal?: AbortSignal): Promise<ModelChoices> {
+  const response = await fetch("/api/chat/kaggle/models", { cache: "no-store", signal });
+  if (!response.ok) throw new Error("Could not read the Kaggle models.");
+  return response.json();
+}
 
 async function readStatus(response: Response): Promise<KaggleStatus> {
   const body = await response.json();
@@ -64,10 +75,30 @@ export function KaggleConnection() {
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  // What the dashboard can load, the one Kaggle answers with, and the one picked here.
+  const [models, setModels] = useState<ModelChoices | null>(null);
+  const [selected, setSelected] = useState("");
   // The URL contains credentials. Keep it in memory only until it is saved.
   const [serverUrl, setServerUrl] = useState("");
   const [kernelId, setKernelId] = useState("");
   const pending = busy || loading;
+  const label = (model: string | undefined) =>
+    models?.models.find((option) => option.id === model)?.label ?? "the chosen model";
+
+  function showModels(choices: ModelChoices) {
+    setModels(choices);
+    setSelected(choices.chosen);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readModels(controller.signal)
+      .then((choices) => {
+        if (!controller.signal.aborted) showModels(choices);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,6 +146,7 @@ export function KaggleConnection() {
           setLoading(false);
           if (body.connection) setStatus(body.connection);
           setError(body.error ?? (body.connection ? "" : "Kaggle setup stopped. Check the connection and retry."));
+          void readModels().then(showModels).catch(() => undefined);
         }
       } catch {
         if (!controller.signal.aborted) {
@@ -134,7 +166,11 @@ export function KaggleConnection() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/chat/kaggle/setup", { method: "POST" });
+      const response = await fetch("/api/chat/kaggle/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(selected ? { model: selected } : {}),
+      });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? "Could not start Kaggle setup.");
       setProgress(body.detail);
@@ -191,7 +227,7 @@ export function KaggleConnection() {
       <div className="flex flex-wrap items-center gap-2">
         <div role="status" aria-live="polite" className="min-w-0 flex-1 text-xs">
           <p className="text-ink">
-            {loading ? "Loading Kaggle model and helper…" : busy ? "Checking Kaggle connection…" : status ? HEADINGS[status.state] : "Kaggle status unavailable"}
+            {loading ? `Loading ${label(selected)} and its helper…` : busy ? "Checking Kaggle connection…" : status ? HEADINGS[status.state] : "Kaggle status unavailable"}
           </p>
           {loading ? <p className="mt-1 text-ink-soft">{progress} First-time loading can take several minutes.</p> : !busy && status ? <p className="mt-1 text-ink-soft">{status.detail}</p> : null}
           {!pending && status?.state === "ready" ? (
@@ -200,13 +236,28 @@ export function KaggleConnection() {
             </p>
           ) : null}
         </div>
+        {models ? (
+          <select
+            aria-label="Kaggle model"
+            value={selected}
+            disabled={pending}
+            onChange={(event) => setSelected(event.target.value)}
+            className={INPUT}
+          >
+            {models.models.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <button
           type="button"
           onClick={() => void loadHelper()}
           disabled={pending || status?.state === "unconfigured"}
           className={BUTTON}
         >
-          {loading ? "Loading helper…" : "Load Kaggle helper"}
+          {loading ? "Loading model…" : "Load Kaggle model"}
         </button>
         <button type="button" onClick={() => void check()} disabled={pending} className={BUTTON}>
           Check connection
@@ -223,7 +274,9 @@ export function KaggleConnection() {
         </button>
       </div>
       <p className="text-xs text-ink-faint">
-        Auto uses Qwen3.8 27B Q6_K. Restarting Kaggle requires reconnecting here and loading 27B and its helper.
+        Kaggle answers with {label(models?.chosen)}, the model last loaded here. Loading the other one
+        stops this one first, since only one fits on the GPUs; Jobrunner never switches by itself.
+        Restarting Kaggle requires reconnecting here and loading a model again.
       </p>
       {error ? <p role="alert" className="text-xs text-stop">{error}</p> : null}
       {expanded ? (

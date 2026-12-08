@@ -1,9 +1,12 @@
-"""Prepare saved Qwen3.8 27B Q6_K; never silently substitute 8B.
+"""Prepare the model chosen in the dashboard; never silently substitute another.
 
-Dashboard setup and `make kaggle-setup` reuse verified 27B or load the pinned
-private Kaggle bundle. Idle 8B engines are unloaded first, preserving their
-files and kernels. Busy kernels block the switch. The connection changes only
-after 27B readiness passes. Explicit `model=kaggle.MODEL` retains legacy 8B
+The dashboard loads Qwen3.8 27B Q6_K (the pinned private Kaggle bundle) or
+Qwen4 35B-A3B (pinned Hugging Face files served by llama-server). Only one fits
+on the two T4s, so the other is stopped first, once it is idle; Qwen4's files
+are staged and checked before that. Idle 8B engines are unloaded too,
+preserving their files and kernels. Busy kernels block the switch. The
+connection and the saved choice change only after the chosen model is ready.
+`make kaggle-setup` loads 27B. Explicit `model=kaggle.MODEL` retains legacy 8B
 setup for deliberate callers. No session link or kernel id is printed.
 """
 
@@ -24,14 +27,39 @@ from uuid import UUID, uuid4
 
 from pydantic import SecretStr
 
-from packages.llm import kaggle
-from packages.llm.kaggle import DETAILS, Connection, ConnectionFailure, KaggleProvider
+from packages.llm import kaggle, kaggle_choice, kaggle_qwen4
+from packages.llm.kaggle import (
+    DETAILS,
+    Connection,
+    ConnectionFailure,
+    KaggleProvider,
+    KaggleStatus,
+)
 from packages.llm.kaggle_connection import save_connection
 from packages.llm.provider import LLMError
 
 SESSION_HOST = "kkb-production.jupyter-proxy.kaggle.net"
 HELPER_FILE = Path(__file__).resolve().parents[2] / "scripts" / "kaggle_helper.py"
 QWEN38_HELPER_FILE = HELPER_FILE.with_name("kaggle_qwen38_helper.py")
+QWEN4_HELPER_FILE = HELPER_FILE.with_name("kaggle_qwen4_helper.py")
+#: Downloading 32 GB at the ~90 MB/s measured takes about 6 minutes, and
+#: checking it about as long again when it was downloaded before this setup.
+FETCH_TIMEOUT_S = 3600.0
+START_TIMEOUT_S = 1800.0
+RELEASE_TIMEOUT_S = 300.0
+
+
+class SetupRefused(LLMError):
+    """A fixed sentence, carrying no kernel output or credential: safe to show."""
+
+
+def known_failure(lines: list[str]) -> str | None:
+    """A runtime failure the owner may read, matched whole and never quoted."""
+    for message in kaggle_qwen4.KNOWN_FAILURES:
+        if f"RuntimeError: {message}" in lines:
+            return message
+    return None
+
 
 INSTALL = (
     '%pip install -q -U "transformers>=4.51.0" accelerate bitsandbytes '
@@ -101,9 +129,16 @@ PROBE = (
     "'helper': any(callable(getattr(globals().get(name), 'jobrunner_health', None)) "
     f"for name in {tuple(kaggle.HELPERS.values())!r}), "
     "'qwen38_model': all(name in globals() for name in "
-    "('jobrunner27_engine', 'jobrunner27_tokenizer', 'jobrunner27_identity'))"
+    "('jobrunner27_engine', 'jobrunner27_tokenizer', 'jobrunner27_identity')), "
+    # Machine-wide: the server is a process, not a name in this kernel.
+    "'qwen4_model': __import__('subprocess').run("
+    "['pgrep', '-f', 'llama-server .*Qwen4-35B-A3B'], capture_output=True).returncode == 0, "
+    "'model_busy': any(bool(getattr(getattr(getattr(globals().get(name), 'submit', None), "
+    "'__self__', None), 'requests', None)) "
+    "for name in ('jobrunner_qwen38_complete', 'jobrunner_qwen4_complete'))"
     "})"
 )
+FACTS = ("model", "helper", "qwen38_model", "qwen4_model", "model_busy")
 
 _IDS = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -120,6 +155,20 @@ def helper_cell(*, qwen38: bool = False) -> str:
     return (
         f"exec(compile({source!r}, 'jobrunner_kaggle_helper', 'exec'))\n"
         f"{install}"
+        "print('Installed the Jobrunner helper.', flush=True)\n"
+    )
+
+
+def qwen4_helper_cell() -> str:
+    """Qwen4's helper from this checkout, in its own namespace beside 27B's names."""
+    source = QWEN4_HELPER_FILE.read_text(encoding="utf-8")
+    return (
+        "_jobrunner4_helper = {'__name__': 'jobrunner_qwen4_helper'}\n"
+        f"exec(compile({source!r}, 'jobrunner_qwen4_helper', 'exec'), _jobrunner4_helper)\n"
+        "try:\n"
+        "    jobrunner_qwen4_complete = _jobrunner4_helper['install'](jobrunner4_identity)\n"
+        "finally:\n"
+        "    del _jobrunner4_helper\n"
         "print('Installed the Jobrunner helper.', flush=True)\n"
     )
 
@@ -254,7 +303,7 @@ async def probe(connection: Connection) -> dict[str, bool]:
     if item.get("status") != "ok":
         return {"model": False, "helper": False}
     facts = json.loads(ast.literal_eval(item["data"]["text/plain"]))
-    return {key: bool(facts.get(key)) for key in ("model", "helper", "qwen38_model")}
+    return {key: bool(facts.get(key)) for key in FACTS}
 
 
 Say = Callable[[str], None]
@@ -264,11 +313,19 @@ async def _step(connection: Connection, code: str, name: str, timeout: float, sa
     say(f"{name}...")
     ok, lines, _ = await _send(connection, code, {}, timeout)
     if not ok:
+        known = known_failure(lines)
+        if known is not None:
+            raise SetupRefused(known)
         detail = "; ".join(line for line in lines[-4:] if line.strip()) or "no output"
         raise LLMError(f"{name} failed: {detail[:400]}")
     for line in lines:
-        if line.startswith(("Copied", "Loaded", "Installed")):
+        if line.startswith(("Copied", "Loaded", "Installed", "Checked", "Released", "Stopped")):
             say(f"  {line}")
+
+
+SHORT_NAMES = {kaggle.QWEN38_MODEL: "Qwen 27B", kaggle.QWEN4_MODEL: "Qwen4 35B-A3B"}
+#: The probe fact that says a kernel already holds each dashboard model.
+LOADED_FACT = {kaggle.QWEN38_MODEL: "qwen38_model", kaggle.QWEN4_MODEL: "qwen4_model"}
 
 
 async def setup(
@@ -280,12 +337,10 @@ async def setup(
     say: Say = print,
     model: str = kaggle.QWEN38_MODEL,
 ) -> str:
-    """Reuse or load verified 27B, releasing idle 8B memory first."""
-    from packages.llm.kaggle_qwen27 import UNLOAD_8B, load_27b
-
+    """Reuse or load the chosen model, stopping the other one first; never substitute."""
     if model == kaggle.MODEL:
         return await _setup_8b(session, saved, destination, fresh=fresh, say=say)
-    if model != kaggle.QWEN38_MODEL:
+    if model not in kaggle.LOADABLE:
         raise LLMError("Unsupported Kaggle startup model.")
     kernels = session.kernels()
     if fresh:
@@ -293,32 +348,23 @@ async def setup(
             session.delete(kernel.id)
         kernels = []
     if any(kernel.busy for kernel in kernels):
-        raise LLMError("A Kaggle kernel is running a cell; wait before loading Qwen 27B.")
-
+        raise SetupRefused(
+            f"A Kaggle kernel is running a cell; wait before loading {kaggle.MODEL_LABELS[model]}."
+        )
     facts = {k.id: await probe(session.connection(k.id)) for k in kernels}
-    for kernel in kernels:
-        if facts[kernel.id].get("model"):
-            await _step(session.connection(kernel.id), UNLOAD_8B, "Unloading Qwen 8B", 120, say)
-            facts[kernel.id]["model"] = False
+    if any(fact.get("model_busy") for fact in facts.values()):
+        raise SetupRefused(kaggle_qwen4.MODEL_BUSY)
+    await _unload_8b(session, kernels, facts, say)
 
-    loaded = [k for k in kernels if facts[k.id].get("qwen38_model")]
+    loaded = [k for k in kernels if facts[k.id].get(LOADED_FACT[model])]
     saved_kernel = next((k for k in kernels if k.id == saved.kernel_id), None)
     pick = next((k for k in loaded if k.id == saved.kernel_id), None)
     pick = pick or (loaded[0] if loaded else saved_kernel)
     created = pick is None
     chosen = session.start() if pick is None else pick.id
     connection = session.connection(chosen)
-    provider = KaggleProvider(connection=connection)
     try:
-        if not facts.get(chosen, {}).get("qwen38_model"):
-            cell = load_27b(QWEN38_HELPER_FILE.read_text(encoding="utf-8"))
-            await _step(connection, cell, "Loading saved Qwen 27B", 1800, say)
-        status = await provider.health()
-        if status.state != "ready" or not status.agent_slots:
-            await _step(connection, helper_cell(qwen38=True), "Installing 27B helper", 180, say)
-            status = await provider.health()
-        if status.state != "ready" or status.model != model or not status.agent_slots:
-            raise LLMError("Qwen 27B did not become ready; no other model was selected.")
+        status = await _prepare(session, kernels, facts, connection, model, say)
     except BaseException:
         if created:
             try:
@@ -328,8 +374,85 @@ async def setup(
         raise
     if chosen != saved.kernel_id:
         save_connection(connection, destination)
+    kaggle_choice.save_choice(model)
     say(status.detail)
     return status.state
+
+
+async def _unload_8b(
+    session: Session, kernels: list[KernelInfo], facts: dict[UUID, dict[str, bool]], say: Say
+) -> None:
+    from packages.llm.kaggle_qwen27 import UNLOAD_8B
+
+    for kernel in kernels:
+        if facts[kernel.id].get("model"):
+            await _step(session.connection(kernel.id), UNLOAD_8B, "Unloading Qwen 8B", 120, say)
+            facts[kernel.id]["model"] = False
+
+
+async def _prepare(
+    session: Session,
+    kernels: list[KernelInfo],
+    facts: dict[UUID, dict[str, bool]],
+    connection: Connection,
+    model: str,
+    say: Say,
+) -> KaggleStatus:
+    """Make `model` ready in `connection`'s kernel; raise rather than accept another."""
+    provider = KaggleProvider(connection=connection, model=model)
+    status = await provider.health()
+    if status.state == "ready" and status.model == model and status.agent_slots:
+        return status
+    if model == kaggle.QWEN4_MODEL:
+        await _start_qwen4(session, kernels, facts, connection, say)
+        helper, name = qwen4_helper_cell(), "Installing the Qwen4 helper"
+    else:
+        await _start_27b(facts, connection, say)
+        helper, name = helper_cell(qwen38=True), "Installing 27B helper"
+    status = await provider.health()
+    if status.state != "ready" or not status.agent_slots:
+        await _step(connection, helper, name, 180, say)
+        status = await provider.health()
+    if status.state != "ready" or status.model != model or not status.agent_slots:
+        raise LLMError(f"{SHORT_NAMES[model]} did not become ready; no other model was selected.")
+    return status
+
+
+async def _start_27b(facts: dict[UUID, dict[str, bool]], connection: Connection, say: Say) -> None:
+    from packages.llm.kaggle_qwen27 import load_27b
+
+    if any(fact.get("qwen4_model") for fact in facts.values()):
+        cell = kaggle_qwen4.release_qwen4_cell()
+        await _step(connection, cell, "Stopping Qwen4 35B-A3B", RELEASE_TIMEOUT_S, say)
+    if not facts.get(connection.kernel_id, {}).get("qwen38_model"):
+        cell = load_27b(QWEN38_HELPER_FILE.read_text(encoding="utf-8"))
+        await _step(connection, cell, "Loading saved Qwen 27B", 1800, say)
+
+
+async def _start_qwen4(
+    session: Session,
+    kernels: list[KernelInfo],
+    facts: dict[UUID, dict[str, bool]],
+    connection: Connection,
+    say: Say,
+) -> None:
+    """Stage and check the files first: a failed download leaves 27B answering."""
+    await _step(
+        connection,
+        kaggle_qwen4.fetch_cell(),
+        "Downloading and checking Qwen4's files (32 GB, about 6 minutes the first time)",
+        FETCH_TIMEOUT_S,
+        say,
+    )
+    for kernel in kernels:
+        if facts[kernel.id].get("qwen38_model"):
+            cell = kaggle_qwen4.release_27b_cell()
+            await _step(
+                session.connection(kernel.id), cell, "Stopping Qwen3.8 27B", RELEASE_TIMEOUT_S, say
+            )
+    await _step(
+        connection, kaggle_qwen4.start_cell(), "Starting Qwen4 35B-A3B", START_TIMEOUT_S, say
+    )
 
 
 async def _setup_8b(
