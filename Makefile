@@ -1,6 +1,6 @@
 .PHONY: install rust lock up down migrate revision test lint fmt typecheck check \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
-        bench-matching eval-retrieval eval-paraphrased judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
+        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
 PY := .venv/bin
@@ -406,6 +406,14 @@ eval-retrieval:
 # `limit=20` for a quick run; `out=file.json` keeps every outcome.
 eval-paraphrased:
 	$(PY)/python -m scripts.eval_paraphrased --mode $(or $(mode),shipped) $(if $(limit),--limit $(limit),) $(if $(out),--json $(out),)
+
+# make benchmark-assistant out=<file.jsonl> — ask the assistant the 500 questions in
+# docs/evaluations/assistant_benchmark_500.md (easy, medium, tough, not available,
+# non-database) and score them by rules read against the database on the day.
+# provider=kaggle by default; model=<id> stops the run if another model answers;
+# types=easy,tough and limit=N ask fewer. A rerun with the same out= resumes.
+benchmark-assistant:
+	$(PY)/python -m scripts.run_assistant_benchmark --out $(out) --provider $(or $(provider),kaggle) $(if $(model),--expect-model "$(model)",) $(if $(types),--types $(types),) $(if $(limit),--limit $(limit),)
 
 # make judge-pool — the postings to grade for the assistant's search
 # (Phase 5 part 2). Asks every question in seeds/chat_judgment_questions.json
