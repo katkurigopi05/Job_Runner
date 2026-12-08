@@ -36,6 +36,16 @@ loaded but refused a 31,600-token prompt with HTTP 400, cause not found.
 `make kaggle-setup` still loads 27B. Legacy explicit 8B transport remains
 available for old experiments; the dashboard does not offer it.
 
+### Kaggle is not capped (owner, 2026-12-08)
+
+`LLM_DAILY_REMOTE_CALLS` (500 a UTC day in the owner's `.env`) still caps
+Gemini, OpenRouter and every other provider that leaves the machine. It no
+longer caps Kaggle (`quota.UNCAPPED_REMOTE`): the notebook is the owner's, and
+its only limit is weekly GPU hours, which a call count does not measure. A
+500-question evaluation had been using up the day's allowance and leaving the
+dashboard's Kaggle chat refused until 00:00 UTC. Every Kaggle call is still
+audited and still counted as having left the machine.
+
 ## §7: LLM provider abstraction
 
 Implementations: `OllamaProvider`, `OllamaCloudProvider`, `GeminiProvider`,
