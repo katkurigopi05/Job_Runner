@@ -453,6 +453,14 @@ def _tmp_storage(tmp_path):
     set_storage(None)
 
 
+@pytest.fixture(autouse=True)
+def _tmp_kaggle_choice(tmp_path, monkeypatch):
+    """The model the owner loaded on Kaggle must not decide a test's model."""
+    from packages.llm import kaggle_choice
+
+    monkeypatch.setattr(kaggle_choice, "choice_path", lambda: tmp_path / "kaggle-model.json")
+
+
 #: The shipped value of every setting the owner's `.env` changes for how a
 #: résumé is tailored, who answers the assistant, or how it searches. Read from `.env`, the
 #: owner's choices would fail tests on their machine that pass in CI.

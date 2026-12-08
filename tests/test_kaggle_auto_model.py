@@ -1,4 +1,8 @@
-"""Auto resolves a supported loaded model without loading or switching weights."""
+"""Kaggle resolves the chosen loaded model without loading or switching weights.
+
+Since 2026-12-07 the owner chooses the model in the dashboard
+(`test_kaggle_model_switch.py`); without a saved choice it is 27B, as here.
+"""
 
 from __future__ import annotations
 
@@ -74,11 +78,17 @@ def test_setup_probe_recognizes_loaded_qwen_without_running_it():
             },
         )
     )
-    assert facts == {"model": False, "helper": True, "qwen38_model": True}
+    assert facts == {
+        "model": False,
+        "helper": True,
+        "qwen38_model": True,
+        "qwen4_model": False,
+        "model_busy": False,
+    }
 
 
 @pytest.mark.parametrize("models", [[kaggle.MODEL], [kaggle.QWEN38_MODEL], list(kaggle.HELPERS)])
-async def test_auto_requires_27b(provider, monkeypatch, models):
+async def test_without_a_choice_only_27b_answers(provider, monkeypatch, models):
     monkeypatch.setattr(
         provider, "_exchange", AsyncMock(return_value={"helpers": [health(m) for m in models]})
     )
@@ -310,10 +320,15 @@ def test_27b_helper_refuses_an_engine_loaded_at_the_old_context():
 
 def test_each_helper_and_the_provider_agree_on_the_context():
     """The helper is sent to the kernel as text, so it cannot import the number."""
-    from scripts import kaggle_helper, kaggle_qwen38_helper
+    from scripts import kaggle_helper, kaggle_qwen4_helper, kaggle_qwen38_helper
 
-    assert kaggle.CONTEXT_TOKENS == {kaggle.QWEN38_MODEL: 16384, kaggle.MODEL: 4096}
+    assert kaggle.CONTEXT_TOKENS == {
+        kaggle.QWEN38_MODEL: 16384,
+        kaggle.QWEN4_MODEL: 16384,
+        kaggle.MODEL: 4096,
+    }
     assert kaggle.CONTEXT_TOKENS[kaggle.QWEN38_MODEL] == kaggle_qwen38_helper.CONTEXT_TOKENS
+    assert kaggle.CONTEXT_TOKENS[kaggle.QWEN4_MODEL] == kaggle_qwen4_helper.CONTEXT_TOKENS
     assert kaggle.CONTEXT_TOKENS[kaggle.MODEL] == kaggle_helper.CONTEXT_TOKENS
 
 

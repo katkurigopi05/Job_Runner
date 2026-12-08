@@ -51,7 +51,7 @@ async def test_button_starts_setup_once_and_reports_progress(dashboard, monkeypa
     started = threading.Event()
     calls = []
 
-    async def setup(session, saved, destination, *, say):
+    async def setup(session, saved, destination, *, say, model):
         calls.append((session, saved, destination))
         say("Installing the helper...")
         say("  Installed synthetic-credential")  # raw kernel output is withheld

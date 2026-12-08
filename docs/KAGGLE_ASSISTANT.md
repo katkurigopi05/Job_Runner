@@ -1,8 +1,10 @@
 # Kaggle GPU dashboard assistant
 
 Choose **Kaggle GPU (remote)** per question in the dashboard assistant.
-**Auto requires Qwen3.8 27B Q6_K.** It never selects or falls back to Qwen3 8B.
-If 27B is unavailable, setup reports an error instead of substituting a model.
+**Kaggle answers with the model chosen in the Kaggle panel**: Qwen3.8 27B Q6_K,
+or Qwen4 35B-A3B UD-IQ4_XS (owner's decision, 2026-12-07). Without a choice it
+is 27B. It never selects or falls back to another model, Qwen3 8B included:
+if the chosen model is unavailable, it is reported not ready by name.
 The default remains local Ollama. Kaggle receives the question and retrieved
 application/profile/skill context. Recruiter mail and mail-bearing history
 remain withheld unless **share mail** is enabled for that question. Protected
@@ -121,8 +123,8 @@ The manual steps below do the same by hand.
 
 Requests use the authenticated Jupyter kernel channel and an installed helper;
 questions are JSON data, never Python source. Prompt and answer together must
-fit the loaded model's context: 16,384 tokens for Qwen3.8 27B, 4,096 for
-Qwen3 8B. An answer is at most 1,024 tokens. Notebook execution history is
+fit the loaded model's context: 16,384 tokens for Qwen3.8 27B and Qwen4 35B-A3B,
+4,096 for Qwen3 8B. An answer is at most 1,024 tokens. Notebook execution history is
 disabled for these requests.
 No public inference endpoint or tunnel is opened. The transport logger is
 disabled because handshake URLs carry credentials.

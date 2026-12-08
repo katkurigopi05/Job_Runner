@@ -4,17 +4,37 @@ Moved here from the root `CLAUDE.md` on 2026-10-11, word for word, so they
 load only when work touches this directory. "§N" below is a section of
 the root file, which keeps every heading and says where each section went.
 
-## Kaggle Auto requires 27B (owner instruction, 2026-11-05)
+## Kaggle answers with the model chosen in the dashboard (owner, 2026-12-07)
 
-Kaggle Auto requires the verified `unsloth/Qwen3.8-27B-GGUF:UD-Q6_K` helper.
-It must never select or fall back to 8B, even when 8B alone reports ready.
-Dashboard setup and `make kaggle-setup` reuse 27B or load the checksum-pinned
-saved Kaggle bundle, unloading idle 8B first without deleting its files.
-Busy kernels block a switch; a missing bundle or invalid 27B identity is an
-error, never permission to use 8B. Keep this in the installation source and
-the running preview. `test_kaggle_default_27b.py` and `test_kaggle_auto_model.py`
-protect this preference across restarts. Legacy explicit 8B transport remains
-available for old experiments; public Auto does not choose it.
+This replaced "Kaggle Auto requires 27B" (owner instruction, 2026-11-05) when
+the owner began testing Qwen4 35B-A3B: "change the rule". The dashboard's
+Kaggle panel loads `unsloth/Qwen3.8-27B-GGUF:UD-Q6_K` or
+`unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`, and every Kaggle call answers with the
+one loaded last (`kaggle_choice`, `storage/kaggle-model.json`). Without a saved
+choice it is 27B. What must hold:
+
+- **Never a different model.** A loaded model that is not the chosen one is
+  reported not ready, by name, and never answers; 8B is never chosen. A
+  request never switches after resolution. `test_kaggle_model_switch.py`.
+- **The choice is saved only after that model reported ready**, and only
+  setup writes it. A failed switch keeps the old choice and link.
+- **One model on the GPUs.** Setup stops the other one first, and only once
+  its helper's queue is empty (`model_busy`); Qwen4's files are staged and
+  checked before 27B is touched, so a failed download leaves 27B answering.
+- **Pinned identity.** 27B: the saved bundle's checksum. Qwen4: both files'
+  SHA-256 at Hugging Face revision 252c8a4e (the second is the n-gram
+  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 16,384 tokens, one
+  slot, thinking off, checked by the helper against llama-server's `/props`.
+- **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
+  `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
+  globals, and a second helper at top level would replace them.
+
+Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
+owner's flags: 4,096 used 10.1/9.5 GB; 16,384 used 150 MiB a GPU more, left
+4.6/5.2 GiB free and answered a 15,554-token prompt correctly in 26 s; 32,768
+loaded but refused a 31,600-token prompt with HTTP 400, cause not found.
+`make kaggle-setup` still loads 27B. Legacy explicit 8B transport remains
+available for old experiments; the dashboard does not offer it.
 
 ## §7: LLM provider abstraction
 

@@ -32,15 +32,47 @@ from packages.llm.provider import DEFAULT_TEMPERATURE, LLMError, PromptTooLong
 MODEL = "unsloth/Qwen3-8B-bnb-4bit"
 QWEN38_MODEL = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K"
 QWEN38_SHA256 = "c9c206812fbe4ac7b76a729e25928b63f2ae89d37f69da7a71c20aec763cd436"
-# Auto requires 27B. The legacy 8B protocol is available only by explicit selection.
-HELPERS = {QWEN38_MODEL: "jobrunner_qwen38_complete", MODEL: "jobrunner_complete"}
-MODEL_LABELS = {QWEN38_MODEL: "Qwen3.8 27B Q6_K", MODEL: "Qwen3 8B 4-bit"}
+#: Served by llama-server b13024 in the kernel (`scripts/kaggle_qwen4_runtime.py`).
+#: Two files from Hugging Face revision 252c8a4e: the model, and the per-layer
+#: n-gram table ("engram") that `-ot per_layer_token_embd=CPU` keeps in RAM.
+QWEN4_MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+QWEN4_SHA256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
+QWEN4_ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+HELPERS = {
+    QWEN38_MODEL: "jobrunner_qwen38_complete",
+    QWEN4_MODEL: "jobrunner_qwen4_complete",
+    MODEL: "jobrunner_complete",
+}
+MODEL_LABELS = {
+    QWEN38_MODEL: "Qwen3.8 27B Q6_K",
+    QWEN4_MODEL: "Qwen4 35B-A3B UD-IQ4_XS",
+    MODEL: "Qwen3 8B 4-bit",
+}
+#: What the dashboard can load. Kaggle calls answer with the one the owner
+#: loaded last (`kaggle_choice`, owner's decision 2026-12-07), never another.
+#: The legacy 8B protocol is available only by explicit selection.
+LOADABLE = (QWEN38_MODEL, QWEN4_MODEL)
 #: What each helper loads its model with; prompt and answer share it. 27B was
 #: 4,096 until 2026-11-12, when the two T4s were measured with it loaded at
 #: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,
-#: and a 15,271-token prompt was answered in 42 s. A helper reporting another
+#: and a 15,271-token prompt was answered in 42 s. Qwen4 was measured on
+#: 2026-12-07: 16,384 took 150 MiB a GPU more than 4,096, left 4.6 and 5.2 GiB
+#: free, and answered a 15,554-token prompt in 26 s. A helper reporting another
 #: size is not ready.
-CONTEXT_TOKENS = {QWEN38_MODEL: 16384, MODEL: 4096}
+CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 16384, MODEL: 4096}
+#: What a helper must report about its model, beyond name and context, before
+#: a prompt is sent. Compared by type too, so `True` is not a GPU count.
+IDENTITY: dict[str, dict[str, object]] = {
+    QWEN38_MODEL: {"gpu_count": 2, "thinking": False, "model_sha256": QWEN38_SHA256},
+    QWEN4_MODEL: {
+        "gpu_count": 2,
+        "thinking": False,
+        "model_sha256": QWEN4_SHA256,
+        "engram_sha256": QWEN4_ENGRAM_SHA256,
+    },
+}
+#: The fewest queue slots with which a helper's submit and poll are used.
+MIN_AGENT_SLOTS = {QWEN38_MODEL: 2, QWEN4_MODEL: 1}
 T = TypeVar("T", bound=BaseModel)
 
 # WebSocket debug logs include the credential-bearing request path. This
@@ -130,9 +162,8 @@ DETAILS: dict[str, str] = {
         "current Jobrunner helper cell again, or run `make kaggle-setup`."
     ),
     "model_not_ready": (
-        "Kaggle is connected, but the verified Qwen3.8 27B Q6_K model is not ready. "
-        "Click Load Kaggle helper or run `make kaggle-setup` to load 27B. "
-        "Auto never falls back to 8B."
+        "Kaggle is connected, but the chosen model is not ready. Choose it in the dashboard "
+        "and click Load Kaggle model. Jobrunner never switches models by itself."
     ),
     "ready": "A supported Kaggle GPU model and its Jobrunner helper are ready.",
     "select_kernel": (
@@ -161,6 +192,51 @@ class KaggleStatus(BaseModel):
     model: str | None = None
     context_tokens: int | None = None
     agent_slots: int = 0
+
+
+def not_ready_detail(model: str) -> str:
+    """Names the chosen model, so a loaded other one is never read as an answer."""
+    label = MODEL_LABELS.get(model, "the chosen model")
+    load = "Click Load Kaggle model in the dashboard"
+    if model == QWEN38_MODEL:
+        load += " or run `make kaggle-setup`"
+    return (
+        f"Kaggle is connected, but {label}, the model chosen in the dashboard, is not ready. "
+        f"{load}. Jobrunner never switches to another model by itself."
+    )
+
+
+def _matches_identity(row: dict[str, Any], model: str) -> bool:
+    return all(
+        type(row.get(name)) is type(expected) and row.get(name) == expected
+        for name, expected in IDENTITY.get(model, {}).items()
+    )
+
+
+def _queue_slots(row: dict[str, Any], model: str) -> int:
+    """Usable submit-and-poll slots; 0 means the helper is called directly."""
+    slots = row.get("agent_slots")
+    minimum = MIN_AGENT_SLOTS.get(model)
+    return slots if type(slots) is int and minimum is not None and slots >= minimum else 0
+
+
+def _is_ready(row: dict[str, Any]) -> bool:
+    """A helper's own report, checked against what this checkout pinned for it."""
+    model = row.get("model")
+    return (
+        row.get("state") == "ready"
+        and isinstance(model, str)
+        and model in HELPERS
+        and row.get("helper", "jobrunner_complete") == HELPERS[model]
+        and type(row.get("protocol")) is int
+        and row["protocol"] == 1
+        and type(row.get("context_tokens")) is int
+        and row["context_tokens"] == CONTEXT_TOKENS[model]
+        and _matches_identity(row, model)
+        # A direct call holds the kernel's shell thread for a whole answer,
+        # so Qwen4's helper is only ever used through its queue.
+        and (model != QWEN4_MODEL or _queue_slots(row, model) > 0)
+    )
 
 
 class ConnectionFailure(LLMError):
@@ -205,9 +281,13 @@ class KaggleProvider:
         *,
         connection_file: Path | None = None,
         connection: Connection | None = None,
-        model: str = QWEN38_MODEL,
+        model: str | None = None,
         audit_task: str | None = None,
     ) -> None:
+        if model is None:
+            from packages.llm.kaggle_choice import read_choice
+
+            model = read_choice()
         if model not in HELPERS:
             raise LLMError("Unsupported Kaggle model.")
         self.connection = connection or read_connection(connection_file or connection_path())
@@ -293,43 +373,18 @@ class KaggleProvider:
         reports = result.get("helpers", [result])
         if not isinstance(reports, list) or not all(isinstance(row, dict) for row in reports):
             reports = [{"state": "helper_outdated"}]
-        ready = {}
-        for row in reports:
-            model = row.get("model")
-            if (
-                row.get("state") == "ready"
-                and isinstance(model, str)
-                and model in HELPERS
-                and row.get("helper", "jobrunner_complete") == HELPERS[model]
-                and type(row.get("protocol")) is int
-                and row["protocol"] == 1
-                and type(row.get("context_tokens")) is int
-                and row["context_tokens"] == CONTEXT_TOKENS[model]
-                and (
-                    model != QWEN38_MODEL
-                    or (
-                        type(row.get("gpu_count")) is int
-                        and row["gpu_count"] == 2
-                        and row.get("thinking") is False
-                        and row.get("model_sha256") == QWEN38_SHA256
-                    )
-                )
-            ):
-                ready[model] = row
+        ready = {row["model"]: row for row in reports if _is_ready(row)}
         chosen = self.model if self.model is not None else self._preferred_model
         if chosen is not None and chosen in ready:
             self.model = chosen
             self._helper = HELPERS[chosen]
-            slots = ready[chosen].get("agent_slots")
             return KaggleStatus(
                 state="ready",
-                detail=f"Auto selected {MODEL_LABELS[chosen]} on Kaggle GPU. The helper is ready.",
+                detail=f"{MODEL_LABELS[chosen]} on Kaggle GPU and its helper are ready.",
                 kernel_id=self.connection.kernel_id,
                 model=chosen,
                 context_tokens=CONTEXT_TOKENS[chosen],
-                agent_slots=slots
-                if chosen == QWEN38_MODEL and type(slots) is int and slots >= 2
-                else 0,
+                agent_slots=_queue_slots(ready[chosen], chosen),
             )
         states = {row.get("state") for row in reports if isinstance(row.get("state"), str)}
         state: State = (
@@ -341,7 +396,9 @@ class KaggleProvider:
         )
         return KaggleStatus(
             state=state,
-            detail=DETAILS[state],
+            detail=not_ready_detail(chosen)
+            if state == "model_not_ready" and chosen in LOADABLE
+            else DETAILS[state],
             kernel_id=self.connection.kernel_id,
         )
 

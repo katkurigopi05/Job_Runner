@@ -1,4 +1,4 @@
-"""Local-only Kaggle reconnect and live readiness; no credentials in responses."""
+"""Local-only Kaggle reconnect, model choice and live readiness; no credentials in responses."""
 
 from __future__ import annotations
 
@@ -10,9 +10,13 @@ from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from apps.api.errors import ApiError
 from packages.core.enums import ErrorCode
-from packages.llm import kaggle_connection, kaggle_setup
+from packages.llm import kaggle_choice, kaggle_connection, kaggle_setup
 from packages.llm.kaggle import (
+    CONTEXT_TOKENS,
     DETAILS,
+    LOADABLE,
+    MODEL_LABELS,
+    QWEN4_MODEL,
     Connection,
     ConnectionFailure,
     KaggleProvider,
@@ -37,7 +41,20 @@ _setup_status = SetupStatus()
 _setup_task: asyncio.Task[None] | None = None
 
 
-async def _load_helper(saved: Connection) -> None:
+def _could_not_load(model: str) -> str:
+    """Fixed text: transport and validation exceptions may contain the saved credential."""
+    need = (
+        "Internet is on in the notebook (its files come from Hugging Face)"
+        if model == QWEN4_MODEL
+        else "the saved 27B model dataset is available"
+    )
+    return (
+        f"Could not load {MODEL_LABELS[model]}. Check that two T4 GPUs are enabled and "
+        f"{need}, then retry. Jobrunner did not switch to another model."
+    )
+
+
+async def _load_helper(saved: Connection, model: str) -> None:
     global _setup_status
     loop = asyncio.get_running_loop()
     destination = connection_path()
@@ -53,9 +70,9 @@ async def _load_helper(saved: Connection) -> None:
 
     async def prepare() -> KaggleStatus:
         await kaggle_setup.setup(
-            kaggle_setup.Session(saved.server_url), saved, destination, say=progress
+            kaggle_setup.Session(saved.server_url), saved, destination, say=progress, model=model
         )
-        return await KaggleProvider(connection=read_connection(destination)).health()
+        return await KaggleProvider(connection=read_connection(destination), model=model).health()
 
     try:
         # Session HTTP calls are synchronous. Keep setup off the API event loop
@@ -67,12 +84,46 @@ async def _load_helper(saved: Connection) -> None:
     except DatasetNotConfigured:
         # Whitelist the fixed recovery text, never arbitrary setup/kernel output.
         _setup_status = SetupStatus(error=DATASET_REQUIRED)
+    except kaggle_setup.SetupRefused as exc:
+        _setup_status = SetupStatus(error=str(exc))
     except Exception:
-        # Transport and validation exceptions may contain the saved credential.
-        _setup_status = SetupStatus(
-            error="Could not load Qwen3.8 27B. Check that two T4 GPUs are enabled and the "
-            "saved 27B model dataset is available, then retry. Auto does not use 8B."
-        )
+        _setup_status = SetupStatus(error=_could_not_load(model))
+
+
+class ModelOption(BaseModel):
+    id: str
+    label: str
+    context_tokens: int
+
+
+class ModelChoices(BaseModel):
+    """What the dashboard can load, and the one Kaggle calls answer with now."""
+
+    chosen: str
+    models: list[ModelOption]
+
+
+class SetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str | None = None
+
+    @field_validator("model")
+    @classmethod
+    def loadable(cls, value: str | None) -> str | None:
+        if value is not None and value not in LOADABLE:
+            raise ValueError("Choose a model the dashboard can load")
+        return value
+
+
+@router.get("/models", response_model=ModelChoices)
+async def kaggle_models() -> ModelChoices:
+    return ModelChoices(
+        chosen=kaggle_choice.read_choice(),
+        models=[
+            ModelOption(id=model, label=MODEL_LABELS[model], context_tokens=CONTEXT_TOKENS[model])
+            for model in LOADABLE
+        ],
+    )
 
 
 @router.get("/setup", response_model=SetupStatus)
@@ -81,7 +132,8 @@ async def kaggle_setup_status() -> SetupStatus:
 
 
 @router.post("/setup", response_model=SetupStatus, status_code=202)
-async def kaggle_load_helper() -> SetupStatus:
+async def kaggle_load_helper(body: SetupRequest | None = None) -> SetupStatus:
+    """Load the requested model, or the saved choice when none is named."""
     global _setup_status, _setup_task
     if _setup_task is not None and not _setup_task.done():
         return _setup_status
@@ -89,8 +141,9 @@ async def kaggle_load_helper() -> SetupStatus:
         saved = read_connection(connection_path())
     except LLMError:
         raise ApiError(ErrorCode.INVALID_REQUEST, DETAILS["unconfigured"]) from None
-    _setup_status = SetupStatus(running=True, detail="Preparing the Kaggle model and helper…")
-    _setup_task = asyncio.create_task(_load_helper(saved))
+    model = (body.model if body else None) or kaggle_choice.read_choice()
+    _setup_status = SetupStatus(running=True, detail=f"Preparing {MODEL_LABELS[model]}…")
+    _setup_task = asyncio.create_task(_load_helper(saved, model))
     return _setup_status
 
 

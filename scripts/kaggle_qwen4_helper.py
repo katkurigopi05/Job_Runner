@@ -1,0 +1,314 @@
+"""Serve Qwen4 35B-A3B to Jobrunner from the llama-server in the Kaggle kernel.
+
+Sent to the kernel as text (`packages/llm/kaggle_setup.qwen4_helper_cell`) and
+run there in a namespace of its own, so its names cannot replace the 27B
+helper's. The model runs in llama-server on the kernel machine's loopback,
+started by `scripts/kaggle_qwen4_runtime.py`. This is the queue Jobrunner
+submits to and polls, with the 27B helper's protocol. Standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.request
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Event
+from time import monotonic
+from typing import Any, Protocol
+from uuid import UUID
+
+MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+MODEL_FILE = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+#: Measured on the owner's two T4s on 2026-12-07: 16,384 cost 150 MiB a GPU
+#: more than 4,096, left 4.6 and 5.2 GiB free, and answered a 15,554-token
+#: prompt in 26 s. 32,768 refused a 31,600-token prompt (HTTP 400).
+CONTEXT_TOKENS = 16384
+MODEL_SHA256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
+#: The second file holds only the per-layer n-gram table ("engram").
+ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+#: llama-server's `--parallel`: one request generates at a time.
+SERVER_SLOTS = 1
+MAX_REQUESTS = 32
+RESULT_TTL = 60.0
+REQUEST_TTL = 300.0
+HTTP_TIMEOUT = 300.0
+HEALTH_TIMEOUT = 5.0
+
+
+class Server(Protocol):
+    def get(self, path: str, timeout: float = ...) -> dict[str, Any]: ...
+
+    def post(self, path: str, body: dict[str, Any], timeout: float = ...) -> dict[str, Any]: ...
+
+    def stream(
+        self, path: str, body: dict[str, Any], cancelled: Event
+    ) -> Iterator[dict[str, Any]]: ...
+
+
+class LoopbackServer:
+    """llama-server on 127.0.0.1 inside the kernel's machine."""
+
+    def __init__(self, port: int) -> None:
+        self.base = f"http://127.0.0.1:{port}"
+
+    def _request(self, path: str, body: dict[str, Any]) -> urllib.request.Request:
+        return urllib.request.Request(
+            self.base + path,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+
+    def get(self, path: str, timeout: float = 10.0) -> dict[str, Any]:
+        with urllib.request.urlopen(self.base + path, timeout=timeout) as response:
+            data: dict[str, Any] = json.loads(response.read())
+        return data
+
+    def post(self, path: str, body: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
+        with urllib.request.urlopen(self._request(path, body), timeout=timeout) as response:
+            data: dict[str, Any] = json.loads(response.read())
+        return data
+
+    def stream(self, path: str, body: dict[str, Any], cancelled: Event) -> Iterator[dict[str, Any]]:
+        # Leaving the `with` closes the connection, and llama-server cancels the task.
+        with urllib.request.urlopen(self._request(path, body), timeout=HTTP_TIMEOUT) as response:
+            for raw in response:
+                if cancelled.is_set():
+                    return
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line.startswith("data: "):
+                    yield json.loads(line[6:])
+
+
+class Request:
+    def __init__(self, role: str, tokens: list[int], budget: int, temperature: float) -> None:
+        self.role = role
+        self.tokens = tokens
+        self.prompt_tokens = len(tokens)
+        self.budget = budget
+        self.temperature = temperature
+        self.created = monotonic()
+        self.cancelled = Event()
+        self.future: Future[dict[str, Any]] | None = None
+        self.response: dict[str, Any] | None = None
+        self.finished: float | None = None
+
+
+def _result(status: str, **fields: Any) -> dict[str, Any]:
+    return {"model": MODEL, "status": status, **fields}
+
+
+def _generate(server: Server, request: Request) -> dict[str, Any]:
+    started = monotonic()
+    body = {
+        "prompt": request.tokens,
+        "n_predict": request.budget,
+        "temperature": request.temperature,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 42,
+        "stream": True,
+        "cache_prompt": True,
+    }
+    try:
+        pieces: list[str] = []
+        last: dict[str, Any] | None = None
+        for event in server.stream("/completion", body, request.cancelled):
+            pieces.append(event.get("content") or "")
+            last = event
+        if request.cancelled.is_set():
+            return _result("cancelled")
+        if last is None or last.get("stop") is not True or last.get("truncated"):
+            return _result("error")
+        if last.get("stop_type") == "limit":
+            return _result("truncated")
+        text = "".join(pieces).strip()
+        if not text:
+            return _result("error")
+        return _result(
+            "ok",
+            text=text,
+            prompt_tokens=request.prompt_tokens,
+            completion_tokens=int(last.get("tokens_predicted") or 0),
+            context_tokens=CONTEXT_TOKENS,
+            queue_ms=round((started - request.created) * 1000),
+            generation_ms=round((monotonic() - started) * 1000),
+        )
+    except Exception:
+        # A server error may quote the prompt. Return a fixed status.
+        return _result("error")
+
+
+class Agents:
+    """Queue state is changed only on the Jupyter shell thread; one worker generates."""
+
+    def __init__(self, server: Server) -> None:
+        self.server = server
+        self.requests: dict[str, Request] = {}
+        self.running: Request | None = None
+        self.pool = ThreadPoolExecutor(max_workers=SERVER_SLOTS)
+
+    def _parse(self, payload: dict[str, Any], role: str) -> Request:
+        budget, temperature = payload["max_tokens"], payload["temperature"]
+        if (
+            payload["model"] != MODEL
+            or role not in {"assistant", "resume"}
+            or type(budget) is not int
+            or not 1 <= budget <= 1024
+            or type(temperature) not in (int, float)
+            or not 0 <= temperature <= 2
+            or not isinstance(payload["system"], str)
+            or not isinstance(payload["user"], str)
+        ):
+            raise ValueError("Invalid request")
+        messages = [
+            {"role": "system", "content": payload["system"]},
+            {"role": "user", "content": payload["user"]},
+        ]
+        prompt = self.server.post(
+            "/apply-template",
+            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}},
+        )["prompt"]
+        tokens = self.server.post(
+            "/tokenize", {"content": prompt, "add_special": False, "parse_special": True}
+        )["tokens"]
+        if not isinstance(tokens, list) or not all(type(token) is int for token in tokens):
+            raise ValueError("Invalid tokens")
+        return Request(role, tokens, budget, float(temperature))
+
+    @staticmethod
+    def _fits(request: Request) -> bool:
+        return request.prompt_tokens + request.budget <= CONTEXT_TOKENS
+
+    def complete(self, payload_json: str) -> str:
+        """Direct callers wait for the answer; the queue is what the provider uses."""
+        try:
+            request = self._parse(json.loads(payload_json), "assistant")
+            if not self._fits(request):
+                return json.dumps(_result("too_long"))
+            return json.dumps(_generate(self.server, request))
+        except Exception:
+            return json.dumps(_result("error"))
+
+    def _reap(self, now: float) -> None:
+        request = self.running
+        if request is not None and request.future is not None and request.future.done():
+            try:
+                request.response = request.future.result()
+            except Exception:
+                request.response = _result("error")
+            request.tokens = []
+            request.finished = now
+            self.running = None
+        for key, queued in list(self.requests.items()):
+            expired = queued.finished is not None and now - queued.finished > RESULT_TTL
+            if expired or now - queued.created > REQUEST_TTL:
+                queued.cancelled.set()
+                del self.requests[key]
+
+    def _run(self) -> None:
+        self._reap(monotonic())
+        if self.running is not None:
+            return
+        pending = [
+            request
+            for request in self.requests.values()
+            if request.future is None and request.response is None
+        ]
+        if not pending:
+            return
+        chat = [request for request in pending if request.role == "assistant"]
+        upcoming = chat[0] if chat else pending[0]
+        self.running = upcoming
+        upcoming.future = self.pool.submit(_generate, self.server, upcoming)
+
+    def submit(self, key: str, payload_json: str) -> str:
+        try:
+            UUID(key)
+            self._reap(monotonic())
+            if key in self.requests:
+                return self.poll(key)
+            if len(self.requests) >= MAX_REQUESTS:
+                return json.dumps(_result("busy"))
+            payload = json.loads(payload_json)
+            request = self._parse(payload, payload["role"])
+            if not self._fits(request):
+                return json.dumps(_result("too_long"))
+            self.requests[key] = request
+            return self.poll(key)
+        except Exception:
+            return json.dumps(_result("error"))
+
+    def poll(self, key: str) -> str:
+        self._run()
+        request = self.requests.get(key)
+        if request is None:
+            return json.dumps(_result("expired"))
+        if request.response is not None:
+            del self.requests[key]
+            return json.dumps(request.response)
+        return json.dumps(_result("pending"))
+
+    def cancel(self, key: str) -> str:
+        request = self.requests.pop(key, None)
+        if request is not None:
+            request.cancelled.set()
+        return json.dumps(_result("cancelled"))
+
+    def busy(self) -> bool:
+        """Whether a request is queued, generating, or waiting to be collected."""
+        self._reap(monotonic())
+        return bool(self.requests) or self.running is not None
+
+
+def _identity_is_pinned(identity: dict[str, Any], props: dict[str, Any]) -> bool:
+    settings = props.get("default_generation_settings") or {}
+    return (
+        identity.get("model") == MODEL
+        and type(identity.get("gpu_count")) is int
+        and identity["gpu_count"] == 2
+        and identity.get("thinking") is False
+        and identity.get("context_tokens") == CONTEXT_TOKENS
+        and identity.get("model_sha256") == MODEL_SHA256
+        and identity.get("engram_sha256") == ENGRAM_SHA256
+        and settings.get("n_ctx") == CONTEXT_TOKENS
+        and props.get("total_slots") == SERVER_SLOTS
+        and str(props.get("model_path", "")).endswith("/" + MODEL_FILE)
+    )
+
+
+def install(identity: dict[str, Any], server: Server | None = None) -> Callable[[str], str]:
+    server = server or LoopbackServer(int(identity["port"]))
+    if not _identity_is_pinned(identity, server.get("/props")):
+        raise ValueError(
+            f"Expected the pinned Qwen4 files on two GPUs with a {CONTEXT_TOKENS}-token context"
+        )
+    agents = Agents(server)
+
+    def complete(payload_json: str) -> str:
+        return agents.complete(payload_json)
+
+    def health() -> dict[str, Any]:
+        try:
+            alive = server.get("/health", timeout=HEALTH_TIMEOUT).get("status") == "ok"
+        except Exception:
+            alive = False
+        return {
+            "state": "ready" if alive else "model_not_ready",
+            "protocol": 1,
+            "model": MODEL,
+            "context_tokens": CONTEXT_TOKENS,
+            "gpu_count": 2,
+            "thinking": False,
+            "model_sha256": MODEL_SHA256,
+            "engram_sha256": ENGRAM_SHA256,
+            "agent_slots": SERVER_SLOTS,
+        }
+
+    complete.jobrunner_health = health  # type: ignore[attr-defined]
+    complete.submit = agents.submit  # type: ignore[attr-defined]
+    complete.poll = agents.poll  # type: ignore[attr-defined]
+    complete.cancel = agents.cancel  # type: ignore[attr-defined]
+    complete.busy = agents.busy  # type: ignore[attr-defined]
+    return complete
