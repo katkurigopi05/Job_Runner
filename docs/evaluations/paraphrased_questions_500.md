@@ -4,6 +4,10 @@ Written 2026-11-03 for testing the posting database and the assistant's search w
 Each question was written from one open posting, so every question has a known right answer:
 that posting. An agent asks the question and records where the posting lands in what comes back.
 
+By 2026-12-08, 469 of the 500 targets had closed and been pruned, leaving 23 questions that can be
+scored. `assistant_benchmark_500.md` replaces it for regular runs: its right answers are rules read
+against the database on the day, so its questions do not go stale.
+
 ## How the questions were written
 
 - **One posting each, 500 postings.** Drawn read-only from the 16,249 open postings that have text
