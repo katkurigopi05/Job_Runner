@@ -20,10 +20,11 @@ from uuid import UUID
 
 MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
 MODEL_FILE = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-#: Measured on the owner's two T4s on 2026-12-07: 16,384 cost 150 MiB a GPU
-#: more than 4,096, left 4.6 and 5.2 GiB free, and answered a 15,554-token
-#: prompt in 26 s. 32,768 refused a 31,600-token prompt (HTTP 400).
-CONTEXT_TOKENS = 16384
+#: Measured on the owner's two T4s on 2026-12-08: 32,768 left 4.4 and 4.9 GiB
+#: free (16,384 left 4.5 and 5.1) and answered a 32,589-token prompt in 30 s;
+#: 33,381 tokens was refused by llama-server, naming both counts. Must equal
+#: `packages.llm.kaggle.CONTEXT_TOKENS` for Qwen4; this file cannot import it.
+CONTEXT_TOKENS = 32768
 MODEL_SHA256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
 #: The second file holds only the per-layer n-gram table ("engram").
 ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"

@@ -124,14 +124,14 @@ The manual steps below do the same by hand.
 
 Requests use the authenticated Jupyter kernel channel and an installed helper;
 questions are JSON data, never Python source. Prompt and answer together must
-fit the loaded model's context: 16,384 tokens for Qwen3.8 27B and Qwen4 35B-A3B,
-4,096 for Qwen3 8B. An answer is at most 1,024 tokens. Notebook execution history is
+fit the loaded model's context: 32,768 tokens for Qwen4 35B-A3B (since
+2026-12-08), 16,384 for Qwen3.8 27B, 4,096 for Qwen3 8B. An answer is at most 1,024 tokens. Notebook execution history is
 disabled for these requests.
 No public inference endpoint or tunnel is opened. The transport logger is
 disabled because handshake URLs carry credentials.
 
 Before sending a private prompt, Jobrunner checks the loaded helper's protocol,
-model checksum, two-GPU identity, thinking-off setting and 16,384-token context. This check
+model checksum, two-GPU identity, thinking-off setting and context size. This check
 does not load weights, run inference, or send a question. A failed check stops
 the request with a specific recovery instruction.
 
