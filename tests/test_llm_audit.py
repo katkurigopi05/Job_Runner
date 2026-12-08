@@ -234,3 +234,30 @@ def test_a_call_keeps_its_request_and_worker_correlation() -> None:
     assert entry.event_version == 2
     assert entry.trace_id == "c960a1f2-83cf-42da-b849-5f6ec2398e5c"
     assert entry.task_id == "task-7"
+
+
+def test_the_owners_kaggle_notebook_is_never_capped_but_always_audited(monkeypatch) -> None:
+    """Owner, 2026-12-08: Kaggle is their own GPU, with no per-call allowance to spend."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(quota, "get_settings", lambda: SimpleNamespace(llm_daily_remote_calls=2))
+
+    for number in range(5):
+        audit.record("kaggle", "system", f"question-{number}", model="qwen4")
+
+    assert len(audit.read_trail()) == 5
+    assert all(entry.left_machine for entry in audit.read_trail())
+    assert quota.limit_for("kaggle") is None
+    assert quota.remaining("kaggle") is None
+
+
+def test_other_remote_providers_keep_the_daily_cap(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(quota, "get_settings", lambda: SimpleNamespace(llm_daily_remote_calls=2))
+    for number in range(2):
+        audit.record("gemini", "system", f"resume-{number}")
+
+    with pytest.raises(QuotaExceeded):
+        audit.record("gemini", "system", "resume-2")
+    assert quota.remaining("gemini") == 0
