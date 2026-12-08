@@ -502,8 +502,11 @@ class Settings(BaseSettings):
 
     storage_root: str = "./storage"
     #: Where `make backup` writes. Outside storage_root so a backup never
-    #: contains itself, and gitignored like it.
-    backup_root: str = "./backups"
+    #: contains itself, and outside the checkout: `./backups` restarted
+    #: `make api --reload` mid-backup, and went wherever the checkout's sync
+    #: client sends it (2026-12-08). `./backups` stays gitignored for anyone
+    #: who sets it back.
+    backup_root: str = Field(default_factory=lambda: str(Path.home() / "jobrunner-backups"))
 
     #: Read-only token. Raises the API limit from 60/hour to 5000/hour and
     #: allows private repositories to be listed.

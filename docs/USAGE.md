@@ -1248,10 +1248,12 @@ a message yourself.
 ```bash
 make backup                       # database + résumés, receipts, diagnostics
 make backup vault=1               # also vault ciphertext — never the key
-make backup-verify dir=backups/jobrunner-20260914T180000Z
+make backup-verify dir=$HOME/jobrunner-backups/jobrunner-20260914T180000Z
 ```
 
-A backup is a directory under `backups/` (gitignored): `database.dump`,
+A backup is a directory under `~/jobrunner-backups/` (`BACKUP_ROOT`; `dest=` for
+one run), outside the checkout so the reloading API and a synced Desktop never
+see it: `database.dump`,
 `artifacts/`, and `manifest.json` with checksums, table row counts taken in the
 same snapshot as the dump, the schema revision, and what was excluded (browser
 profiles and logs by default). **Keep your `VAULT_KEY` separately**; without it,
