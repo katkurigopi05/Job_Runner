@@ -13,6 +13,7 @@ from packages.core.enums import ErrorCode
 from packages.llm import kaggle_choice, kaggle_connection, kaggle_setup
 from packages.llm.kaggle import (
     CONTEXT_TOKENS,
+    DEFAULT_MODEL,
     DETAILS,
     LOADABLE,
     MODEL_LABELS,
@@ -100,6 +101,8 @@ class ModelChoices(BaseModel):
     """What the dashboard can load, and the one Kaggle calls answer with now."""
 
     chosen: str
+    #: Asked for when nothing is saved, and marked so in the dashboard.
+    default: str
     models: list[ModelOption]
 
 
@@ -119,6 +122,7 @@ class SetupRequest(BaseModel):
 async def kaggle_models() -> ModelChoices:
     return ModelChoices(
         chosen=kaggle_choice.read_choice(),
+        default=DEFAULT_MODEL,
         models=[
             ModelOption(id=model, label=MODEL_LABELS[model], context_tokens=CONTEXT_TOKENS[model])
             for model in LOADABLE

@@ -11,7 +11,7 @@ the owner began testing Qwen4 35B-A3B: "change the rule". The dashboard's
 Kaggle panel loads `unsloth/Qwen3.8-27B-GGUF:UD-Q6_K` or
 `unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`, and every Kaggle call answers with the
 one loaded last (`kaggle_choice`, `storage/kaggle-model.json`). Without a saved
-choice it is 27B. What must hold:
+choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must hold:
 
 - **Never a different model.** A loaded model that is not the chosen one is
   reported not ready, by name, and never answers; 8B is never chosen. A
@@ -23,8 +23,8 @@ choice it is 27B. What must hold:
   checked before 27B is touched, so a failed download leaves 27B answering.
 - **Pinned identity.** 27B: the saved bundle's checksum. Qwen4: both files'
   SHA-256 at Hugging Face revision 252c8a4e (the second is the n-gram
-  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 16,384 tokens, one
-  slot, thinking off, checked by the helper against llama-server's `/props`.
+  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 32,768 tokens
+  (16,384 until 2026-12-08), one slot, thinking off, checked by the helper against llama-server's `/props`.
 - **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.
@@ -33,8 +33,38 @@ Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
 owner's flags: 4,096 used 10.1/9.5 GB; 16,384 used 150 MiB a GPU more, left
 4.6/5.2 GiB free and answered a 15,554-token prompt correctly in 26 s; 32,768
 loaded but refused a 31,600-token prompt with HTTP 400, cause not found.
-`make kaggle-setup` still loads 27B. Legacy explicit 8B transport remains
-available for old experiments; the dashboard does not offer it.
+
+Measured again on 2026-12-08 (owner: "try it"), the same flags on a server of
+its own beside the helper's port, each prompt new to the server and opening with
+a code it was asked for at the end:
+
+| Context | GPU free (0 / 1) | Longest prompt answered right | Time | Over the limit |
+|---:|---|---:|---:|---|
+| 16,384 | 4.5 / 5.1 GiB | (above) | | |
+| 24,576 | 4.5 / 5.0 GiB | 24,434 tokens | 21.8 s | 25,182 refused |
+| 32,768 | 4.4 / 4.9 GiB | 32,589 tokens | 30.1 s | 33,381 refused |
+
+The cache barely grows with the context, and a prompt over it is refused by
+llama-server with HTTP 400 `exceed_context_size_error`, naming both counts. The
+2026-12-07 refusal did not happen again; its body was not kept. The owner chose
+32,768. The chat does not fill the context (`chat_budget.pack` is not enabled in
+live routes), so ordinary answers are unchanged; only a prompt over 16,384
+tokens now gets an answer instead of a refusal.
+`make kaggle-setup` loads the saved choice, or the default. Legacy explicit 8B
+transport remains available for old experiments; the dashboard does not offer it.
+
+### Qwen4 is the default (owner, 2026-12-08)
+
+"Make new 35b as auto and keep the selection option." Asked for when nothing is
+saved, listed first and marked "(default)" in the panel, and loaded by
+`make kaggle-setup` with no choice saved. 27B is one choice away. The decision
+followed the 500-question benchmark: 399 against 397 right (they differed on 2),
+median 5.3 s against 7.0 s, and 4.5 / 5.1 GiB of the two GPUs left against
+5.7 / 2.6 (`docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`,
+PR #388). Qwen4 holds about 5 GiB more of the kernel's RAM (23 of 31 GiB still
+free) and takes longer to load: about 6 minutes when its files are in the
+session, plus a 32 GB download in a new one. Tests of 27B's own behaviour save
+27B as the choice first (`test_kaggle_setup_27b.py`).
 
 ### Kaggle is not capped (owner, 2026-12-08)
 

@@ -51,15 +51,24 @@ MODEL_LABELS = {
 #: What the dashboard can load. Kaggle calls answer with the one the owner
 #: loaded last (`kaggle_choice`, owner's decision 2026-12-07), never another.
 #: The legacy 8B protocol is available only by explicit selection.
-LOADABLE = (QWEN38_MODEL, QWEN4_MODEL)
+LOADABLE = (QWEN4_MODEL, QWEN38_MODEL)
+#: Asked for when the owner has saved no choice, and what `make kaggle-setup`
+#: loads then (owner, 2026-12-08). On the 500-question benchmark the two answered
+#: alike (399 against 397 of 500) and Qwen4 was faster (median 5.3 s against
+#: 7.0 s) with more of each GPU left (4.5 / 5.1 GiB against 5.7 / 2.6);
+#: `docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`. 27B stays
+#: one choice away in the dashboard.
+DEFAULT_MODEL = QWEN4_MODEL
 #: What each helper loads its model with; prompt and answer share it. 27B was
 #: 4,096 until 2026-11-12, when the two T4s were measured with it loaded at
 #: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,
 #: and a 15,271-token prompt was answered in 42 s. Qwen4 was measured on
 #: 2026-12-07: 16,384 took 150 MiB a GPU more than 4,096, left 4.6 and 5.2 GiB
-#: free, and answered a 15,554-token prompt in 26 s. A helper reporting another
-#: size is not ready.
-CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 16384, MODEL: 4096}
+#: free, and answered a 15,554-token prompt in 26 s. It is 32,768 since
+#: 2026-12-08 (owner): left 4.4 and 4.9 GiB free, and answered a 32,589-token
+#: prompt in 30 s, recalling a code from its first line. A helper reporting
+#: another size is not ready.
+CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 32768, MODEL: 4096}
 #: What a helper must report about its model, beyond name and context, before
 #: a prompt is sent. Compared by type too, so `True` is not a GPU count.
 IDENTITY: dict[str, dict[str, object]] = {

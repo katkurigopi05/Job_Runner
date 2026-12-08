@@ -279,8 +279,8 @@ from those sources. Novel paraphrases are deliberately rejected because a
 capitalization-only name check cannot rule out invented company/job titles.
 On any validation, provider, or context-budget failure, the existing code
 answer appears with a fixed one-line note. This never invokes another model.
-The Kaggle helper checks actual prompt plus answer tokens against its 16,384
-token context. Explicit offline pack callers preserve all selected evidence or
+The Kaggle helper checks actual prompt plus answer tokens against its model's
+context (32,768 tokens for Qwen4, 16,384 for 27B). Explicit offline pack callers preserve all selected evidence or
 skip prose; the prose answer reserves 600 tokens. The flag is not enabled in
 the owner's environment by this change.
 ## IT scope for recurring gaps (2026-11-19)

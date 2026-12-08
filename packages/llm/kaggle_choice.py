@@ -4,7 +4,8 @@ Owner's decision, 2026-12-07: the dashboard chooses between Qwen3.8 27B and
 Qwen4 35B-A3B, and Jobrunner's Kaggle calls use the one chosen. It replaces the
 2026-11-05 rule that Auto is always 27B. Setup saves a choice only after that
 model reported ready, and nothing else writes it: Jobrunner never switches by
-itself. Without a saved choice the shipped model, 27B, is the one asked for.
+itself. Without a saved choice `kaggle.DEFAULT_MODEL` is the one asked for:
+Qwen4 35B-A3B since 2026-12-08, 27B before.
 """
 
 from __future__ import annotations
@@ -29,15 +30,15 @@ def choice_path() -> Path:
 
 
 def read_choice(path: Path | None = None) -> str:
-    """The saved model, or 27B when there is none or it cannot be read."""
-    from packages.llm.kaggle import LOADABLE, QWEN38_MODEL
+    """The saved model, or the default when there is none or it cannot be read."""
+    from packages.llm.kaggle import DEFAULT_MODEL, LOADABLE
 
     try:
         with (path or choice_path()).open(encoding="utf-8") as stream:
             model = json.loads(stream.read(MAX_BYTES)).get("model")
     except (OSError, ValueError, AttributeError):
-        return QWEN38_MODEL
-    return model if isinstance(model, str) and model in LOADABLE else QWEN38_MODEL
+        return DEFAULT_MODEL
+    return model if isinstance(model, str) and model in LOADABLE else DEFAULT_MODEL
 
 
 def save_choice(model: str, path: Path | None = None) -> None:

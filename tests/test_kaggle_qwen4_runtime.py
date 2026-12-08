@@ -360,7 +360,7 @@ def test_cells_run_the_runtime_in_a_namespace_of_their_own(tmp_path, monkeypatch
     exec(compile(kaggle_qwen4.fetch_cell(), "cell", "exec"), kernel)
     exec(compile(kaggle_qwen4.start_cell(), "cell", "exec"), kernel)
     assert kernel["MODEL"] == "the 27B helper's"
-    assert kernel["jobrunner4_identity"] == {"context": 16384}
+    assert kernel["jobrunner4_identity"] == {"context": 32768}
     assert {name for name in kernel if not name.startswith("__")} == {
         "MODEL",
         "jobrunner4_identity",

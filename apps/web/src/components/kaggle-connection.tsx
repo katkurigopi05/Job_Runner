@@ -32,6 +32,7 @@ interface SetupStatus {
 
 interface ModelChoices {
   chosen: string;
+  default: string;
   models: { id: string; label: string; context_tokens: number }[];
 }
 
@@ -246,7 +247,7 @@ export function KaggleConnection() {
           >
             {models.models.map((option) => (
               <option key={option.id} value={option.id}>
-                {option.label}
+                {option.id === models.default ? `${option.label} (default)` : option.label}
               </option>
             ))}
           </select>
