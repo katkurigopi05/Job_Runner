@@ -340,11 +340,36 @@ Five things to keep:
   and then opened the savepoint, so the change met the index outside it and
   took the whole transaction down. The row is changed inside.
 
-What was left alone, and is a decision rather than a defect: 41 open postings
-are an employer listing the same job more than once, with the same title,
-place and text but its own requisition id and URL each time (Process Street
-has one five times). §16 does not merge within one source or across
-requisition ids, and those are the employer's own listings.
+This paragraph used to say that an employer listing the same job more than
+once, with the same title, place and text but its own requisition id and URL
+each time, was left alone: 41 open postings then, Process Street with one five
+times. The owner replaced that on 2026-12-07: "no single post should stored more
+than once".
+
+### One row per post (owner, 2026-12-07)
+
+Listings of one company with the same title, place and description, word for
+word once whitespace is evened out (`chunks.normalize`), are one post and are
+stored once (`packages/crawler/copies.py`). The others are kept in
+`posting_copies` as the requisition id and URL they were listed under, so no
+listing is lost: the next poll stamps a copy instead of storing it again, the
+post stays open while any of its listings is on the board (a copy takes over
+when the stored one goes), and a copy no longer listed is forgotten.
+
+- **Text decides, never a title alone.** A posting with no text yet is compared
+  once its text is read (backfill calls `_store`). Another place, title or text,
+  even one word, is another post.
+- **The oldest row stays**, so its matches, chunks and vectors are kept. A row
+  holding the owner's records (`retention._owned`: an application, a tailored
+  résumé, a grade, a judgement, a decided match) is never folded; it stays
+  instead of the oldest, and when two twins both hold records, both stay.
+- **What this gives up:** an employer hiring two people may list the same text
+  twice, and that is now one posting with two listings. The owner chose that
+  over the duplicates.
+- **Rows stored before the rule** are folded by `make fold-copies` (dry run,
+  then `apply=1` after `make backup`). On 2026-12-07 that was 349 rows in 149
+  groups at 28 companies, none with owner records; 3,284 more matched only
+  because their text was empty, and are not folded.
 
 ## A company not verified is noted, with what its site showed
 

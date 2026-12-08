@@ -267,7 +267,11 @@ def _status_transport(status: int):
     return httpx.MockTransport(handler)
 
 
-def _job(job_id: int, title: str = "Senior Backend Engineer", content: str = "<p>Python</p>"):
+def _job(job_id: int, title: str = "Senior Backend Engineer", content: str | None = None):
+    # Its own requisition line: two jobs with the same title, place and text
+    # are one post, stored once (owner, 2026-12-07; packages/crawler/copies.py).
+    if content is None:
+        content = f"<p>Python</p><p>Requisition {job_id}</p>"
     return {
         "id": job_id,
         "title": title,
