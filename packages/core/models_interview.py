@@ -82,3 +82,26 @@ class InterviewVector(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "source_id", "model", name="uq_interview_vector_source"),
     )
+
+
+class InterviewCoachAttempt(Base):
+    """Structured interview-coach attempt and 14-category report; raw A/V is never stored."""
+
+    __tablename__ = "interview_coach_attempts"
+
+    id: Mapped[uuid.UUID] = _pk()
+    application_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), index=True
+    )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("interview_plans.id", ondelete="SET NULL"), index=True
+    )
+    question: Mapped[str] = mapped_column(String(600))
+    question_key: Mapped[str] = mapped_column(String(64), index=True)
+    question_type: Mapped[str] = mapped_column(String(32))
+    target_role: Mapped[str | None] = mapped_column(String(200))
+    grade: Mapped[str] = mapped_column(String(20))
+    mode: Mapped[str] = mapped_column(String(32))
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    report: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

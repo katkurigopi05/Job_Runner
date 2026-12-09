@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { InterviewCoachWorkspace } from "@/components/interview-coach-workspace";
 import { request } from "@/lib/api";
 import { CITATION_LINK } from "@/lib/external";
 
@@ -311,7 +312,8 @@ export function Interview({ applicationId }: { applicationId: string }) {
                   ))}
                 </select>
               </label>
-              <PlanView key={revision.id} root={root} plan={revision} round={activeRound} busy={busy} saved={saved}
+              <PlanView key={revision.id} applicationId={applicationId} company={data.company ?? ""} role={data.role ?? ""}
+                root={root} plan={revision} round={activeRound} busy={busy} saved={saved}
                 run={(operation, notice) => action(async () => { await operation(); await refresh(); setSaved(notice || ""); })} />
             </>
           )}
@@ -338,7 +340,8 @@ function Citation({ source }: { source: Source }) {
   );
 }
 
-function PlanView({ root, plan, round, busy, saved, run }: {
+function PlanView({ applicationId, company, role, root, plan, round, busy, saved, run }: {
+  applicationId: string; company: string; role: string;
   root: string; plan: Revision; round: Round; busy: boolean; saved: string;
   run: (operation: () => Promise<unknown>, notice?: string) => Promise<void>;
 }) {
@@ -593,6 +596,15 @@ function PlanView({ root, plan, round, busy, saved, run }: {
           </>}
         </div>}
       </section>
+      <InterviewCoachWorkspace
+        embedded
+        applicationId={applicationId}
+        planId={plan.id}
+        initialRole={role}
+        initialCompany={company}
+        initialJobDescription={plan.inputs.posting_description}
+        suggestedQuestions={savedQuestions}
+      />
       <section className={panel}>
         <h2 className="text-lg font-semibold">After the interview</h2>
         <label className="block">What was actually asked?<textarea className={field} maxLength={6000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>

@@ -19,6 +19,7 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/applications", label: "Pipeline", icon: "pipeline", group: "Applications" },
   { href: "/resumes", label: "Résumés", icon: "resumes" },
   { href: "/tracker", label: "Tracker", icon: "tracker" },
+  { href: "/coach", label: "Coach", icon: "coach" },
   { href: "/chat", label: "Assistant", icon: "assistant", separator: true },
   { href: "/profile", label: "Profile", icon: "profile" },
   { href: "/setup", label: "Setup", icon: "setup" },
