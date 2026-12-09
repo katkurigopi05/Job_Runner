@@ -1,0 +1,646 @@
+"""Interview Coach agent pinned to Qwen4 35B-A3B, with Pydantic retry and fabrication guard."""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from packages.interview.coach_categories import (
+    compute_progress,
+    count_delivery_flags,
+    deterministic_category,
+)
+from packages.interview.coach_metrics import (
+    ComputedSignals,
+    compute_signals,
+    negative_tone_status,
+)
+from packages.interview.coach_schema import (
+    CATEGORY_IDS,
+    CategoryEvaluation,
+    CoachGrade,
+    CoachInput,
+    CoachReport,
+    GuardCheckSummary,
+    OverallDimension,
+    OverallEvaluation,
+    TranscriptIssue,
+)
+from packages.llm.audit import AuditUnavailable
+from packages.llm.kaggle import (
+    DETAILS,
+    MODEL_LABELS,
+    QWEN4_MODEL,
+    ConnectionFailure,
+    KaggleProvider,
+    connection_path,
+    not_ready_detail,
+    read_connection,
+)
+from packages.llm.privacy import protect_provider
+from packages.llm.prompts import INTERVIEW_COACH_SYSTEM
+from packages.llm.provider import LLMError, LLMProvider
+from packages.llm.quota import QuotaExceeded
+from packages.llm.structured import complete_structured
+from packages.tailor import placeholders
+from packages.tailor.guard import SourceCorpus, check
+
+SYSTEM_PROMPT = INTERVIEW_COACH_SYSTEM.text
+COACH_MODEL = QWEN4_MODEL
+COACH_MODEL_LABEL = MODEL_LABELS[QWEN4_MODEL]
+CoachMode = Literal["kaggle_qwen4_35b", "offline_metrics", "stub"]
+
+_CONFIRM_SPAN_RE = re.compile(r"\[CONFIRM:\s*[^\]]{1,120}\]", re.I)
+_NORM_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+class _OptimizedRepair(BaseModel):
+    optimized_answer: str = Field(min_length=1, max_length=12000)
+
+
+@dataclass(frozen=True)
+class CoachRunOutcome:
+    report: CoachReport
+    signals: ComputedSignals
+    mode: CoachMode
+    model: str | None
+    kaggle_notice: str | None
+    guard: GuardCheckSummary
+
+
+def question_key(question: str, application_id: UUID | None = None) -> str:
+    """Stable digest for linking retakes of the same question."""
+    normalized = " ".join(question.lower().split())
+    scope = f"{application_id or 'standalone'}::{normalized}"
+    return hashlib.sha256(scope.encode("utf-8")).hexdigest()
+
+
+def coach_provider() -> LLMProvider:
+    """Pin the Interview Coach agent strictly to Kaggle Qwen4 35B-A3B (`QWEN4_MODEL`)."""
+    return protect_provider(KaggleProvider(model=QWEN4_MODEL, audit_task="interview_coach"))
+
+
+async def kaggle_35b_readiness() -> dict[str, Any]:
+    """Check whether Kaggle is connected AND specifically Qwen4 35B-A3B is loaded."""
+    try:
+        saved = read_connection(connection_path())
+    except LLMError:
+        return {
+            "model": QWEN4_MODEL,
+            "label": COACH_MODEL_LABEL,
+            "ready": False,
+            "state": "unconfigured",
+            "detail": DETAILS["unconfigured"],
+        }
+    try:
+        status = await KaggleProvider(connection=saved, model=QWEN4_MODEL).health()
+    except ConnectionFailure as exc:
+        return {
+            "model": QWEN4_MODEL,
+            "label": COACH_MODEL_LABEL,
+            "ready": False,
+            "state": exc.state,
+            "detail": DETAILS[exc.state],
+        }
+    except LLMError as exc:
+        return {
+            "model": QWEN4_MODEL,
+            "label": COACH_MODEL_LABEL,
+            "ready": False,
+            "state": "unreachable",
+            "detail": str(exc),
+        }
+    ready = status.state == "ready" and status.model == QWEN4_MODEL
+    detail = status.detail if ready else not_ready_detail(QWEN4_MODEL)
+    return {
+        "model": QWEN4_MODEL,
+        "label": COACH_MODEL_LABEL,
+        "ready": ready,
+        "state": "ready" if ready else status.state,
+        "detail": detail,
+    }
+
+
+def build_prompt_payload(body: CoachInput, sig: ComputedSignals) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "question": body.question.strip(),
+        "question_type": body.question_type,
+        "transcript": sig.transcript,
+        "metrics": sig.to_prompt_metrics(),
+    }
+    if body.target_role:
+        payload["target_role"] = body.target_role.strip()
+    if body.job_description:
+        payload["job_description"] = body.job_description.strip()[:6000]
+    if body.candidate_profile:
+        payload["candidate_profile"] = body.candidate_profile.strip()[:6000]
+    if body.words:
+        payload["words"] = [w.model_dump() for w in body.words[:900]]
+    if body.previous_attempt is not None:
+        payload["previous_attempt"] = body.previous_attempt.model_dump()
+    return payload
+
+
+def _phonetically_plausible_fix(transcript: str, issue: TranscriptIssue) -> bool:
+    """Allow phonetic STT garble fixes without smuggling unrelated JD terms."""
+    heard = issue.heard.strip()
+    likely = issue.likely.strip()
+    if not heard or not likely:
+        return False
+    if heard.lower() not in transcript.lower():
+        return False
+    h_norm = _NORM_ALNUM_RE.sub("", heard.lower())
+    l_norm = _NORM_ALNUM_RE.sub("", likely.lower())
+    if not h_norm or not l_norm:
+        return False
+    if h_norm == l_norm:
+        return True
+    ratio = difflib.SequenceMatcher(None, h_norm, l_norm).ratio()
+    return ratio >= 0.58 and not any(ch.isdigit() for ch in l_norm if ch not in h_norm)
+
+
+def _strip_confirm_markers(text: str) -> str:
+    return _CONFIRM_SPAN_RE.sub(" ", text)
+
+
+def _redact_unbacked_tokens(text: str, bad_raw_tokens: list[str]) -> str:
+    """Replace any surviving unbacked entity/number with `[CONFIRM: ...]`."""
+    updated = text
+    # Split out `[CONFIRM: ...]` spans so we never touch text already inside a confirm marker.
+    for token in dict.fromkeys(t for t in bad_raw_tokens if t.strip()):
+        escaped = re.escape(token)
+        pattern = re.compile(rf"(?<!\[CONFIRM:\s)(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9])")
+        parts = _CONFIRM_SPAN_RE.split(updated)
+        confirm_tags = _CONFIRM_SPAN_RE.findall(updated)
+        rebuilt: list[str] = []
+        for idx, chunk in enumerate(parts):
+            rebuilt.append(pattern.sub(f"[CONFIRM: {token}]", chunk))
+            if idx < len(confirm_tags):
+                rebuilt.append(confirm_tags[idx])
+        updated = "".join(rebuilt)
+    return updated
+
+
+async def guard_optimized_answer(
+    optimized: str,
+    *,
+    transcript: str,
+    candidate_profile: str | None,
+    transcript_issues: list[TranscriptIssue],
+    provider: LLMProvider | None,
+) -> tuple[str, GuardCheckSummary]:
+    """Enforce Ground Rule 5 (fabrication guard) on `optimized_answer`."""
+    candidate = optimized.strip()
+    if not candidate:
+        return transcript, GuardCheckSummary(checked=0, ok=True)
+
+    verified_fixes = [
+        issue.likely
+        for issue in transcript_issues
+        if issue.confidence == "high" and _phonetically_plausible_fix(transcript, issue)
+    ]
+    corpus = SourceCorpus.from_texts(transcript, candidate_profile or "", *verified_fixes)
+
+    def _inspect(text: str) -> tuple[int, list[str]]:
+        stripped = _strip_confirm_markers(text)
+        report = check(stripped, corpus)
+        bad = [v.entity.text for v in report.violations]
+        # Reject non-CONFIRM square-bracket placeholders (e.g. `[INSERT METRIC]`).
+        for ph in placeholders.unfilled(stripped, known=transcript):
+            bad.append(ph)
+        return report.checked, list(dict.fromkeys(bad))
+
+    checked, bad_tokens = _inspect(candidate)
+    if not bad_tokens:
+        return candidate, GuardCheckSummary(checked=checked, ok=True, retried=False)
+
+    retried = False
+    if provider is not None:
+        retried = True
+        repair_prompt = json.dumps(
+            {
+                "task": (
+                    "Rewrite optimized_answer so every fact, number, tool, employer, school, and "
+                    "metric comes strictly from transcript or candidate_profile. Remove or replace "
+                    "each unsupported_claims entry (use [CONFIRM: ...] if uncertain)."
+                ),
+                "unsupported_claims": bad_tokens,
+                "transcript": transcript,
+                "candidate_profile": (candidate_profile or "")[:4000],
+                "previous_optimized_answer": candidate,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            repaired = await complete_structured(
+                provider,
+                repair_prompt,
+                _OptimizedRepair,
+                system=(
+                    "You enforce Jobrunner's interview-coach fabrication guard. Never add facts, "
+                    "numbers, tools, dates, employers, or credentials absent from transcript or "
+                    "candidate_profile. Use [CONFIRM: ...] for unclear spoken terms."
+                ),
+                max_retries=0,
+                temperature=0.0,
+                max_tokens=1200,
+            )
+            candidate = repaired.optimized_answer.strip() or candidate
+            checked, bad_tokens = _inspect(candidate)
+            if not bad_tokens:
+                return candidate, GuardCheckSummary(checked=checked, ok=True, retried=True)
+        except LLMError:
+            pass
+
+    safe_answer = _redact_unbacked_tokens(candidate, bad_tokens)
+    _, remaining = _inspect(safe_answer)
+    if remaining:
+        # Ultimate safety net: fall back to the candidate's own verbatim transcript.
+        return transcript, GuardCheckSummary(
+            checked=checked, ok=False, retried=retried, redacted_tokens=bad_tokens
+        )
+    return safe_answer, GuardCheckSummary(
+        checked=checked, ok=True, retried=retried, redacted_tokens=bad_tokens
+    )
+
+
+def _merge_measurable_category(
+    llm_cat: CategoryEvaluation,
+    det_cat: CategoryEvaluation,
+    sig: ComputedSignals,
+) -> CategoryEvaluation:
+    """Keep 35B coaching prose while enforcing Ground Rules 1 and 3 on values/statuses."""
+    if det_cat.status == "not_measured":
+        # Ground Rule 3: Never guess unmeasured audio/video/pause signals.
+        return det_cat
+
+    if det_cat.id == "negative_tone":
+        raw_hits = llm_cat.details.get("hits")
+        if isinstance(raw_hits, list) and raw_hits:
+            normalized_hits: list[dict[str, str]] = []
+            for item in raw_hits:
+                if not isinstance(item, dict):
+                    continue
+                cls = str(item.get("class") or "acceptable")
+                if cls not in {"false_positive", "acceptable", "harmful"}:
+                    cls = "acceptable"
+                normalized_hits.append(
+                    {
+                        "word": str(item.get("word") or ""),
+                        "context": str(item.get("context") or ""),
+                        "class": cls,
+                        "rewrite": str(item.get("rewrite") or ""),
+                    }
+                )
+            harmful_count = sum(1 for h in normalized_hits if h["class"] == "harmful")
+            raw_count = max(len(normalized_hits), len(sig.negative_words))
+            st = negative_tone_status(harmful_count, measured=det_cat.source != "none")
+            return CategoryEvaluation(
+                id="negative_tone",
+                status=st,
+                value=harmful_count,
+                unit="count",
+                source=det_cat.source,
+                verdict=llm_cat.verdict.strip() or det_cat.verdict,
+                evidence=llm_cat.evidence or det_cat.evidence,
+                next_steps=llm_cat.next_steps or det_cat.next_steps,
+                details={"raw_count": raw_count, "hits": normalized_hits},
+            )
+
+    merged_details = {**llm_cat.details, **det_cat.details}
+    return CategoryEvaluation(
+        id=det_cat.id,
+        status=det_cat.status,
+        value=det_cat.value,
+        unit=det_cat.unit,
+        source=det_cat.source,
+        verdict=llm_cat.verdict.strip() or det_cat.verdict,
+        evidence=llm_cat.evidence or det_cat.evidence,
+        next_steps=llm_cat.next_steps or det_cat.next_steps,
+        details=merged_details,
+    )
+
+
+def reconcile_report(
+    report: CoachReport,
+    body: CoachInput,
+    sig: ComputedSignals,
+    optimized_answer: str,
+) -> CoachReport:
+    """Guarantee all 14 categories, exact metrics, grading rubric, and retake progress."""
+    by_id = {c.id: c for c in report.categories}
+    reconciled: list[CategoryEvaluation] = []
+
+    for cid in CATEGORY_IDS:
+        llm_cat = by_id[cid]
+        if cid in {"overall_performance", "answer_relevance"}:
+            st = llm_cat.status if llm_cat.status != "not_measured" else "warn"
+            reconciled.append(
+                llm_cat.model_copy(
+                    update={
+                        "status": st,
+                        "source": "llm_judgment",
+                    }
+                )
+            )
+        else:
+            det_cat = deterministic_category(cid, sig, body.question_type)
+            reconciled.append(_merge_measurable_category(llm_cat, det_cat, sig))
+
+    rel_cat = next(c for c in reconciled if c.id == "answer_relevance")
+    delivery_flags = count_delivery_flags(reconciled)
+
+    grade: CoachGrade = report.grade
+    overall_res = report.overall.result
+    if rel_cat.status == "flag":
+        grade = "NOT_PASSED"
+        overall_res = "NOT_PASSED"
+    elif rel_cat.status == "warn":
+        grade = "BRONZE"
+        overall_res = "PASSED"
+    else:
+        overall_res = "PASSED"
+        if grade == "NOT_PASSED":
+            grade = "SILVER"
+        if delivery_flags >= 4 and grade == "GOLD":
+            grade = "SILVER"
+
+    overall_status = (
+        "flag" if grade == "NOT_PASSED" else "warn" if grade in {"BRONZE", "SILVER"} else "pass"
+    )
+    reconciled[0] = reconciled[0].model_copy(
+        update={
+            "status": overall_status,
+            "value": grade,
+            "unit": "label",
+            "source": "llm_judgment",
+        }
+    )
+
+    computed_prog = compute_progress(body.previous_attempt, grade, sig, body.question_type)
+    progress = computed_prog if body.previous_attempt is not None else []
+
+    action_plan = [step.strip() for step in report.action_plan if step.strip()][:3]
+    if not action_plan:
+        for cat in reconciled:
+            if cat.status in {"flag", "warn"} and cat.next_steps:
+                action_plan.append(cat.next_steps[0])
+            if len(action_plan) == 3:
+                break
+
+    return report.model_copy(
+        update={
+            "grade": grade,
+            "overall": report.overall.model_copy(update={"result": overall_res}),
+            "categories": reconciled,
+            "action_plan": action_plan
+            or ["Practice out loud from 3–4 bullet points and compare your retake."],
+            "optimized_answer": optimized_answer,
+            "original_answer": sig.transcript,
+            "progress": progress,
+        }
+    )
+
+
+def build_offline_report(body: CoachInput, sig: ComputedSignals, notice: str) -> CoachReport:
+    """Deterministic 14-category precomputed report when Kaggle Qwen4 35B-A3B is offline."""
+    has_text = sig.word_count >= 15
+    q_terms = {
+        w.lower()
+        for w in re.findall(r"[A-Za-z]{4,}", body.question)
+        if w.lower()
+        not in {
+            "tell",
+            "about",
+            "yourself",
+            "describe",
+            "walk",
+            "through",
+            "time",
+            "when",
+            "what",
+            "with",
+            "your",
+            "have",
+        }
+    }
+    t_lower = sig.transcript.lower()
+    overlap = not q_terms or any(term in t_lower for term in q_terms)
+
+    rel_status = "flag" if not has_text else ("pass" if overlap else "warn")
+    measurable = [
+        deterministic_category(cid, sig, body.question_type)
+        for cid in CATEGORY_IDS
+        if cid not in {"overall_performance", "answer_relevance"}
+    ]
+
+    temp_cats = [
+        CategoryEvaluation(
+            id="overall_performance",
+            status="warn",
+            value="SILVER",
+            unit="label",
+            source="estimated",
+            verdict=(
+                "Local delivery metrics were scored; connect Kaggle Qwen4 35B-A3B for "
+                "full holistic coaching and answer optimization."
+            ),
+            evidence=[f"{sig.word_count} spoken words analyzed locally"],
+            next_steps=[
+                "Connect Kaggle Qwen4 35B-A3B in Setup / Assistant and re-run for content coaching."
+            ],
+        ),
+        CategoryEvaluation(
+            id="answer_relevance",
+            status=rel_status,
+            value=rel_status,
+            unit="label",
+            source="estimated",
+            verdict=(
+                "Transcript is too short to address the prompt with concrete specifics."
+                if not has_text
+                else (
+                    "Keyword overlap check passed locally; connect Kaggle Qwen4 35B-A3B "
+                    "for semantic relevance judgment."
+                )
+            ),
+            evidence=[f"Word count: {sig.word_count}"],
+            next_steps=(
+                [
+                    "Expand your answer with a concrete situation, your actions, "
+                    "and the verified result."
+                ]
+                if not has_text
+                else [
+                    "Run with Kaggle Qwen4 35B-A3B connected for STAR and role-alignment critique."
+                ]
+            ),
+        ),
+        *measurable,
+    ]
+
+    flags = count_delivery_flags(temp_cats)
+    grade: CoachGrade = (
+        "NOT_PASSED"
+        if rel_status == "flag"
+        else "BRONZE"
+        if rel_status == "warn"
+        else "SILVER"
+        if flags >= 1
+        else "SILVER"  # Never award GOLD without 35B content verification
+    )
+    temp_cats[0] = temp_cats[0].model_copy(
+        update={
+            "value": grade,
+            "status": "flag" if grade == "NOT_PASSED" else "warn",
+        }
+    )
+
+    action_plan: list[str] = []
+    for cat in temp_cats[2:]:
+        if cat.status in {"flag", "warn"} and cat.next_steps:
+            action_plan.append(cat.next_steps[0])
+        if len(action_plan) == 3:
+            break
+    if not action_plan:
+        action_plan = [
+            "Connect Kaggle Qwen4 35B-A3B to generate content critique and a spoken rewrite."
+        ]
+
+    overall = OverallEvaluation(
+        result="NOT_PASSED" if grade == "NOT_PASSED" else "PASSED",
+        alignment_with_role=OverallDimension(
+            strengths=(
+                [f" Target role '{body.target_role}' recorded for comparison.".strip()]
+                if body.target_role
+                else []
+            ),
+            improvements=[
+                "Connect Kaggle Qwen4 35B-A3B to evaluate alignment against the job description."
+            ],
+        ),
+        clarity=OverallDimension(
+            strengths=(
+                [f"Vocabulary landed at FK grade {sig.fk_grade:.1f}."]
+                if sig.fk_grade is not None
+                else []
+            ),
+            improvements=[
+                "Connect Kaggle Qwen4 35B-A3B for sentence-order, STAR, and run-on review."
+            ],
+        ),
+        confidence=OverallDimension(
+            strengths=(
+                [
+                    f"Used {len(sig.power_words)} action/power word(s): "
+                    f"{', '.join(sig.power_words[:5])}."
+                ]
+                if sig.power_words
+                else []
+            ),
+            improvements=(
+                ["Add 'I' + action-verb statements to clarify personal ownership."]
+                if len(sig.power_words) < 5
+                else ["Review pacing and tone once Kaggle Qwen4 35B-A3B is connected."]
+            ),
+        ),
+    )
+
+    return CoachReport(
+        grade=grade,
+        headline=f"Precomputed delivery metrics ready ({notice})",
+        overall=overall,
+        categories=temp_cats,
+        action_plan=action_plan,
+        optimized_answer=sig.transcript,
+        original_answer=sig.transcript,
+        transcript_issues=[],
+        progress=compute_progress(body.previous_attempt, grade, sig, body.question_type),
+    )
+
+
+async def evaluate_answer(
+    body: CoachInput,
+    *,
+    provider: LLMProvider | None = None,
+) -> CoachRunOutcome:
+    """Compute metrics, query Qwen4 35B-A3B (1 Pydantic retry), and guard `optimized_answer`."""
+    sig = compute_signals(body)
+    if not sig.transcript:
+        raise ValueError("Provide an answer transcript or audio/word timestamps to review.")
+
+    active_provider = provider
+    mode: CoachMode = "kaggle_qwen4_35b"
+    model_used: str | None = COACH_MODEL
+
+    if active_provider is None:
+        try:
+            active_provider = coach_provider()
+        except (LLMError, AuditUnavailable, QuotaExceeded) as exc:
+            offline = build_offline_report(body, sig, str(exc))
+            return CoachRunOutcome(
+                report=offline,
+                signals=sig,
+                mode="offline_metrics",
+                model=None,
+                kaggle_notice=str(exc),
+                guard=GuardCheckSummary(checked=0, ok=True),
+            )
+    else:
+        prov_name = getattr(active_provider, "name", "")
+        if prov_name == "stub":
+            mode = "stub"
+            model_used = "stub"
+        else:
+            model_used = getattr(active_provider, "model", None) or COACH_MODEL
+
+    payload = build_prompt_payload(body, sig)
+    user_json = json.dumps(payload, ensure_ascii=False)
+
+    try:
+        # Check output with Pydantic and retry once on malformed JSON.
+        raw_report = await complete_structured(
+            active_provider,
+            user_json,
+            CoachReport,
+            system=SYSTEM_PROMPT,
+            max_retries=1,
+            temperature=0.1,
+            max_tokens=3600,
+        )
+    except (LLMError, AuditUnavailable, QuotaExceeded) as exc:
+        offline = build_offline_report(body, sig, str(exc))
+        return CoachRunOutcome(
+            report=offline,
+            signals=sig,
+            mode="offline_metrics",
+            model=None,
+            kaggle_notice=str(exc),
+            guard=GuardCheckSummary(checked=0, ok=True),
+        )
+
+    guarded_answer, guard_summary = await guard_optimized_answer(
+        raw_report.optimized_answer,
+        transcript=sig.transcript,
+        candidate_profile=body.candidate_profile,
+        transcript_issues=raw_report.transcript_issues,
+        provider=active_provider,
+    )
+    final_report = reconcile_report(raw_report, body, sig, guarded_answer)
+    actual_model = getattr(active_provider, "model", None) or model_used
+
+    return CoachRunOutcome(
+        report=final_report,
+        signals=sig,
+        mode=mode,
+        model=actual_model,
+        kaggle_notice=None,
+        guard=guard_summary,
+    )

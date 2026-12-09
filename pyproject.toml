@@ -69,6 +69,9 @@ redis = ["redis==5.2.1"]
 # `sentence_transformers_unavailable_using_lexical` when it is absent. Install
 # with `pip install -e ".[embeddings]"` when you want the real vectors.
 embeddings = ["sentence-transformers>=3"]
+# Optional local STT word timestamps, face-landmark gaze, and readability helper
+# for Interview Coach; without them ffmpeg/Pillow/numpy and pure-Python FK run.
+coach = ["faster-whisper>=1.1", "mediapipe>=0.10", "textstat>=0.7"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
@@ -144,5 +147,8 @@ module = [
     "nltk.*",
     "torch.*",
     "transformers.*",
+    "faster_whisper.*",
+    "mediapipe.*",
+    "textstat.*",
 ]
 ignore_missing_imports = true

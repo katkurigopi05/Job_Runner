@@ -46,6 +46,11 @@ PINNED = [
         1,
         "9825ac08c3176d92c8c14dd774b912467891c06f1b2708f8878bcbd13b882e06",
     ),
+    (
+        "interview.coach.system",
+        1,
+        "2282e2f47e40afc39a5124c21e26d18da59f738e58dbfb40f824a57030905988",
+    ),
 ]
 
 
@@ -61,12 +66,14 @@ def test_the_registry_is_the_only_definition() -> None:
     import importlib
 
     from packages.inbox.classify import CLASSIFY_SYSTEM_PROMPT
+    from packages.interview.coach import SYSTEM_PROMPT as COACH_SYSTEM_PROMPT
     from packages.tailor.rewrite import SYSTEM_PROMPT
 
     chat = importlib.import_module("apps.api.routers.chat")
 
     assert identify(SYSTEM_PROMPT) is not None
     assert identify(CLASSIFY_SYSTEM_PROMPT) is not None
+    assert identify(COACH_SYSTEM_PROMPT) is not None
     assert identify(chat.SYSTEM) is not None
     assert identify(chat.SELECTION_SYSTEM) is not None
 

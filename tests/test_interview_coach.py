@@ -1,0 +1,392 @@
+"""End-to-end tests for Jobrunner Interview Coach (Qwen4 35B-A3B, 14 categories, guard, API)."""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import wave
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from packages.interview import coach, coach_media, coach_metrics
+from packages.interview.coach_schema import (
+    CATEGORY_IDS,
+    CoachInput,
+    CoachMetricsInput,
+    PauseMetrics,
+    WordTiming,
+)
+from packages.llm.kaggle import QWEN4_MODEL, QWEN38_MODEL
+from packages.llm.provider import LLMError
+
+
+class ScriptedProvider:
+    """Deterministic test provider returning scripted replies in order."""
+
+    name = "kaggle"
+    model = QWEN4_MODEL
+
+    def __init__(self, replies: list[str]) -> None:
+        self._replies = list(replies)
+        self.calls: list[tuple[str, str]] = []
+
+    async def complete(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 1024,
+        temperature: float = 0.0,
+    ) -> str:
+        self.calls.append((system, user))
+        if not self._replies:
+            raise LLMError("No scripted replies remaining.")
+        return self._replies.pop(0)
+
+
+def _sample_llm_report_json(
+    *,
+    grade: str = "GOLD",
+    relevance_status: str = "pass",
+    optimized_answer: str = (
+        "I built a Python analytics pipeline using FastAPI and Redis "
+        "that reduced report latency by 35%."
+    ),
+    eye_contact_guess: float | None = None,
+    transcript_issues: list[dict[str, str]] | None = None,
+) -> str:
+    categories: list[dict[str, Any]] = []
+    for cid in CATEGORY_IDS:
+        status = relevance_status if cid == "answer_relevance" else "pass"
+        val: Any = (
+            eye_contact_guess if (cid == "eye_contact" and eye_contact_guess is not None) else None
+        )
+        src = "llm_judgment" if cid in {"overall_performance", "answer_relevance"} else "estimated"
+        categories.append(
+            {
+                "id": cid,
+                "status": status,
+                "value": val,
+                "unit": None,
+                "source": src,
+                "verdict": f"Coached verdict for {cid}.",
+                "evidence": ["Cited from transcript."],
+                "next_steps": [f"Concrete next step for {cid}."],
+                "details": {},
+            }
+        )
+    payload = {
+        "grade": grade,
+        "headline": "Clear ownership and strong role alignment.",
+        "overall": {
+            "result": "NOT_PASSED" if relevance_status == "flag" else "PASSED",
+            "alignment_with_role": {
+                "strengths": ["Connected Python pipeline work directly to the role."],
+                "improvements": ["Tie closing sentence explicitly to team scope."],
+            },
+            "clarity": {
+                "strengths": ["Clear background-to-impact order."],
+                "improvements": ["Split one long clause into two spoken sentences."],
+            },
+            "confidence": {
+                "strengths": ["Owned decisions with 'I built' and 'I reduced'."],
+                "improvements": ["Slow slightly before stating the 35% result."],
+            },
+        },
+        "categories": categories,
+        "action_plan": [
+            "Pause cleanly before landing the 35% latency reduction.",
+            "End with one sentence linking this work to the target role.",
+            "Practice from 3 bullet cues rather than reading.",
+        ],
+        "optimized_answer": optimized_answer,
+        "original_answer": "will be overwritten with verbatim transcript",
+        "transcript_issues": transcript_issues or [],
+        "progress": [],
+    }
+    return json.dumps(payload)
+
+
+def test_coach_provider_pins_strictly_to_qwen4_35b(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even if dashboard choice saved 27B, Interview Coach uses Qwen4 35B-A3B (`QWEN4_MODEL`)."""
+    conn_file = tmp_path / "kaggle-connection.json"
+    conn_file.write_text(
+        json.dumps(
+            {
+                "server_url": "https://kkb-production.jupyter-proxy.kaggle.net/k/12345/abc_token/proxy",
+                "kernel_id": "00000000-0000-4000-8000-000000000001",
+            }
+        ),
+        encoding="utf-8",
+    )
+    conn_file.chmod(0o600)
+    choice_file = tmp_path / "kaggle-model.json"
+    choice_file.write_text(json.dumps({"model": QWEN38_MODEL}), encoding="utf-8")
+
+    monkeypatch.setattr("packages.interview.coach.connection_path", lambda: conn_file)
+    monkeypatch.setattr("packages.llm.kaggle.connection_path", lambda: conn_file)
+
+    prov = coach.coach_provider()
+    # Unwrap privacy wrapper to inspect the inner KaggleProvider's pinned model.
+    inner = getattr(prov, "_inner", prov)
+    assert getattr(inner, "_preferred_model", None) == QWEN4_MODEL
+
+
+def test_thresholds_and_negative_tone_classification() -> None:
+    assert coach_metrics.pace_status(110.0) == "warn"
+    assert coach_metrics.pace_status(117.0) == "warn"
+    assert coach_metrics.pace_status(145.0) == "pass"
+    assert coach_metrics.pace_status(178.0) == "warn"
+    assert coach_metrics.pace_status(188.0) == "flag"
+
+    assert coach_metrics.um_status(1.2) == "pass"
+    assert coach_metrics.um_status(1.7) == "warn"
+    assert coach_metrics.um_status(2.4) == "flag"
+
+    assert coach_metrics.vocabulary_band_and_status(5.2) == ("simple", "warn")
+    assert coach_metrics.vocabulary_band_and_status(8.4) == ("smart_accessible", "pass")
+    assert coach_metrics.vocabulary_band_and_status(13.5) == ("sophisticated", "warn")
+
+    assert coach_metrics.power_words_status(12) == "pass"
+    assert coach_metrics.power_words_status(7) == "warn"
+    assert coach_metrics.power_words_status(3) == "flag"
+
+    assert coach_metrics.filler_status(0.8) == "warn"
+    assert coach_metrics.filler_status(4.5) == "pass"
+    assert coach_metrics.filler_status(9.1) == "flag"
+
+    assert coach_metrics.pause_status(PauseMetrics(count_gt_3s=1, longest_sec=4.2), 90.0) == "pass"
+    assert coach_metrics.pause_status(PauseMetrics(count_gt_3s=2, longest_sec=3.8), 90.0) == "warn"
+    assert coach_metrics.pause_status(PauseMetrics(count_gt_3s=1, longest_sec=6.4), 90.0) == "flag"
+
+    assert coach_metrics.eye_contact_status(38.0) == "flag"
+    assert coach_metrics.eye_contact_status(45.0) == "warn"
+    assert coach_metrics.eye_contact_status(65.0) == "pass"
+    assert coach_metrics.eye_contact_status(90.0) == "warn"
+
+    assert coach_metrics.length_status(130.0, "intro") == "warn"
+    assert coach_metrics.length_status(130.0, "behavioral") == "pass"
+    assert coach_metrics.length_status(165.0, "behavioral") == "flag"
+
+    sig = coach_metrics.compute_signals(
+        CoachInput(
+            question="Tell me about an incident you handled.",
+            question_type="behavioral",
+            transcript=(
+                "At Cal Fire we needed to kill the process when a worker hung. "
+                "The pipeline failed overnight, so I traced the bottleneck and fixed it. "
+                "I guess I'm not great at frontend styling."
+            ),
+        )
+    )
+    classes = {h["word"]: h["class"] for h in sig.negative_hits}
+    assert classes["fire"] == "false_positive"
+    assert classes["kill"] == "false_positive"
+    assert classes["failed"] == "acceptable"
+    assert classes["I guess"] == "harmful"
+    assert classes["not great at"] == "harmful"
+
+
+async def test_ground_rules_preserve_provided_numbers_and_refuse_av_guesses() -> None:
+    """Rule 1 keeps provided metrics verbatim; Rule 3 refuses unmeasured A/V hallucinations."""
+    body = CoachInput(
+        question="Tell me about yourself.",
+        question_type="intro",
+        target_role="Backend Engineer",
+        transcript=(
+            "I built a Python data service using fast API and Readdi that reduced latency by 35%."
+        ),
+        words=[
+            WordTiming(w="I", start=0.0, end=0.2),
+            WordTiming(w="built", start=0.25, end=0.6),
+            WordTiming(w="services", start=4.2, end=4.8),  # one 3.6s pause -> pass
+        ],
+        metrics=CoachMetricsInput(wpm=133.0, volume="ok"),
+    )
+    # Model tries to hallucinate eye_contact=74% even though eye_contact was not measured!
+    provider = ScriptedProvider(
+        [
+            _sample_llm_report_json(
+                optimized_answer=(
+                    "I built a Python data service using FastAPI and Redis "
+                    "that reduced latency by 35%."
+                ),
+                eye_contact_guess=74.0,
+                transcript_issues=[
+                    {"heard": "fast API", "likely": "FastAPI", "confidence": "high"},
+                    {"heard": "Readdi", "likely": "Redis", "confidence": "high"},
+                ],
+            )
+        ]
+    )
+    outcome = await coach.evaluate_answer(body, provider=provider)
+    by_id = {c.id: c for c in outcome.report.categories}
+
+    assert [c.id for c in outcome.report.categories] == list(CATEGORY_IDS)
+    assert by_id["pace_of_speech"].value == 133.0
+    assert by_id["pace_of_speech"].source == "precomputed"
+    assert by_id["volume"].status == "pass"
+    assert by_id["volume"].source == "precomputed"
+    assert by_id["pause_counter"].status == "pass"
+    assert by_id["pause_counter"].source == "estimated"
+    # Ground Rule 3 held:
+    assert by_id["eye_contact"].status == "not_measured"
+    assert by_id["eye_contact"].value is None
+    assert by_id["lighting"].status == "not_measured"
+    # Phonetic STT fixes ("FastAPI", "Redis") passed the fabrication guard cleanly:
+    assert outcome.guard.ok is True
+    assert outcome.guard.redacted_tokens == []
+    assert "FastAPI" in outcome.report.optimized_answer
+    assert "Redis" in outcome.report.optimized_answer
+
+
+async def test_pydantic_retries_once_on_malformed_json_and_guards_fabrications() -> None:
+    """Retry once on malformed JSON, and guard `optimized_answer` against invented facts."""
+    body = CoachInput(
+        question="Walk through a backend project.",
+        question_type="technical",
+        candidate_profile="Skills: Python, PostgreSQL. Built internal billing service.",
+        transcript="I built a Python service backed by PostgreSQL for invoice reconciliation.",
+    )
+    # 1st reply: broken JSON -> triggers retry.
+    # 2nd reply: valid report, but optimized_answer invents "Kubernetes" and "92%"!
+    # 3rd reply (guard repair): drops invented claims and uses [CONFIRM: school name].
+    provider = ScriptedProvider(
+        [
+            "{not valid json",
+            _sample_llm_report_json(
+                optimized_answer=(
+                    "I deployed our billing service on Kubernetes and cut errors by 92%."
+                )
+            ),
+            json.dumps(
+                {
+                    "optimized_answer": (
+                        "I built a Python billing service on PostgreSQL for invoice reconciliation "
+                        "after graduating from [CONFIRM: university name]."
+                    )
+                }
+            ),
+        ]
+    )
+    outcome = await coach.evaluate_answer(body, provider=provider)
+    assert len(provider.calls) == 3
+    assert outcome.guard.ok is True
+    assert outcome.guard.retried is True
+    assert "Kubernetes" not in outcome.report.optimized_answer
+    assert "92%" not in outcome.report.optimized_answer
+    assert "[CONFIRM: university name]" in outcome.report.optimized_answer
+
+
+def test_audio_and_video_signal_extractors() -> None:
+    sr = 16000
+    t = np.linspace(0, 2.0, sr * 2, endpoint=False)
+    normal_tone = (np.sin(2 * math.pi * 220 * t) * 5000).astype(np.int16)
+    dur, vol, _ = coach_media.analyze_pcm_samples(normal_tone, sr)
+    assert dur == 2.0
+    assert vol == "ok"
+
+    clipped = np.full(sr, 32760, dtype=np.int16)
+    _, clip_vol, _ = coach_media.analyze_pcm_samples(clipped, sr)
+    assert clip_vol == "clipping"
+
+    quiet = (np.sin(2 * math.pi * 220 * t) * 40).astype(np.int16)
+    _, quiet_vol, _ = coach_media.analyze_pcm_samples(quiet, sr)
+    assert quiet_vol == "too_quiet"
+
+    balanced_frame = np.full((120, 160, 3), 125, dtype=np.uint8)
+    assert coach_media.classify_frame_lighting([balanced_frame]) == "ok"
+
+    dark_frame = np.full((120, 160, 3), 18, dtype=np.uint8)
+    assert coach_media.classify_frame_lighting([dark_frame]) == "too_dark"
+
+    backlit_frame = np.full((120, 160, 3), 235, dtype=np.uint8)
+    backlit_frame[30:93, 48:112, :] = 30
+    assert coach_media.classify_frame_lighting([backlit_frame]) == "backlit"
+
+
+async def test_api_media_analysis_and_retake_progress(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Ephemeral WAV upload -> extracts duration & volume without keeping files on disk.
+    buf = io.BytesIO()
+    sr = 16000
+    samples = (np.sin(np.linspace(0, 80, sr * 2)) * 6000).astype(np.int16)
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+
+    media_res = await client.post(
+        "/interview-coach/analyze-media",
+        files={"file": ("answer.wav", buf.getvalue(), "audio/wav")},
+    )
+    assert media_res.status_code == 200, media_res.text
+    media_body = media_res.json()
+    assert media_body["metrics"]["duration_sec"] == pytest.approx(2.0, abs=0.1)
+    assert media_body["metrics"]["volume"] == "ok"
+
+    # 2. First attempt (SILVER, higher um rate) followed by retake (GOLD, lower um rate).
+    replies = [
+        _sample_llm_report_json(
+            grade="SILVER",
+            optimized_answer="I built a Python pipeline that improved query speed.",
+        ),
+        _sample_llm_report_json(
+            grade="GOLD",
+            optimized_answer="I built and shipped a Python pipeline that improved query speed.",
+        ),
+    ]
+    scripted = ScriptedProvider(replies)
+    monkeypatch.setattr("packages.interview.coach.coach_provider", lambda: scripted)
+
+    first = await client.post(
+        "/interview-coach/review",
+        json={
+            "question": "Tell me about a data pipeline you built.",
+            "question_type": "technical",
+            "target_role": "Data Engineer",
+            "transcript": (
+                "Um I built a Python pipeline and uh it improved query speed um significantly "
+                "for our analytics team across daily reporting runs."
+            ),
+            "metrics": {"duration_sec": 75, "wpm": 112},
+        },
+    )
+    assert first.status_code == 200, first.text
+    first_data = first.json()
+    assert first_data["grade"] == "SILVER"
+    assert first_data["mode"] == "kaggle_qwen4_35b"
+    assert len(first_data["report"]["categories"]) == 14
+
+    second = await client.post(
+        "/interview-coach/review",
+        json={
+            "question": "Tell me about a data pipeline you built.",
+            "question_type": "technical",
+            "target_role": "Data Engineer",
+            "transcript": (
+                "I built, automated, and shipped a Python pipeline that improved query speed "
+                "and delivered reliable daily analytics for our team."
+            ),
+            "metrics": {"duration_sec": 85, "wpm": 142},
+        },
+    )
+    assert second.status_code == 200, second.text
+    second_data = second.json()
+    assert second_data["grade"] == "GOLD"
+    progress_by_id = {p["id"]: p for p in second_data["report"]["progress"]}
+    assert progress_by_id["grade"]["direction"] == "improved"
+    assert progress_by_id["um_counter"]["direction"] == "improved"
+    assert progress_by_id["pace_of_speech"]["direction"] == "improved"
+
+    listed = await client.get("/interview-coach/attempts")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 2
