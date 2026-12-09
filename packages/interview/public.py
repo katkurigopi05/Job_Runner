@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from packages.core.config import get_settings
+from packages.core.schemas import WebSource
 from packages.crawler.fetch import PoliteFetcher
 from packages.crawler.ratelimit import HostRateLimiter
 from packages.interview.plan import evidence
@@ -134,25 +135,39 @@ def public_query(snapshot: Snapshot, intent: str) -> str:
     return " ".join(part.strip() for part in parts if part.strip())
 
 
-async def search(snapshot: Snapshot, intent: str) -> list[str]:
+async def brave_results(query: str) -> list[WebSource]:
     token = get_settings().interview_brave_api_key
-    if not token or not snapshot.company:
+    if not token or not query:
         return []
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
         response = await client.get(
             "https://api.search.brave.com/res/v1/web/search",
-            params={"q": public_query(snapshot, intent), "count": 4},
+            params={"q": query, "count": 4, "text_decorations": "false"},
             headers={"X-Subscription-Token": token.get_secret_value()},
         )
         response.raise_for_status()
-        rows = response.json().get("web", {}).get("results", [])
-    result = []
-    for row in rows[:4]:
-        try:
-            result.append(public_url(row["url"]))
-        except (KeyError, TypeError, ValueError):
+        data = response.json()
+    web = data.get("web", {}) if isinstance(data, dict) else None
+    if not isinstance(web, dict) or not isinstance(web.get("results", []), list):
+        raise ValueError("Invalid Brave Search response")
+    results: dict[str, WebSource] = {}
+    for row in web.get("results", [])[:4]:
+        if not isinstance(row, dict) or not isinstance(row.get("url"), str):
             continue
-    return list(dict.fromkeys(result))
+        try:
+            url = public_url(row["url"])
+        except ValueError:
+            continue
+        title = " ".join(str(row.get("title") or url).split())[:200]
+        snippet = " ".join(str(row.get("description") or "").split())[:1000]
+        results.setdefault(url, WebSource(url=url, title=title, snippet=snippet))
+    return list(results.values())
+
+
+async def search(snapshot: Snapshot, intent: str) -> list[str]:
+    if not snapshot.company:
+        return []
+    return [item.url for item in await brave_results(public_query(snapshot, intent))]
 
 
 async def read(raw: str, snapshot: Snapshot) -> Evidence | None:

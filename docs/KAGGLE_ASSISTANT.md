@@ -11,6 +11,18 @@ application/profile/skill context. Recruiter mail and mail-bearing history
 remain withheld unless **share mail** is enabled for that question. Protected
 profile questions are still refused in code. Nothing falls back to another model.
 
+## Web search in Kaggle chat
+
+The **Web search** switch starts on. Turn it off before sending a
+question to skip the lookup. For general model answers the API searches with terms
+from the current question, masking known contacts and removing URLs. It includes
+up to four result snippets in the prompt and shows their links beneath the answer.
+Local fact, posting selection, and graph answers use their existing sources.
+
+Set `INTERVIEW_BRAVE_API_KEY` in the API's private environment and restart the
+API to load the key. Chat and interview research share this credential. When the
+key is missing or search fails, the answer shows a notice.
+
 ## Run the assistant and targeted tailoring together
 
 Set `LLM_TASK_CHAT=kaggle`, `LLM_TASK_TAILOR=kaggle` and `TAILOR_MODE=targeted`

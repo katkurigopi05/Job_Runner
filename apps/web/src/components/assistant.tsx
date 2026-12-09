@@ -65,6 +65,11 @@ const MORE_BUTTON =
 /** How many kinds the summary names before it says "and N more". */
 const KINDS_NAMED = 8;
 
+interface WebSource {
+  title: string;
+  url: string;
+}
+
 interface Turn {
   role: "you" | "assistant";
   text: string;
@@ -76,6 +81,8 @@ interface Turn {
   sharedMail?: boolean;
   /** Whether any was read into it. Sent back with the exchange as history. */
   mailInContext?: boolean;
+  webSources?: WebSource[];
+  webNotice?: string | null;
   sources?: Source[];
   /** Matches after `sources`, in order: found, listed, never shown to the model. */
   more?: Source[];
@@ -349,6 +356,8 @@ interface Reply {
   history_used?: number;
   history_withheld?: number;
   sources?: Source[];
+  web_sources?: WebSource[];
+  web_notice?: string | null;
   more_sources?: Source[];
   matched_role?: string | null;
   postings_matched_total?: number | null;
@@ -381,6 +390,8 @@ function turnFrom(body: Reply): Turn {
     sharedMail: body.shared_mail,
     mailInContext: body.mail_in_context,
     sources: body.sources,
+    webSources: body.web_sources,
+    webNotice: body.web_notice,
     more: body.more_sources,
     matchedRole: body.matched_role,
     matchedTotal: body.postings_matched_total,
@@ -443,6 +454,7 @@ export function Assistant({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [provider, setProvider] = useState<string>(defaultProvider);
+  const [webSearch, setWebSearch] = useState(true);
   // Whether recruiter mail may go to a remote model. Off by default and never
   // remembered — a decision about other people's correspondence should be made
   // again each time, not inherited from an earlier session.
@@ -507,6 +519,7 @@ export function Assistant({
           application_id: applicationId ?? null,
           provider,
           share_mail: shareMail,
+          web_search: provider === "kaggle" && webSearch,
           // The conversation up to this question, without the question.
           history: historyFrom(earlier),
         }),
@@ -630,7 +643,29 @@ export function Assistant({
           </p>
         </div>
 
-        {provider === "kaggle" ? <KaggleConnection /> : null}
+        {provider === "kaggle" ? (
+          <>
+            <div className="flex items-center gap-3 border-b border-rule px-3 py-2">
+              <button
+                type="button"
+                role="switch"
+                aria-label="Web search"
+                aria-checked={webSearch}
+                disabled={busy}
+                onClick={() => setWebSearch((enabled) => !enabled)}
+                className="flex min-h-8 items-center gap-2 rounded text-sm text-ink focus-visible:outline-2 disabled:opacity-40"
+              >
+                <span>Web search</span>
+                <span aria-hidden="true" className={`flex h-5 w-9 items-center rounded-full border p-0.5 ${webSearch ? "justify-end border-ink bg-ink" : "justify-start border-ink-soft bg-paper"}`}>
+                  <span className={`size-3.5 rounded-full ${webSearch ? "bg-paper" : "bg-ink-soft"}`} />
+                </span>
+                <span className="min-w-5 text-xs">{webSearch ? "On" : "Off"}</span>
+              </button>
+              <span className="text-xs text-ink-faint">Brave Search for general questions</span>
+            </div>
+            <KaggleConnection />
+          </>
+        ) : null}
 
         {/* The mail gate. Shown only for a remote model, because for the local
             one there is no boundary to gate: it always sees the mail and saying
@@ -736,6 +771,18 @@ export function Assistant({
                 >
                   {turn.role === "assistant" ? <ReplyText text={turn.text} /> : turn.text}
                 </div>
+              )}
+              {turn.webNotice && <p className="mt-1 text-xs text-attn">{turn.webNotice}</p>}
+              {!!turn.webSources?.length && (
+                <ul aria-label="Web sources" className="mt-1 space-y-1 text-xs">
+                  {turn.webSources.map((source, i) => (
+                    <li key={source.url}>
+                      <a href={source.url} target="_blank" rel="noopener noreferrer" className="underline">
+                        [W{i + 1}] {source.title}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               )}
               {turn.role === "assistant" && turn.chart ? <AssistantChart chart={turn.chart} /> : null}
               {turn.role === "assistant" ? <InventedCitations turn={turn} /> : null}

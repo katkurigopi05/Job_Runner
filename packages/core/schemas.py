@@ -791,9 +791,16 @@ class ChatRequest(BaseModel):
     #: the most sensitive thing in the context and the only part written by
     #: people who never chose a provider.
     share_mail: bool = False
+    web_search: bool = True
     #: The conversation so far, oldest first, so a question can refer back to
     #: an answer. Empty for a first question.
     history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY_SENT)
+
+
+class WebSource(BaseModel):
+    title: str
+    url: str
+    snippet: str
 
 
 class ChatSource(BaseModel):
@@ -917,6 +924,8 @@ class ChatReply(BaseModel):
     #: The postings retrieved for this question, in the order the model saw
     #: them. Empty when the question was refused before any context was built.
     sources: list[ChatSource] = Field(default_factory=list)
+    web_sources: list[WebSource] = Field(default_factory=list)
+    web_notice: str | None = None
     #: Open postings the search covered, and the ones it could not — no vector
     #: yet, or one from a model this process cannot encode into. "Nothing
     #: found" means less when the second number is large.
