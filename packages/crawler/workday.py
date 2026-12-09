@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -57,6 +57,14 @@ REPORTED_TOTAL_CEILING = 2000
 #: pages, 11 boards of 1,213 to 1,996 postings came back `suspect` on every
 #: crawl and nothing on them was ever closed.
 MAX_PAGES = REPORTED_TOTAL_CEILING // PAGE_SIZE
+
+#: Times a page answered 429 or 503 is asked for again before the board is
+#: abandoned. The fetcher has already paused every Workday host for the
+#: `Retry-After` (60 s without one), and the next request waits that out, so
+#: asking again is taking the pause, not ignoring it. On 2026-12-08 each 429
+#: restarted a board from its first page instead.
+REFUSED_PAGE_RETRIES = 2
+_REFUSED = frozenset({429, 503})
 
 _HOST_RE = re.compile(r"(?P<tenant>[a-z0-9-]+)\.wd[0-9]+\.myworkdayjobs\.com")
 _SITE_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -411,20 +419,27 @@ def _payload(body: str) -> Any:
 async def list_page(
     fetcher: PoliteFetcher, url: str, applied: dict[str, list[str]], offset: int
 ) -> FetchResult:
-    """One page of a board's listing, narrowed by `applied` filter values."""
-    response = await fetcher.fetch(
-        url,
-        method="POST",
-        json={
-            "appliedFacets": applied,
-            "limit": PAGE_SIZE,
-            "offset": offset,
-            "searchText": "",
-        },
-    )
+    """One page of a board's listing, narrowed by `applied` filter values.
+
+    A 429 or 503 is asked again after the pause, `REFUSED_PAGE_RETRIES` times.
+    """
+    body = {"appliedFacets": applied, "limit": PAGE_SIZE, "offset": offset, "searchText": ""}
+    waited = 0.0
+    for attempt in range(REFUSED_PAGE_RETRIES + 1):
+        response = await fetcher.fetch(url, method="POST", json=body)
+        waited += response.waited
+        if response.status not in _REFUSED or attempt == REFUSED_PAGE_RETRIES:
+            break
+        log.info(
+            "workday_page_refused_asking_again",
+            url=url,
+            offset=offset,
+            status=response.status,
+            attempt=attempt + 1,
+        )
     if not response.ok:
         raise WorkdayBoardError(f"{url}: HTTP {response.status} at offset {offset}")
-    return response
+    return replace(response, waited=waited)
 
 
 async def walk_listing(
