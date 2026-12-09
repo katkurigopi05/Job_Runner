@@ -14,7 +14,7 @@ from typing import Literal
 
 from packages.core.notify import ParkReason, asks
 from packages.core.schemas import ChatCountFact
-from packages.matching.retrieve import Retrieval
+from packages.matching.retrieve import OpenTotals, Retrieval
 
 _COUNT_QUESTION = re.compile(
     r"\b(?:how\s+many|what\s+(?:percent(?:age)?|share|fraction)|"
@@ -135,6 +135,34 @@ def totals_lines(found: Retrieval) -> list[str]:
     if totals.in_area is not None:
         area = f" ({one_line(found.area)})" if found.area else ""
         lines.append(f"{totals.in_area} of them are in your search area{area}.")
+    return [*lines, *_description_lines(totals)]
+
+
+def _with_and_without(total: int, missing: int) -> str:
+    present = total - missing
+    return (
+        f"{present} {'has' if present == 1 else 'have'} a description and "
+        f"{missing} {'does' if missing == 1 else 'do'} not"
+    )
+
+
+def _description_lines(totals: OpenTotals) -> list[str]:
+    """Asked for only: how many have a description, and where the rest came from."""
+    if totals.without_description is None:
+        return []
+    boards = ", ".join(f"{count} {board.capitalize()}" for board, count in totals.missing_by_board)
+    lines = [
+        _with_and_without(totals.open_total, totals.without_description)
+        + (f" ({boards})." if boards else ".")
+    ]
+    if totals.in_area is not None and totals.in_area_without_description is not None:
+        split = _with_and_without(totals.in_area, totals.in_area_without_description)
+        lines.append(f"In your search area, {split}.")
+    if totals.without_description:
+        lines.append(
+            "A posting has no description when its board lists jobs without one "
+            "and the job's own page has not been read yet."
+        )
     return lines
 
 
@@ -142,6 +170,34 @@ def render_totals(found: Retrieval) -> str:
     """'How many jobs are there?': the counts, then what would narrow them."""
     return "\n".join(
         [*totals_lines(found), "Name a role, skill, company or place to see the postings."]
+    )
+
+
+def _description_facts(totals: OpenTotals) -> tuple[ChatCountFact, ...]:
+    if totals.without_description is None:
+        return ()
+    scopes = [("", "all open postings", totals.open_total, totals.without_description)]
+    if totals.in_area is not None and totals.in_area_without_description is not None:
+        scopes.append(
+            ("in_area_", "your search area", totals.in_area, totals.in_area_without_description)
+        )
+    return tuple(
+        fact
+        for prefix, scope, total, missing in scopes
+        for fact in (
+            ChatCountFact(
+                key=f"{prefix}with_description",
+                value=total - missing,
+                predicate="open postings with a description",
+                scope=scope,
+            ),
+            ChatCountFact(
+                key=f"{prefix}without_description",
+                value=missing,
+                predicate="open postings without a description",
+                scope=scope,
+            ),
+        )
     )
 
 
@@ -173,7 +229,7 @@ def count_facts(found: Retrieval) -> tuple[ChatCountFact, ...]:
                     scope="your search area",
                 )
             )
-        return tuple(corpus)
+        return (*corpus, *_description_facts(totals))
     if not found.attempted:
         return ()
     scope = (

@@ -23,8 +23,9 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   checked before 27B is touched, so a failed download leaves 27B answering.
 - **Pinned identity.** 27B: the saved bundle's checksum. Qwen4: both files'
   SHA-256 at Hugging Face revision 252c8a4e (the second is the n-gram
-  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 32,768 tokens
-  (16,384 until 2026-12-08), one slot, thinking off, checked by the helper against llama-server's `/props`.
+  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 131,072 tokens
+  (16,384, then 32,768, until 2026-12-08), one slot, thinking off, checked by
+  the helper against llama-server's `/props`.
 - **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.
@@ -47,9 +48,12 @@ a code it was asked for at the end:
 The cache barely grows with the context, and a prompt over it is refused by
 llama-server with HTTP 400 `exceed_context_size_error`, naming both counts. The
 2026-12-07 refusal did not happen again; its body was not kept. The owner chose
-32,768. The chat does not fill the context (`chat_budget.pack` is not enabled in
-live routes), so ordinary answers are unchanged; only a prompt over 16,384
-tokens now gets an answer instead of a refusal.
+32,768, then 131,072 the same evening after a follow-up run on the two T4s: a
+130,880-token prompt returned its first-line code in 176.4 s, with 3,171 and
+3,775 MiB free afterward. Prompt and answer share the window. The chat does not
+fill the context (`chat_budget.pack` is not enabled in live routes), so ordinary
+answers are unchanged; a long prompt gets an answer instead of a refusal, and
+one near the limit takes minutes.
 `make kaggle-setup` loads the saved choice, or the default. Legacy explicit 8B
 transport remains available for old experiments; the dashboard does not offer it.
 

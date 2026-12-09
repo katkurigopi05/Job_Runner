@@ -27,9 +27,18 @@ def no_models(monkeypatch):
     monkeypatch.setattr(R, "_encoders", lambda *args: {})
 
 
-async def posting(session, title, location="San Francisco, CA", *, company=None, closed=False):
+async def posting(
+    session,
+    title,
+    location="San Francisco, CA",
+    *,
+    company=None,
+    closed=False,
+    description="A role.",
+    ats="greenhouse",
+):
     if company is None:
-        company = Company(name="ExampleCo " + uuid.uuid4().hex[:8], ats_type="greenhouse")
+        company = Company(name="ExampleCo " + uuid.uuid4().hex[:8], ats_type=ats)
         session.add(company)
         await session.flush()
     session.add(
@@ -38,7 +47,7 @@ async def posting(session, title, location="San Francisco, CA", *, company=None,
             title=title,
             location=location,
             url="https://jobs.example.test/" + uuid.uuid4().hex,
-            description_raw="A role.",
+            description_raw=description,
             content_hash=uuid.uuid4().hex,
             closed_at=datetime.now(UTC) if closed else None,
         )
@@ -181,3 +190,173 @@ async def test_my_applications_keep_their_own_answer(worker_session, client, mon
 
     assert response.status_code == 200
     assert "open postings from" not in response.json()["reply"]
+
+
+# --- Where postings are kept, and whether they have a description (2026-12-08) ---
+#
+# The owner asked the Kaggle assistant the question below. "data" (from "data
+# base"), "description" and "without" were left as search words, so it listed
+# data roles instead of counting; whether a posting has a description was not
+# counted anywhere.
+
+OWNER_ASKED = (
+    "how many jobs are available in our data base and how many of them of with "
+    "description and without description"
+)
+
+
+async def described_corpus(session) -> None:
+    """Five open postings at three companies, three in the area; three have no text."""
+    acme = await posting(session, "Data Engineer")
+    await posting(session, "Designer", "Oakland, CA", company=acme)
+    workday = await posting(
+        session, "Product Manager", "Remote - US", description=None, ats="workday"
+    )
+    await posting(
+        session, "ML Engineer", "London, United Kingdom", company=workday, description=None
+    )
+    await posting(session, "Data Analyst", "Boston, MA", description=None, ats="oracle")
+    await posting(session, "AI Engineer", closed=True, description=None, ats="workday")
+
+
+async def test_the_owners_question_is_counted_with_and_without_descriptions(db_session):
+    # Arrange
+    await described_corpus(db_session)
+
+    # Act
+    found = await R.retrieve(db_session, OWNER_ASKED)
+
+    # Assert
+    assert not found.attempted
+    totals = found.totals
+    assert totals is not None
+    assert (totals.open_total, totals.companies, totals.in_area) == (5, 3, 3)
+    assert totals.without_description == 3
+    assert totals.in_area_without_description == 1
+    assert totals.missing_by_board == (("workday", 2), ("oracle", 1))
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "how many jobs do we have in the db",
+        "how many postings are in our database",
+        "How many jobs are stored in the system?",
+        "how many roles are in our data base",
+    ],
+)
+async def test_where_postings_are_kept_names_no_job(db_session, question):
+    # Arrange
+    await described_corpus(db_session)
+
+    # Act
+    found = await R.retrieve(db_session, question)
+
+    # Assert
+    assert not found.attempted
+    assert found.totals is not None and found.totals.open_total == 5
+    assert found.totals.without_description is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "how many postings are missing a description",
+        "How many jobs have no description?",
+        "how many jobs have descriptions",
+    ],
+)
+async def test_a_count_by_description_is_answered_from_the_rows(db_session, question):
+    # Arrange
+    await described_corpus(db_session)
+
+    # Act
+    found = await R.retrieve(db_session, question)
+
+    # Assert
+    assert not found.attempted
+    assert found.totals is not None and found.totals.without_description == 3
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "how many database administrator jobs are there",
+        "how many jobs mention databases",
+        "how many data engineer jobs have a description",
+    ],
+)
+async def test_a_database_job_is_still_a_search(db_session, question):
+    # Arrange
+    await described_corpus(db_session)
+
+    # Act
+    found = await R.retrieve(db_session, question)
+
+    # Assert
+    assert found.attempted
+    assert found.totals is None
+
+
+def test_the_reply_and_facts_say_how_many_have_a_description():
+    from apps.api.chat_facts import count_facts, render_totals
+
+    # Arrange
+    found = R.Retrieval(
+        attempted=False,
+        unnamed=True,
+        area="the United States, and outside California remote only",
+        totals=R.OpenTotals(
+            open_total=45794,
+            companies=900,
+            in_area=28068,
+            without_description=38616,
+            in_area_without_description=22186,
+            missing_by_board=(("workday", 36880), ("oracle", 1484), ("rippling", 250)),
+        ),
+    )
+
+    # Act
+    text = render_totals(found)
+    facts = {fact.key: fact for fact in count_facts(found)}
+
+    # Assert
+    assert (
+        "7178 have a description and 38616 do not (36880 Workday, 1484 Oracle, 250 Rippling)."
+        in text
+    )
+    assert "In your search area, 5882 have a description and 22186 do not." in text
+    assert facts["with_description"].value == 7178
+    assert facts["without_description"].value == 38616
+    assert facts["in_area_with_description"].value == 5882
+    assert facts["in_area_without_description"].value == 22186
+    assert facts["in_area_without_description"].scope == "your search area"
+
+
+@pytest.mark.parametrize("provider", [None, "kaggle"])
+async def test_the_owners_question_is_answered_in_code_on_any_model(
+    worker_session, client, monkeypatch, provider
+):
+    import apps.api.routers.chat as chat
+
+    # Arrange
+    await described_corpus(worker_session)
+    await worker_session.commit()
+
+    class Refuses(StubProvider):
+        async def complete(self, system, user, **kwargs):
+            pytest.fail("A count is computed, never asked of a model")
+
+    monkeypatch.setattr(chat.llm_router, "build_provider", lambda name: Refuses())
+    body = {"message": OWNER_ASKED} | ({"provider": provider} if provider else {})
+
+    # Act
+    response = await client.post("/chat", json=body)
+
+    # Assert
+    assert response.status_code == 200
+    reply = response.json()
+    assert reply["provider"] == "facts"
+    assert "5 open postings from 3 companies" in reply["reply"]
+    assert "2 have a description and 3 do not (2 Workday, 1 Oracle)" in reply["reply"]
+    assert "In your search area, 2 have a description and 1 does not." in reply["reply"]
