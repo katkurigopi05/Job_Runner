@@ -52,6 +52,7 @@ from packages.crawler.ratelimit import (
     SHARED_API_HOSTS,
     RateLimitTooLow,
     floor_for,
+    zone_of,
 )
 
 log = structlog.get_logger(__name__)
@@ -182,7 +183,22 @@ class SharedHostRateLimiter:
         return self.delay_seconds
 
     async def acquire(self, host: str) -> float:
-        """Reserve the next slot for `host`, wait for it, and return the wait."""
+        """Reserve the next slot for `host`, wait for it, and return the wait.
+
+        A host in a zone first waits out a backoff on the zone, which a 429 from
+        any company in it sets; the zone itself is never reserved, only paused.
+        """
+        held = await self._zone_pause(host)
+        if held > 0:
+            log.debug("rate_limit_zone_wait", host=host, seconds=round(held, 1))
+            await self.sleeper(held)
+        return held + await self._reserve(host)
+
+    async def _zone_pause(self, host: str) -> float:
+        zone = zone_of(host)
+        return 0.0 if zone is None else await self._marker_wait(zone)
+
+    async def _reserve(self, host: str) -> float:
         delay = self.delay_for(host)
         async with self._sessions()() as session:
             row = (await session.execute(_RESERVE, {"host": host, "delay": delay})).one()
@@ -206,8 +222,12 @@ class SharedHostRateLimiter:
         enforced: between this read and a request another worker may reserve the
         slot, and only `acquire`'s single atomic statement is safe against that.
         Using this in place of `acquire` would reintroduce exactly the
-        check-then-act race the reservation scheme exists to close.
+        check-then-act race the reservation scheme exists to close. Includes
+        a backoff on the host's zone.
         """
+        return max(await self._marker_wait(host), await self._zone_pause(host))
+
+    async def _marker_wait(self, host: str) -> float:
         async with self._sessions()() as session:
             row = (
                 await session.execute(

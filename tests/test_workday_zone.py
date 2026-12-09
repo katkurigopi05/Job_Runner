@@ -1,10 +1,13 @@
-"""Every Workday company is paced and backed off as one site.
+"""Every Workday company is backed off as one site, and paced as its own.
 
-Workday serves each company at its own host, so the limiter gave each one its
-own counter. On 2026-11-23 a pool reached about 210 Workday boards within a
-second, and Cloudflare, in front of all of them, answered 429 to every board,
-`robots.txt` included, while the floor was kept per company. These tests hold
-the pacing and the shared backoff; they do not claim Workday reads again.
+Workday serves each company at its own host. On 2026-11-23 a pool reached about
+210 Workday boards within a second, and Cloudflare, in front of all of them,
+answered 429 to every board, `robots.txt` included. From then until 2026-12-08
+the zone was also paced as one host: one request every 5 s for all of Workday,
+12 a minute, so 197 boards took hours. Since 2026-12-08 (owner: "we need
+solution") each company keeps its own 5 s floor, a 429 from any company still
+backs every one of them off, and a cap (`CRAWLER_ZONE_BOARDS_AT_ONCE`, 8) on
+boards read at once is what keeps the 2026-11-23 burst from happening again.
 """
 
 from __future__ import annotations
@@ -63,8 +66,23 @@ def test_only_hosts_under_the_zone_share_its_counter(host: str, key: str) -> Non
     assert budget_key(host) == key
 
 
+@pytest.fixture(autouse=True)
+def two_boards_at_once(monkeypatch):
+    """The cap's mechanism is tested at 2; its default is tested on its own."""
+    monkeypatch.setattr(defer, "zone_boards_at_once", lambda: 2)
+
+
+def test_eight_boards_are_read_at_once_unless_set(monkeypatch) -> None:
+    from packages.core.config import Settings
+
+    monkeypatch.undo()
+    assert Settings().crawler_zone_boards_at_once == 8
+    with pytest.raises(ValueError):
+        Settings(crawler_zone_boards_at_once=0)
+
+
 @pytest.mark.asyncio
-async def test_a_second_workday_company_waits_for_the_first() -> None:
+async def test_a_second_workday_company_has_its_own_counter() -> None:
     # Arrange
     fetcher, _ = _fetcher()
 
@@ -73,7 +91,35 @@ async def test_a_second_workday_company_waits_for_the_first() -> None:
     second = await fetcher.fetch(GLOBEX, method="POST", json={})
 
     # Assert
-    assert second.waited >= MIN_DELAY_SECONDS
+    assert second.waited == 0
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_same_workday_company_still_waits_its_floor() -> None:
+    # Arrange
+    fetcher, _ = _fetcher()
+
+    # Act
+    await fetcher.fetch(ACME, method="POST", json={})
+    again = await fetcher.fetch(ACME, method="POST", json={})
+
+    # Assert
+    assert again.waited >= MIN_DELAY_SECONDS
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_429_from_one_company_holds_the_next_company_back() -> None:
+    # Arrange
+    fetcher, _ = _fetcher(board_status=429)
+
+    # Act
+    await fetcher.fetch(ACME, method="POST", json={})
+    second = await fetcher.fetch(GLOBEX, method="POST", json={})
+
+    # Assert
+    assert second.waited >= 59
     await fetcher.aclose()
 
 
@@ -98,6 +144,7 @@ async def test_a_429_from_one_company_backs_off_every_workday_company() -> None:
 
     # Assert: the penalty is the zone's, so the next company waits it out.
     assert await limiter.wait_for(budget_key("globex.wd1.myworkdayjobs.com")) >= 59
+    assert await limiter.wait_for("globex.wd1.myworkdayjobs.com") >= 59
     await fetcher.aclose()
 
 

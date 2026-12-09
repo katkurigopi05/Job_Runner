@@ -436,3 +436,37 @@ async def test_four_concurrent_fetchers_are_spaced_by_the_floor(default_sessions
     finally:
         for fetcher in fetchers:
             await fetcher.aclose()
+
+
+# --------------------------------------------------------------------------
+# A zone (`ratelimit.SHARED_ZONES`): paced per company, backed off together
+# --------------------------------------------------------------------------
+
+ACME_WD = "acme.wd5.myworkdayjobs.com"
+GLOBEX_WD = "globex.wd1.myworkdayjobs.com"
+
+
+async def test_two_companies_in_a_zone_do_not_wait_for_each_other(worker_sessions) -> None:
+    # Arrange
+    limiter = worker_sessions()
+
+    # Act
+    await limiter.acquire(ACME_WD)
+    waited = await limiter.acquire(GLOBEX_WD)
+
+    # Assert
+    assert waited == 0
+
+
+async def test_a_zone_penalty_holds_back_every_company_in_it(worker_sessions) -> None:
+    # Arrange: another worker was answered 429 by one company.
+    other, limiter = worker_sessions(), worker_sessions()
+    await other.penalize("myworkdayjobs.com", 60)
+
+    # Act
+    peeked = await limiter.wait_for(GLOBEX_WD)
+    waited = await limiter.acquire(GLOBEX_WD)
+
+    # Assert
+    assert peeked >= 59
+    assert waited >= 59
