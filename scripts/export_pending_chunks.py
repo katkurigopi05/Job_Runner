@@ -1,6 +1,6 @@
 """Write out the postings still missing Qwen vectors — `make export-chunk-vectors-pending`.
 
-The file goes to a Colab TPU notebook (`scripts/colab/qwen_embed_batch.ipynb`),
+The file goes to a Colab notebook (`scripts/colab/qwen_embed_batch.ipynb`, a TPU or a GPU),
 whose vectors `make import-chunk-vectors` then attaches. Read-only: it writes a
 file, never the database.
 
@@ -120,7 +120,7 @@ async def main(argv: list[str] | None = None) -> None:
     print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB); about {minutes:.0f} min on the TPU")
     print("next:")
     print(f"  1. embed {path.name} on a Kaggle GPU (scripts/kaggle/qwen_embed_batch_gpu.ipynb)")
-    print("     or a Colab TPU (scripts/colab/qwen_embed_batch.ipynb)")
+    print("     or Colab, on a TPU or else a GPU (scripts/colab/qwen_embed_batch.ipynb)")
     print(f"  2. put the {vectors.name} it saves in {folder}/")
     print(f"  3. make import-chunk-vectors export={path} vectors={vectors}")
     if report.calibration:

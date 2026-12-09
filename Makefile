@@ -542,7 +542,7 @@ chunk-postings:
 
 # make export-chunk-vectors-pending — write out the open postings whose chunks
 # have no Qwen vector yet (new since the last import), for the Colab notebook
-# scripts/colab/qwen_embed_batch.ipynb. Prints the next two steps. dry=1 counts
+# scripts/colab/qwen_embed_batch.ipynb (a TPU, else a GPU). Prints the next two steps. dry=1 counts
 # only; out= picks the folder (default storage/qwen_batches.nosync/<date>).
 # Only California (any mode) and US-remote postings unless all=1.
 export-chunk-vectors-pending:
