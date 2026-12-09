@@ -24,6 +24,35 @@ LIVE = "postgresql+asyncpg://jobrunner:jobrunner@localhost:5433/jobrunner"
 
 
 # --------------------------------------------------------------------------
+# Where a backup goes when nothing says
+# --------------------------------------------------------------------------
+
+
+def test_backups_default_to_a_folder_outside_the_checkout(monkeypatch) -> None:
+    """`./backups` put a 1.3 GB dump and copies of `.py` files inside the
+    checkout. `make api --reload` restarted on them and dropped the Kaggle
+    setup it was running (2026-12-08), and the checkout sits in a folder
+    iCloud syncs, which would upload the résumés in it (§2.8)."""
+    from packages.core.config import Settings
+
+    monkeypatch.delenv("BACKUP_ROOT", raising=False)
+    checkout = Path(__file__).resolve().parents[1]
+
+    root = Path(Settings(_env_file=None).backup_root)
+
+    assert root == Path.home() / "jobrunner-backups"
+    assert not root.resolve().is_relative_to(checkout)
+
+
+def test_a_backup_root_in_the_environment_still_wins(monkeypatch, tmp_path) -> None:
+    from packages.core.config import Settings
+
+    monkeypatch.setenv("BACKUP_ROOT", str(tmp_path / "elsewhere"))
+
+    assert Settings(_env_file=None).backup_root == str(tmp_path / "elsewhere")
+
+
+# --------------------------------------------------------------------------
 # The guard: verification can never be pointed at the live installation
 # --------------------------------------------------------------------------
 
