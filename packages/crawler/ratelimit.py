@@ -84,9 +84,11 @@ SHARED_API_HOSTS: frozenset[str] = frozenset(
 #: so `host_key` gave every company its own counter, and on 2026-11-23 a pool
 #: reached about 210 of them within a second. Cloudflare, in front of all of
 #: them, answered 429 to every board, `robots.txt` included, and 210 boards each
-#: knocked once more. Counted as one host, the zone gets the ordinary floor, and
-#: a 429 from any company backs every one of them off. Why the 429s happen is
-#: not only pace: see `packages/crawler/CLAUDE.md`.
+#: knocked once more. A 429 from any company backs every one of them off, and
+#: `defer.zone_boards_at_once()` bounds how many boards are read at once. Each
+#: company keeps its own floor: pacing the zone as one host (2026-11-23 to
+#: 2026-12-08) held all of Workday to 12 requests a minute. Why the 429s happen
+#: is not only pace: see `packages/crawler/CLAUDE.md`.
 #:
 #: Explicit, like `SHARED_API_HOSTS`, so nothing joins by resembling a zone,
 #: and its opposite: a zone is held to the ordinary floor, never the 2s one.
@@ -137,17 +139,24 @@ def host_key(url: str) -> str:
 
 
 def budget_key(host: str) -> str:
-    """The counter a request to `host` is paced and backed off against.
+    """The counter a 429 from `host` backs off: every host that shares it waits.
 
     The host itself, unless it lies under a `SHARED_ZONES` entry: then the
-    zone. Only the limiter is keyed on this. robots.txt and redirects stay per
-    host, because each company's robots.txt is its own and a redirect to
+    zone. Pacing stays on the host, and each limiter folds a backoff on the
+    zone into the host's wait (`zone_backoff_of`). robots.txt and redirects stay
+    per host, because each company's robots.txt is its own and a redirect to
     another company is a new host however the two are counted.
     """
     for zone in SHARED_ZONES:
         if host == zone or host.endswith("." + zone):
             return zone
     return host
+
+
+def zone_of(host: str) -> str | None:
+    """The `SHARED_ZONES` entry `host` lies under, if any."""
+    key = budget_key(host)
+    return key if key != host else None
 
 
 def floor_for(host: str) -> float:
@@ -290,7 +299,12 @@ class HostRateLimiter:
         """Seconds a caller must wait before touching `host`. 0.0 if ready."""
         now = self.clock()
 
-        penalty = max(0.0, self._blocked_until.get(host, 0.0) - now)
+        # A 429 from another company in this host's zone holds this one too.
+        zone = zone_of(host)
+        blocked = self._blocked_until.get(host, 0.0)
+        if zone is not None:
+            blocked = max(blocked, self._blocked_until.get(zone, 0.0))
+        penalty = max(0.0, blocked - now)
 
         last = self._last_request.get(host)
         ordinary = 0.0 if last is None else max(0.0, self.delay_for(host) - (now - last))
