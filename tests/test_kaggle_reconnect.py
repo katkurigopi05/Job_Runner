@@ -136,6 +136,7 @@ def test_discovery_uses_only_the_validated_host_without_logging(monkeypatch, cap
     assert seen == {
         "host": "kkb-production.jupyter-proxy.kaggle.net",
         "timeout": 20,
+        "context": kaggle.session_tls(),
         "method": "GET",
         "path": "/k/123/synthetic-credential/proxy/api/kernels",
         "closed": True,

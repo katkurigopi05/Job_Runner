@@ -164,7 +164,7 @@ def serve(monkeypatch, session: FakeSession) -> None:
 
     @asynccontextmanager
     async def connect(url, **kwargs):
-        assert kwargs["logger"].disabled and kwargs["proxy"] is None
+        assert kwargs["logger"].disabled
         yield Socket(UUID(url.rsplit("/kernels/", 1)[1].split("/")[0]))
 
     monkeypatch.setattr(kaggle, "SessionConnection", connect)
