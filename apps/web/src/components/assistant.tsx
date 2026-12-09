@@ -12,7 +12,8 @@ import { KaggleConnection } from "@/components/kaggle-connection";
 import { AssistantPrompts } from "@/components/assistant-prompts";
 import { AssistantRecents, useRecents } from "@/components/assistant-recents";
 import { ReplyText } from "@/components/reply-text";
-import { CITATION_LINK, POSTING_LINK } from "@/lib/external";
+import { WebSearchSwitch, WebSources, type WebSource } from "@/components/assistant-web";
+import { groupByKind } from "@/lib/group-by-kind";
 import { historyFrom } from "@/lib/chat-history";
 import { newChatId } from "@/lib/chat-recents";
 import { readFrames } from "@/lib/chat-stream";
@@ -66,11 +67,6 @@ const MORE_BUTTON =
 /** How many kinds the summary names before it says "and N more". */
 const KINDS_NAMED = 8;
 
-interface WebSource {
-  title: string;
-  url: string;
-}
-
 interface Turn {
   role: "you" | "assistant";
   text: string;
@@ -120,18 +116,6 @@ interface Turn {
 
 const LINK =
   "text-ink-soft underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-soft";
-
-/** Consecutive matches of one kind, in the order they arrived. */
-function groupByKind(items: Source[]): Array<{ kind: string; items: Source[] }> {
-  const groups: Array<{ kind: string; items: Source[] }> = [];
-  for (const item of items) {
-    const kind = item.kind ?? "other titles";
-    const last = groups[groups.length - 1];
-    if (last && last.kind === kind) last.items.push(item);
-    else groups.push({ kind, items: [item] });
-  }
-  return groups;
-}
 
 /**
  * The matches that did not fit in the answer, ten at a time or all at once.
@@ -647,24 +631,7 @@ export function Assistant({
 
         {provider === "kaggle" ? (
           <>
-            <div className="flex items-center gap-3 border-b border-rule px-3 py-2">
-              <button
-                type="button"
-                role="switch"
-                aria-label="Web search"
-                aria-checked={webSearch}
-                disabled={busy}
-                onClick={() => setWebSearch((enabled) => !enabled)}
-                className="flex min-h-8 items-center gap-2 rounded text-sm text-ink focus-visible:outline-2 disabled:opacity-40"
-              >
-                <span>Web search</span>
-                <span aria-hidden="true" className={`flex h-5 w-9 items-center rounded-full border p-0.5 ${webSearch ? "justify-end border-ink bg-ink" : "justify-start border-ink-soft bg-paper"}`}>
-                  <span className={`size-3.5 rounded-full ${webSearch ? "bg-paper" : "bg-ink-soft"}`} />
-                </span>
-                <span className="min-w-5 text-xs">{webSearch ? "On" : "Off"}</span>
-              </button>
-              <span className="text-xs text-ink-faint">Brave Search · ask “find 10 data scientist postings from the web”</span>
-            </div>
+            <WebSearchSwitch on={webSearch} disabled={busy} onToggle={() => setWebSearch((on) => !on)} />
             <KaggleConnection />
           </>
         ) : null}
@@ -774,18 +741,7 @@ export function Assistant({
                   {turn.role === "assistant" ? <ReplyText text={turn.text} /> : turn.text}
                 </div>
               )}
-              {turn.webNotice && <p className="mt-1 text-xs text-attn">{turn.webNotice}</p>}
-              {!!turn.webSources?.length && (
-                <ul aria-label="Web sources" className="mt-1 space-y-1 text-xs">
-                  {turn.webSources.map((source, i) => (
-                    <li key={source.url}>
-                      <a href={source.url} {...(turn.provider === "brave" ? POSTING_LINK : CITATION_LINK)} className="underline">
-                        [W{i + 1}] {source.title}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <WebSources notice={turn.webNotice} sources={turn.webSources} postings={turn.provider === "brave"} />
               {turn.role === "assistant" && turn.chart ? <AssistantChart chart={turn.chart} /> : null}
               {turn.role === "assistant" ? <InventedCitations turn={turn} /> : null}
               {turn.role === "assistant" ? <RetrievedPostings turn={turn} /> : null}
