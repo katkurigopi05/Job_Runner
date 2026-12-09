@@ -76,11 +76,27 @@ def _values(facet: Any) -> tuple[str, Values] | None:
     return (name, tuple(pairs)) if pairs else None
 
 
-def _filters(payload: Any) -> dict[str, Values]:
+def filters_of(payload: Any) -> dict[str, Values]:
+    """A first page's flat filters, by name, each with its counted values."""
     facets = payload.get("facets") if isinstance(payload, dict) else None
     if not isinstance(facets, list):
         return {}
     return dict(found for facet in facets if (found := _values(facet)) is not None)
+
+
+def agreed_total(filters: dict[str, Values], name: str) -> int | None:
+    """`name`'s total, when another filter adds up to the same.
+
+    Two filters agreeing is the evidence that every posting carries exactly one
+    value of each, so a read of every value is a read of the whole board.
+    """
+    total = sum(count for _, count in filters[name])
+    agreeing = [
+        other
+        for other, values in filters.items()
+        if other != name and sum(count for _, count in values) == total
+    ]
+    return total if agreeing else None
 
 
 def slice_plan(payload: Any, *, host: str) -> SlicePlan | None:
@@ -90,7 +106,7 @@ def slice_plan(payload: Any, *, host: str) -> SlicePlan | None:
     ceiling or more, and another filter adds up to the same total. Of those,
     the one needing fewest pages.
     """
-    filters = _filters(payload)
+    filters = filters_of(payload)
     totals = Counter(sum(count for _, count in values) for values in filters.values())
     covering = [
         SlicePlan(name, values)

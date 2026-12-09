@@ -403,6 +403,11 @@ class Settings(BaseSettings):
     #: day after the first prune, 222 postings and 3,132 chunks had aged out.
     posting_auto_prune: bool = True
 
+    #: Read a big Workday board's IT job families only (`workday_it`). The
+    #: owner reads IT roles only (2026-12-08); 85% of open Workday postings
+    #: were not IT, and TJX listed 2,180 for 4. Off reads every board whole.
+    crawler_workday_it_families: bool = True
+
     crawler_tick_seconds: int = 300
     #: Companies enqueued per tick. The cap is the difference between a queue
     #: and one long cycle wearing a queue as a disguise.

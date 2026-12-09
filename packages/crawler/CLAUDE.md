@@ -962,3 +962,30 @@ never reach every tenant at once again.
   one board at a time; the zone backoff applies at every setting.
 
 `tests/test_workday_zone.py`.
+
+## A big Workday board is read for its IT families (2026-12-08)
+
+The owner reads IT roles only. Of 41,986 open Workday postings on
+2026-12-08, 6,118 were IT roles: TJX listed 2,180 for 4, O'Reilly 2,891 for
+15, each about 100 pages a pass. `workday_it.py`; on unless
+`CRAWLER_WORKDAY_IT_FAMILIES=false`.
+
+- **Which boards.** The crawl passes the open IT postings it holds
+  (`held_it`); with them, a board listing `IT_ONLY_FROM` (400) or more that
+  names a job-family filter (`jobFamilyGroup`, then `jobFamily`) is read by
+  family. Discovery and the backfill pass nothing and read as before.
+- **Which families.** Each family's first page is read. One listing an IT or
+  IT-adjacent title (`it_titles.is_it_role` with every `ADJACENT_GROUPS`), or
+  holding 20 postings or fewer, is read whole. The others stop there, which is
+  also where a newly posted job appears.
+- **Closing.** Such a read is `partial`: it closes nothing and is not a fault
+  (`crawl_partial_read_not_closing`). When an open IT posting we hold is in no
+  family read, every family is read, so a posting that left is closed by a
+  whole read, unless the board cannot be read whole (a family past 2,000, or
+  no second filter agreeing on the total). Then it stays partial: reading
+  everything would close nothing and repeat every pass.
+- **Live, TJX:** 28 requests and 2.3 minutes, against about 100 pages; 18 of
+  20 families read, 72 IT or IT-adjacent postings found where the 2,000-cut
+  read had stored 4.
+
+`tests/test_workday_it_families.py`.
