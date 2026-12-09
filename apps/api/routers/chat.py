@@ -47,7 +47,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api import chat_history
+from apps.api import chat_history, chat_web
 from apps.api.chat_budget import BudgetReport, PromptBudget, pack
 from apps.api.chat_facts import (
     ApplicationFact,
@@ -102,6 +102,7 @@ from packages.core.schemas import (
     ChatReply,
     ChatRequest,
     ChatSource,
+    WebSource,
 )
 from packages.core.schemas_graph import GapEvidenceOut
 from packages.crawler.discover import slug_from_ats_url
@@ -1003,6 +1004,8 @@ class Ready:
     selection_model: str | None = None
     graph_result: GraphResult | None = None
     prose_budget: PromptBudget | None = None
+    web_sources: tuple[WebSource, ...] = ()
+    web_notice: str | None = None
 
 
 async def prepare(
@@ -1034,15 +1037,16 @@ async def prepare(
             grounded=False,
         )
 
+    web_postings = chat_web.requests_web_postings(question)
     # "run crawler", "find new jobs": a command, acted on in code before any
     # provider is chosen, so it reaches no model whichever one is selected.
-    if asks_to_crawl(question):
+    if not web_postings and asks_to_crawl(question):
         return await _start_crawl(session)
 
     # "chart my applications by status": drawn from the database in code. A
     # model may repeat numbers and may derive none, so it is not asked to
     # draw any (`apps/api/chat_figures.py`).
-    if asks_for_chart(question):
+    if not web_postings and asks_for_chart(question):
         return await chart_reply(session, question)
 
     settings = get_settings()
@@ -1053,6 +1057,12 @@ async def prepare(
             ErrorCode.INVALID_REQUEST,
             f"unknown chat provider {selected!r}; expected one of {', '.join(ALLOWED_PROVIDERS)}",
         )
+
+    if access := chat_web.access_answer(question, selected, body.web_search):
+        return ChatReply(reply=access, provider="facts", grounded=True, shared_mail=False)
+
+    if web_postings:
+        return await chat_web.posting_reply(session, question, selected, body.web_search)
 
     # Explicit personal relationship questions traverse current source facts.
     # The model selects only existing paths; local rendering restores project
@@ -1298,6 +1308,26 @@ async def prepare(
         # The selection path supplies postings only, never mailbox,
         # application, resume or previous model-written context.
         include_mail = False
+    web_sources: tuple[WebSource, ...] = ()
+    web_notice = None
+    if (
+        selected == "kaggle"
+        and body.web_search
+        and factual_answer is None
+        and selection_evidence is None
+    ):
+        web_sources, web_notice = await chat_web.lookup(session, question)
+        if web_sources:
+            sections.append(
+                "Job_Runner searched Brave live for this question and supplied the results below. "
+                "Cite the matching [W#] when using a web result.\n"
+                + "\n".join(
+                    f"[W{i}] {source.title} — {source.snippet}"
+                    for i, source in enumerate(web_sources, 1)
+                )
+            )
+        elif web_notice:
+            sections.append(web_notice)
     budget_report = None
     if context_budget is None:
         prompt = render()
@@ -1329,6 +1359,8 @@ async def prepare(
         include_mail=include_mail,
         prompt=prompt,
         found=found,
+        web_sources=web_sources,
+        web_notice=web_notice,
         gap_counted=(gaps.read + gaps.unread) if gaps is not None and gaps.resumes else None,
         remembered=remembered,
         earlier=earlier,
@@ -1480,6 +1512,8 @@ def reply_for(ready: Ready, model: str | None, answer: str) -> ChatReply:
         answer = fallback + "\n\n" + answer
     return ChatReply(
         reply=answer,
+        web_sources=list(ready.web_sources),
+        web_notice=ready.web_notice,
         postings_scope=(
             ready.graph_result.scope if ready.graph_result is not None else "open_postings"
         ),
