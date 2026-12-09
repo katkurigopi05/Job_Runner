@@ -135,7 +135,7 @@ async def test_prompt_is_data_not_executable_code_and_history_is_off(
     assert await provider.complete("system", hostile, max_tokens=600, temperature=0.2) == "3 jobs"
     assert seen["url"] == SERVER.replace("https://", "wss://") + f"/api/kernels/{KERNEL}/channels"
     assert seen["logger"].disabled
-    assert seen["proxy"] is None
+    # Direct, on certifi only: SessionConnection itself (test_kaggle_session_tls).
     content = kernel.sent["content"]
     assert content["code"] == ""
     assert content["silent"] and not content["store_history"] and not content["allow_stdin"]

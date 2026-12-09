@@ -13,14 +13,17 @@ import json
 import logging
 import os
 import re
+import ssl
 import stat
 from contextlib import suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 from uuid import UUID, uuid4
 
+import certifi
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from websockets.asyncio.client import connect as WebSocketConnect
 from websockets.exceptions import InvalidStatus
@@ -90,8 +93,23 @@ _TRANSPORT_LOG = logging.Logger("jobrunner.kaggle.transport")
 _TRANSPORT_LOG.disabled = True
 
 
+@cache
+def session_tls() -> ssl.SSLContext:
+    """Trust certifi's roots only, whatever the environment says.
+
+    Python's default context reads SSL_CERT_FILE, and an IDE agent points that
+    at its own proxy's CA: every check then failed as "unreachable" and a new
+    link was never saved. The session URL is a credential, so nothing inherited
+    from the environment chooses whom it is trusted to.
+    """
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 class SessionConnection(WebSocketConnect):
-    """An expired notebook must fail rather than redirect private context."""
+    """Direct, on session_tls(); an expired notebook fails, never redirects."""
+
+    def __init__(self, uri: str, **kwargs: Any) -> None:
+        super().__init__(uri, proxy=None, ssl=session_tls(), **kwargs)
 
     def process_redirect(self, exc: Exception) -> Exception:
         return exc
@@ -341,7 +359,6 @@ class KaggleProvider:
                     logger=_TRANSPORT_LOG,
                     open_timeout=20,
                     max_size=1024 * 1024,
-                    proxy=None,
                 ) as socket:
                     await socket.send(json.dumps(request))
                     while True:
