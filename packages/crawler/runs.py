@@ -24,10 +24,12 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.config import get_settings
 from packages.core.enums import SourceStatus
-from packages.core.models import Company, CompanyCrawlState, CrawlRun, QueueTask
+from packages.core.models import Company, CompanyCrawlState, CrawlRun, Posting, QueueTask
 from packages.crawler import issues
 from packages.crawler.crawl import CompanyResult, CrawlReport, ResultHook
+from packages.matching.it_titles import ADJACENT_GROUPS, is_it_role
 
 log = structlog.get_logger(__name__)
 
@@ -164,6 +166,43 @@ _CRAWL_REASONS = {
 }
 
 
+def no_it_poll_interval() -> timedelta:
+    """How long a board holding no IT role waits (`CRAWLER_NO_IT_POLL_INTERVAL_S`)."""
+    return timedelta(seconds=get_settings().crawler_no_it_poll_interval_s)
+
+
+async def _holds_only_non_it(session: AsyncSession, company_id: uuid.UUID) -> bool:
+    """Open postings are stored for the company, and none is an IT role.
+
+    Read generously, with every IT-adjacent group (product and program, UX,
+    hardware): a board is left alone only when nothing on it could be wanted.
+    """
+    titles = await session.scalars(
+        select(Posting.title).where(Posting.company_id == company_id, Posting.closed_at.is_(None))
+    )
+    held = False
+    for title in titles:
+        if is_it_role(title, include=ADJACENT_GROUPS):
+            return False
+        held = True
+    return held
+
+
+async def _healthy_interval(
+    session: AsyncSession, company: Company, interval: timedelta
+) -> timedelta:
+    """The board's own interval, or `no_it_poll_interval()` if it holds no IT role.
+
+    The owner reads IT roles only (2026-12-08). A board with nothing stored
+    keeps its interval: that is nothing known, not a board without IT roles.
+    """
+    rare = no_it_poll_interval()
+    if rare <= interval or not await _holds_only_non_it(session, company.id):
+        return interval
+    log.info("crawl_board_holds_no_it_roles", company=company.name, next_poll_in=str(rare))
+    return rare
+
+
 async def record_attempt(
     session: AsyncSession,
     company: Company,
@@ -202,7 +241,10 @@ async def record_attempt(
         state.consecutive_failures = 0
         state.last_success_at = current
 
-    state.next_due_at = current + backoff_for(company.poll_interval_s, state.consecutive_failures)
+    interval = backoff_for(company.poll_interval_s, state.consecutive_failures)
+    if not state.consecutive_failures:
+        interval = await _healthy_interval(session, company, interval)
+    state.next_due_at = current + interval
     await session.flush()
 
     # A board that keeps failing is noted for the deep dive, and the note

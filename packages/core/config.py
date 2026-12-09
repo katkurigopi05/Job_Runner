@@ -408,6 +408,12 @@ class Settings(BaseSettings):
     #: were not IT, and TJX listed 2,180 for 4. Off reads every board whole.
     crawler_workday_it_families: bool = True
 
+    #: How long a board waits between polls when its open postings hold no IT
+    #: or IT-adjacent role (`it_titles`). The owner reads IT roles only
+    #: (2026-12-08), and such a board was read in full every pass: Dollar Tree,
+    #: 2,359 open postings and none IT. 0 polls it like any other board.
+    crawler_no_it_poll_interval_s: int = Field(default=7 * 24 * 3600, ge=0, le=30 * 24 * 3600)
+
     crawler_tick_seconds: int = 300
     #: Companies enqueued per tick. The cap is the difference between a queue
     #: and one long cycle wearing a queue as a disguise.

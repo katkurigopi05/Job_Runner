@@ -989,3 +989,22 @@ The owner reads IT roles only. Of 41,986 open Workday postings on
   read had stored 4.
 
 `tests/test_workday_it_families.py`.
+
+## A board holding no IT role is polled weekly (2026-12-08)
+
+The owner reads IT roles only ("we need only IT related jobs ... rest useless
+for me"). On 2026-12-08, 193 of the 783 companies holding open postings held
+no IT or IT-adjacent title (`it_titles.is_it_role` with every
+`ADJACENT_GROUPS`), 35 of them on Workday; Dollar Tree alone was 2,359
+postings, about 120 pages read every pass for nothing.
+
+- **After a successful crawl**, `runs.record_attempt` sets such a board's next
+  poll `CRAWLER_NO_IT_POLL_INTERVAL_S` out (a week; 0 to 30 days, 0 is off),
+  when that is longer than its own interval.
+- **A board with nothing stored keeps its interval.** Nothing stored is
+  nothing known, and a new board has to be read to be judged.
+- **A failing board keeps its backoff**; closed postings do not count.
+- Postings are still stored as before, IT or not, so counts stay whole. A
+  board that starts posting IT roles is seen within the week.
+
+`tests/test_no_it_poll.py`.
