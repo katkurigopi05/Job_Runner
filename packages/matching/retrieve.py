@@ -452,6 +452,20 @@ _JOB_TYPE_AFTER_NOUN = re.compile(
     rf"\b{_JOB_NOUN}\s+(?:on|in|for|about)\s+(software)(?:\s+(engineering|development))?\b",
     re.IGNORECASE,
 )
+#: Where the postings are kept, which names no job. "How many jobs are available
+#: in our data base" searched for "data" on 2026-12-08 and listed data roles
+#: instead of the count. Only after a preposition and a determiner, so
+#: "database administrator" and "jobs that mention databases" are searched.
+_STORAGE_PHRASE = re.compile(
+    r"\b(?:(?:stored|saved|kept)\s{1,8})?(?:in|from|inside|within)\s{1,8}"
+    r"(?:our|the|my|this|your)\s{1,8}"
+    r"(?:data\s{0,8}base|db|system|app|data\s{0,8}set|records?|job\s{0,8}runner)s?\b",
+    re.IGNORECASE,
+)
+#: In a count of postings, whether they have a description is about the
+#: collection and names no job: "how many of them have a description".
+_DESCRIPTION_WORDS = frozenset({"description", "descriptions"})
+_DESCRIPTION_FRAMING = _DESCRIPTION_WORDS | {"with", "without", "no", "have", "has"}
 #: Asking for a number of postings rather than for postings.
 _HOW_MANY = re.compile(
     r"\bhow\s+many\b|\btotal\s+(?:number|jobs|postings|roles)\b|"
@@ -634,6 +648,11 @@ class OpenTotals:
     #: Under the search area's rule, as a percentage's denominator is counted.
     #: None when the area is off.
     in_area: int | None
+    #: Counted only when asked: open postings with no description, in all and
+    #: under the area's rule, and by the board they came from, largest first.
+    without_description: int | None = None
+    in_area_without_description: int | None = None
+    missing_by_board: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1909,8 +1928,13 @@ async def _listed(session: AsyncSession, posting_ids: list[uuid.UUID]) -> tuple[
     )
 
 
-async def _open_totals(session: AsyncSession, *, area: bool) -> OpenTotals:
-    """Open postings, the companies they come from, and how many the area keeps."""
+async def _open_totals(
+    session: AsyncSession, *, area: bool, descriptions: bool = False
+) -> OpenTotals:
+    """Open postings, the companies they come from, and how many the area keeps.
+
+    With `descriptions`, also how many have none, and from which boards.
+    """
     open_total, companies = (
         await session.execute(
             select(func.count(), func.count(Posting.company_id.distinct())).where(
@@ -1918,24 +1942,48 @@ async def _open_totals(session: AsyncSession, *, area: bool) -> OpenTotals:
             )
         )
     ).one()
+    in_area, in_area_missing = (
+        await _open_area_counts(session, descriptions=descriptions) if area else (None, None)
+    )
+    if not descriptions:
+        return OpenTotals(open_total=int(open_total), companies=int(companies), in_area=in_area)
+    boards = await session.execute(
+        select(Company.ats_type, func.count())
+        .select_from(Posting)
+        .outerjoin(Company, Company.id == Posting.company_id)
+        .where(Posting.closed_at.is_(None), Posting.description_raw.is_(None))
+        .group_by(Company.ats_type)
+        .order_by(func.count().desc(), Company.ats_type)
+    )
+    missing_by_board = tuple((board or "unknown", int(count)) for board, count in boards.all())
     return OpenTotals(
         open_total=int(open_total),
         companies=int(companies),
-        in_area=await _open_area_total(session, area=True) if area else None,
+        in_area=in_area,
+        without_description=sum(count for _, count in missing_by_board),
+        in_area_without_description=in_area_missing,
+        missing_by_board=missing_by_board,
     )
 
 
 async def _open_area_total(session: AsyncSession, *, area: bool) -> int:
-    """The denominator needs a count, without IDs or employers for every row.
-
-    Group identical title/location pairs before reading metadata. A group whose
-    on-site verdict prose can flip is still checked one description at a time:
-    identical metadata does not mean identical remote-work evidence.
-    """
+    """The denominator needs a count, without IDs or employers for every row."""
     if not area:
         return int(
             await session.scalar(select(func.count()).where(Posting.closed_at.is_(None))) or 0
         )
+    total, _ = await _open_area_counts(session, descriptions=False)
+    return total
+
+
+async def _open_area_counts(session: AsyncSession, *, descriptions: bool) -> tuple[int, int]:
+    """Open postings the area keeps, and how many of them have no description.
+
+    Group identical title/location pairs before reading metadata. A group whose
+    on-site verdict prose can flip is still checked one description at a time:
+    identical metadata does not mean identical remote-work evidence. Without
+    `descriptions` the second count is 0 and the grouping is as it was.
+    """
     columns = (
         Posting.title,
         Posting.location,
@@ -1944,29 +1992,33 @@ async def _open_area_total(session: AsyncSession, *, area: bool) -> int:
         Posting.is_remote,
         Posting.locations_json,
     )
+    grouped = (*columns, Posting.description_raw.is_(None)) if descriptions else columns
     rows = await session.execute(
-        select(*columns, func.count()).where(Posting.closed_at.is_(None)).group_by(*columns)
+        select(*grouped, func.count()).where(Posting.closed_at.is_(None)).group_by(*grouped)
     )
     remote_outside = get_settings().search_remote_outside_california
-    total = 0
+    total = without = 0
     pending: set[MetadataKey] = set()
-    for title, location, country, state, remote, offices, count in rows.all():
+    for row in rows.all():
+        title, location, country, state, remote, offices = row[:6]
+        count, missing = row[-1], descriptions and bool(row[6])
         facts = (country, state, remote, office_facts(offices))
         reason = _metadata_area_exclusion(title, location, remote_outside, *facts)
         if reason is None:
             total += count
+            without += count if missing else 0
         elif reason.endswith(" is on-site outside California") and remote is not False:
             pending.add((title, location, *facts))
     if not pending:
-        return total
+        return total, without
     locations = {key[1] for key in pending if key[1] is not None}
     clauses: list[ColumnElement[bool]] = [Posting.location.in_(locations)]
     if any(key[1] is None for key in pending):
         clauses.append(Posting.location.is_(None))
-    descriptions = await session.execute(
+    texts = await session.execute(
         select(*columns, Posting.description_raw).where(Posting.closed_at.is_(None), or_(*clauses))
     )
-    for title, location, country, state, remote, offices, description in descriptions.all():
+    for title, location, country, state, remote, offices, description in texts.all():
         office_data = office_facts(offices)
         if (title, location, country, state, remote, office_data) not in pending:
             continue
@@ -1986,7 +2038,8 @@ async def _open_area_total(session: AsyncSession, *, area: bool) -> int:
             is None
         ):
             total += 1
-    return total
+    # A description that reads as remote is a description: nothing missing here.
+    return total, without
 
 
 @stage("keyword")
@@ -2817,6 +2870,7 @@ async def _retrieve(
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
+    question = _STORAGE_PHRASE.sub(" ", question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
     population = _REMOTE_ROLE_SHARE.search(question) if wants_share else None
@@ -2835,6 +2889,9 @@ async def _retrieve(
     # "waiting for my review" was not searched, since no title says "waiting".
     about_my_applications = asks_about_own_applications(question)
     aside = _APPLICATION_STATE if about_my_applications else frozenset()
+    asks_descriptions = asks_how_many and bool(words & _DESCRIPTION_WORDS)
+    if asks_descriptions:
+        aside = aside | _DESCRIPTION_FRAMING
     # A level is read from titles and never searched for as a word: "junior"
     # in a description is "mentor junior engineers" in a senior posting.
     level = asked_level(question)
@@ -2929,7 +2986,7 @@ async def _retrieve(
         if asks_how_many and not about_my_applications:
             # Nothing to search for, and a number to give: the totals the
             # percentage answer divides by, under the same area rule.
-            totals = await _open_totals(session, area=bool(area))
+            totals = await _open_totals(session, area=bool(area), descriptions=asks_descriptions)
             return Retrieval(attempted=False, unnamed=True, area=area, totals=totals)
         return Retrieval(attempted=False, unnamed=True)
 
