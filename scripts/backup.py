@@ -2,7 +2,7 @@
 
     make backup                      # database + résumés, receipts, diagnostics
     make backup vault=1              # also vault ciphertext (never the key)
-    make backup-verify dir=backups/jobrunner-20260914T180000Z
+    make backup-verify dir=$HOME/jobrunner-backups/jobrunner-20260914T180000Z
 
 Verification restores into a throwaway `jobrunner_restore_*` database and a
 throwaway directory, compares checksums, row counts and the schema revision

@@ -526,7 +526,7 @@ inspect-csv:
 # Read salary, skills and education out of postings stored before extraction
 # existed. Local, resumable, no network.   make extract-requirements limit=500
 # Back up the database and local artifacts; verify by restoring somewhere isolated.
-#   make backup [vault=1] [browser=1]      make backup-verify dir=backups/jobrunner-... [keep=1]
+#   make backup [vault=1] [browser=1]      make backup-verify dir=$HOME/jobrunner-backups/jobrunner-... [keep=1]
 # make fetch-board-directories — download the two public board directories
 # discovery checks before reading a company's site, into storage/board_directories/
 # with their attribution. Two requests; re-run to refresh.
