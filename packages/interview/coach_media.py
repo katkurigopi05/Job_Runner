@@ -4,8 +4,14 @@ Extracts:
 - Audio duration, RMS dBFS, and peak clipping (`volume`) via ffmpeg + wave + numpy.
 - Video frame luminance balance (`lighting`) via ffmpeg + Pillow + numpy.
 - Optional word-timestamped speech-to-text (`transcript`, `words`, `pauses`) when
-  `faster-whisper` is installed (`pip install -e ".[coach]"`).
-- Optional camera gaze percentage (`eye_contact_pct`) when `mediapipe` is installed.
+  `faster-whisper` is installed (`pip install -e ".[coach]"`), on this machine's CPU.
+  The dashboard's recorder has no other transcript: the browser's own speech
+  recognition streams the microphone to a cloud service (Chrome: Google's), so it
+  is not used (owner, 2026-12-09).
+- Optional camera gaze percentage (`eye_contact_pct`) when `mediapipe` is installed,
+  from MediaPipe's FaceLandmarker. Its model is downloaded once into
+  `<storage_root>/models/mediapipe/` and checked against a pinned SHA-256.
+  MediaPipe 1.x has no `solutions.face_mesh`, which this module used before.
 
 Raw uploaded bytes live only inside an auto-deleted `TemporaryDirectory` and are
 never persisted to disk.
@@ -14,20 +20,26 @@ never persisted to disk.
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 import importlib
 import importlib.util
 import math
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import structlog
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from packages.core.config import get_settings
 from packages.interview.coach_schema import (
     CoachMetricsInput,
     LightingLabel,
@@ -36,7 +48,23 @@ from packages.interview.coach_schema import (
     WordTiming,
 )
 
+log = structlog.get_logger(__name__)
+
 MAX_MEDIA_BYTES = 80 * 1024 * 1024  # 80 MiB cap for a single 1–3 minute practice recording
+#: faster-whisper's English base model: CPU, int8. Downloaded once into the
+#: Hugging Face cache on first use, then loaded once per process.
+WHISPER_MODEL = "base.en"
+#: MediaPipe's face landmarker (478 face and iris points), float16, version 1.
+FACE_LANDMARKER_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/"
+    "float16/1/face_landmarker.task"
+)
+FACE_LANDMARKER_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+FACE_LANDMARKER_MAX_BYTES = 16 * 1024 * 1024
+#: Head turned away: the nose sits this far off the middle of the cheeks.
+MAX_YAW_RATIO = 0.16
+#: Iris inside the middle of the eye opening, as a share of its width.
+IRIS_CENTERED = (0.28, 0.72)
 WHISPER_DISFLUENCY_PROMPT = (
     "Um, uh, er, ah, like, you know, I mean, so, basically — verbatim interview answer "
     "keeping all ums, uhs, pauses, and filler words."
@@ -162,52 +190,113 @@ def classify_frame_lighting(rgb_frames: list[np.ndarray]) -> LightingLabel | Non
     return "ok"
 
 
+def face_landmarker_path() -> Path:
+    return Path(get_settings().storage_root) / "models" / "mediapipe" / "face_landmarker.task"
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def face_landmarker_model() -> Path | None:
+    """The pinned face landmarker, downloaded into storage the first time; None if unavailable."""
+    path = face_landmarker_path()
+    if path.is_file() and _sha256(path.read_bytes()) == FACE_LANDMARKER_SHA256:
+        return path
+    try:
+        with urllib.request.urlopen(FACE_LANDMARKER_URL, timeout=30) as response:
+            data = response.read(FACE_LANDMARKER_MAX_BYTES + 1)
+    except OSError as exc:
+        log.warning("coach_face_model_unavailable", error=type(exc).__name__)
+        return None
+    if len(data) > FACE_LANDMARKER_MAX_BYTES or _sha256(data) != FACE_LANDMARKER_SHA256:
+        log.warning("coach_face_model_rejected", bytes=len(data))
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".part")
+    partial.write_bytes(data)
+    partial.replace(path)
+    return path
+
+
+def eye_contact_pct(faces: Sequence[Sequence[Any]]) -> float | None:
+    """Share of frames whose face is square to the camera with the iris centred.
+
+    `faces` holds one landmark list per frame that had a face, in MediaPipe's
+    face-mesh numbering: nose tip 1, cheeks 234 and 454, left eye corners 33 and
+    133, and the left iris centre 468 when the model gives iris points.
+    """
+    if not faces:
+        return None
+    looking = 0
+    for lm in faces:
+        left_x, right_x, nose_x = lm[234].x, lm[454].x, lm[1].x
+        span = max(abs(right_x - left_x), 1e-4)
+        yaw_ratio = abs((nose_x - left_x) / span - 0.5)
+        iris_centered = True
+        if len(lm) > 468:
+            eye_span = max(abs(lm[133].x - lm[33].x), 1e-4)
+            iris_pos = (lm[468].x - min(lm[33].x, lm[133].x)) / eye_span
+            iris_centered = IRIS_CENTERED[0] <= iris_pos <= IRIS_CENTERED[1]
+        if yaw_ratio <= MAX_YAW_RATIO and iris_centered:
+            looking += 1
+    return round(100.0 * looking / len(faces), 1)
+
+
 def _estimate_eye_contact_mediapipe(rgb_frames: list[np.ndarray]) -> float | None:
     if not rgb_frames or importlib.util.find_spec("mediapipe") is None:
         return None
+    model = face_landmarker_model()
+    if model is None:
+        return None
     try:
         mp = importlib.import_module("mediapipe")
-        solutions = getattr(mp, "solutions", None)
-        if solutions is None or not hasattr(solutions, "face_mesh"):
-            return None
-        looking = 0
-        detected = 0
-        with solutions.face_mesh.FaceMesh(
-            static_image_mode=True, max_num_faces=1, refine_landmarks=True
-        ) as mesh:
+        tasks = importlib.import_module("mediapipe.tasks.python")
+        vision = importlib.import_module("mediapipe.tasks.python.vision")
+        options = vision.FaceLandmarkerOptions(
+            base_options=tasks.BaseOptions(model_asset_path=str(model)),
+            running_mode=vision.RunningMode.IMAGE,
+            num_faces=1,
+        )
+        faces: list[Sequence[Any]] = []
+        with vision.FaceLandmarker.create_from_options(options) as landmarker:
             for frame in rgb_frames:
-                res = mesh.process(frame)
-                faces = getattr(res, "multi_face_landmarks", None)
-                if not faces:
-                    continue
-                lm = faces[0].landmark
-                detected += 1
-                # Head yaw symmetry (nose tip 1 between left cheek 234 and right cheek 454)
-                left_x, right_x, nose_x = lm[234].x, lm[454].x, lm[1].x
-                span = max(abs(right_x - left_x), 1e-4)
-                yaw_ratio = abs((nose_x - left_x) / span - 0.5)
-                # Iris centering inside left eye (33..133, iris 468) when refine_landmarks is active
-                iris_centered = True
-                if len(lm) > 468:
-                    eye_span = max(abs(lm[133].x - lm[33].x), 1e-4)
-                    iris_pos = (lm[468].x - min(lm[33].x, lm[133].x)) / eye_span
-                    iris_centered = 0.28 <= iris_pos <= 0.72
-                if yaw_ratio <= 0.16 and iris_centered:
-                    looking += 1
-        if detected == 0:
-            return None
-        return round(100.0 * looking / detected, 1)
-    except Exception:
+                image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame))
+                found = landmarker.detect(image).face_landmarks
+                if found:
+                    faces.append(found[0])
+    except Exception as exc:  # a MediaPipe build that will not load leaves eye contact unmeasured
+        log.warning("coach_eye_contact_failed", error=type(exc).__name__)
         return None
+    return eye_contact_pct(faces)
+
+
+@functools.lru_cache(maxsize=1)
+def _whisper_model() -> Any:
+    fw = importlib.import_module("faster_whisper")
+    return fw.WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+
+
+def wav_samples(wav_path: Path) -> np.ndarray | None:
+    """A 16 kHz mono 16-bit WAV as float32 in [-1, 1]; None for any other layout.
+
+    Whisper takes these samples as they are. Given a file instead, faster-whisper
+    1.2.1 decodes it with PyAV, and PyAV 19 refuses the arguments it passes
+    (`metadata_errors`), so every transcription failed.
+    """
+    with wave.open(str(wav_path), "rb") as wf:
+        if wf.getframerate() != 16000 or wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+            return None
+        raw = wf.readframes(wf.getnframes())
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def _transcribe_faster_whisper(wav_path: Path) -> tuple[str, list[WordTiming]]:
     if importlib.util.find_spec("faster_whisper") is None:
         return "", []
-    fw = importlib.import_module("faster_whisper")
-    model = fw.WhisperModel("base.en", device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(
-        str(wav_path),
+    samples = wav_samples(wav_path)
+    segments, _ = _whisper_model().transcribe(
+        samples if samples is not None else str(wav_path),
         word_timestamps=True,
         initial_prompt=WHISPER_DISFLUENCY_PROMPT,
     )
@@ -307,14 +396,15 @@ def _analyze_media_sync(payload: bytes, suffix: str) -> MediaAnalysisResult:
                         measured.append("transcript")
                     if words:
                         measured.append("words")
-                except Exception:
+                except Exception as exc:
+                    log.warning("coach_transcription_failed", error=type(exc).__name__)
                     notes.append(
                         "faster-whisper transcription failed; enter or edit transcript manually."
                     )
             else:
                 notes.append(
-                    "Local faster-whisper is not installed; use live browser speech capture "
-                    "or paste/edit the transcript."
+                    'faster-whisper is not installed (pip install -e ".[coach]"), so nothing '
+                    "transcribed the recording; paste or type the transcript."
                 )
 
         if caps.ffmpeg:
@@ -354,6 +444,11 @@ def _analyze_media_sync(payload: bytes, suffix: str) -> MediaAnalysisResult:
                     notes.append(
                         "MediaPipe is not installed; eye_contact stays not_measured "
                         "unless supplied."
+                    )
+                else:
+                    notes.append(
+                        "Eye contact was not measured: no face was found in the video, or "
+                        "MediaPipe's face model could not be loaded."
                     )
 
     metrics_kwargs: dict[str, Any] = {}
