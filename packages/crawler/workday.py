@@ -359,12 +359,23 @@ class WorkdayExtractor:
             pending_cursor=pending_cursor,
         )
 
-    async def collect(self, fetcher: PoliteFetcher, company_slug: str) -> BoardPages:
+    #: The crawl passes it the IT postings already held (`workday_it`).
+    reads_it_families = True
+
+    async def collect(
+        self,
+        fetcher: PoliteFetcher,
+        company_slug: str,
+        *,
+        held_it: frozenset[str] | None = None,
+    ) -> BoardPages:
         """Walk every page of the board. Raises rather than half-reading it.
 
         A board at Workday's 2,000 ceiling is read one filter value at a time
         when its filters show that reaches every posting (`workday_slices`);
         otherwise it is read as far as Workday lists and closes nothing.
+        `held_it`, the open IT postings already stored, is given by the crawl
+        only: with it, a big board is read for its IT families (`workday_it`).
 
         Raises:
             Blocked: robots.txt says no — propagated so the caller reports it
@@ -373,30 +384,10 @@ class WorkdayExtractor:
                 because a partial list is what `_close_missing` would treat as
                 evidence that the missing postings had closed.
         """
-        # `workday_slices` imports this module, so it is imported here.
-        from packages.crawler.workday_slices import read_slices, slice_plan
-
         host, tenant, site = company_slug.split("|")
         url = api_url(host, tenant, site)
         first = await list_page(fetcher, url, {}, 0)
-        _, reported = parse_page(first.text, host, site)
-        plan = None
-        if reported is not None and reported >= REPORTED_TOTAL_CEILING:
-            plan = slice_plan(_payload(first.text), host=host)
-
-        if plan is not None:
-            pages = await read_slices(fetcher, url, host, site, plan)
-            pages.waited_seconds += first.waited
-            total = plan.expected
-        else:
-            pages, total = await walk_listing(fetcher, url, host, site, {}, first=first)
-            if total >= REPORTED_TOTAL_CEILING and not pages.truncated:
-                # Every posting Workday would list was read, and the total is
-                # the ceiling: there may be more behind it. Closing what was
-                # not seen would be a bulk close on a guess.
-                log.warning("workday_total_at_ceiling", host=host, total=total)
-                pages.truncated = True
-
+        pages, total, read_by = await _read_board(fetcher, (url, host, site), first, held_it)
         log.info(
             "workday_board_read",
             host=host,
@@ -404,9 +395,47 @@ class WorkdayExtractor:
             postings=len(pages.postings),
             total=total,
             pages=len(pages.bodies),
-            sliced_by=plan.parameter if plan is not None else None,
+            sliced_by=read_by,
         )
         return pages
+
+
+async def _read_board(
+    fetcher: PoliteFetcher,
+    where: tuple[str, str, str],
+    first: FetchResult,
+    held_it: frozenset[str] | None,
+) -> tuple[BoardPages, int | None, str | None]:
+    """Read the board the way its first page allows: pages, total, how it was read."""
+    # Both import this module, so they are imported here.
+    from packages.crawler.workday_it import IT_ONLY_FROM, family_filter, read_it_families
+    from packages.crawler.workday_slices import read_slices, slice_plan
+
+    url, host, site = where
+    _, reported = parse_page(first.text, host, site)
+    payload = _payload(first.text)
+    big = reported is not None and reported >= IT_ONLY_FROM
+    family = family_filter(payload) if held_it is not None and big else None
+    if family is not None:
+        pages = await read_it_families(fetcher, where, family, held_it or frozenset())
+        pages.waited_seconds += first.waited
+        return pages, family[1] or reported, f"it_families:{family[0].parameter}"
+
+    at_ceiling = reported is not None and reported >= REPORTED_TOTAL_CEILING
+    plan = slice_plan(payload, host=host) if at_ceiling else None
+    if plan is not None:
+        pages = await read_slices(fetcher, url, host, site, plan)
+        pages.waited_seconds += first.waited
+        return pages, plan.expected, plan.parameter
+
+    pages, total = await walk_listing(fetcher, url, host, site, {}, first=first)
+    if total >= REPORTED_TOTAL_CEILING and not pages.truncated:
+        # Every posting Workday would list was read, and the total is the
+        # ceiling: there may be more behind it. Closing what was not seen
+        # would be a bulk close on a guess.
+        log.warning("workday_total_at_ceiling", host=host, total=total)
+        pages.truncated = True
+    return pages, total, None
 
 
 def _payload(body: str) -> Any:

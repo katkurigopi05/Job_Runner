@@ -821,6 +821,8 @@ async def _poll_company(
     collect = getattr(extractor, "collect", None)
     if collect is not None:
         hydrate = getattr(extractor, "hydrate", None)
+        if getattr(extractor, "reads_it_families", False):
+            collect = await _with_held_it(session, company, collect)
         return await _poll_paged(session, seed, fetcher, company, result, collect, hydrate)
 
     try:
@@ -880,6 +882,21 @@ async def _poll_company(
 
     await session.flush()
     return result
+
+
+async def _with_held_it(session: AsyncSession, company: Company, collect: Any) -> Any:
+    """`collect` told which open IT postings we hold, so it may read IT families only.
+
+    Unchanged when `CRAWLER_WORKDAY_IT_FAMILIES` is off (`workday_it`).
+    """
+    from functools import partial
+
+    from packages.core.config import get_settings
+    from packages.crawler.workday_it import held_it_ids
+
+    if not get_settings().crawler_workday_it_families:
+        return collect
+    return partial(collect, held_it=await held_it_ids(session, company.id))
 
 
 async def _poll_paged(
@@ -989,6 +1006,15 @@ async def _poll_paged(
         # technically a successful fetch.
         log.warning("crawl_truncated_board_not_closing", company=seed.name)
         result.suspect_parse = True
+        await session.flush()
+        return result
+
+    if pages.partial:
+        # Only the IT families were read (`workday_it`), and every open IT
+        # posting held is still listed. The other families were not looked
+        # at, so nothing is concluded about them: nothing closes, and the
+        # board's hash is not kept as a whole read's. Not a fault.
+        log.info("crawl_partial_read_not_closing", company=seed.name)
         await session.flush()
         return result
 

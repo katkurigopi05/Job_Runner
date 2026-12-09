@@ -403,6 +403,11 @@ class Settings(BaseSettings):
     #: day after the first prune, 222 postings and 3,132 chunks had aged out.
     posting_auto_prune: bool = True
 
+    #: Read a big Workday board's IT job families only (`workday_it`). The
+    #: owner reads IT roles only (2026-12-08); 85% of open Workday postings
+    #: were not IT, and TJX listed 2,180 for 4. Off reads every board whole.
+    crawler_workday_it_families: bool = True
+
     #: How long a board waits between polls when its open postings hold no IT
     #: or IT-adjacent role (`it_titles`). The owner reads IT roles only
     #: (2026-12-08), and such a board was read in full every pass: Dollar Tree,
