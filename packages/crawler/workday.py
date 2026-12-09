@@ -33,7 +33,7 @@ import structlog
 
 from packages.crawler.details import DETAIL_REQUESTS_PER_CRAWL, BoardPages, hydrate
 from packages.crawler.extract import ExtractedPosting, posting_hash, strip_html
-from packages.crawler.fetch import Blocked, PoliteFetcher
+from packages.crawler.fetch import Blocked, FetchResult, PoliteFetcher
 
 log = structlog.get_logger(__name__)
 
@@ -354,6 +354,10 @@ class WorkdayExtractor:
     async def collect(self, fetcher: PoliteFetcher, company_slug: str) -> BoardPages:
         """Walk every page of the board. Raises rather than half-reading it.
 
+        A board at Workday's 2,000 ceiling is read one filter value at a time
+        when its filters show that reaches every posting (`workday_slices`);
+        otherwise it is read as far as Workday lists and closes nothing.
+
         Raises:
             Blocked: robots.txt says no — propagated so the caller reports it
                 as a skip rather than a failure, as it does for every board.
@@ -361,86 +365,29 @@ class WorkdayExtractor:
                 because a partial list is what `_close_missing` would treat as
                 evidence that the missing postings had closed.
         """
+        # `workday_slices` imports this module, so it is imported here.
+        from packages.crawler.workday_slices import read_slices, slice_plan
+
         host, tenant, site = company_slug.split("|")
         url = api_url(host, tenant, site)
-        pages = BoardPages()
-        total: int | None = None
-        offset = 0
+        first = await list_page(fetcher, url, {}, 0)
+        _, reported = parse_page(first.text, host, site)
+        plan = None
+        if reported is not None and reported >= REPORTED_TOTAL_CEILING:
+            plan = slice_plan(_payload(first.text), host=host)
 
-        for page in range(MAX_PAGES):
-            response = await fetcher.fetch(
-                url,
-                method="POST",
-                json={
-                    "appliedFacets": {},
-                    "limit": PAGE_SIZE,
-                    "offset": offset,
-                    "searchText": "",
-                },
-            )
-            pages.waited_seconds += response.waited
-            if not response.ok:
-                raise WorkdayBoardError(f"{url}: HTTP {response.status} at offset {offset}")
-
-            postings, page_total = parse_page(response.text, host, site)
-            if page == 0:
-                if page_total is None:
-                    raise WorkdayBoardError(
-                        f"{url}: no total in the first page — the payload shape has changed"
-                    )
-                total = page_total
-            pages.bodies.append(response.text)
-            pages.postings.extend(postings)
-
-            # A skipped/malformed entry or shifting pagination is not proof
-            # that an unseen requisition closed. Refuse closure on that read.
-            # Workday names the total on the first page only and sends 0 on
-            # every later one, so only a later page naming a different count
-            # is the board shifting. Reading the 0 as one flagged every board
-            # longer than a page; the distinct-id check below still holds the
-            # walk to the first page's count.
-            payload = json.loads(response.text)
-            entries = payload.get("jobPostings", [])
-            shifted = page > 0 and page_total not in (None, 0) and page_total != total
-            if len(postings) != len(entries) or shifted:
-                pages.truncated = True
-
-            if not postings:
-                # An empty page before the total is reached means the board
-                # disagrees with its own count. Stopping is right; pretending
-                # the walk finished is not, so it is logged.
-                if total is not None and len(pages.postings) < total:
-                    log.warning(
-                        "workday_page_empty_early",
-                        host=host,
-                        seen=len(pages.postings),
-                        total=total,
-                    )
-                    pages.truncated = True
-                break
-
-            offset += PAGE_SIZE
-            if total is not None and offset >= total:
-                break
+        if plan is not None:
+            pages = await read_slices(fetcher, url, host, site, plan)
+            pages.waited_seconds += first.waited
+            total = plan.expected
         else:
-            log.warning(
-                "workday_board_truncated",
-                host=host,
-                pages=MAX_PAGES,
-                seen=len(pages.postings),
-                total=total,
-            )
-            pages.truncated = True
-
-        if total is not None and len({p.external_id for p in pages.postings}) != total:
-            pages.truncated = True
-
-        if total is not None and total >= REPORTED_TOTAL_CEILING and not pages.truncated:
-            # Every posting Workday would list was read, and the total is the
-            # ceiling: there may be more behind it. Closing what was not seen
-            # would be a bulk close on a guess.
-            log.warning("workday_total_at_ceiling", host=host, total=total)
-            pages.truncated = True
+            pages, total = await walk_listing(fetcher, url, host, site, {}, first=first)
+            if total >= REPORTED_TOTAL_CEILING and not pages.truncated:
+                # Every posting Workday would list was read, and the total is
+                # the ceiling: there may be more behind it. Closing what was
+                # not seen would be a bulk close on a guess.
+                log.warning("workday_total_at_ceiling", host=host, total=total)
+                pages.truncated = True
 
         log.info(
             "workday_board_read",
@@ -449,8 +396,110 @@ class WorkdayExtractor:
             postings=len(pages.postings),
             total=total,
             pages=len(pages.bodies),
+            sliced_by=plan.parameter if plan is not None else None,
         )
         return pages
+
+
+def _payload(body: str) -> Any:
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+async def list_page(
+    fetcher: PoliteFetcher, url: str, applied: dict[str, list[str]], offset: int
+) -> FetchResult:
+    """One page of a board's listing, narrowed by `applied` filter values."""
+    response = await fetcher.fetch(
+        url,
+        method="POST",
+        json={
+            "appliedFacets": applied,
+            "limit": PAGE_SIZE,
+            "offset": offset,
+            "searchText": "",
+        },
+    )
+    if not response.ok:
+        raise WorkdayBoardError(f"{url}: HTTP {response.status} at offset {offset}")
+    return response
+
+
+async def walk_listing(
+    fetcher: PoliteFetcher,
+    url: str,
+    host: str,
+    site: str,
+    applied: dict[str, list[str]],
+    *,
+    first: FetchResult | None = None,
+) -> tuple[BoardPages, int]:
+    """Read one listing, the whole board or one filter value of it.
+
+    Returns its pages and the total its first page named. `truncated` is set
+    when the walk did not see exactly that many distinct postings.
+
+    Raises:
+        WorkdayBoardError: a page failed, or the first named no total.
+    """
+    response = first if first is not None else await list_page(fetcher, url, applied, 0)
+    _, total = parse_page(response.text, host, site)
+    if total is None:
+        raise WorkdayBoardError(
+            f"{url}: no total in the first page — the payload shape has changed"
+        )
+    pages = BoardPages()
+    offset = 0
+
+    for page in range(MAX_PAGES):
+        if page > 0:
+            response = await list_page(fetcher, url, applied, offset)
+        pages.waited_seconds += response.waited
+        postings, page_total = parse_page(response.text, host, site)
+        pages.bodies.append(response.text)
+        pages.postings.extend(postings)
+
+        # A skipped/malformed entry or shifting pagination is not proof
+        # that an unseen requisition closed. Refuse closure on that read.
+        # Workday names the total on the first page only and sends 0 on
+        # every later one, so only a later page naming a different count
+        # is the board shifting. Reading the 0 as one flagged every board
+        # longer than a page; the distinct-id check below still holds the
+        # walk to the first page's count.
+        entries = json.loads(response.text).get("jobPostings", [])
+        shifted = page > 0 and page_total not in (None, 0) and page_total != total
+        if len(postings) != len(entries) or shifted:
+            pages.truncated = True
+
+        if not postings:
+            # An empty page before the total is reached means the board
+            # disagrees with its own count. Stopping is right; pretending
+            # the walk finished is not, so it is logged.
+            if len(pages.postings) < total:
+                log.warning(
+                    "workday_page_empty_early", host=host, seen=len(pages.postings), total=total
+                )
+                pages.truncated = True
+            break
+
+        offset += PAGE_SIZE
+        if offset >= total:
+            break
+    else:
+        log.warning(
+            "workday_board_truncated",
+            host=host,
+            pages=MAX_PAGES,
+            seen=len(pages.postings),
+            total=total,
+        )
+        pages.truncated = True
+
+    if len({p.external_id for p in pages.postings}) != total:
+        pages.truncated = True
+    return pages, total
 
 
 def slug_for(careers_url: str) -> str | None:
