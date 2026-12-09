@@ -6,7 +6,8 @@ different scale from old ones, silently. And a notebook reads and writes files
 the export and import commands name, so a rename in one place would leave the
 owner with a file nothing reads.
 
-Two notebooks: a Colab TPU in bfloat16, as the whole index was made, and a
+Two notebooks: Colab, on a TPU in bfloat16 as the whole index was made (or a
+GPU when no TPU is free, `test_colab_notebook_tpu_or_gpu.py`), and a
 Kaggle GPU in float16, since a T4 or P100 has no native bfloat16. The import
 compares re-made vectors with stored ones before writing (`MIN_AGREEMENT`).
 """

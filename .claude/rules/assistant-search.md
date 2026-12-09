@@ -1041,8 +1041,11 @@ for the matching pass. `scripts/colab/qwen_embed_batch.ipynb` embeds the file on
 a Colab TPU with the whole-index run's settings (bfloat16, left padding,
 last-token pooling, unit length), which `tests/test_qwen_batch_notebook.py`
 holds, and `make import-chunk-vectors export=… vectors=…` attaches them with
-the same text check. On the live database on 2026-11-03: 16,251 covered,
-nothing pending (4 s to count). `tests/test_chunk_vectors_export.py`.
+the same text check. When Colab has no TPU free, the same notebook runs on a
+Colab GPU (owner, 2026-12-09; `tests/test_colab_notebook_tpu_or_gpu.py`):
+bfloat16 where the GPU has it natively (A100, L4), float16 on a T4, which the
+import's comparison with stored vectors checks. On the live database on
+2026-11-03: 16,251 covered, nothing pending (4 s to count). `tests/test_chunk_vectors_export.py`.
 
 ## Original Qwen implementation at 2f87d89 (2026-11-02)
 
