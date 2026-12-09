@@ -80,6 +80,17 @@ its only limit is weekly GPU hours, which a call count does not measure. A
 dashboard's Kaggle chat refused until 00:00 UTC. Every Kaggle call is still
 audited and still counted as having left the machine.
 
+### The session is reached directly, trusting certifi only (2026-12-08)
+
+Every connection to the session host (kernel listing, setup's calls, the
+kernel socket) uses `kaggle.session_tls()`, and `SessionConnection` sets
+`proxy=None` itself. Antigravity's agent starts commands with `SSL_CERT_FILE`
+pointing at its own proxy's CA. Python's default context reads that variable,
+so an API it had started failed every check in 0.05 s as "unreachable", and a
+freshly pasted link was never saved (2026-12-07 and 2026-12-08). The session
+URL is a credential: nothing inherited from the environment chooses whom it
+is trusted to or which proxy sees it. `tests/test_kaggle_session_tls.py`.
+
 ## §7: LLM provider abstraction
 
 Implementations: `OllamaProvider`, `OllamaCloudProvider`, `GeminiProvider`,

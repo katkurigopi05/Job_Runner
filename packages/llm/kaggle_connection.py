@@ -23,6 +23,7 @@ from packages.llm.kaggle import (
     KaggleStatus,
     connection_path,
     read_connection,
+    session_tls,
 )
 from packages.llm.provider import LLMError
 
@@ -36,7 +37,9 @@ def discover_kernels(server_url: SecretStr) -> list[UUID]:
     validated = Connection(server_url=server_url, kernel_id=UUID(int=0))
     validated.socket_url()
     url = urlsplit(server_url.get_secret_value().rstrip("/"))
-    client = http.client.HTTPSConnection("kkb-production.jupyter-proxy.kaggle.net", timeout=20)
+    client = http.client.HTTPSConnection(
+        "kkb-production.jupyter-proxy.kaggle.net", timeout=20, context=session_tls()
+    )
     try:
         client.request("GET", url.path + "/api/kernels")
         response = client.getresponse()

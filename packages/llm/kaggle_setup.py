@@ -195,7 +195,7 @@ class Session:
         self._base = urlsplit(server_url.get_secret_value().rstrip("/")).path + "/api/kernels"
 
     def _call(self, method: str, suffix: str = "", body: dict[str, Any] | None = None) -> Any:
-        client = http.client.HTTPSConnection(SESSION_HOST, timeout=30)
+        client = http.client.HTTPSConnection(SESSION_HOST, timeout=30, context=kaggle.session_tls())
         try:
             headers = {"Content-Type": "application/json"} if body is not None else {}
             payload = json.dumps(body) if body is not None else None
@@ -273,7 +273,6 @@ async def _send(
                 logger=kaggle._TRANSPORT_LOG,
                 open_timeout=30,
                 max_size=8 * 1024 * 1024,
-                proxy=None,
             ) as socket:
                 await socket.send(json.dumps(request))
                 while True:
