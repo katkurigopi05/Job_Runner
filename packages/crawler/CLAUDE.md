@@ -925,24 +925,30 @@ Workday at once instead of 210 boards knocking within a minute, and a pool can
 never reach every tenant at once again.
 
 - **`ratelimit.SHARED_ZONES`** lists `myworkdayjobs.com`, and `budget_key` maps
-  every host under it to the zone. Only the limiter uses it (pace, Crawl-delay,
-  a 429's backoff, the busy check). robots.txt and redirects stay per host.
-  The zone gets the ordinary floor, never `SHARED_API_HOSTS`' 2 s, so this
-  narrows §2.6. A 429 from any company backs every Workday company off.
-- **At most `defer.ZONE_BOARDS_AT_ONCE` (2) Workday boards are read at once**;
-  the rest are handed back for `ZONE_RECHECK_S` and do not spend retries. With
-  one counter, five interleaved boards put a 100-page board past the 1,800 s
-  task limit, and every worker would wait on Workday while other boards queued.
+  every host under it to the zone. A 429 or `Retry-After` from any company is
+  recorded against the zone, and both limiters fold a zone backoff into every
+  company's wait, so one refusal backs all of Workday off. robots.txt,
+  redirects, Crawl-delay and pacing stay per host.
+- **Paced per company since 2026-12-08** (owner: "we need solution"). From
+  2026-11-23 the zone was also paced as one host at 5 s: all of Workday got 12
+  requests a minute, and 197 boards (about 1,670 pages) took 2.5 to 3.5 hours
+  while Cloudflare refused 4 times in an afternoon. Each company now keeps
+  §2.6's 5 s on its own counter, which is §2.6 as written.
+- **At most `defer.zone_boards_at_once()` Workday boards are read at once**
+  (`CRAWLER_ZONE_BOARDS_AT_ONCE`, 8; 2 until 2026-12-08). This is what keeps
+  the 2026-11-23 burst (about 210 tenants within a second) from recurring: 8
+  boards at 5 s is at most 1.6 requests a second to the zone. The rest are
+  handed back for `ZONE_RECHECK_S` and do not spend retries.
 - **A board counts only the boards claimed before it** (`locked_at`, then id).
   On 2026-12-03 the 20 boards left from a pass had all been handed back at
   once, so they came due together, each saw the other 19 running, and all 20
   were handed back every two minutes for over an hour without a board read.
-  Counted in claim order, the first two of a burst go ahead.
+  Counted in claim order, the first boards of a burst go ahead, up to the cap.
 - **Cost:** a full Workday read is about 3,200 requests (2,160 list pages,
-  1,065 details), about 4.5 hours at 5 s. The description backfill is paced by
-  the same zone counter, so a Workday backfill takes longer too.
-- **Not done:** pacing per data centre (`wd1`, `wd5`) would halve that. The
-  429s reached wd1 and wd5 in the same second, so the zone is the unit Workday
-  answers as.
+  1,065 details): about 4.5 hours with one zone counter, and about an eighth
+  of that with 8 boards on their own counters. The description backfill is
+  paced per host too, and still backs off with the zone.
+- **If the 429s come back:** lower `CRAWLER_ZONE_BOARDS_AT_ONCE`. At 1 it is
+  one board at a time; the zone backoff applies at every setting.
 
 `tests/test_workday_zone.py`.

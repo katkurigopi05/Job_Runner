@@ -251,14 +251,14 @@ class PoliteFetcher:
                 decision = await self.robots.check(next_url)  # type: ignore[union-attr]
                 if not decision.allowed:
                     raise Blocked(f"{next_url}: {decision.reason} (redirected from {host})")
-                await self.rate_limiter.acquire(budget_key(next_host))  # type: ignore[union-attr]
+                await self.rate_limiter.acquire(next_host)  # type: ignore[union-attr]
                 log.info("followed_cross_host_redirect", frm=host, to=next_host)
                 host = next_host
             else:
                 # Same machine, so no second robots fetch and no second wait —
                 # the hop is part of one logical request. It still cost the
                 # server a round trip, so it is recorded.
-                await self.rate_limiter.record(budget_key(host))  # type: ignore[union-attr]
+                await self.rate_limiter.record(host)  # type: ignore[union-attr]
 
             url = next_url
 
@@ -297,9 +297,9 @@ class PoliteFetcher:
         # Recorded against *this host*. Writing it to `delay_seconds` would
         # make one slow site's crawl-delay the delay for every other site in
         # the registry, which is not what that site asked for. A host in a
-        # zone (`ratelimit.SHARED_ZONES`) is paced as the zone, so its
-        # crawl-delay is the zone's too.
-        budget = budget_key(host)
+        # zone (`ratelimit.SHARED_ZONES`) is paced as itself; only a 429 is
+        # the zone's.
+        budget = host
         current = self.rate_limiter.delay_for(budget)
         if decision.crawl_delay and decision.crawl_delay > current:
             log.info(
