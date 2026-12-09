@@ -180,8 +180,8 @@ def test_a_prompt_that_cannot_fit_is_refused_before_generation():
 
 
 def test_a_prompt_longer_than_the_old_context_still_fits():
-    """32,589 tokens answered at 32,768 on 2026-12-08; it has to reach the model."""
-    fake = FakeServer(prompt_tokens=31_000)
+    """130,880 tokens answered at 131,072 on 2026-12-08; it has to reach the model."""
+    fake = FakeServer(prompt_tokens=130_048)
     complete = helper.install(IDENTITY, server=fake)
     key = str(uuid4())
     complete.submit(key, payload(max_tokens=1024))

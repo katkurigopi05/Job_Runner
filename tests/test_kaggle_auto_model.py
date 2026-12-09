@@ -331,7 +331,7 @@ def test_each_helper_and_the_provider_agree_on_the_context():
 
     assert kaggle.CONTEXT_TOKENS == {
         kaggle.QWEN38_MODEL: 16384,
-        kaggle.QWEN4_MODEL: 32768,
+        kaggle.QWEN4_MODEL: 131072,
         kaggle.MODEL: 4096,
     }
     assert kaggle.CONTEXT_TOKENS[kaggle.QWEN38_MODEL] == kaggle_qwen38_helper.CONTEXT_TOKENS

@@ -67,11 +67,12 @@ DEFAULT_MODEL = QWEN4_MODEL
 #: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,
 #: and a 15,271-token prompt was answered in 42 s. Qwen4 was measured on
 #: 2026-12-07: 16,384 took 150 MiB a GPU more than 4,096, left 4.6 and 5.2 GiB
-#: free, and answered a 15,554-token prompt in 26 s. It is 32,768 since
-#: 2026-12-08 (owner): left 4.4 and 4.9 GiB free, and answered a 32,589-token
-#: prompt in 30 s, recalling a code from its first line. A helper reporting
-#: another size is not ready.
-CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 32768, MODEL: 4096}
+#: free, and answered a 15,554-token prompt in 26 s. It was 32,768 on
+#: 2026-12-08 (4.4 and 4.9 GiB free, a 32,589-token prompt in 30 s), and is
+#: 131,072 since that evening (owner): a 130,880-token prompt returned the code
+#: on its first line in 176.4 s, leaving 3,171 and 3,775 MiB free. A helper
+#: reporting another size is not ready.
+CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 131072, MODEL: 4096}
 #: What a helper must report about its model, beyond name and context, before
 #: a prompt is sent. Compared by type too, so `True` is not a GPU count.
 IDENTITY: dict[str, dict[str, object]] = {
