@@ -518,10 +518,20 @@ request, plus network time. Fetching 300 details in that cycle would mean
   own window of 2,000 and about eight minutes at 5 s; it lets the 11 boards of
   1,213 to 1,996 postings finish. A first-page total of 2,000 or more is
   still marked truncated (`workday.REPORTED_TOTAL_CEILING`): Workday stops
-  counting there, so Walmart, Accenture and Citi each "have 2,000". Those 17
-  boards need the list split by a facet, which is not built. The first whole
+  counting there, so Walmart, Accenture and Citi each "have 2,000". The first whole
   read of a 2,000-posting board also bound 34,000 parameters in one INSERT,
   past asyncpg's 32,767; `_store` writes in batches.
+- **A board at the ceiling is read one filter value at a time** (2026-12-08,
+  `workday_slices.py`). Thirty boards had sat at 2,000. A first page names
+  the board's filters with a count per value, and `appliedFacets` narrows a
+  list request to one value (checked on NVIDIA: a family of 39 listed 39).
+  NVIDIA said 2,000; its 15 job families (largest 1,608), worker types and
+  time types each added up to 2,653. A filter is used when every value is
+  under 2,000 and another filter adds up to the same total, the evidence
+  that each posting has exactly one value; fewest pages wins. The read
+  closes things only if every slice listed what its filter counted and the
+  distinct postings match the total. Without an agreeing filter, or past
+  `MAX_SLICED_PAGES` (250, about 21 minutes), the board is read as before.
 - **Only the first page names the total.** Every later page says `total: 0`
   (read live on 2026-11-01: 94, then 0). Until then a later page's 0 counted
   as the board shifting mid-walk, so every board longer than one page came
@@ -952,3 +962,22 @@ never reach every tenant at once again.
   one board at a time; the zone backoff applies at every setting.
 
 `tests/test_workday_zone.py`.
+
+## A board holding no IT role is polled weekly (2026-12-08)
+
+The owner reads IT roles only ("we need only IT related jobs ... rest useless
+for me"). On 2026-12-08, 193 of the 783 companies holding open postings held
+no IT or IT-adjacent title (`it_titles.is_it_role` with every
+`ADJACENT_GROUPS`), 35 of them on Workday; Dollar Tree alone was 2,359
+postings, about 120 pages read every pass for nothing.
+
+- **After a successful crawl**, `runs.record_attempt` sets such a board's next
+  poll `CRAWLER_NO_IT_POLL_INTERVAL_S` out (a week; 0 to 30 days, 0 is off),
+  when that is longer than its own interval.
+- **A board with nothing stored keeps its interval.** Nothing stored is
+  nothing known, and a new board has to be read to be judged.
+- **A failing board keeps its backoff**; closed postings do not count.
+- Postings are still stored as before, IT or not, so counts stay whole. A
+  board that starts posting IT roles is seen within the week.
+
+`tests/test_no_it_poll.py`.

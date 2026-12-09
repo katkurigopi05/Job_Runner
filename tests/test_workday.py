@@ -57,14 +57,17 @@ def _fetcher(
     fail_page: int | None = None,
     robots: str = "User-agent: *\nDisallow:",
     later_total: int = 0,
+    refused: dict[int, int] | None = None,
 ):
     """A board of `total` postings, served `PAGE_SIZE` at a time.
 
     Like a real tenant, only the first page carries the board's total: later
     pages report `later_total`, which Workday sends as 0 (read live on
-    2026-11-01, 94 on the first page and 0 on the second).
+    2026-11-01, 94 on the first page and 0 on the second). `refused` maps a
+    page to how many times it answers 429 before it answers.
     """
     calls: list[int] = []
+    refusals = dict(refused or {})
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/robots.txt":
@@ -79,6 +82,9 @@ def _fetcher(
         calls.append(offset)
         if fail_page is not None and page == fail_page:
             return httpx.Response(500, text="boom")
+        if refusals.get(page, 0) > 0:
+            refusals[page] -= 1
+            return httpx.Response(429, text="slow down")
         jobs = [_job(n) for n in range(offset, min(offset + PAGE_SIZE, total))]
         reported = total if offset == 0 else later_total
         return httpx.Response(200, text=json.dumps({"total": reported, "jobPostings": jobs}))
@@ -226,6 +232,41 @@ async def test_a_failed_page_abandons_the_whole_board() -> None:
 
     with pytest.raises(WorkdayBoardError, match="HTTP 500"):
         await WorkdayExtractor().collect(fetcher, SLUG)
+
+
+async def test_a_page_refused_with_429_is_asked_again_after_the_pause() -> None:
+    """A 429 asks for a pause, not for the board to be thrown away.
+
+    On 2026-12-08 each 429 restarted a board from its first page, so a board
+    most of the way read was read again from the start after the pause.
+    """
+    # Arrange: page 3 answers 429 twice before it answers.
+    fetcher, calls = _fetcher(total=95, refused={3: 2})
+
+    # Act
+    pages = await WorkdayExtractor().collect(fetcher, SLUG)
+
+    # Assert: read whole, page 3 asked for three times, and the pause kept.
+    assert len(pages.postings) == 95
+    assert pages.truncated is False
+    assert calls.count(3 * PAGE_SIZE) == 3
+    assert pages.waited_seconds >= 2 * 60
+
+
+async def test_a_page_refused_three_times_abandons_the_board() -> None:
+    fetcher, _ = _fetcher(total=95, refused={3: 3})
+
+    with pytest.raises(WorkdayBoardError, match="HTTP 429"):
+        await WorkdayExtractor().collect(fetcher, SLUG)
+
+
+async def test_a_page_that_fails_is_not_asked_again() -> None:
+    fetcher, calls = _fetcher(total=95, fail_page=2)
+
+    with pytest.raises(WorkdayBoardError):
+        await WorkdayExtractor().collect(fetcher, SLUG)
+
+    assert calls.count(2 * PAGE_SIZE) == 1
 
 
 async def test_a_first_page_with_no_total_is_a_failure() -> None:
