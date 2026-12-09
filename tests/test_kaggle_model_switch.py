@@ -91,7 +91,7 @@ async def test_chosen_qwen4_answers_when_its_helper_is_ready(monkeypatch):
     monkeypatch.setattr(chosen, "_exchange", AsyncMock(return_value={"helpers": [report(QWEN4)]}))
     status = await chosen.health()
     assert status.state == "ready" and status.model == chosen.model == QWEN4
-    assert status.context_tokens == 32768 and status.agent_slots == 1
+    assert status.context_tokens == 131072 and status.agent_slots == 1
     assert kaggle.MODEL_LABELS[QWEN4] in status.detail
 
 
@@ -354,7 +354,7 @@ async def test_models_lists_both_choices_the_saved_one_and_the_default(dashboard
     assert body["chosen"] == QWEN27
     assert body["default"] == QWEN4
     assert [row["id"] for row in body["models"]] == [QWEN4, QWEN27]
-    assert [row["context_tokens"] for row in body["models"]] == [32768, 16384]
+    assert [row["context_tokens"] for row in body["models"]] == [131072, 16384]
     assert body["models"][0]["label"] == kaggle.MODEL_LABELS[QWEN4]
 
 

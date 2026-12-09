@@ -124,7 +124,7 @@ The manual steps below do the same by hand.
 
 Requests use the authenticated Jupyter kernel channel and an installed helper;
 questions are JSON data, never Python source. Prompt and answer together must
-fit the loaded model's context: 32,768 tokens for Qwen4 35B-A3B (since
+fit the loaded model's context: 131,072 tokens for Qwen4 35B-A3B (since
 2026-12-08), 16,384 for Qwen3.8 27B, 4,096 for Qwen3 8B. An answer is at most 1,024 tokens. Notebook execution history is
 disabled for these requests.
 No public inference endpoint or tunnel is opened. The transport logger is
