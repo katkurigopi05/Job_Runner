@@ -29,6 +29,7 @@ from sqlalchemy import String, cast, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from packages.core.config import get_settings
 from packages.core.enums import QueueTaskStatus
 from packages.core.models import Company, QueueTask
 from packages.core.queue import ClaimedTask, ClaimOwnershipLost, TaskDeferred, defer_task
@@ -81,7 +82,8 @@ async def defer_if_host_busy(
     threshold = DEFAULT_THRESHOLD_S if threshold_s is None else threshold_s
     bound = MAX_DEFERRALS if max_deferrals is None else max_deferrals
 
-    host = budget_key(host_key(url))
+    # The host's own counter; `wait_for` folds in a backoff on its zone.
+    host = host_key(url)
     payload = dict(claimed.task.payload_json or {})
     deferrals = int(payload.get("deferrals", 0))
     if deferrals >= bound:
@@ -107,15 +109,17 @@ async def defer_if_host_busy(
     raise TaskDeferred(f"{host} busy for {waiting:.1f}s", run_after=run_after)
 
 
-#: Boards of one zone (`ratelimit.SHARED_ZONES`) read at once.
-#:
-#: A zone is one counter, so every board in it shares one request every few
-#: seconds, and `defer_if_host_busy` stops handing a task back after
-#: `MAX_DEFERRALS`. Without this bound each free worker would end up holding a
-#: Workday board, every other company would wait behind them, and with five
-#: boards interleaved a 100-page board takes longer than its task's time limit.
-#: Two keeps the largest board inside that limit.
-ZONE_BOARDS_AT_ONCE = 2
+def zone_boards_at_once() -> int:
+    """Boards of one zone (`ratelimit.SHARED_ZONES`) read at once.
+
+    Each company in a zone is paced on its own counter, and a 429 from any of
+    them backs them all off, so this cap is what bounds the requests the zone
+    sees. Without it every free worker could hold a Workday board, as about
+    210 did within a second on 2026-11-23. `CRAWLER_ZONE_BOARDS_AT_ONCE`, 8.
+    Until 2026-12-08 it was 2, with the whole zone paced as one host.
+    """
+    return get_settings().crawler_zone_boards_at_once
+
 
 #: How long a board waiting for its zone is handed back for. A Workday board
 #: takes a few minutes to read, so looking more often only spins the queue.
@@ -130,7 +134,7 @@ async def defer_if_zone_full(
     ats_type: str,
     now: datetime | None = None,
 ) -> None:
-    """Hand the task back while `ZONE_BOARDS_AT_ONCE` boards of its zone are read.
+    """Hand the task back while `zone_boards_at_once()` boards of its zone are read.
 
     Raises `TaskDeferred` when it does, as `defer_if_host_busy` does. A zone's
     boards are one ATS's, so the boards being read are this kind's running
@@ -174,7 +178,7 @@ async def defer_if_zone_full(
             Company.ats_type == ats_type,
         )
     )
-    if (reading or 0) < ZONE_BOARDS_AT_ONCE:
+    if (reading or 0) < zone_boards_at_once():
         return
     run_after = current + timedelta(seconds=ZONE_RECHECK_S)
     if not await defer_task(session, claimed, run_after=run_after):

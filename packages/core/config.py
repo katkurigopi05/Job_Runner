@@ -291,6 +291,11 @@ class Settings(BaseSettings):
     #: 5 to 60 s, owner's range (2026-11-02); `ratelimit.MIN_DELAY_SECONDS` and
     #: `MAX_CONFIGURED_DELAY_SECONDS` hold the same two numbers.
     crawler_min_delay_s: int = Field(default=5, ge=5, le=60)
+    #: Boards of one zone (`ratelimit.SHARED_ZONES`, Workday) read at once. Each
+    #: company is paced at the floor on its own, so this is what bounds the
+    #: requests the zone sees: 8 boards at 5 s is at most 1.6 a second
+    #: (owner, 2026-12-08). It replaced pacing all of Workday as one host.
+    crawler_zone_boards_at_once: int = Field(default=8, ge=1, le=40)
 
     #: Connection pooling for the crawler's HTTP client.
     #:
