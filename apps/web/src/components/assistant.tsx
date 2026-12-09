@@ -12,6 +12,7 @@ import { KaggleConnection } from "@/components/kaggle-connection";
 import { AssistantPrompts } from "@/components/assistant-prompts";
 import { AssistantRecents, useRecents } from "@/components/assistant-recents";
 import { ReplyText } from "@/components/reply-text";
+import { CITATION_LINK, POSTING_LINK } from "@/lib/external";
 import { historyFrom } from "@/lib/chat-history";
 import { newChatId } from "@/lib/chat-recents";
 import { readFrames } from "@/lib/chat-stream";
@@ -432,6 +433,7 @@ function remembered(body: Reply): string {
 function answeredBy(body: Reply): string {
   if (body.provider === "refused") return "refused · this one comes from your profile";
   if (body.provider === "crawler") return "crawler · started from your command, no model asked";
+  if (body.provider === "brave") return "searched employer job boards with Brave";
   if (body.provider === "chart") return "chart · drawn from your applications, no model asked";
   // `body.local` is computed server-side from the model, not inferred from the
   // provider name: an Ollama-served `:cloud` model is not local, and the
@@ -661,7 +663,7 @@ export function Assistant({
                 </span>
                 <span className="min-w-5 text-xs">{webSearch ? "On" : "Off"}</span>
               </button>
-              <span className="text-xs text-ink-faint">Brave Search for general questions</span>
+              <span className="text-xs text-ink-faint">Brave Search · ask “find 10 data scientist postings from the web”</span>
             </div>
             <KaggleConnection />
           </>
@@ -777,7 +779,7 @@ export function Assistant({
                 <ul aria-label="Web sources" className="mt-1 space-y-1 text-xs">
                   {turn.webSources.map((source, i) => (
                     <li key={source.url}>
-                      <a href={source.url} target="_blank" rel="noopener noreferrer" className="underline">
+                      <a href={source.url} {...(turn.provider === "brave" ? POSTING_LINK : CITATION_LINK)} className="underline">
                         [W{i + 1}] {source.title}
                       </a>
                     </li>

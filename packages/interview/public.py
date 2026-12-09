@@ -135,14 +135,14 @@ def public_query(snapshot: Snapshot, intent: str) -> str:
     return " ".join(part.strip() for part in parts if part.strip())
 
 
-async def brave_results(query: str) -> list[WebSource]:
+async def brave_results(query: str, *, count: int = 4) -> list[WebSource]:
     token = get_settings().interview_brave_api_key
     if not token or not query:
         return []
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
         response = await client.get(
             "https://api.search.brave.com/res/v1/web/search",
-            params={"q": query, "count": 4, "text_decorations": "false"},
+            params={"q": query, "count": count, "text_decorations": "false"},
             headers={"X-Subscription-Token": token.get_secret_value()},
         )
         response.raise_for_status()
@@ -151,7 +151,7 @@ async def brave_results(query: str) -> list[WebSource]:
     if not isinstance(web, dict) or not isinstance(web.get("results", []), list):
         raise ValueError("Invalid Brave Search response")
     results: dict[str, WebSource] = {}
-    for row in web.get("results", [])[:4]:
+    for row in web.get("results", [])[:count]:
         if not isinstance(row, dict) or not isinstance(row.get("url"), str):
             continue
         try:

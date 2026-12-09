@@ -17,7 +17,11 @@ The **Web search** switch starts on. Turn it off before sending a
 question to skip the lookup. For general model answers the API searches with terms
 from the current question, masking known contacts and removing URLs. It includes
 up to four result snippets in the prompt and shows their links beneath the answer.
-Local fact, posting selection, and graph answers use their existing sources.
+To find postings directly from employer job boards, ask “search any 10 postings
+related to data scientist from the web.” The API searches Brave for individual
+Greenhouse, Lever, and Ashby posting links and shows up to the requested number
+(20 per request). The count includes only distinct links whose current posting ID and title could
+be confirmed on the employer board. Ordinary saved-posting questions use the local feed.
 
 Set `INTERVIEW_BRAVE_API_KEY` in the API's private environment and restart the
 API to load the key. Chat and interview research share this credential. When the

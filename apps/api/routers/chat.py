@@ -1037,15 +1037,16 @@ async def prepare(
             grounded=False,
         )
 
+    web_postings = chat_web.requests_web_postings(question)
     # "run crawler", "find new jobs": a command, acted on in code before any
     # provider is chosen, so it reaches no model whichever one is selected.
-    if asks_to_crawl(question):
+    if not web_postings and asks_to_crawl(question):
         return await _start_crawl(session)
 
     # "chart my applications by status": drawn from the database in code. A
     # model may repeat numbers and may derive none, so it is not asked to
     # draw any (`apps/api/chat_figures.py`).
-    if asks_for_chart(question):
+    if not web_postings and asks_for_chart(question):
         return await chart_reply(session, question)
 
     settings = get_settings()
@@ -1059,6 +1060,9 @@ async def prepare(
 
     if access := chat_web.access_answer(question, selected, body.web_search):
         return ChatReply(reply=access, provider="facts", grounded=True, shared_mail=False)
+
+    if web_postings:
+        return await chat_web.posting_reply(session, question, selected, body.web_search)
 
     # Explicit personal relationship questions traverse current source facts.
     # The model selects only existing paths; local rendering restores project

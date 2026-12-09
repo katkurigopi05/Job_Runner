@@ -122,3 +122,72 @@ async def test_access_question_uses_current_settings(monkeypatch, provider, enab
         chat_web.access_answer("Can you search the web for Python releases?", provider, enabled)
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("search any 10 posting related to data scientist from web", True),
+        ("find new jobs from the web for Python", True),
+        ("search the web for 7 data engineer positions", True),
+        ("find online marketing jobs", False),
+        ("show web developer jobs", False),
+        ("search web developer jobs", False),
+        ("find jobs without searching the web", False),
+    ],
+)
+def test_web_posting_intent(message, expected):
+    assert chat_web.requests_web_postings(message) is expected
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_web_posting_request_precedes_posting_retrieval(monkeypatch, enabled):
+    question = "search any 10 posting related to data scientist from web"
+    monkeypatch.setattr(
+        chat_web, "get_settings", lambda: SimpleNamespace(interview_brave_api_key="test")
+    )
+    monkeypatch.setattr(chat_web, "read_identifiers", AsyncMock(return_value=Identifiers()))
+    root = "https://job-boards.greenhouse.io/example"
+    rows = [
+        WebSource(title="Data scientist", snippet="", url=f"{root}/jobs/{i}") for i in range(12)
+    ]
+
+    async def listed(fetcher, host, path, source):
+        return source
+
+    monkeypatch.setattr(chat_web, "_listed", listed)
+    search = AsyncMock(return_value=[SOURCE, rows[0], *rows])
+    monkeypatch.setattr(chat_web, "brave_results", search)
+    reply = await chat.prepare(
+        ChatRequest(message=question, provider="kaggle", web_search=enabled), None
+    )
+    assert reply.postings_searched == 0
+    if enabled:
+        assert reply.web_sources == rows[:10]
+        assert reply.provider == "brave"
+        search.assert_awaited_once_with("site:job-boards.greenhouse.io data scientist", count=20)
+    else:
+        assert "off" in reply.reply
+        search.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("board_title", "expected"), [("Data Scientist", True), ("Computer Scientist", False)]
+)
+async def test_live_posting_title_must_still_match(board_title, expected):
+    import json
+
+    source = WebSource(
+        url="https://job-boards.greenhouse.io/example/jobs/7",
+        title="Job Application for Data Scientist at Example",
+        snippet="",
+    )
+    result = SimpleNamespace(ok=True, text=json.dumps({"id": 7, "title": board_title}))
+    fetcher = SimpleNamespace(fetch=AsyncMock(return_value=result))
+    current = await chat_web._listed(fetcher, "job-boards.greenhouse.io", "/example/jobs/7", source)
+    assert bool(current) == expected
+    result.ok = False
+    assert (
+        await chat_web._listed(fetcher, "job-boards.greenhouse.io", "/example/jobs/7", source)
+        is None
+    )
