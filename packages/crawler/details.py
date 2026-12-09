@@ -51,6 +51,10 @@ class BoardPages:
     #: True when a page limit stopped the walk before the board ended, or the
     #: board disagreed with itself. The caller must not close anything then.
     truncated: bool = False
+    #: True when part of the board was left unread on purpose: a big Workday
+    #: board read for its IT families only (`workday_it`). Nothing closes, as
+    #: for `truncated`, but it is not a fault and does not back the board off.
+    partial: bool = False
 
     @property
     def body(self) -> str:
