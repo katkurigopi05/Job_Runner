@@ -34,7 +34,7 @@ from packages.core.config import Settings, get_settings
 from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import AssemblyOptions, render_resume
-from packages.tailor.cache import MODE_STAMP
+from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import TailorResult
 from packages.tailor.skills import reorder_skills
@@ -233,6 +233,7 @@ async def publish_tailored(
     # (`cache.mode_of`); the cache key says the same and cannot be read back.
     stored_json = tailored.model_dump(mode="json")
     stored_json[MODE_STAMP] = str(mode)
+    stored_json[UNVERIFIED_STAMP] = result.unverified
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
     stored_json[STYLE_STAMP] = rendered.stamp()

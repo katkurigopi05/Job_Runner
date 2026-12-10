@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import structlog
 
@@ -86,7 +87,7 @@ _REQUIRED_MARKERS = ("*", "(required)", "required")
 
 #: `boards.greenhouse.io/acme/jobs/1234` or `job-boards.greenhouse.io/acme/jobs/1234`
 _URL_RE = re.compile(
-    r"^https?://(?:job-)?boards\.greenhouse\.io/(?P<company>[^/]+)/jobs/(?P<job_id>\d+)",
+    r"^https?://(?:job-)?boards\.greenhouse\.io/(?P<company>[^/]+)/jobs/(?P<job_id>\d+)(?=/|[?#]|$)",
     re.IGNORECASE,
 )
 #: The form a company embeds in its own careers page: an address on
@@ -169,7 +170,13 @@ class GreenhouseAdapter:
     @staticmethod
     def external_id(url: str) -> str | None:
         match = _URL_RE.match(url)
-        return match.group("job_id") if match else None
+        if match:
+            return match.group("job_id")
+        if _EMBED_RE.match(url):
+            tokens = parse_qs(urlsplit(url).query).get("token", [])
+            if len(tokens) == 1 and tokens[0].isascii() and tokens[0].isdigit():
+                return tokens[0]
+        return None
 
     @staticmethod
     def company_slug(url: str) -> str | None:

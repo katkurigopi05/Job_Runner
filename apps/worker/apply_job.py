@@ -36,13 +36,15 @@ from packages.ats.base import (
     ParsedPosting,
     PostingGone,
     Question,
+    QuestionKind,
     SiteError,
     UnsupportedSiteError,
 )
-from packages.ats.navigate import open_application, over_https
+from packages.ats.navigate import open_application, over_https, verify_application_destination
 from packages.ats.registry import adapter_for
 from packages.ats.screen import ScreenReport, screen
 from packages.core import submissions
+from packages.core.application_review import file_fingerprint, fingerprint
 from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.models import (
@@ -64,7 +66,7 @@ from packages.llm import router as llm_router
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
-from packages.tailor.cache import find_cached, mode_of, tailoring_key
+from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.readiness import assess
 
@@ -233,6 +235,17 @@ async def _run_pipeline(
 
         # Answers the owner supplied at review, if this is a resumed run.
         review = application.review_json or {}
+        form = fingerprint(
+            sorted(
+                (q.model_dump(mode="json", exclude={"selector"}) for q in questions),
+                key=lambda field: field["key"],
+            )
+        )
+        previous_packet = review.get("packet")
+        if previous_packet is not None and previous_packet["form"] != form:
+            # The ATS can reuse a field key for a different question.
+            review = {**review, "owner_answers": {}}
+            application.review_json = review
         owner_answers = review.get("owner_answers") or {}
 
         # §9 Phase 3 — before the fill, not after it. This ran after
@@ -243,7 +256,12 @@ async def _run_pipeline(
         # comment here claimed the opposite and the review screen showed a diff
         # of a file nobody sent. Tailoring has to finish before there is
         # anything worth uploading.
-        diff = await _tailor(session, application, profile, posting)
+        if review.get("owner_approved") and previous_packet is not None:
+            # The reviewed attachment is already on the application. A fresh
+            # render can change its bytes even when the inputs are the same.
+            diff = review.get("resume_diff")
+        else:
+            diff = await _tailor(session, application, profile, posting)
         await _review_github_code(session, application, posting.description_raw or "")
 
         # Same rule as the résumé above, for the same reason: the document has
@@ -273,7 +291,25 @@ async def _run_pipeline(
             # rules do. Three adapters carried one and nothing asked.
             ats=adapter.name,
         )
+        file_fields = {q.key for q in questions if q.kind is QuestionKind.FILE}
+        answer_digests = {
+            key: file_fingerprint(str(value)) if key in file_fields else fingerprint(value)
+            for key, value in answers.items()
+        }
+        verify_application_destination(adapter, page.url, application.url)
         report = await adapter.fill(page, answers)
+        filled = {field.key for field in report.filled}
+        packet = {
+            "form": form,
+            "answers": {key: value for key, value in answer_digests.items() if key in filled},
+            "answer_fields": sorted({q.key for q in questions}),
+            "file_fields": sorted(file_fields),
+            "resume_fields": sorted(
+                key
+                for key in file_fields & filled
+                if resume_path and answers.get(key) == resume_path
+            ),
+        }
 
         source = {}
         if resume is not None and any(
@@ -287,6 +323,7 @@ async def _run_pipeline(
             }
         source["posting"] = await _submission_posting(session, application, posting)
         report.screenshot_ref = await _capture(page, application, "filled-form.png")
+        verify_application_destination(adapter, page.url, application.url)
 
         await _decide(
             session,
@@ -299,6 +336,7 @@ async def _run_pipeline(
             screening=screening,
             cover_letter=letter,
             submission_sources=source,
+            packet=packet,
         )
 
 
@@ -1098,16 +1136,9 @@ async def _decide(
     screening: ScreenReport | None = None,
     cover_letter: dict[str, Any] | None = None,
     submission_sources: dict[str, Any] | None = None,
+    packet: dict[str, Any] | None = None,
 ) -> None:
-    """Park for review, or submit — the approval gate.
-
-    Three independent conditions must all hold before anything is sent:
-    every required question is answered, AUTO_SUBMIT is on, and this profile
-    opted in. Otherwise the run stops with the form filled and screenshotted.
-
-    A knock-out finding stops the *unattended* path as a fourth condition —
-    see below. It never overrides the owner's own approval.
-    """
+    """Submit a complete, approved packet or enforce the unattended-submit rules."""
     settings = get_settings()
 
     application.review_json = {
@@ -1128,6 +1159,7 @@ async def _decide(
         # asked and got none looks identical to a form that never asked, and
         # writing it by hand is the owner's call.
         "cover_letter": cover_letter,
+        "packet": packet,
         # §25/§44/§53 — the composite the owner reads before approving, the
         # band that makes the float legible, and the list of things stopping
         # this from being sendable. Written here rather than computed by the
@@ -1139,13 +1171,32 @@ async def _decide(
         ),
     }
 
-    if not report.is_complete:
+    review = application.review_json
+    approved_packet = review.get("approved_packet") or {}
+    approval_changed = (
+        review.get("owner_approved")
+        and packet is not None
+        and (
+            packet["form"] != approved_packet.get("form")
+            or packet["answers"] != approved_packet.get("answers")
+        )
+    )
+    if approval_changed:
+        review = {**review, "owner_approved": False, "approved_packet": None}
+
+    if approval_changed or not report.is_complete:
+        reason = (
+            "application packet changed since approval; review it again"
+            if approval_changed
+            else "required questions could not be answered"
+        )
+        application.review_json = {**review, "reason": reason}
         await transition(
             session,
             application,
             ApplicationStatus.NEEDS_REVIEW,
             payload={
-                "reason": "required questions could not be answered",
+                "reason": reason,
                 "questions": [q.question for q in report.unanswered if q.required],
             },
         )
@@ -1157,6 +1208,19 @@ async def _decide(
     # and re-applying them here would park an approved application forever.
     if (application.review_json or {}).get("owner_approved"):
         await _submit(session, application, adapter, page, submission_sources=submission_sources)
+        return
+
+    uploaded = (submission_sources or {}).get("resume", {}).get("parsed") or {}
+    if MODE_STAMP in uploaded and uploaded.get(UNVERIFIED_STAMP) != 0:
+        reason = (
+            "the résumé contains unverified rewrites"
+            if uploaded.get(UNVERIFIED_STAMP)
+            else "the tailored résumé has no recorded verification result"
+        )
+        application.review_json = {**review, "reason": reason}
+        await transition(
+            session, application, ApplicationStatus.NEEDS_REVIEW, payload={"reason": reason}
+        )
         return
 
     # A knock-out is a question whose honest answer from this profile likely
