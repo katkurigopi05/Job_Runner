@@ -8,9 +8,11 @@ from pydantic import ValidationError
 from apps.api.answer_support import AnswerReview, freeze, score
 
 
-def example(answer="Streamco requires Kafka [P1].\n\nThere are 12 matches."):
+def example(
+    answer="Streamco requires Kafka [P1].\n\nThere are 12 matches.", *, case_id="kafka-required"
+):
     return freeze(
-        case_id="kafka-required",
+        case_id=case_id,
         system="Use the evidence.",
         prompt="P1: Kafka: named under tooling, not required.\nMATCHES: 12",
         answer=answer,
@@ -133,6 +135,59 @@ def test_cli_prints_aggregates_and_does_not_leak_invalid_private_text(
     with pytest.raises(SystemExit):
         cli.main()
     assert "storage_root" in capsys.readouterr().err
+
+
+def test_cli_scores_first_any_and_every_attempt_without_counting_nonfactual_only(
+    tmp_path, monkeypatch, capsys
+):
+    from types import SimpleNamespace
+
+    from scripts import score_answer_support as cli
+
+    outcomes = {
+        "first-and-second": ("supported", "supported"),
+        "second-only": ("unsupported", "supported"),
+        "no-factual-claims": ("non_factual", "non_factual"),
+    }
+    records = []
+    for case, verdicts in outcomes.items():
+        for repeat, verdict in enumerate(verdicts, 1):
+            record = example("12 matches.", case_id=f"{case}:baseline:{repeat}")
+            records.append(
+                grade(record, 0, verdict, "MATCHES: 12" if verdict == "supported" else None)
+            )
+
+    path = tmp_path / "repeated.json"
+    path.write_text(json.dumps([record.model_dump() for record in reversed(records)]))
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(storage_root=tmp_path))
+    monkeypatch.setattr("sys.argv", ["score", str(path), "--repeats", "2"])
+    assert cli.main() == 0
+    assert json.loads(capsys.readouterr().out)["attempt_support"] == {
+        "questions": 3,
+        "repeats": 2,
+        "pending_attempts": 0,
+        "first_attempt_support_rate": 1 / 3,
+        "any_attempt_support_rate": 2 / 3,
+        "every_attempt_support_rate": 1 / 3,
+    }
+
+
+def test_ungraded_attempts_hide_rates_and_incomplete_cohorts_raise():
+    from scripts.score_answer_support import attempt_support
+
+    pending = example("12 matches.", case_id="question:baseline:1")
+    completed = example("12 matches.", case_id="question:baseline:2")
+    completed = grade(completed, 0, "supported", "MATCHES: 12")
+    assert attempt_support([pending, completed], 2) == {
+        "questions": 1,
+        "repeats": 2,
+        "pending_attempts": 1,
+        "first_attempt_support_rate": None,
+        "any_attempt_support_rate": None,
+        "every_attempt_support_rate": None,
+    }
+    with pytest.raises(ValueError, match="every repeat"):
+        attempt_support([completed], 2)
 
 
 async def test_project_chat_capture_uses_exact_stub_context(client, worker_session, monkeypatch):
