@@ -1319,7 +1319,7 @@ async def prepare(
         web_sources, web_notice = await chat_web.lookup(session, question)
         if web_sources:
             sections.append(
-                "Job_Runner searched Brave live for this question and supplied the results below. "
+                "Job_Runner searched the web for this question and supplied the results below. "
                 "Cite the matching [W#] when using a web result.\n"
                 + "\n".join(
                     f"[W{i}] {source.title} — {source.snippet}"
