@@ -14,7 +14,11 @@ export interface WebSource {
   url: string;
 }
 
-/** Whether a Kaggle question may search the web with Brave. */
+export function isWebPostingReply(provider?: string): boolean {
+  return provider === "brave" || provider === "tavily" || provider === "web";
+}
+
+/** Whether a Kaggle question may search the web online. */
 export function WebSearchSwitch({
   on,
   disabled,
@@ -41,7 +45,7 @@ export function WebSearchSwitch({
         </span>
         <span className="min-w-5 text-xs">{on ? "On" : "Off"}</span>
       </button>
-      <span className="text-xs text-ink-faint">Brave Search · ask “find 10 data scientist postings from the web”</span>
+      <span className="text-xs text-ink-faint">Ask “find 10 data scientist postings from the web”</span>
     </div>
   );
 }

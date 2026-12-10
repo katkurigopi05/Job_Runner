@@ -18,14 +18,18 @@ question to skip the lookup. For general model answers the API searches with ter
 from the current question, masking known contacts and removing URLs. It includes
 up to four result snippets in the prompt and shows their links beneath the answer.
 To find postings directly from employer job boards, ask “search any 10 postings
-related to data scientist from the web.” The API searches Brave for individual
+related to data scientist from the web.” The API searches for individual
 Greenhouse, Lever, and Ashby posting links and shows up to the requested number
 (20 per request). The count includes only distinct links whose current posting ID and title could
 be confirmed on the employer board. Ordinary saved-posting questions use the local feed.
 
-Set `INTERVIEW_BRAVE_API_KEY` in the API's private environment and restart the
-API to load the key. Chat and interview research share this credential. When the
-key is missing or search fails, the answer shows a notice.
+Set `INTERVIEW_BRAVE_API_KEY` in the API's private environment for Brave.
+Set `TAVILY_KEYLESS=true` to use rate-limited keyless Tavily as a fallback when
+Brave reaches a billing or rate limit. You can also set `TAVILY_API_KEY` to use
+your Tavily account. If only Tavily is configured, chat uses it directly. Basic
+Search with an API key costs one credit per call. The free Tavily plan provides
+1,000 monthly credits. Restart the API after changing these settings. Interview
+research uses Brave.
 
 ## Run the assistant and targeted tailoring together
 
