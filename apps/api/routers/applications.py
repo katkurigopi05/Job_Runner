@@ -14,6 +14,7 @@ from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.status_stream import stream
 from packages.core import submissions
+from packages.core.application_review import file_fingerprint, fingerprint, with_resume
 from packages.core.completeness import missing_requirements
 from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason
 from packages.core.models import (
@@ -243,11 +244,28 @@ async def review_application(
         # never submit anything.
         review = dict(application.review_json or {})
         review["owner_approved"] = True
+        packet = review.get("packet")
+        answers = body.answers
+        if packet is not None:
+            answers = {
+                key: value for key, value in answers.items() if key in packet["answer_fields"]
+            }
+            approved_answers = {
+                key: file_fingerprint(str(value))
+                if key in packet["file_fields"]
+                else fingerprint(value)
+                for key, value in answers.items()
+                if value not in (None, "")
+            }
+            review["approved_packet"] = {
+                "form": packet["form"],
+                "answers": {**packet["answers"], **approved_answers},
+            }
         # Answers the owner supplied get merged into the review record so the
         # worker can pick them up on resume.
-        if body.answers:
-            review["owner_answers"] = body.answers
-            payload["answered"] = sorted(body.answers)
+        if answers:
+            review["owner_answers"] = {**(review.get("owner_answers") or {}), **answers}
+            payload["answered"] = sorted(answers)
         application.review_json = review
 
         await transition(session, application, ApplicationStatus.RUNNING, payload=payload)
@@ -373,9 +391,13 @@ async def select_tailoring(
     the screen only ever offers two — accepting any id the candidate happens to
     own would be a wider door than the feature needs.
     """
-    application = await session.get(Application, application_id)
+    application = await session.get(Application, application_id, with_for_update=True)
     if application is None:
         raise ApiError(ErrorCode.NOT_FOUND, "application not found")
+    if application.status != ApplicationStatus.NEEDS_REVIEW.value:
+        raise ApiError(
+            ErrorCode.INVALID_STATE, "résumé selection requires an application in review"
+        )
 
     review = application.review_json or {}
     offered = {
@@ -388,6 +410,10 @@ async def select_tailoring(
             ErrorCode.INVALID_REQUEST,
             "that résumé is not one of the compared versions for this application",
         )
+    resume = await session.get(Resume, body.resume_id)
+    if resume is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "compared résumé not found")
+    review = with_resume(review, get_storage().path_for(resume.storage_ref))
 
     application.tailored_resume_id = body.resume_id
     # Pinned for the same reason an owner's edit is: approving re-enters
@@ -510,7 +536,7 @@ async def edit_application_resume(
     already-`submitted` one has sent its file; editing either would change a
     screen without changing anything an employer sees.
     """
-    application = await session.get(Application, application_id)
+    application = await session.get(Application, application_id, with_for_update=True)
     if application is None:
         raise ApiError(ErrorCode.NOT_FOUND, "application not found")
 
@@ -559,7 +585,7 @@ async def edit_application_resume(
             other.base_resume_id = resume.id
 
     application.tailored_resume_id = resume.id
-    review = dict(application.review_json or {})
+    review = with_resume(application.review_json or {}, get_storage().path_for(resume.storage_ref))
     application.review_json = {
         **review,
         # Marked now, not only when the resumed run rewrites this record. The

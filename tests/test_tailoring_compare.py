@@ -23,7 +23,9 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
-from packages.core.models import Candidate, Posting, Profile, Resume, User
+from packages.core.enums import ApplicationStatus
+from packages.core.models import Application, Candidate, Posting, Profile, Resume, User
+from packages.core.state import transition
 from packages.tailor import compare as compare_mod
 from packages.tailor.compare import Candidate as Side
 from packages.tailor.compare import CannotCompare, compare_tailorings
@@ -226,11 +228,20 @@ async def test_comparing_a_queued_application_is_invalid_state(
     assert r.json()["error"]["code"] == "invalid_state"
 
 
+async def _park_for_review(maker, application_id: str) -> None:
+    async with maker() as session:
+        application = await session.get(Application, uuid.UUID(application_id))
+        await transition(session, application, ApplicationStatus.RUNNING)
+        await transition(session, application, ApplicationStatus.NEEDS_REVIEW)
+        await session.commit()
+
+
 async def test_choosing_a_resume_that_was_not_offered_is_refused(
-    client: AsyncClient, complete_candidate
+    client: AsyncClient, complete_candidate, committing_sessionmaker
 ) -> None:
     """This sets the file an employer receives; the screen offers exactly two."""
     created = await client.post("/applications", json={**complete_candidate, "url": APPLY_URL})
+    await _park_for_review(committing_sessionmaker, created.json()["id"])
 
     r = await client.post(
         f"/applications/{created.json()['id']}/tailoring/select",
@@ -239,6 +250,21 @@ async def test_choosing_a_resume_that_was_not_offered_is_refused(
 
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "invalid_request"
+
+
+async def test_choosing_a_resume_before_review_is_invalid_state(
+    client: AsyncClient, complete_candidate
+) -> None:
+    """Only a parked application has a résumé the owner is choosing between."""
+    created = await client.post("/applications", json={**complete_candidate, "url": APPLY_URL})
+
+    r = await client.post(
+        f"/applications/{created.json()['id']}/tailoring/select",
+        json={"resume_id": str(uuid.uuid4())},
+    )
+
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "invalid_state"
 
 
 # --------------------------------------------------------------------------
