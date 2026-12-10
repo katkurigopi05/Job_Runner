@@ -52,5 +52,11 @@ are unscorable and make a report incomplete. Owner/model review counts are
 separate; this is not an owner-validated accuracy result when model grades
 are included. Keep candidate/baseline cohorts and reviewer policies identical.
 
+For a repeated harness run, score one complete stage at a time with `--repeats 3`.
+The report counts the fraction of questions with full factual support on the first,
+any, and every attempt. An attempt needs at least one supported line, and each
+line must be supported or nonfactual. Pending grades leave the attempt rates blank.
+The scorer checks that every question has the requested number of attempts.
+
 No release threshold or default behavior changes with this tooling. A later
 promotion needs a frozen, representative answer set and owner review.
