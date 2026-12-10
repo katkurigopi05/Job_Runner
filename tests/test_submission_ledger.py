@@ -858,7 +858,7 @@ async def test_uncertain_keys_cleared_on_retry_parking_for_required_question(
     assert "submission_uncertain" not in review or not review["submission_uncertain"]
     assert "attempted_at" not in review or not review["attempted_at"]
     assert review.get("reason") != stale_reason
-    assert review.get("owner_approved") is True
+    assert review.get("owner_approved") is False
 
 
 async def test_approve_refused_on_conflict_park(client: AsyncClient, committing_sessionmaker):

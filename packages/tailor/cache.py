@@ -135,6 +135,7 @@ def tailoring_key(
 
 #: The key a published résumé's stored JSON carries its tailoring mode under.
 MODE_STAMP = "tailor_mode"
+UNVERIFIED_STAMP = "tailor_unverified"
 
 
 def mode_of(resume: Resume) -> TailorMode:

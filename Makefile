@@ -204,7 +204,7 @@ GATE1_TESTS := tests/test_greenhouse.py tests/test_greenhouse_har.py \
   tests/test_lever.py tests/test_ashby.py tests/test_workable.py \
   tests/test_application_route.py tests/test_adapter_fill.py \
   tests/test_posting_readiness.py tests/test_answers_use_the_adapters_key_map.py
-GATE2_TESTS := tests/test_gate2.py tests/test_worker.py
+GATE2_TESTS := tests/test_gate2.py tests/test_worker.py tests/test_application_approval.py
 GATE3_TESTS := tests/test_no_fabrication.py tests/test_cover_letter.py \
   tests/test_apply_cover_letter.py tests/test_tailor_cache.py \
   tests/test_apply_uploads_tailored.py

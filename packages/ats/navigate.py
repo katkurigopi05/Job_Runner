@@ -136,12 +136,25 @@ async def open_application(page: Any, adapter: Any, url: str) -> str:
     # away the parse it had just done and spending another request on it.
     if target != url and target != page.url:
         log.info("opening_application_route", ats=adapter.name, url=target)
-        await page.goto(target, wait_until="domcontentloaded")
+        await page.goto(over_https(target), wait_until="domcontentloaded")
 
     _check_still_ours(adapter, page.url, adapter.external_id(url))
 
     await adapter.wait_for_form(page)
+    verify_application_destination(adapter, page.url, url)
     return target
+
+
+def verify_application_destination(adapter: Any, landed_on: str, posting_url: str) -> None:
+    """Require the expected job on an HTTPS ATS page before sending form data."""
+    job_id = adapter.external_id(posting_url)
+    _check_still_ours(adapter, landed_on, job_id)
+    if (
+        urlsplit(landed_on).scheme != "https"
+        or job_id is None
+        or adapter.external_id(landed_on) != job_id
+    ):
+        raise ManualCompletionRequired("application form no longer matches the HTTPS posting")
 
 
 def _check_still_ours(adapter: Any, landed_on: str, external_id: str | None) -> None:
