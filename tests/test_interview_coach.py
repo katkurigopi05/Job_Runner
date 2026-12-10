@@ -315,6 +315,13 @@ async def test_api_media_analysis_and_retake_progress(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # 1. Ephemeral WAV upload -> extracts duration & volume without keeping files on disk.
+    # Without the optional [coach] extra, as CI runs: no Whisper download in a test.
+    local = coach_media.capabilities()
+    monkeypatch.setattr(
+        coach_media,
+        "capabilities",
+        lambda: local.model_copy(update={"faster_whisper": False, "mediapipe": False}),
+    )
     buf = io.BytesIO()
     sr = 16000
     samples = (np.sin(np.linspace(0, 80, sr * 2)) * 6000).astype(np.int16)

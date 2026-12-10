@@ -10,9 +10,7 @@ import {
   fetchCoachContext,
   inferQuestionType,
   sampleVideoLighting,
-  startBrowserSpeechCapture,
   submitCoachReview,
-  type BrowserSpeechSession,
   type CoachAttemptOut,
   type CoachAttemptSummary,
   type CoachContextOut,
@@ -86,7 +84,6 @@ export function InterviewCoachWorkspace({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const speechRef = useRef<BrowserSpeechSession | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
@@ -129,7 +126,6 @@ export function InterviewCoachWorkspace({
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
-      speechRef.current?.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
@@ -191,11 +187,6 @@ export function InterviewCoachWorkspace({
       recorder.start(500);
       setRecording(true);
 
-      speechRef.current = startBrowserSpeechCapture(startedAtRef.current, (seg, allWords) => {
-        setTranscript((prev) => (prev ? `${prev} ${seg}` : seg));
-        setWords(allWords);
-      });
-
       timerRef.current = window.setInterval(() => {
         const secs = Math.floor((performance.now() - startedAtRef.current) / 1000);
         setElapsedSec(secs);
@@ -214,12 +205,6 @@ export function InterviewCoachWorkspace({
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
-    try {
-      speechRef.current?.stop();
-    } catch {
-      /* speech stream already closed */
-    }
-    speechRef.current = null;
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recorderRef.current.stop();
     }
@@ -584,7 +569,7 @@ export function InterviewCoachWorkspace({
                 />
               ) : null}
               <p className="text-xs text-ink-faint">
-                Raw audio/video is analyzed locally for loudness, clipping, pauses, and lighting and discarded immediately — never saved to disk.
+                After you stop, the recording is transcribed on this Mac (faster-whisper) and analyzed for loudness, clipping, pauses, lighting and eye contact, then discarded. The audio never leaves this Mac.
               </p>
             </div>
           ) : null}
@@ -602,14 +587,14 @@ export function InterviewCoachWorkspace({
                 />
               </label>
               <p className="text-xs text-ink-faint">
-                Extracts duration, RMS loudness/clipping, silence pauses, and video lighting locally, then discards the upload.
+                Transcribes the upload on this Mac (faster-whisper) and extracts duration, loudness/clipping, silence pauses, lighting and eye contact, then discards it.
               </p>
             </div>
           ) : null}
 
           {analyzingMedia ? (
             <p role="status" className="font-mono text-xs text-attn-text">
-              Analyzing audio/video signals locally…
+              Transcribing and analyzing on this Mac…
             </p>
           ) : null}
 

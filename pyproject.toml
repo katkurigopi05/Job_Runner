@@ -71,6 +71,9 @@ redis = ["redis==5.2.1"]
 embeddings = ["sentence-transformers>=3"]
 # Optional local STT word timestamps, face-landmark gaze, and readability helper
 # for Interview Coach; without them ffmpeg/Pillow/numpy and pure-Python FK run.
+# faster-whisper is the recorder's only transcript (the browser's speech service
+# is not used: it sends audio off the machine). MediaPipe's face model is fetched
+# once into storage/models/mediapipe/ and checked against a pinned SHA-256.
 coach = ["faster-whisper>=1.1", "mediapipe>=0.10", "textstat>=0.7"]
 dev = [
     "pytest>=8.3",
