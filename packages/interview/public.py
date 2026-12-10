@@ -148,10 +148,16 @@ async def brave_results(query: str, *, count: int = 4) -> list[WebSource]:
         response.raise_for_status()
         data = response.json()
     web = data.get("web", {}) if isinstance(data, dict) else None
-    if not isinstance(web, dict) or not isinstance(web.get("results", []), list):
+    if not isinstance(web, dict):
         raise ValueError("Invalid Brave Search response")
+    return search_sources(web.get("results", []), count=count, snippet_field="description")
+
+
+def search_sources(rows: object, *, count: int, snippet_field: str) -> list[WebSource]:
+    if not isinstance(rows, list):
+        raise ValueError("Invalid search results")
     results: dict[str, WebSource] = {}
-    for row in web.get("results", [])[:count]:
+    for row in rows[:count]:
         if not isinstance(row, dict) or not isinstance(row.get("url"), str):
             continue
         try:
@@ -159,7 +165,7 @@ async def brave_results(query: str, *, count: int = 4) -> list[WebSource]:
         except ValueError:
             continue
         title = " ".join(str(row.get("title") or url).split())[:200]
-        snippet = " ".join(str(row.get("description") or "").split())[:1000]
+        snippet = " ".join(str(row.get(snippet_field) or "").split())[:1000]
         results.setdefault(url, WebSource(url=url, title=title, snippet=snippet))
     return list(results.values())
 

@@ -463,6 +463,8 @@ class Settings(BaseSettings):
     #: Optional second Kaggle call, validated before exposure. Off by default.
     chat_kaggle_prose: bool = False
     interview_brave_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    tavily_keyless: bool = False
 
     #: A second model that re-orders the assistant's top search results
     #: (`matching/rerank.py`): an embedding model or a cross-encoder, and the

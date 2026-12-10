@@ -12,7 +12,7 @@ import { KaggleConnection } from "@/components/kaggle-connection";
 import { AssistantPrompts } from "@/components/assistant-prompts";
 import { AssistantRecents, useRecents } from "@/components/assistant-recents";
 import { ReplyText } from "@/components/reply-text";
-import { WebSearchSwitch, WebSources, type WebSource } from "@/components/assistant-web";
+import { WebSearchSwitch, WebSources, isWebPostingReply, type WebSource } from "@/components/assistant-web";
 import { groupByKind } from "@/lib/group-by-kind";
 import { historyFrom } from "@/lib/chat-history";
 import { newChatId } from "@/lib/chat-recents";
@@ -417,7 +417,7 @@ function remembered(body: Reply): string {
 function answeredBy(body: Reply): string {
   if (body.provider === "refused") return "refused · this one comes from your profile";
   if (body.provider === "crawler") return "crawler · started from your command, no model asked";
-  if (body.provider === "brave") return "searched employer job boards with Brave";
+  if (isWebPostingReply(body.provider)) return "searched employer job boards";
   if (body.provider === "chart") return "chart · drawn from your applications, no model asked";
   // `body.local` is computed server-side from the model, not inferred from the
   // provider name: an Ollama-served `:cloud` model is not local, and the
@@ -741,7 +741,7 @@ export function Assistant({
                   {turn.role === "assistant" ? <ReplyText text={turn.text} /> : turn.text}
                 </div>
               )}
-              <WebSources notice={turn.webNotice} sources={turn.webSources} postings={turn.provider === "brave"} />
+              <WebSources notice={turn.webNotice} sources={turn.webSources} postings={isWebPostingReply(turn.provider)} />
               {turn.role === "assistant" && turn.chart ? <AssistantChart chart={turn.chart} /> : null}
               {turn.role === "assistant" ? <InventedCitations turn={turn} /> : null}
               {turn.role === "assistant" ? <RetrievedPostings turn={turn} /> : null}
