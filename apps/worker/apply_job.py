@@ -666,7 +666,8 @@ async def _tailor(
         from packages.tailor.evidence import evidence_digest, linked_evidence
         from packages.tailor.guard import SourceCorpus
         from packages.tailor.parse import ParsedResume
-        from packages.tailor.publish import apply_rewrites, publish_tailored
+        from packages.tailor.publish import apply_rewrites, publish_tailored, reshapes_untouched
+        from packages.tailor.summary import wanted as summary_wanted
         from packages.tailor.targeted import NO_GAIN, classify
 
         parsed = ParsedResume.model_validate(resume.parsed_json)
@@ -690,10 +691,18 @@ async def _tailor(
         # With no bullet to revise and no project to add, the document would
         # be the base résumé under another version number. So nothing is
         # attached, no provider is built, and `_resume_path` uploads the base.
+        # Unless publishing reshapes it: the compact layout sets it on one
+        # page with the posting's skills in bold, and asks no model to. Or
+        # unless the summary is to be written for the posting (`summary.py`).
         plan = None
         if mode is TailorMode.TARGETED:
             plan = classify(parsed, posting_text, projects=projects, linked=linked)
-            if not plan.targets and not projects:
+            if (
+                not plan.targets
+                and not projects
+                and not reshapes_untouched()
+                and not summary_wanted(parsed)
+            ):
                 application.tailored_resume_id = None
                 log.info("tailoring_no_gain")
                 return {

@@ -109,6 +109,9 @@ class TailorResult(BaseModel):
     #: Rewrites kept with claims the guard would have refused. Always 0 while
     #: the guard enforces. See `BulletRewrite.unverified`.
     unverified: int = 0
+    #: The summary, rewritten for the posting (`summary.py`). None when it was
+    #: not asked for; its counts are in the three above.
+    summary: BulletRewrite | None = None
 
     @property
     def tailored_lines(self) -> list[str]:

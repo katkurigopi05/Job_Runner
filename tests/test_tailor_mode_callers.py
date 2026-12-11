@@ -35,7 +35,7 @@ from pydantic import ValidationError
 
 from apps.worker import apply_job
 from packages.core.config import Settings, get_settings
-from packages.core.enums import TailorMode
+from packages.core.enums import ResumeFont, TailorMode
 from packages.core.models import Application, Candidate, Match, Posting, Profile, Project, Resume
 from packages.core.models import User as Owner
 from packages.core.storage import get_storage
@@ -44,6 +44,7 @@ from packages.tailor import batch, cache, dispatch
 from packages.tailor import compare as compare_mod
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import TAILORING_REVISION, find_cached, mode_of, tailoring_key
+from packages.tailor.style import face_available
 from packages.tailor.targeted import NO_GAIN
 from packages.tailor.verify import PdfCheck
 from tests.test_targeted_tailoring import ACCEPTED, LOADER, POSTING, RESUME, Scripted
@@ -60,7 +61,7 @@ GAINED = "automated testing"
 # --------------------------------------------------------------------------
 
 
-async def _owner(session) -> tuple[Profile, Resume]:
+async def _owner(session, parsed=RESUME) -> tuple[Profile, Resume]:  # noqa: ANN001
     suffix = uuid.uuid4().hex[:8]
     user = Owner(email=f"o-{suffix}@example.com")
     session.add(user)
@@ -72,7 +73,7 @@ async def _owner(session) -> tuple[Profile, Resume]:
         candidate_id=candidate.id,
         version=1,
         storage_ref=f"resumes/{candidate.id}/v1/base.pdf",
-        parsed_json=RESUME.model_dump(mode="json"),
+        parsed_json=parsed.model_dump(mode="json"),
     )
     session.add(resume)
     await session.flush()
@@ -387,6 +388,59 @@ async def test_nothing_to_gain_attaches_nothing_and_builds_no_provider(
     assert payload["attached"] is False and payload["answered_by"] is None
     # The review screen prints this as a diff. It was a number once.
     assert payload["unified"] == ""
+
+
+async def test_nothing_to_gain_in_the_compact_layout_still_publishes_its_page(
+    db_session, monkeypatch, targeted, no_projects
+) -> None:
+    """The base is two or three pages; compact is one, with the posting's
+    skills in bold. Passed over, a targeted run with nothing to gain would
+    send the base, and most postings have nothing to gain. No model is asked,
+    so no model signs it."""
+    monkeypatch.setattr(get_settings(), "resume_layout", "compact")
+    profile, _ = await _owner(db_session)
+    posting = await _posting(db_session, NOTHING_TO_GAIN)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted(ACCEPTED)
+    _routed(monkeypatch, provider)
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert provider.calls == []
+    (row,) = await _rows(db_session, profile)
+    assert application.tailored_resume_id == row.id
+    assert payload is not None and payload["attached"] is True
+    assert payload["answered_by"] is None and row.tailored_by is None
+    assert payload["pdf_check"]["ok"] is True
+    # Times where it is installed; elsewhere (CI's Ubuntu) the default face, said so.
+    if face_available(ResumeFont.TIMES):
+        assert row.parsed_json["resume_style"]["font"] == "times"
+    else:
+        assert row.parsed_json["resume_style"]["font"] == "default"
+        assert "Times New Roman is not installed here" in row.parsed_json["resume_style"]["note"]
+
+
+async def test_nothing_to_gain_still_asks_for_the_summary_when_it_is_on(
+    db_session, monkeypatch, targeted, no_projects
+) -> None:
+    """No bullet to revise, but `TAILOR_SUMMARY` wants the summary written for
+    the posting: that is one call, and its document is published."""
+    from packages.llm.prompts import TAILOR_SUMMARY_SYSTEM
+
+    monkeypatch.setattr(get_settings(), "tailor_summary", True)
+    summary = "Data engineer who builds classification models in Python with pandas."
+    with_summary = RESUME.model_copy(update={"sections": {"summary": [summary], **RESUME.sections}})
+    profile, _ = await _owner(db_session, with_summary)
+    posting = await _posting(db_session, NOTHING_TO_GAIN)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted("Data engineer who builds Python classification models with pandas.")
+    _routed(monkeypatch, provider)
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert [system for system, _ in provider.calls] == [TAILOR_SUMMARY_SYSTEM.text]
+    assert payload is not None and payload["answered_by"] == "stub"
+    assert len(await _rows(db_session, profile)) == 1
 
 
 async def test_a_document_no_model_wrote_is_signed_by_none(

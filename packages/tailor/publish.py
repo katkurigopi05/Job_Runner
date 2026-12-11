@@ -36,6 +36,7 @@ from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import TailorResult
 from packages.tailor.skills import reorder_skills
@@ -82,7 +83,9 @@ def apply_rewrites(
 
     sections = tailorable_sections(parsed)
     if not sections:
-        return _with_ordered_skills(parsed.model_copy(deep=True), posting_text)
+        return _with_summary(
+            _with_ordered_skills(parsed.model_copy(deep=True), posting_text), result
+        )
 
     # Walk every populated tailorable section in the same deterministic order
     # as `tailorable_bullets`. Each rewrite matches its original position so
@@ -109,8 +112,20 @@ def apply_rewrites(
         wrote = True
 
     if not wrote:
-        return _with_ordered_skills(parsed.model_copy(deep=True), posting_text)
-    return _with_ordered_skills(tailored, posting_text)
+        return _with_summary(
+            _with_ordered_skills(parsed.model_copy(deep=True), posting_text), result
+        )
+    return _with_summary(_with_ordered_skills(tailored, posting_text), result)
+
+
+def _with_summary(resume: ParsedResume, result: TailorResult) -> ParsedResume:
+    """The kept summary rewrite in place of the summary, on an already-copied résumé."""
+    from packages.tailor.summary import SUMMARY_SECTION
+
+    if result.summary is None or not result.summary.changed:
+        return resume
+    resume.sections[SUMMARY_SECTION] = [result.summary.tailored]
+    return resume
 
 
 def _with_ordered_skills(resume: ParsedResume, posting_text: str) -> ParsedResume:
@@ -139,13 +154,24 @@ def house_options(settings: Settings | None = None) -> AssemblyOptions:
     them are set alike.
     """
     configured = settings or get_settings()
-    if configured.resume_layout is ResumeLayout.COMPACT:
+    if configured.resume_layout == ResumeLayout.COMPACT:
         return _compact_options(configured)
     return AssemblyOptions(
         style=ResumeStyle(font=configured.resume_font),
         fit=configured.resume_fit_pages,
         max_pages=configured.resume_max_pages,
     )
+
+
+def reshapes_untouched(settings: Settings | None = None) -> bool:
+    """Whether publishing a résumé no rewrite touched still changes it.
+
+    The compact layout does: one page, the posting's skills in bold. Apply
+    then publishes a targeted run with nothing to gain instead of sending the
+    base. The nightly batch still passes one over: apply publishes it, and a
+    night's ceiling is for postings that need a model.
+    """
+    return (settings or get_settings()).resume_layout == ResumeLayout.COMPACT
 
 
 def _compact_options(configured: Settings) -> AssemblyOptions:
@@ -159,7 +185,18 @@ def _compact_options(configured: Settings) -> AssemblyOptions:
         fit=configured.resume_fit_pages,
         max_pages=1,
         plain_dashes=True,
+        bold_asked=True,
+        select_to_fit=True,
     )
+
+
+def _asked_keys(posting_text: str) -> tuple[str, ...]:
+    """The skills a posting asks for, as vocabulary keys, required first."""
+    if not posting_text.strip():
+        return ()
+    from packages.tailor.ats import posting_skills
+
+    return tuple(dict.fromkeys(ask.key for ask in posting_skills(posting_text)))
 
 
 def assembly_options(
@@ -224,9 +261,20 @@ async def publish_tailored(
     tailored = apply_rewrites(parsed, result, posting_text=posting_text)
 
     options = assembly_options(parsed, options)
+    asked = _asked_keys(posting_text) if options.bold_asked or options.select_to_fit else ()
+    if options.bold_asked:
+        options = options.model_copy(update={"emphasis": asked})
 
     try:
-        rendered = render_resume(tailored, projects, options)
+        if options.select_to_fit:
+            # What goes on one page is what is stored: `parsed_json` below is
+            # the parsed form of what was rendered.
+            page = select_for_one_page(
+                tailored, projects, options, asked=asked, render=render_resume
+            )
+            tailored, projects, rendered = page.resume, page.projects, page.rendered
+        else:
+            rendered = render_resume(tailored, projects, options)
     except Exception as exc:  # noqa: BLE001 - a render failure must not fail the run
         log.warning("tailored_render_failed", error=type(exc).__name__)
         return None

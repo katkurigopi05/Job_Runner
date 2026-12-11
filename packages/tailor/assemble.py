@@ -155,6 +155,15 @@ class AssemblyOptions(BaseModel):
     #: Set an en or em dash as a hyphen. Typography, not wording: the stored
     #: résumé keeps its own dashes. The compact layout turns it on.
     plain_dashes: bool = False
+    #: Skill vocabulary keys to set in bold where a bullet or the summary
+    #: names them, in the résumé's own spelling (`MAX_BOLD_PER_LINE`). Filled
+    #: from the posting by `publish` when `bold_asked` is on.
+    emphasis: tuple[str, ...] = ()
+    #: Bold the skills the posting asks for. The compact layout turns it on.
+    bold_asked: bool = False
+    #: Leave Skills rows and whole projects off until the résumé fits one
+    #: page (`one_page.py`). The compact layout turns it on.
+    select_to_fit: bool = False
 
 
 def _render_contact(resume: ParsedResume) -> str:
@@ -261,9 +270,59 @@ def trailing_location(line: str) -> tuple[str, str] | None:
     return school, match.group(0).strip()
 
 
-def _render_lines(lines: list[str]) -> str:
-    items = "\n".join(f"<li>{html.escape(line)}</li>" for line in lines)
+def _render_lines(lines: list[str], emphasis: tuple[str, ...] = ()) -> str:
+    items = "\n".join(f"<li>{_emphasized(line, emphasis)}</li>" for line in lines)
     return f"<ul>\n{items}\n</ul>"
+
+
+#: Bold terms a bullet may carry. The prompt bolds key terms; a line with
+#: five in bold reads as no emphasis at all.
+MAX_BOLD_PER_LINE = 3
+
+
+def _inside_compound(line: str, start: int, end: int) -> bool:
+    """Whether `line[start:end]` is part of a hyphenated name: the SQL in T-SQL."""
+    before = line[max(0, start - 2) : start]
+    after = line[end : end + 2]
+    return (len(before) == 2 and before[1] == "-" and before[0].isalnum()) or (
+        len(after) == 2 and after[0] == "-" and after[1].isalnum()
+    )
+
+
+def _emphasized(line: str, keys: tuple[str, ...]) -> str:
+    """`line` escaped, with the first mention of up to three `keys` in bold.
+
+    Found by the vocabulary's own patterns, so the posting's "Postgres" bolds
+    the résumé's "PostgreSQL". Typography only: the text is the same.
+    """
+    if not keys:
+        return html.escape(line)
+    from packages.matching.skill_vocab import BY_KEY
+
+    spans: list[tuple[int, int]] = []
+    for key in keys:
+        skill = BY_KEY.get(key)
+        found = next(
+            (
+                match.span()
+                for match in (skill.pattern.finditer(line) if skill is not None else ())
+                if match.start() < match.end() and not _inside_compound(line, *match.span())
+            ),
+            None,
+        )
+        if found is None or any(found[0] < end and start < found[1] for start, end in spans):
+            continue
+        spans.append(found)
+        if len(spans) == MAX_BOLD_PER_LINE:
+            break
+    parts: list[str] = []
+    at = 0
+    for start, end in sorted(spans):
+        parts.append(html.escape(line[at:start]))
+        parts.append(f"<strong>{html.escape(line[start:end])}</strong>")
+        at = end
+    parts.append(html.escape(line[at:]))
+    return "".join(parts)
 
 
 def _render_plain_item(line: str) -> str:
@@ -289,8 +348,8 @@ def _render_plain(lines: list[str]) -> str:
     return f"<ul class='plain'>\n{items}\n</ul>"
 
 
-def _render_paragraphs(lines: list[str]) -> str:
-    return "\n".join(f"<p>{html.escape(line)}</p>" for line in lines)
+def _render_paragraphs(lines: list[str], emphasis: tuple[str, ...] = ()) -> str:
+    return "\n".join(f"<p>{_emphasized(line, emphasis)}</p>" for line in lines)
 
 
 def _render_entry_name(line: str, *, split_location: bool = False) -> str:
@@ -361,6 +420,7 @@ def _render_entries(
     *,
     listed: frozenset[str] = frozenset(),
     split_location: bool = False,
+    emphasis: tuple[str, ...] = (),
 ) -> str:
     """Lay a section out as entries rather than as one undifferentiated list.
 
@@ -388,7 +448,7 @@ def _render_entries(
     def flush() -> None:
         nonlocal open_entry
         if pending_bullets:
-            parts.append(_render_lines(pending_bullets))
+            parts.append(_render_lines(pending_bullets, emphasis))
             pending_bullets.clear()
             open_entry = None
 
@@ -445,10 +505,19 @@ def _with_date(entry_html: str, date: str) -> str:
 _ITEM_GLYPHS = "-•*‣◦–— "
 
 
-def _render_body(name: str, lines: list[str], listed: frozenset[str] = frozenset()) -> str:
-    """The lines of one section, laid out the way that section reads."""
+def _render_body(
+    name: str,
+    lines: list[str],
+    listed: frozenset[str] = frozenset(),
+    emphasis: tuple[str, ...] = (),
+) -> str:
+    """The lines of one section, laid out the way that section reads.
+
+    `emphasis` bolds skills in the summary and in an entry's bullets, never in
+    Skills rows or a stack line, which are all skills.
+    """
     if name == "summary":
-        return _render_paragraphs(lines)
+        return _render_paragraphs(lines, emphasis)
     if name in _PLAIN_SECTIONS:
         return _render_plain(lines)
     if name == "certifications" and not any(contains_date(line) for line in lines):
@@ -458,7 +527,9 @@ def _render_body(name: str, lines: list[str], listed: frozenset[str] = frozenset
         # others as bullets, depending on how each one happened to open.
         return _render_lines([line.lstrip(_ITEM_GLYPHS) for line in lines if line.strip()])
     if name in _ENTRY_SECTIONS:
-        return _render_entries(lines, listed=listed, split_location=name == "education")
+        return _render_entries(
+            lines, listed=listed, split_location=name == "education", emphasis=emphasis
+        )
     return _render_lines(lines)
 
 
@@ -509,7 +580,7 @@ def assemble_html(
                 heading = "Projects" if not rendered_projects else "Selected Project Experience"
                 parts.append(
                     f"<section><h2>{html.escape(heading)}</h2>"
-                    f"{_render_body('projects', source_projects, listed)}</section>"
+                    f"{_render_body('projects', source_projects, listed, opts.emphasis)}</section>"
                 )
                 emitted.add("projects")
             continue
@@ -519,7 +590,8 @@ def assemble_html(
             continue
         title = SECTION_TITLES.get(name, name.title())
         parts.append(
-            f"<section><h2>{html.escape(title)}</h2>{_render_body(name, lines, listed)}</section>"
+            f"<section><h2>{html.escape(title)}</h2>"
+            f"{_render_body(name, lines, listed, opts.emphasis)}</section>"
         )
         emitted.add(name)
 
@@ -532,7 +604,8 @@ def assemble_html(
             continue
         title = SECTION_TITLES.get(name, name.title())
         parts.append(
-            f"<section><h2>{html.escape(title)}</h2>{_render_body(name, lines, listed)}</section>"
+            f"<section><h2>{html.escape(title)}</h2>"
+            f"{_render_body(name, lines, listed, opts.emphasis)}</section>"
         )
 
     body = "\n".join(parts)

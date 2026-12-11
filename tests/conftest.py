@@ -472,6 +472,11 @@ SHIPPED_DEFAULTS = {
     "LLM_TASK_CHAT": "ollama",
     "LLM_TASK_TAILOR": "auto",
     "TAILOR_MODE": "rewrite",
+    # The owner's one-page layout (`packages/tailor/one_page.py`): the
+    # page-layout fixtures measure the template.
+    "RESUME_LAYOUT": "standard",
+    # One more call per posting (`packages/tailor/summary.py`).
+    "TAILOR_SUMMARY": "false",
     # The assistant's search experiment (`.claude/rules/assistant-search.md`).
     "CHAT_SEMANTIC_CANDIDATES": "false",
 }

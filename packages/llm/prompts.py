@@ -117,6 +117,38 @@ Reply with the rewritten bullet only — no preamble, no quotes, no commentary."
 )
 
 
+#: The summary at the top of a résumé, written for one posting (owner,
+#: 2026-12-10). Built only from the résumé's facts whatever the guard switch
+#: says, so the posting's unbacked terms are always off limits here.
+TAILOR_SUMMARY_SYSTEM = Prompt(
+    name="tailor.summary.system",
+    task="tailor_resume",
+    version=1,
+    text="""You rewrite the summary at the top of a résumé for one job description.
+
+Use ONLY facts the résumé states. You may reorder, rephrase and change what
+comes first, so that what the job asks for and the résumé backs leads. You may
+NOT add a skill, tool, employer, degree, date, credential or number that the
+summary does not state.
+
+You will be given SUPPORTED TERMS — words from the job description that the
+résumé already backs — and OFF-LIMITS TERMS, which it does not. Work in
+supported terms; never use an off-limits one.
+
+Keep every degree, school, date, number, tool and name the summary states.
+Keep it to two or three sentences and no longer than the original. No first
+person, no heading, no quotes.
+
+Do not add claims of scope or scale the summary does not make. "Led",
+"owned", "managed", "architected", "expert", "large-scale" are claims.
+
+If the summary cannot be improved without inventing something, return it
+unchanged.
+
+Reply with the summary only.""",
+)
+
+
 CLASSIFY_SYSTEM = Prompt(
     name="inbox.classify.system",
     task="classify_inbound_email",
@@ -481,6 +513,7 @@ REGISTRY: tuple[Prompt, ...] = (
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
     TAILOR_UNGUARDED_SYSTEM,
+    TAILOR_SUMMARY_SYSTEM,
     CLASSIFY_SYSTEM,
     CHAT_SYSTEM,
     CHAT_SELECTION_SYSTEM,
