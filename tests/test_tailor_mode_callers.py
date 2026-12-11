@@ -61,7 +61,7 @@ GAINED = "automated testing"
 # --------------------------------------------------------------------------
 
 
-async def _owner(session) -> tuple[Profile, Resume]:
+async def _owner(session, parsed=RESUME) -> tuple[Profile, Resume]:  # noqa: ANN001
     suffix = uuid.uuid4().hex[:8]
     user = Owner(email=f"o-{suffix}@example.com")
     session.add(user)
@@ -73,7 +73,7 @@ async def _owner(session) -> tuple[Profile, Resume]:
         candidate_id=candidate.id,
         version=1,
         storage_ref=f"resumes/{candidate.id}/v1/base.pdf",
-        parsed_json=RESUME.model_dump(mode="json"),
+        parsed_json=parsed.model_dump(mode="json"),
     )
     session.add(resume)
     await session.flush()
@@ -418,6 +418,29 @@ async def test_nothing_to_gain_in_the_compact_layout_still_publishes_its_page(
     else:
         assert row.parsed_json["resume_style"]["font"] == "default"
         assert "Times New Roman is not installed here" in row.parsed_json["resume_style"]["note"]
+
+
+async def test_nothing_to_gain_still_asks_for_the_summary_when_it_is_on(
+    db_session, monkeypatch, targeted, no_projects
+) -> None:
+    """No bullet to revise, but `TAILOR_SUMMARY` wants the summary written for
+    the posting: that is one call, and its document is published."""
+    from packages.llm.prompts import TAILOR_SUMMARY_SYSTEM
+
+    monkeypatch.setattr(get_settings(), "tailor_summary", True)
+    summary = "Data engineer who builds classification models in Python with pandas."
+    with_summary = RESUME.model_copy(update={"sections": {"summary": [summary], **RESUME.sections}})
+    profile, _ = await _owner(db_session, with_summary)
+    posting = await _posting(db_session, NOTHING_TO_GAIN)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted("Data engineer who builds Python classification models with pandas.")
+    _routed(monkeypatch, provider)
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert [system for system, _ in provider.calls] == [TAILOR_SUMMARY_SYSTEM.text]
+    assert payload is not None and payload["answered_by"] == "stub"
+    assert len(await _rows(db_session, profile)) == 1
 
 
 async def test_a_document_no_model_wrote_is_signed_by_none(

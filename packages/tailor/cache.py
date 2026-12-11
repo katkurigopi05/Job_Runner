@@ -70,6 +70,9 @@ GUARD_OFF_MARKER = "fabrication-guard-off"
 #: the template is not served once compact is on, or the reverse. Absent in
 #: the standard layout, which keeps every key from before compact existed.
 COMPACT_LAYOUT_MARKER = "layout-compact"
+#: In the key of a tailoring whose summary was rewritten for the posting
+#: (`TAILOR_SUMMARY`). Absent while it is off, which keeps every older key.
+SUMMARY_MARKER = "summary-tailored"
 
 
 def tailoring_key(
@@ -135,6 +138,7 @@ def tailoring_key(
             *([evidence] if evidence else []),
             *([] if settings.tailor_fabrication_guard else [GUARD_OFF_MARKER]),
             *([COMPACT_LAYOUT_MARKER] if settings.resume_layout == ResumeLayout.COMPACT else []),
+            *([SUMMARY_MARKER] if settings.tailor_summary else []),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()

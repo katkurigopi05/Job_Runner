@@ -177,6 +177,8 @@ def summarize(
     `TailorResult` and nothing else — the module's own tests, and the
     comparison panel, which scores its sides itself.
     """
+    # The summary first: it is the first thing on the page.
+    lines = [*([result.summary] if result.summary is not None else []), *result.bullets]
     changes = [
         LineChange(
             original=bullet.original,
@@ -184,7 +186,7 @@ def summarize(
             inline_html=inline_html(bullet.original, bullet.tailored),
             unverified=list(bullet.unverified),
         )
-        for bullet in result.bullets
+        for bullet in lines
         if bullet.changed
     ]
 
