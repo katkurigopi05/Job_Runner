@@ -35,7 +35,7 @@ from pydantic import ValidationError
 
 from apps.worker import apply_job
 from packages.core.config import Settings, get_settings
-from packages.core.enums import TailorMode
+from packages.core.enums import ResumeFont, TailorMode
 from packages.core.models import Application, Candidate, Match, Posting, Profile, Project, Resume
 from packages.core.models import User as Owner
 from packages.core.storage import get_storage
@@ -44,6 +44,7 @@ from packages.tailor import batch, cache, dispatch
 from packages.tailor import compare as compare_mod
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import TAILORING_REVISION, find_cached, mode_of, tailoring_key
+from packages.tailor.style import face_available
 from packages.tailor.targeted import NO_GAIN
 from packages.tailor.verify import PdfCheck
 from tests.test_targeted_tailoring import ACCEPTED, LOADER, POSTING, RESUME, Scripted
@@ -411,7 +412,12 @@ async def test_nothing_to_gain_in_the_compact_layout_still_publishes_its_page(
     assert payload is not None and payload["attached"] is True
     assert payload["answered_by"] is None and row.tailored_by is None
     assert payload["pdf_check"]["ok"] is True
-    assert row.parsed_json["resume_style"]["font"] == "times"
+    # Times where it is installed; elsewhere (CI's Ubuntu) the default face, said so.
+    if face_available(ResumeFont.TIMES):
+        assert row.parsed_json["resume_style"]["font"] == "times"
+    else:
+        assert row.parsed_json["resume_style"]["font"] == "default"
+        assert "Times New Roman is not installed here" in row.parsed_json["resume_style"]["note"]
 
 
 async def test_nothing_to_gain_still_asks_for_the_summary_when_it_is_on(
