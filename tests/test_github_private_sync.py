@@ -108,6 +108,11 @@ def test_the_token_is_kept_out_of_the_request_repr() -> None:
             "      - run: kubectl apply -f k8s/\n",
             {"GitHub Actions", "AWS"},
         ),
+        (
+            "docker-compose.yml",
+            "services:\n  vectors:\n    image: redis/redis-stack-server:7.4.0-v8\n",
+            {"Docker", "Docker Compose", "Redis"},
+        ),
         ("Dockerfile", "# FROM postgres in a comment only\n", set()),
         (
             "docker-compose.yml",
