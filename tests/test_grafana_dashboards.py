@@ -26,6 +26,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from packages.analytics import funnel
+from packages.analytics.posting_roles import PostingRolesSyncReport
 from packages.core import grafana_telemetry as gt
 from packages.llm.audit import AuditEntry
 from packages.llm.timing import CallTiming
@@ -242,8 +243,13 @@ def test_grafana_setup_cli_flags_and_error_handling(monkeypatch, capsys, tmp_pat
             synced_at=datetime.now(UTC),
         )
 
+    async def fake_roles(url: str):
+        called.append("roles")
+        return PostingRolesSyncReport(postings=3, labels=2, synced_at=datetime.now(UTC))
+
     monkeypatch.setattr(grafana_setup, "provision_telemetry", fake_provision)
     monkeypatch.setattr(grafana_setup, "sync_llm_telemetry", fake_sync)
+    monkeypatch.setattr(grafana_setup, "sync_posting_roles", fake_roles)
 
     empty_env = tmp_path / "empty.env"
     empty_env.write_text("", encoding="utf-8")
@@ -265,12 +271,13 @@ def test_grafana_setup_cli_flags_and_error_handling(monkeypatch, capsys, tmp_pat
     out = capsys.readouterr().out
     assert "telemetry ready:" in out
     assert "llm telemetry synced:" in out
+    assert "posting roles synced: postings=3 labels=2" in out
     assert ephemeral_pw not in out
-    assert called == ["provision:jobrunner_grafana", "sync"]
+    assert called == ["provision:jobrunner_grafana", "sync", "roles"]
 
     called.clear()
     assert grafana_setup.main(["--sync-only"]) == 0
-    assert called == ["sync"]
+    assert called == ["sync", "roles"]
 
     called.clear()
     assert grafana_setup.main(["--skip-sync"]) == 0

@@ -1,8 +1,11 @@
-"""Provision Grafana's read-only PostgreSQL telemetry schema and sync LLM journals.
+"""Provision Grafana's read-only PostgreSQL telemetry schema and sync its mirrors.
 
 Usage:
-    python -m scripts.grafana_setup              # provision schema/role + sync LLM journals
-    python -m scripts.grafana_setup --sync-only  # refresh LLM audit/timing mirror only
+    python -m scripts.grafana_setup              # provision schema/role + sync the mirrors
+    python -m scripts.grafana_setup --sync-only  # refresh the mirrors only
+
+The mirrors are the LLM audit/timing journals and each posting's role
+(`packages/analytics/posting_roles.py`), which Grafana's Role filter reads.
 
 Uses `MAINTENANCE_DATABASE_URL` when set (falling back to `DATABASE_URL`) so
 provisioning stays aligned with `docs/DATABASE_ROLE_CUTOVER.md`. Reads
@@ -17,6 +20,7 @@ import argparse
 import asyncio
 import os
 
+from packages.analytics.posting_roles import sync_posting_roles
 from packages.core.config import get_settings, settings_env_file
 from packages.core.database_access import maintenance_database_url
 from packages.core.grafana_telemetry import (
@@ -62,12 +66,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sync-only",
         action="store_true",
-        help="only mirror llm-audit.jsonl and llm-timings.jsonl into telemetry.*",
+        help="only refresh the LLM journal and posting-role mirrors in telemetry.*",
     )
     parser.add_argument(
         "--skip-sync",
         action="store_true",
-        help="provision schema, views, and role without reading local LLM journals",
+        help="provision schema, views, and role without refreshing the mirrors",
     )
     args = parser.parse_args(argv)
 
@@ -107,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"timing_events={sync.timing_events_total} "
                 f"daily_remote_limit={sync.daily_remote_limit}"
             )
+            roles = asyncio.run(sync_posting_roles(db_url))
+            print(f"posting roles synced: postings={roles.postings} labels={roles.labels}")
     except (TelemetryProvisionError, ValueError) as exc:
         parser.error(str(exc))
 
