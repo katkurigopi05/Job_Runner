@@ -36,6 +36,7 @@ from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import TailorResult
 from packages.tailor.skills import reorder_skills
@@ -159,7 +160,18 @@ def _compact_options(configured: Settings) -> AssemblyOptions:
         fit=configured.resume_fit_pages,
         max_pages=1,
         plain_dashes=True,
+        bold_asked=True,
+        select_to_fit=True,
     )
+
+
+def _asked_keys(posting_text: str) -> tuple[str, ...]:
+    """The skills a posting asks for, as vocabulary keys, required first."""
+    if not posting_text.strip():
+        return ()
+    from packages.tailor.ats import posting_skills
+
+    return tuple(dict.fromkeys(ask.key for ask in posting_skills(posting_text)))
 
 
 def assembly_options(
@@ -224,9 +236,20 @@ async def publish_tailored(
     tailored = apply_rewrites(parsed, result, posting_text=posting_text)
 
     options = assembly_options(parsed, options)
+    asked = _asked_keys(posting_text) if options.bold_asked or options.select_to_fit else ()
+    if options.bold_asked:
+        options = options.model_copy(update={"emphasis": asked})
 
     try:
-        rendered = render_resume(tailored, projects, options)
+        if options.select_to_fit:
+            # What goes on one page is what is stored: `parsed_json` below is
+            # the parsed form of what was rendered.
+            page = select_for_one_page(
+                tailored, projects, options, asked=asked, render=render_resume
+            )
+            tailored, projects, rendered = page.resume, page.projects, page.rendered
+        else:
+            rendered = render_resume(tailored, projects, options)
     except Exception as exc:  # noqa: BLE001 - a render failure must not fail the run
         log.warning("tailored_render_failed", error=type(exc).__name__)
         return None

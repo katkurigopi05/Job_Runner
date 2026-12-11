@@ -587,8 +587,36 @@ to a count invents; cutting to one is the owner's call).
 
 What running it showed: every role base résumé (v32-v41) runs 75 to 86 lines
 in compact, against about 61 on a page, so each comes out at two pages with
-16 to 28 lines over. The layout cannot fix that; selecting which projects and
-Skills rows go on a one-page résumé is the next change.
+16 to 28 lines over. The layout cannot fix that, so what goes on the page is
+chosen (`one_page.py`, `tests/test_resume_one_page.py`):
+
+- **Nothing is written.** A Skills row is kept or left off whole: the four the
+  posting's asked skills fall in most, in the owner's order. A library in
+  `PYTHON_LIBRARIES` moves beside a plain "Python" as "Python (pandas,
+  NumPy)", spelled as the owner spelled it; never one inside brackets. A
+  project is left off whole, the one the posting draws on least first, the
+  lowest among equals, never below `MIN_PROJECTS` (2), and then each one
+  taken off before the last is tried back in so a large project leaving does
+  not strand a page with room. Experience is never cut.
+- **What was left off is said**, in the render's note and so in
+  `STYLE_STAMP`. The note is not yet on the review screen.
+- **What is stored is what was rendered.** `publish_tailored` stores the
+  one-page résumé as `parsed_json`, so an edit at review edits the page the
+  employer gets; `raw_lines` stay the source's, so the guard's sources do
+  not shrink. Only tailoring selects: an edit at review and a Studio draft
+  are set compact and left as the owner wrote them, with a spill note.
+- **Bold is typography.** `AssemblyOptions.emphasis` bolds the posting's
+  asked skills in bullets and the summary, in the résumé's own spelling,
+  at most three a line, never inside a hyphenated name ("T-SQL"), never in
+  Skills rows or stack lines.
+- **The cache key carries `COMPACT_LAYOUT_MARKER`** while compact is on, so
+  a document set in one layout is not served in the other, and the suite
+  pins `RESUME_LAYOUT=standard` (`tests/conftest.py`).
+
+On five role résumés against real open postings, each came to one page in
+about a second, 57 to 60 lines, leaving two to four projects off. For a Data
+Engineer posting it left Job_Runner off: the posting's asked skills fall in
+the warehousing and big-data projects. Weighting is by asked skills only.
 
 ## Bullet action strength (2026-10-20)
 

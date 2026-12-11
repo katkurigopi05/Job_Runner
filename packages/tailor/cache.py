@@ -46,7 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
-from packages.core.enums import TailorMode
+from packages.core.enums import ResumeLayout, TailorMode
 from packages.core.models import Project, Resume
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_TARGETED_SYSTEM
 from packages.tailor import ats, practices
@@ -65,6 +65,11 @@ TAILORING_REVISION = "saved-project-order-v6"
 #: never served once the guard is back on. Absent while it enforces, which
 #: keeps every key from before the switch existed.
 GUARD_OFF_MARKER = "fabrication-guard-off"
+#: In the key of a tailoring set in the compact layout, which leaves projects
+#: and Skills rows off the stored résumé to fit one page. A document set in
+#: the template is not served once compact is on, or the reverse. Absent in
+#: the standard layout, which keeps every key from before compact existed.
+COMPACT_LAYOUT_MARKER = "layout-compact"
 
 
 def tailoring_key(
@@ -99,6 +104,7 @@ def tailoring_key(
     if not content_hash:
         return None
 
+    settings = get_settings()
     project_ids = [str(project.id) for project in (projects or [])]
     # A targeted document must never be served as an ordinary one, or the
     # reverse, so the two modes are written under different prompts and the
@@ -127,7 +133,8 @@ def tailoring_key(
             model or "",
             ",".join(project_ids),
             *([evidence] if evidence else []),
-            *([] if get_settings().tailor_fabrication_guard else [GUARD_OFF_MARKER]),
+            *([] if settings.tailor_fabrication_guard else [GUARD_OFF_MARKER]),
+            *([COMPACT_LAYOUT_MARKER] if settings.resume_layout is ResumeLayout.COMPACT else []),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
