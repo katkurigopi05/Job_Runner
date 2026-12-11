@@ -37,6 +37,9 @@ from packages.llm import audit, timing
 TELEMETRY_SCHEMA = "telemetry"
 DEFAULT_GRAFANA_ROLE = "jobrunner_grafana"
 GRAFANA_STATEMENT_TIMEOUT = "15s"
+#: A posting's `role_label` before `make grafana-sync` has filed it
+#: (`packages/analytics/posting_roles.py` fills `telemetry.posting_roles`).
+UNSYNCED_ROLE_LABEL = "Not synced yet"
 
 #: PII, secret, and free-text columns that must never appear in `telemetry` views.
 FORBIDDEN_PII_COLUMNS: frozenset[str] = frozenset(
@@ -185,6 +188,21 @@ def _table_ddl() -> tuple[str, ...]:
             daily_remote_limit INTEGER NOT NULL,
             synced_at TIMESTAMPTZ NOT NULL
         )
+        """,
+        # One label per posting, rebuilt by `make grafana-sync` from titles
+        # Grafana never sees (packages/analytics/posting_roles.py).
+        f"""
+        CREATE TABLE IF NOT EXISTS {TELEMETRY_SCHEMA}.posting_roles (
+            posting_id UUID PRIMARY KEY,
+            role VARCHAR(80),
+            role_group VARCHAR(80),
+            role_label VARCHAR(120) NOT NULL,
+            synced_at TIMESTAMPTZ NOT NULL
+        )
+        """,
+        f"""
+        CREATE INDEX IF NOT EXISTS ix_telemetry_posting_roles_label
+        ON {TELEMETRY_SCHEMA}.posting_roles (role_label)
         """,
     )
 
@@ -558,9 +576,11 @@ def _view_ddl(*, pg_stat_statements_ready: bool) -> dict[str, str]:
                 WHEN p.published_at IS NOT NULL AND p.first_seen_at >= p.published_at
                 THEN EXTRACT(EPOCH FROM (p.first_seen_at - p.published_at)) / 3600.0
                 ELSE NULL
-            END AS ingest_lag_hours
+            END AS ingest_lag_hours,
+            COALESCE(rl.role_label, '{UNSYNCED_ROLE_LABEL}') AS role_label
         FROM public.postings p
         LEFT JOIN public.companies c ON c.id = p.company_id
+        LEFT JOIN {TELEMETRY_SCHEMA}.posting_roles rl ON rl.posting_id = p.id
         """,
         "profiles_dim": f"""
         CREATE OR REPLACE VIEW {TELEMETRY_SCHEMA}.profiles_dim AS
@@ -587,10 +607,12 @@ def _view_ddl(*, pg_stat_statements_ready: bool) -> dict[str, str]:
             COALESCE(m.decided_at, m.created_at) AS decision_at,
             m.skip_reason,
             (m.tailored_resume_id IS NOT NULL) AS has_tailored_resume,
-            m.created_at
+            m.created_at,
+            COALESCE(rl.role_label, '{UNSYNCED_ROLE_LABEL}') AS role_label
         FROM public.matches m
         JOIN public.profiles pr ON pr.id = m.profile_id
         JOIN public.postings p ON p.id = m.posting_id
+        LEFT JOIN {TELEMETRY_SCHEMA}.posting_roles rl ON rl.posting_id = m.posting_id
         """,
         "posting_labels_facts": f"""
         CREATE OR REPLACE VIEW {TELEMETRY_SCHEMA}.posting_labels_facts AS
@@ -602,9 +624,11 @@ def _view_ddl(*, pg_stat_statements_ready: bool) -> dict[str, str]:
             pl.relevance,
             pl.score_at_label,
             COALESCE(pl.stream, 'unspecified') AS stream,
-            pl.created_at
+            pl.created_at,
+            COALESCE(rl.role_label, '{UNSYNCED_ROLE_LABEL}') AS role_label
         FROM public.posting_labels pl
         JOIN public.profiles pr ON pr.id = pl.profile_id
+        LEFT JOIN {TELEMETRY_SCHEMA}.posting_roles rl ON rl.posting_id = pl.posting_id
         """,
         "applications_facts": f"""
         CREATE OR REPLACE VIEW {TELEMETRY_SCHEMA}.applications_facts AS
@@ -645,12 +669,14 @@ def _view_ddl(*, pg_stat_statements_ready: bool) -> dict[str, str]:
                 WHEN a.outcome IN ({_ENGAGED_OUTCOMES_SQL}) THEN 'engaged'
                 WHEN a.outcome IS NOT NULL THEN 'other'
                 ELSE NULL
-            END AS reply_category
+            END AS reply_category,
+            COALESCE(rl.role_label, '{UNSYNCED_ROLE_LABEL}') AS role_label
         FROM public.applications a
         JOIN public.profiles pr ON pr.id = a.profile_id
         LEFT JOIN public.matches m
             ON m.profile_id = a.profile_id AND m.posting_id = a.posting_id
         LEFT JOIN alias_engaged ae ON ae.application_id = a.id
+        LEFT JOIN {TELEMETRY_SCHEMA}.posting_roles rl ON rl.posting_id = a.posting_id
         """,
         "inbound_classification_facts": f"""
         CREATE OR REPLACE VIEW {TELEMETRY_SCHEMA}.inbound_classification_facts AS

@@ -23,6 +23,22 @@ provisioned dashboards:
    reply-latency histograms (engaged vs rejected), score-band funnel with the
    `submitted >= 5` denominator guardrail (`packages/analytics/funnel.py`), and
    Kaggle/LLM call usage, local-vs-remote §2.8 audit split, and Ollama timings.
+   A **Role** filter (2026-12-11) narrows every panel over postings, matches,
+   applications and grades, and row 2 shows open postings and the feed by role.
+
+## The Role filter
+
+Grafana never reads a title, so a role reaches it as a label:
+`packages/analytics/posting_roles.py` reads each title on the maintenance
+connection and `make grafana-sync` rebuilds `telemetry.posting_roles` whole,
+in one transaction. The label is the résumé picker's own reading
+(`nearest_role.nearest_roles`): the role the title is or the one it names,
+else "Other <IT group>", else "Not IT". A role the picker reaches only by
+group is a stand-in for a missing base and is not claimed. Until the first
+sync a posting reads "Not synced yet". On 2026-12-11, 51,587 titles took 4s
+and gave 25 labels. The two by-role panels hide "Not IT" and "No title"
+unless they are picked. `tests/test_grafana_posting_roles.py` holds that every
+panel over a role view obeys the filter.
 
 ## Security and isolation boundaries
 
@@ -60,7 +76,7 @@ Add a random `GRAFANA_DB_PASSWORD` to your gitignored `.env` once (never commit 
 ```sh
 python3 -c 'import secrets; print(f"GRAFANA_DB_PASSWORD={secrets.token_urlsafe(24)}")' >> .env
 make grafana-up     # starts postgres if needed, provisions telemetry + syncs LLM journals, starts Grafana
-make grafana-sync   # refreshes llm-audit.jsonl & llm-timings.jsonl into telemetry.* anytime
+make grafana-sync   # refreshes the LLM journal and posting-role mirrors in telemetry.* anytime
 make grafana-down   # stops only the grafana container (leaves postgres running)
 ```
 
