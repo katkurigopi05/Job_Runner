@@ -130,6 +130,12 @@ def test_packages_map_to_the_names_a_resume_uses() -> None:
     ]
 
 
+def test_redis_and_mysql_clients_name_the_database() -> None:
+    """Job_Runner declares `redis` and read as using no Redis (2026-12-10)."""
+    assert technologies({"redis", "ioredis"}) == ["Redis"]
+    assert technologies({"pymysql", "mysqlclient", "mysql-connector-python", "mysql2"}) == ["MySQL"]
+
+
 def test_a_package_not_in_the_table_is_ignored_not_guessed() -> None:
     assert technologies({"left-pad", "my-internal-utils"}) == []
 
