@@ -31,14 +31,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import Settings, get_settings
+from packages.core.enums import ResumeLayout
 from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
-from packages.tailor.assemble import AssemblyOptions, render_resume
+from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import TailorResult
 from packages.tailor.skills import reorder_skills
-from packages.tailor.style import ResumeFont, ResumeStyle, letter_css, uses_face
+from packages.tailor.style import COMPACT_STYLE, ResumeFont, ResumeStyle, letter_css, uses_face
 
 #: The key beside `MODE_STAMP` that records how a stored résumé was set.
 STYLE_STAMP = "resume_style"
@@ -138,10 +139,26 @@ def house_options(settings: Settings | None = None) -> AssemblyOptions:
     them are set alike.
     """
     configured = settings or get_settings()
+    if configured.resume_layout is ResumeLayout.COMPACT:
+        return _compact_options(configured)
     return AssemblyOptions(
         style=ResumeStyle(font=configured.resume_font),
         fit=configured.resume_fit_pages,
         max_pages=configured.resume_max_pages,
+    )
+
+
+def _compact_options(configured: Settings) -> AssemblyOptions:
+    """One page, Education first, hyphens. A face the owner set outranks Times."""
+    font = configured.resume_font
+    if font is ResumeFont.DEFAULT:
+        font = COMPACT_STYLE.font
+    return AssemblyOptions(
+        style=COMPACT_STYLE.model_copy(update={"font": font}),
+        sections=COMPACT_SECTIONS,
+        fit=configured.resume_fit_pages,
+        max_pages=1,
+        plain_dashes=True,
     )
 
 

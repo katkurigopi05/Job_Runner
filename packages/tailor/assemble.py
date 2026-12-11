@@ -57,6 +57,21 @@ SECTION_ORDER: tuple[str, ...] = (
     "languages",
 )
 
+#: The compact layout's order (owner, 2026-12-10): Header, Education, Summary,
+#: Skills, Experience, Projects, Awards, then the rest in `SECTION_ORDER`'s
+#: order, so no section is left out.
+COMPACT_SECTIONS: tuple[str, ...] = (
+    "education",
+    "summary",
+    "skills",
+    "experience",
+    "projects",
+    "awards",
+    "certifications",
+    "publications",
+    "languages",
+)
+
 SECTION_TITLES: dict[str, str] = {
     "summary": "Summary",
     "experience": "Experience",
@@ -137,6 +152,9 @@ class AssemblyOptions(BaseModel):
     fit: bool = False
     #: Fit into at most this many pages, when the floor allows it.
     max_pages: int | None = Field(default=None, ge=1)
+    #: Set an en or em dash as a hyphen. Typography, not wording: the stored
+    #: résumé keeps its own dashes. The compact layout turns it on.
+    plain_dashes: bool = False
 
 
 def _render_contact(resume: ParsedResume) -> str:
@@ -517,7 +535,12 @@ def assemble_html(
             f"<section><h2>{html.escape(title)}</h2>{_render_body(name, lines, listed)}</section>"
         )
 
-    return "\n".join(parts)
+    body = "\n".join(parts)
+    return _plain_dashes(body) if opts.plain_dashes else body
+
+
+def _plain_dashes(text: str) -> str:
+    return text.replace("\u2014", "-").replace("\u2013", "-")
 
 
 def render_resume(
