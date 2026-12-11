@@ -33,7 +33,7 @@ from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
-from packages.tailor.targeted import NO_GAIN, Plan, Revision, classify, revise
+from packages.tailor.targeted import NO_GAIN, Plan, Revision, Said, classify, revise
 from packages.tailor.verify import PdfCheck, check_pdf
 
 if TYPE_CHECKING:
@@ -192,6 +192,22 @@ def _what_is_missing(check: PdfCheck) -> str:
     return "; ".join(found)
 
 
+def _rendered_from(
+    published: Resume, parsed: ParsedResume, result: TailorResult, posting_text: str
+) -> ParsedResume:
+    """The résumé `published` was rendered from.
+
+    `publish_tailored` stores exactly that. In the compact layout it is the
+    one page (`one_page.py`): held to the whole résumé, every project left off
+    would read as lost figures and technologies, and nothing would ever be
+    attached. A row with nothing stored is rebuilt from the rewrites.
+    """
+    stored = ParsedResume.model_validate(published.parsed_json or {})
+    if any(stored.sections.values()):
+        return stored
+    return apply_rewrites(parsed, result, posting_text=posting_text)
+
+
 def hold_to_pdf(
     published: Resume,
     parsed: ParsedResume,
@@ -212,9 +228,9 @@ def hold_to_pdf(
     """
     try:
         pdf = get_storage().get(published.storage_ref)
-        check = check_pdf(
-            pdf, apply_rewrites(parsed, result, posting_text=posting_text), terms=gained
-        )
+        page = _rendered_from(published, parsed, result, posting_text)
+        on_page = Said(" ".join(line for lines in page.sections.values() for line in lines))
+        check = check_pdf(pdf, page, terms=[term for term in gained if on_page.says(term)])
     except Exception as exc:  # noqa: BLE001 - unreadable is a failed check, not a crash
         published.tailored_key = None
         log.warning("tailored_pdf_unreadable", error=type(exc).__name__)

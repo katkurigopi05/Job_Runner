@@ -462,3 +462,75 @@ def test_a_compact_tailoring_is_not_served_in_the_standard_layout(monkeypatch) -
 
     assert compact != standard
     assert _key() == standard, "the standard key is the key from before compact existed"
+
+
+# --------------------------------------------------------------------------
+# Reading the page back
+# --------------------------------------------------------------------------
+
+
+def test_a_one_page_pdf_is_held_to_the_page_it_was_rendered_from() -> None:
+    """A targeted document is read back before it is attached. Held to the
+    whole résumé, every project left off reads as a lost figure and a lost
+    technology, and in compact nothing would ever be attached."""
+    import uuid
+
+    from packages.core.models import Resume
+    from packages.core.storage import get_storage
+    from packages.tailor.dispatch import hold_to_pdf
+    from packages.tailor.rewrite import TailorResult
+
+    resume = _many_projects()
+    page = select_for_one_page(resume, None, _compact(), asked=("kafka",), render=render_resume)
+    assert "Project 8 — Service Number 8" in page.left_off
+    key = f"resumes/{uuid.uuid4()}/v2/tailored.pdf"
+    get_storage().put(key, page.rendered.pdf)
+    published = Resume(
+        candidate_id=uuid.uuid4(),
+        version=2,
+        storage_ref=key,
+        parsed_json=page.resume.model_dump(mode="json"),
+        tailored_key="cached",
+    )
+
+    verdict = hold_to_pdf(
+        published, resume, TailorResult(bullets=[]), "Kafka and Hadoop.", ("Kafka", "Hadoop")
+    )
+
+    assert verdict.ok, verdict.reason
+    assert published.tailored_key == "cached"
+
+
+def test_a_page_that_lost_what_it_was_rendered_from_is_still_refused() -> None:
+    """Held to the page, not excused from it: a term the stored page says
+    and the PDF does not is still missing."""
+    import uuid
+
+    from packages.core.models import Resume
+    from packages.core.storage import get_storage
+    from packages.tailor.dispatch import hold_to_pdf
+    from packages.tailor.rewrite import TailorResult
+
+    resume = _many_projects()
+    page = select_for_one_page(resume, None, _compact(), asked=("kafka",), render=render_resume)
+    other = select_for_one_page(
+        _resume(_project(1, "Rust, Postgres, Docker")),
+        None,
+        _compact(),
+        asked=(),
+        render=render_resume,
+    )
+    key = f"resumes/{uuid.uuid4()}/v2/tailored.pdf"
+    get_storage().put(key, other.rendered.pdf)
+    published = Resume(
+        candidate_id=uuid.uuid4(),
+        version=2,
+        storage_ref=key,
+        parsed_json=page.resume.model_dump(mode="json"),
+        tailored_key="cached",
+    )
+
+    verdict = hold_to_pdf(published, resume, TailorResult(bullets=[]), "Kafka.", ("Kafka",))
+
+    assert not verdict.ok
+    assert published.tailored_key is None

@@ -609,6 +609,11 @@ chosen (`one_page.py`, `tests/test_resume_one_page.py`):
   asked skills in bullets and the summary, in the résumé's own spelling,
   at most three a line, never inside a hyphenated name ("T-SQL"), never in
   Skills rows or stack lines.
+- **The PDF is read back against the page** (`dispatch.hold_to_pdf`), the
+  résumé `publish_tailored` stored, and a gained term is held to it only
+  where that page says it. Held to the whole résumé, every project left off
+  read as lost figures and technologies, and in targeted mode no compact
+  document would ever have been attached.
 - **The cache key carries `COMPACT_LAYOUT_MARKER`** while compact is on, so
   a document set in one layout is not served in the other, and the suite
   pins `RESUME_LAYOUT=standard` (`tests/conftest.py`).
