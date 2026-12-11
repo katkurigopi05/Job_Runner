@@ -554,6 +554,42 @@ Not taken from Tsenta: justified text (uneven word spacing for no parsing
 gain) and its "Aggressive tailoring … may stretch the truth" mode, which is
 §2.1's line.
 
+## The compact layout (2026-12-10)
+
+The owner asked for the layout of a résumé prompt nine friends were placed
+with: one page, Times New Roman at 8.4pt on 9.4pt leading, 0.55in sides and
+0.38in top and bottom, Header, Education, Summary, Skills, Experience,
+Projects, Awards, dates flush right, no en or em dashes.
+`RESUME_LAYOUT=compact`; `tests/test_resume_compact_layout.py`.
+
+What a later change could quietly undo:
+
+- **It is a second layout, never a change to the template.** The standard
+  style is still the old template character for character, and outside
+  compact `ResumeStyle` still refuses anything under `READABLE_LIMITS`
+  (9.5pt) and a top and bottom margin of its own. Only a style marked
+  `compact` goes below.
+- **Compact is not squeezed.** Its numbers are the prompt's, already below
+  the ordinary floor, so `fit_to_pages` reports a compact spill and how many
+  lines would have to go instead of tightening. It ignores
+  `RESUME_MAX_PAGES`: it is one page or it says so.
+- **Dashes are typography.** `AssemblyOptions.plain_dashes` sets en and em
+  dashes as hyphens in the rendered page only. The stored résumé keeps its
+  own text, and the guard reads that.
+- **Its margins are exact.** The template leaves the body's own 8px margin,
+  which put text 6pt inside the page margin; compact zeroes it.
+- **No section is dropped.** `COMPACT_SECTIONS` is the prompt's order, then
+  every other section in `SECTION_ORDER`'s order.
+
+Not taken from the prompt: a header city taken from the posting (a location
+the owner does not live in is a false fact), and fixed bullet counts (padding
+to a count invents; cutting to one is the owner's call).
+
+What running it showed: every role base résumé (v32-v41) runs 75 to 86 lines
+in compact, against about 61 on a page, so each comes out at two pages with
+16 to 28 lines over. The layout cannot fix that; selecting which projects and
+Skills rows go on a one-page résumé is the next change.
+
 ## Bullet action strength (2026-10-20)
 
 `rewrite.vet` also calls `guard.claim_strength_refusal` against the original

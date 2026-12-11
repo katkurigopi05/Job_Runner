@@ -11,7 +11,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.core.database_access import async_database_url
-from packages.core.enums import ResumeFont, TailorMode
+from packages.core.enums import ResumeFont, ResumeLayout, TailorMode
 
 ENV_FILE_VARIABLE = "JOBRUNNER_ENV_FILE"
 
@@ -238,6 +238,10 @@ class Settings(BaseSettings):
     #: (`packages/tailor/style.py`). An enum of faces macOS installs, so
     #: "calibri" refuses to start rather than printing in Verdana.
     resume_font: ResumeFont = ResumeFont.DEFAULT
+    #: `compact` sets a tailored résumé on one page in Times New Roman at 8.4pt,
+    #: Education first, dates flush right and hyphens for dashes. It ignores
+    #: `RESUME_MAX_PAGES`; a `RESUME_FONT` other than the default outranks its face.
+    resume_layout: ResumeLayout = ResumeLayout.STANDARD
     #: Tighten a tailored résumé's type, within fixed limits, when a few lines
     #: spill onto a last page. Spacing and size change; words never do.
     resume_fit_pages: bool = True

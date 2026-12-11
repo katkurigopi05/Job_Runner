@@ -226,6 +226,19 @@ class TailorMode(StrEnum):
     TARGETED = "targeted"
 
 
+class ResumeLayout(StrEnum):
+    """How a résumé is laid out. `RESUME_LAYOUT` picks one.
+
+    `compact` is the owner's choice of 2026-12-10, from a résumé prompt nine
+    friends were placed with: one page, Times New Roman at 8.4pt, Education
+    first, dates flush right, hyphens for dashes (`packages/tailor/CLAUDE.md`).
+    """
+
+    #: The template as it has always been.
+    STANDARD = "standard"
+    COMPACT = "compact"
+
+
 class ResumeFont(StrEnum):
     """The face a résumé and its cover letter are set in. `RESUME_FONT` picks one.
 

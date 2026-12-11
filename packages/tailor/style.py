@@ -32,7 +32,7 @@ from functools import cache
 from string import Template
 from typing import NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from packages.core.enums import ResumeFont
 
@@ -59,20 +59,63 @@ FONT_FACES: dict[ResumeFont, FontFace] = {
 }
 
 
+#: The readable limits of the ordinary layout. Only a compact style, which the
+#: owner chose by name (`RESUME_LAYOUT=compact`), goes below them, to the
+#: field bounds below.
+READABLE_LIMITS: dict[str, float] = {
+    "body_pt": 9.5,
+    "line_height": 1.2,
+    "section_gap_pt": 8.0,
+    "item_gap_pt": 1.0,
+}
+
+
 class ResumeStyle(BaseModel):
     """The sizes a résumé is set at. The defaults are the template as it was."""
 
     model_config = ConfigDict(frozen=True)
 
     font: ResumeFont = ResumeFont.DEFAULT
-    body_pt: float = Field(default=10.0, ge=9.5, le=12.0)
-    line_height: float = Field(default=1.34, ge=1.2, le=1.6)
+    body_pt: float = Field(default=10.0, ge=8.0, le=12.0)
+    line_height: float = Field(default=1.34, ge=1.1, le=1.6)
     margin_in: float = Field(default=0.55, ge=0.5, le=1.0)
+    #: Top and bottom margins of their own, narrower than the sides. Compact only.
+    margin_top_bottom_in: float | None = Field(default=None, ge=0.35, le=1.0)
     #: Space above a section heading.
-    section_gap_pt: float = Field(default=13.0, ge=8.0, le=18.0)
+    section_gap_pt: float = Field(default=13.0, ge=4.0, le=18.0)
     #: Space under each bullet. Fixed while the rest tightened, it held a
     #: bullet-heavy page to 14% more lines at the floor, short of a 7-line spill.
-    item_gap_pt: float = Field(default=3.0, ge=1.0, le=6.0)
+    item_gap_pt: float = Field(default=3.0, ge=0.5, le=6.0)
+    #: An entry's dates against the right margin rather than after its name.
+    dates_flush_right: bool = False
+    #: The compact layout's limits instead of `READABLE_LIMITS`.
+    compact: bool = False
+
+    @model_validator(mode="after")
+    def _readable(self) -> ResumeStyle:
+        if self.compact:
+            return self
+        below = [name for name, floor in READABLE_LIMITS.items() if getattr(self, name) < floor]
+        if below:
+            raise ValueError(f"below the readable limits outside the compact layout: {below}")
+        if self.margin_top_bottom_in is not None:
+            raise ValueError("top and bottom margins of their own are the compact layout's")
+        return self
+
+
+#: The compact layout (owner, 2026-12-10): Times New Roman at 8.4pt on 9.4pt
+#: leading, 0.55in sides and 0.38in top and bottom, dates flush right.
+COMPACT_STYLE = ResumeStyle(
+    compact=True,
+    font=ResumeFont.TIMES,
+    body_pt=8.4,
+    line_height=1.12,
+    margin_in=0.55,
+    margin_top_bottom_in=0.38,
+    section_gap_pt=7.0,
+    item_gap_pt=1.0,
+    dates_flush_right=True,
+)
 
 
 #: The tightest fitting goes. Every value is inside `ResumeStyle`'s bounds.
@@ -133,6 +176,19 @@ li::before { content: "\\2022  "; color: #555; }
 """
 )
 
+#: The page's margins are the margins. The template leaves the body's own 8px
+#: margin in place, so its text starts 6pt inside them; the compact layout's
+#: 0.55in and 0.38in are the prompt's numbers and are meant exactly.
+_COMPACT_PAGE = """body { margin: 0; }
+"""
+
+#: Dates against the right margin, on the line of the entry they belong to. The
+#: span stays after the name in the text, so a parser still reads the employer
+#: first (`assemble._entry_head`).
+_FLUSH_RIGHT_DATES = """.entry-date { float: right; }
+.entry-date::before { content: none; }
+"""
+
 #: A letter is prose, not a résumé: no rules, no small caps, wider leading.
 #: Same face as the résumé, so the two documents an employer opens together
 #: do not look like they came from different people.
@@ -166,8 +222,11 @@ def resume_css(style: ResumeStyle) -> str:
     Name 1.7x the body, section headings 0.95x, dates and the contact line
     0.9x: the ratios the template's 17, 9.5 and 9pt had to its 10pt body.
     """
-    return _RESUME_TEMPLATE.substitute(
-        margin=_number(style.margin_in),
+    margin = _number(style.margin_in)
+    if style.margin_top_bottom_in is not None:
+        margin = f"{_number(style.margin_top_bottom_in)}in {margin}"
+    css = _RESUME_TEMPLATE.substitute(
+        margin=margin,
         family=FONT_FACES[style.font].css,
         body=_number(style.body_pt),
         line_height=_number(style.line_height),
@@ -177,6 +236,9 @@ def resume_css(style: ResumeStyle) -> str:
         gap=_number(style.section_gap_pt),
         item_gap=_number(style.item_gap_pt),
     )
+    if style.compact:
+        css += _COMPACT_PAGE
+    return css + _FLUSH_RIGHT_DATES if style.dates_flush_right else css
 
 
 def letter_css(font: ResumeFont) -> str:
@@ -303,6 +365,26 @@ def _why(lines: list[int], target: int, max_pages: int | None) -> str:
     )
 
 
+def _compact_spill(pdf: bytes, style: ResumeStyle, lines: list[int], target: int) -> Rendered:
+    """A compact résumé that runs over is reported, not squeezed.
+
+    The compact layout is already the prompt's own numbers, below the
+    ordinary floor, so there is nothing left to tighten that the owner did
+    not choose. What is left is cutting, and that is the owner's call.
+    """
+    return Rendered(
+        pdf=pdf,
+        style=style,
+        pages=len(lines),
+        pages_before=len(lines),
+        note=(
+            f"Runs to {_plural(len(lines), 'page')} at the compact layout's "
+            f"{_number(style.body_pt)}pt type: {_plural(target, 'page')} needs about "
+            f"{_plural(sum(lines[target:]), 'line')} cut. Cutting is the owner's call."
+        ),
+    )
+
+
 def fit_to_pages(
     render: Callable[[ResumeStyle], bytes],
     style: ResumeStyle,
@@ -321,6 +403,9 @@ def fit_to_pages(
     target = _target(lines, max_pages)
     if target is None:
         return Rendered(pdf=pdf, style=style, pages=len(lines), pages_before=len(lines))
+
+    if style.compact:
+        return _compact_spill(pdf, style, lines, target)
 
     tried: set[ResumeStyle] = {style}
     for step in FIT_STEPS:
@@ -362,10 +447,12 @@ def fit_to_pages(
 
 
 __all__ = [
+    "COMPACT_STYLE",
     "FIT_FLOOR",
     "FIT_STEPS",
     "FONT_FACES",
     "FontFace",
+    "READABLE_LIMITS",
     "SPILL_SHARE",
     "Rendered",
     "ResumeFont",
