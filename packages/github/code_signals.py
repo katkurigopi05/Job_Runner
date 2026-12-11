@@ -11,7 +11,7 @@ from enum import StrEnum
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from packages.github.infrastructure import declared_in, is_infrastructure_path
+from packages.github.infrastructure import declared_in, file_kind, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
 from packages.matching.skill_vocab import CODE_SKILLS, find_skills
 
@@ -498,7 +498,7 @@ def inspect_file(path: str, content: str) -> Iterator[Signal]:
         yield from _python(content)
     elif path.endswith((".yml", ".yaml")):
         yield from _yaml(path, content)
-    elif is_infrastructure_path(path):
+    elif file_kind(path) == "dockerfile":
         base = next(
             (n for n, line in enumerate(lines, 1) if re.match(r"^\s*FROM\s+\S", line, re.I)), 0
         )

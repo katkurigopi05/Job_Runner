@@ -40,11 +40,13 @@ These are correctness requirements, not preferences. Violating any of them is a 
      source-reported repository name, description, primary language and topics, kept
      attributed to that project. For a repository the owner links to a Projects entry (on
      the dashboard only), what its own files show, for that entry's bullets: the tools its
-     dependency, container and CI files declare; its source files' languages, by
-     extension; Excel, for a workbook holding a Solver model or at least 10 formulas; and
-     its notebooks' imports and kernel. Each is named through a fixed table
-     (`packages/github/manifests.py`, `file_evidence.py`). Never a README, a description's
-     prose, a document, a workbook of data alone, another entry, an employer, or a fork.
+     dependency, container, CI and deployment files declare (Kubernetes manifests, Helm
+     charts, Jenkinsfiles, Ansible plays, dbt and Databricks projects); its source files'
+     languages, by extension; Excel, for a workbook holding a Solver model or at least 10
+     formulas; and its notebooks' imports and kernel. Each is named through a fixed table
+     (`packages/github/manifests.py`, `infrastructure.py`, `file_evidence.py`). Never a
+     README, a description's prose, a document, a workbook of data alone, another entry,
+     an employer, or a fork.
    - **The owner can switch the guard off** (`TAILOR_FABRICATION_GUARD=false`; shipped
      on). A résumé bullet rewrite that takes a posting term the résumé does not back,
      names something no source has, joins facts the source kept apart, or raises a claim
@@ -55,7 +57,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
      §2.3 do not change.
 
    Owner decisions: linked-repository evidence 2026-10-25; the switch, the prompt and
-   work-file evidence 2026-12-01. Details in `packages/tailor/CLAUDE.md`.
+   work-file evidence 2026-12-01; deployment files 2026-12-10. Details in
+   `packages/tailor/CLAUDE.md`.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the

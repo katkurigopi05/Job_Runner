@@ -33,7 +33,7 @@ from packages.github.file_evidence import (
     notebook_technologies,
     workbook_technologies,
 )
-from packages.github.infrastructure import declared_in, is_infrastructure_path
+from packages.github.infrastructure import declared_in, evidence_order, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
 
 log = structlog.get_logger(__name__)
@@ -218,7 +218,7 @@ class GitHubClient:
             raw = _RawFiles(client, repository.full_name, branch)
             manifests = sorted(
                 (path for path in blobs if is_manifest_path(path) or is_infrastructure_path(path)),
-                key=lambda path: (path.count("/"), path),
+                key=evidence_order,
             )[:MAX_MANIFESTS]
             declared = await _declared(raw, manifests)
             worked = await _work_files(raw, blobs)

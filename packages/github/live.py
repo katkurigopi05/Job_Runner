@@ -22,7 +22,7 @@ from packages.github.client import (
     GitHubError,
     Repository,
 )
-from packages.github.infrastructure import declared_in, is_infrastructure_path
+from packages.github.infrastructure import declared_in, evidence_order, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
@@ -130,7 +130,7 @@ async def read_live_project(
                     and not any(part in {".", "..", ""} for part in entry["path"].split("/"))
                     and (is_manifest_path(entry["path"]) or is_infrastructure_path(entry["path"]))
                 },
-                key=lambda path: (path.count("/"), path),
+                key=evidence_order,
             )
             complete = not listing.get("truncated", False) and len(paths) <= MAX_MANIFESTS
             declared: set[str] = set()
