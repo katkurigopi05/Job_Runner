@@ -629,6 +629,37 @@ about a second, 57 to 60 lines, leaving two to four projects off. For a Data
 Engineer posting it left Job_Runner off: the posting's asked skills fall in
 the warehousing and big-data projects. Weighting is by asked skills only.
 
+## The summary, written for the posting (2026-12-10)
+
+The owner asked for the prompt's two-to-three line summary written for each
+posting, "built only from résumé facts, reviewed like any bullet".
+`TAILOR_SUMMARY=true`, one more call per posting; `summary.py`,
+`tests/test_tailored_summary.py`.
+
+What a later change could quietly undo:
+
+- **The guard switch does not reach a summary's facts.** §2.1's switch was
+  given for bullets. A summary is refused for a posting term the résumé does
+  not back, a name no source has, or a raised claim, with the guard off too,
+  and its prompt (`tailor.summary.system`) lists the unbacked terms as off
+  limits either way (`summary.vet_summary`).
+- **Joining facts is a summary's job.** The recombination check refused a
+  reorder of the owner's own summary ("combines 'warehouses' and 'spark'",
+  and a pair across a full stop). With the guard off a join is kept and
+  listed as unverified on the review diff; with it on it is refused like a
+  bullet's, which in practice refuses almost every summary.
+- **Nothing it states is dropped** (`vet`'s technology, figure and fact
+  checks), and it grows by at most `MAX_SUMMARY_GROWTH` (a tenth).
+- **It is counted where a bullet is**: `TailorResult.summary`, its refusal,
+  provider failure or unverified count in the result's totals, first on the
+  review diff, written onto the page by `apply_rewrites`.
+- **It is work.** A targeted run with nothing for a bullet to gain still asks
+  for the summary, and so is published (`summary.wanted`, in apply and in
+  `plan_needed_calls`, which the nightly batch reads). The cache key carries
+  `SUMMARY_MARKER` while it is on.
+
+Not yet run against a real model: every number above is from canned answers.
+
 ## Bullet action strength (2026-10-20)
 
 `rewrite.vet` also calls `guard.claim_strength_refusal` against the original

@@ -20,7 +20,7 @@ A targeted document is read back from its PDF before anything attaches it
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -33,6 +33,8 @@ from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
+from packages.tailor.summary import tailor_summary
+from packages.tailor.summary import wanted as summary_wanted
 from packages.tailor.targeted import NO_GAIN, Plan, Revision, Said, classify, revise
 from packages.tailor.verify import PdfCheck, check_pdf
 
@@ -95,12 +97,14 @@ def plan_needed_calls(
     the bullets its plan names, each at most twice (`targeted.MAX_ATTEMPTS`),
     and working that out asks no model.
     """
+    summary = 1 if summary_wanted(parsed) else 0
     _, bullets = tailorable_bullets(parsed)
     if not bullets:
-        return 0
+        return summary
     if active_mode(mode) is TailorMode.TARGETED:
-        return classify(parsed, posting_text, projects=projects, linked=linked).calls_needed
-    return len(bullets)
+        plan = classify(parsed, posting_text, projects=projects, linked=linked)
+        return plan.calls_needed + summary
+    return len(bullets) + summary
 
 
 async def tailor(
@@ -117,9 +121,70 @@ async def tailor(
     """Tailor `parsed` for the posting, in the mode in force.
 
     `provider_factory` is called at most once, and not at all for a targeted
-    run with nothing to gain. `linked` is `evidence.linked_evidence`: the
-    repositories the owner linked to the résumé's projects.
+    run with nothing to gain and no summary to write. With `TAILOR_SUMMARY`
+    on, the summary is one more call (`summary.py`). `linked` is
+    `evidence.linked_evidence`: the repositories the owner linked to the
+    résumé's projects.
     """
+    built: list[LLMProvider] = []
+
+    def provider() -> LLMProvider:
+        # Built once, and only when something is asked: a targeted run with
+        # nothing to gain and no summary to write builds none.
+        if not built:
+            built.append(provider_factory())
+        return built[0]
+
+    tailored = await _tailor_bullets(
+        provider,
+        parsed,
+        posting_text,
+        projects=projects,
+        corpus=corpus,
+        mode=mode,
+        plan=plan,
+        linked=linked,
+    )
+    if not summary_wanted(parsed):
+        return tailored
+    rewrite = await tailor_summary(
+        provider(),
+        parsed,
+        posting_text,
+        corpus or SourceCorpus.from_resume(parsed, linked=linked),
+    )
+    return _with_summary(tailored, rewrite)
+
+
+def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored:
+    """`tailored` with the summary's rewrite, counted where a bullet's would be."""
+    if rewrite is None:
+        return tailored
+    result = tailored.result.model_copy(
+        update={
+            "summary": rewrite,
+            "rejected": tailored.result.rejected + int(rewrite.guard_refused),
+            "provider_failures": tailored.result.provider_failures + int(rewrite.provider_failed),
+            "unverified": tailored.result.unverified + int(bool(rewrite.unverified)),
+        }
+    )
+    refusals = tailored.refusals
+    if rewrite.guard_refused and rewrite.rejected_reason:
+        refusals = (*refusals, rewrite.rejected_reason)
+    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
+
+
+async def _tailor_bullets(
+    provider: Callable[[], LLMProvider],
+    parsed: ParsedResume,
+    posting_text: str,
+    *,
+    projects: Sequence[Project],
+    corpus: SourceCorpus | None,
+    mode: str | None,
+    plan: Plan | None,
+    linked: Mapping[str, str] | None,
+) -> Tailored:
     chosen = active_mode(mode)
 
     if chosen is TailorMode.TARGETED:
@@ -132,7 +197,7 @@ async def tailor(
             )
 
         revision = await revise(
-            provider_factory(), parsed, posting_text, projects=projects, plan=plan, linked=linked
+            provider(), parsed, posting_text, projects=projects, plan=plan, linked=linked
         )
         return Tailored(
             result=revision.result,
@@ -146,7 +211,7 @@ async def tailor(
 
     _, bullets = tailorable_bullets(parsed)
     result = await tailor_bullets(
-        provider_factory(),
+        provider(),
         bullets,
         posting_text,
         corpus or SourceCorpus.from_resume(parsed, linked=linked),

@@ -232,6 +232,10 @@ class Settings(BaseSettings):
     #: are still refused. Shipped on; `tests/conftest.py` holds it on for the
     #: suite, so the gate tests the guard and not the owner's `.env`.
     tailor_fabrication_guard: bool = True
+    #: Rewrite the résumé's summary for each posting, one more call per
+    #: posting (`packages/tailor/summary.py`). Built only from the résumé's
+    #: facts whatever `TAILOR_FABRICATION_GUARD` says.
+    tailor_summary: bool = False
     #: Include a live GitHub coverage report during application review.
     tailor_live_github_code: bool = False
     #: The face a tailored résumé and its cover letter are set in
