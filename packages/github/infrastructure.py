@@ -116,6 +116,7 @@ IMAGE_NAMES: dict[str, str] = {
     "mongo": "MongoDB",
     "redis": "Redis",
     "redis/redis-stack": "Redis",
+    "redis/redis-stack-server": "Redis",
     "rabbitmq": "RabbitMQ",
     "confluentinc/cp-kafka": "Apache Kafka",
     "bitnami/kafka": "Apache Kafka",
