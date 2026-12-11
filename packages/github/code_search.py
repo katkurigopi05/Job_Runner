@@ -21,7 +21,7 @@ from packages.core.config import get_settings
 from packages.core.models import Project
 from packages.github.client import GitHubClient, GitHubError, RateLimited, TransientGitHubError
 from packages.github.code_signals import Classification, Signal, inspect_file
-from packages.github.infrastructure import is_infrastructure_path
+from packages.github.infrastructure import file_kind, is_infrastructure_path
 from packages.github.live import _SHA, eligible, resolve_snapshot
 from packages.github.manifests import is_manifest_path, is_project_path
 from packages.github.select import project_skills
@@ -181,6 +181,21 @@ async def _json(
     return payload
 
 
+#: The skills a posting may ask for that each kind of infrastructure file shows.
+_KIND_SKILLS: dict[str, frozenset[str]] = {
+    "workflow": frozenset({"cicd", "github_actions"}),
+    "compose": frozenset({"docker"}),
+    "dockerfile": frozenset({"docker"}),
+    "jenkinsfile": frozenset({"jenkins", "cicd"}),
+    "kubernetes_manifest": frozenset({"kubernetes"}),
+    "helm_chart": frozenset({"kubernetes"}),
+    "ansible_config": frozenset({"ansible"}),
+    "ansible_playbook": frozenset({"ansible"}),
+    "dbt_project": frozenset({"dbt"}),
+    "databricks_bundle": frozenset({"databricks"}),
+}
+
+
 def _path_priority(path: str, skills: set[str], hints: set[str]) -> tuple[int, int, str] | None:
     parts = path.lower().split("/")
     name = parts[-1]
@@ -192,10 +207,9 @@ def _path_priority(path: str, skills: set[str], hints: set[str]) -> tuple[int, i
         or name.endswith("_test.py")
     ):
         return None
-    if is_infrastructure_path(path):
-        workflow = path.startswith(".github/workflows/")
-        wanted = {"cicd", "github_actions"} if workflow else {"docker"}
-        priority = 0 if wanted & skills else 5
+    kind = file_kind(path)
+    if kind is not None:
+        priority = 0 if _KIND_SKILLS.get(kind, frozenset()) & skills else 5
     elif path.endswith(".py") and skills & _PYTHON_SKILLS:
         targeted_python = bool(
             ("aws_lambda" in skills and any(word in path.lower() for word in ("lambda", "handler")))
