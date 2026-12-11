@@ -134,7 +134,7 @@ def tailoring_key(
             ",".join(project_ids),
             *([evidence] if evidence else []),
             *([] if settings.tailor_fabrication_guard else [GUARD_OFF_MARKER]),
-            *([COMPACT_LAYOUT_MARKER] if settings.resume_layout is ResumeLayout.COMPACT else []),
+            *([COMPACT_LAYOUT_MARKER] if settings.resume_layout == ResumeLayout.COMPACT else []),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()

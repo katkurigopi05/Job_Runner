@@ -389,6 +389,31 @@ async def test_nothing_to_gain_attaches_nothing_and_builds_no_provider(
     assert payload["unified"] == ""
 
 
+async def test_nothing_to_gain_in_the_compact_layout_still_publishes_its_page(
+    db_session, monkeypatch, targeted, no_projects
+) -> None:
+    """The base is two or three pages; compact is one, with the posting's
+    skills in bold. Passed over, a targeted run with nothing to gain would
+    send the base, and most postings have nothing to gain. No model is asked,
+    so no model signs it."""
+    monkeypatch.setattr(get_settings(), "resume_layout", "compact")
+    profile, _ = await _owner(db_session)
+    posting = await _posting(db_session, NOTHING_TO_GAIN)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted(ACCEPTED)
+    _routed(monkeypatch, provider)
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert provider.calls == []
+    (row,) = await _rows(db_session, profile)
+    assert application.tailored_resume_id == row.id
+    assert payload is not None and payload["attached"] is True
+    assert payload["answered_by"] is None and row.tailored_by is None
+    assert payload["pdf_check"]["ok"] is True
+    assert row.parsed_json["resume_style"]["font"] == "times"
+
+
 async def test_a_document_no_model_wrote_is_signed_by_none(
     db_session, monkeypatch, targeted
 ) -> None:

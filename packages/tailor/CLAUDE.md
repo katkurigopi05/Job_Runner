@@ -614,6 +614,12 @@ chosen (`one_page.py`, `tests/test_resume_one_page.py`):
   where that page says it. Held to the whole résumé, every project left off
   read as lost figures and technologies, and in targeted mode no compact
   document would ever have been attached.
+- **A posting with nothing to gain still gets its page.** Apply used to send
+  the base résumé when a targeted run had no bullet to revise and no project
+  to add, because publishing would only have renumbered it. In compact it
+  reshapes it (`publish.reshapes_untouched`), so apply publishes the page,
+  signed by no model. The nightly batch still passes such a posting over:
+  apply publishes it, and a night's ceiling is for postings that need a model.
 - **The cache key carries `COMPACT_LAYOUT_MARKER`** while compact is on, so
   a document set in one layout is not served in the other, and the suite
   pins `RESUME_LAYOUT=standard` (`tests/conftest.py`).

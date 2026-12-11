@@ -140,13 +140,24 @@ def house_options(settings: Settings | None = None) -> AssemblyOptions:
     them are set alike.
     """
     configured = settings or get_settings()
-    if configured.resume_layout is ResumeLayout.COMPACT:
+    if configured.resume_layout == ResumeLayout.COMPACT:
         return _compact_options(configured)
     return AssemblyOptions(
         style=ResumeStyle(font=configured.resume_font),
         fit=configured.resume_fit_pages,
         max_pages=configured.resume_max_pages,
     )
+
+
+def reshapes_untouched(settings: Settings | None = None) -> bool:
+    """Whether publishing a résumé no rewrite touched still changes it.
+
+    The compact layout does: one page, the posting's skills in bold. Apply
+    then publishes a targeted run with nothing to gain instead of sending the
+    base. The nightly batch still passes one over: apply publishes it, and a
+    night's ceiling is for postings that need a model.
+    """
+    return (settings or get_settings()).resume_layout == ResumeLayout.COMPACT
 
 
 def _compact_options(configured: Settings) -> AssemblyOptions:
