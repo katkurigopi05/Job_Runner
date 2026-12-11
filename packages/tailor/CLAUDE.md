@@ -1026,7 +1026,15 @@ What a later change could quietly undo (`tests/test_resume_studio.py`,
   Since 2026-12-01 so are a repository's work files: source-file languages,
   Excel models and notebook imports (*A repository's coursework*, below).
   `packages/github/infrastructure.py` reads `FROM`, `image:` and `uses:`
-  against fixed tables, under `MAX_EVIDENCE_BYTES`. Declared tools rank a
+  against fixed tables, under `MAX_EVIDENCE_BYTES`. Since 2026-12-10 (owner's
+  decision, for the projects they are building to learn the tools their
+  postings ask for) it also reads deployment files, each only for its own
+  structure: a Kubernetes manifest's `apiVersion` and a listed `kind` in a
+  manifest folder or a chart's `templates/`, a Helm `Chart.yaml`, a
+  `Jenkinsfile`'s `pipeline`/`node` block, an Ansible play or `ansible.cfg`,
+  a `dbt_project.yml` and a Databricks bundle. Those many-per-project kinds
+  are read last, so they never crowd a dependency file out of the budget
+  (`evidence_order`). `tests/test_deployment_evidence.py`. Declared tools rank a
   project and back a linked entry; they are not printed in the generated
   Projects section, which §2.1 limits to name, description, language and
   topics.
