@@ -34,8 +34,10 @@ from enum import StrEnum
 
 from packages.tailor.parse import ParsedResume
 
-#: Sections the tailorer may rewrite, in priority order.
-TAILORABLE_SECTIONS: tuple[str, ...] = ("experience", "projects")
+#: Sections the tailorer may rewrite, in priority order. The last three are
+#: the academic CV's appointments (`packages/tailor/cv.py`); a résumé never
+#: has them, so its order is what it was.
+TAILORABLE_SECTIONS: tuple[str, ...] = ("experience", "projects", "research", "teaching", "service")
 
 #: A repository or portfolio annotation. A line carrying one is naming a
 #: project, not describing work done on it.

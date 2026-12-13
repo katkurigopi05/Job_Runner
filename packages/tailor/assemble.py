@@ -83,6 +83,15 @@ SECTION_TITLES: dict[str, str] = {
     "awards": "Awards",
     "languages": "Languages",
     "interests": "Interests",
+    # The academic CV's own sections (`packages/tailor/cv.py`).
+    "research_interests": "Research Interests",
+    "thesis": "Thesis",
+    "coursework": "Relevant Coursework",
+    "research": "Research Experience",
+    "teaching": "Teaching Experience",
+    "talks": "Presentations",
+    "service": "Service",
+    "references": "References",
 }
 
 #: The layout. Every rule here is either an ATS constraint or the hierarchy a
@@ -164,6 +173,11 @@ class AssemblyOptions(BaseModel):
     #: Leave Skills rows and whole projects off until the résumé fits one
     #: page (`one_page.py`). The compact layout turns it on.
     select_to_fit: bool = False
+    #: With `replace_source_projects` off, print the source's own Projects
+    #: under "Projects" first and the repositories after them under
+    #: `projects_heading`. The academic CV turns it on (`cv.cv_options`); a
+    #: résumé keeps the repositories first.
+    repositories_after_source: bool = False
 
 
 def _render_contact(resume: ParsedResume) -> str:
@@ -194,7 +208,19 @@ def _render_contact(resume: ParsedResume) -> str:
 #: identical rows, which is the exact hierarchy failure `_render_entries` was
 #: written to fix, surviving in the sections nobody had looked at.
 _ENTRY_SECTIONS: frozenset[str] = frozenset(
-    {"experience", "projects", "education", "certifications", "publications", "awards"}
+    {
+        "experience",
+        "projects",
+        "education",
+        "certifications",
+        "publications",
+        "awards",
+        # The academic CV's appointments and thesis (`packages/tailor/cv.py`).
+        "research",
+        "teaching",
+        "service",
+        "thesis",
+    }
 )
 
 #: Sections whose lines are labelled rows rather than bullets. A `•` in front
@@ -573,16 +599,23 @@ def assemble_html(
             keep_source = bool(source_projects) and (
                 not rendered_projects or not opts.replace_source_projects
             )
-            if rendered_projects:
+            source_first = keep_source and opts.repositories_after_source
+            if rendered_projects and not source_first:
                 parts.append(rendered_projects)
                 emitted.add("projects")
             if keep_source:
-                heading = "Projects" if not rendered_projects else "Selected Project Experience"
+                heading = (
+                    "Projects"
+                    if not rendered_projects or source_first
+                    else "Selected Project Experience"
+                )
                 parts.append(
                     f"<section><h2>{html.escape(heading)}</h2>"
                     f"{_render_body('projects', source_projects, listed, opts.emphasis)}</section>"
                 )
                 emitted.add("projects")
+            if rendered_projects and source_first:
+                parts.append(rendered_projects)
             continue
 
         lines = resume.section(name)

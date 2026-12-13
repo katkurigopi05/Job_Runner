@@ -26,7 +26,12 @@ from __future__ import annotations
 import re
 
 #: Any character at all, newline included, in the syntax the matcher takes.
-ANY = r"(?:.|\s)"
+#: The two halves never match the same character. `(?:.|\s)` matched each
+#: space two ways, and `re`, which answers when the Rust matcher cannot (a
+#: line with a lone surrogate, `pattern_set.py`), tries every way before it
+#: fails: "distributed" and 22 words with no "systems" after took 0.7 s, and
+#: each further word doubled it (2026-12-12).
+ANY = r"(?:\S|\s)"
 _WHITESPACE_ESCAPES = frozenset("ntrfv")
 _ZERO_WIDTH_ESCAPES = frozenset("bBAZ")
 _NON_SPACE_ESCAPES = frozenset("wd")

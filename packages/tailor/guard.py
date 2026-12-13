@@ -629,7 +629,26 @@ _BULLET_RE = re.compile(r"^\s*[-\u2022*\u2023\u25e6\u2013\u2014]\s+")
 #: Sections where a claim is *attributed* to something — an employer, a
 #: project — and so must not borrow from a sibling. Every other section
 #: describes the person as a whole and is shared.
-_ATTRIBUTED_SECTIONS = ("experience", "projects")
+#:
+#: The academic CV's sections after the first two (`packages/tailor/cv.py`,
+#: 2026-12-12). A research or teaching appointment is an employer's entry by
+#: another name. The rest are attributed so they are never shared: a research
+#: interest is not work done, a course is not a project, and a publication's
+#: title does not back a bullet elsewhere. A résumé never has these sections,
+#: so its corpus is what it was.
+_ATTRIBUTED_SECTIONS = (
+    "experience",
+    "projects",
+    "research",
+    "teaching",
+    "service",
+    "thesis",
+    "coursework",
+    "research_interests",
+    "publications",
+    "talks",
+    "references",
+)
 
 
 @dataclass
