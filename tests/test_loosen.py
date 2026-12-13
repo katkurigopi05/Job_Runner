@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 
 import pytest
 
@@ -78,6 +79,26 @@ def _random_pattern(rng: random.Random, depth: int = 0) -> str:
             piece = rng.choice(_ATOMS)
         out.append(piece + rng.choice(["", "", "?", "*", "+", "{0,2}", "{1,3}", "*?", "{,2}"]))
     return "".join(out)
+
+
+def test_any_character_matches_each_character_one_way_only() -> None:
+    halves = ANY.removeprefix("(?:").removesuffix(")").split("|")
+
+    for char in "a7_ \t\n\r\x0b\x0c\x1c\u00a0\u2028\u3000\u017f\u212a\U0001f600":
+        assert sum(re.fullmatch(half, char) is not None for half in halves) == 1, repr(char)
+
+
+def test_a_failed_screen_in_re_does_not_double_per_word() -> None:
+    # `re` answers for a screen when a line holds a lone surrogate. The old
+    # `(?:.|\s)` took about 11 s here and doubled with each word added.
+    screen = loosened(re.compile(r"distributed[^a-z0-9]*systems", re.I))
+    text = "distributed " + "word " * 26 + "\ud800"
+
+    started = time.perf_counter()
+    found = screen.search(text)
+
+    assert found is None
+    assert time.perf_counter() - started < 1.0
 
 
 def test_a_loosened_pattern_matches_wherever_the_original_does() -> None:

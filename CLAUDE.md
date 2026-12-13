@@ -47,6 +47,11 @@ These are correctness requirements, not preferences. Violating any of them is a 
      (`packages/github/manifests.py`, `infrastructure.py`, `file_evidence.py`). Never a
      README, a description's prose, a document, a workbook of data alone, another entry,
      an employer, or a fork.
+   - **The academic CV** has one more source: the owner's CV details file
+     (`CV_DETAILS_PATH`, `packages/tailor/cv_details.py`), printed as written. A research,
+     teaching or service entry backs its own bullets and nothing else. Research
+     interests, coursework, the thesis, publications, talks and references back no
+     bullet at all, and none of them is rewritten. A model never writes a line of it.
    - **The owner can switch the guard off** (`TAILOR_FABRICATION_GUARD=false`; shipped
      on). A résumé bullet rewrite that takes a posting term the résumé does not back,
      names something no source has, joins facts the source kept apart, or raises a claim
@@ -57,8 +62,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
      §2.3 do not change.
 
    Owner decisions: linked-repository evidence 2026-10-25; the switch, the prompt and
-   work-file evidence 2026-12-01; deployment files 2026-12-10. Details in
-   `packages/tailor/CLAUDE.md`.
+   work-file evidence 2026-12-01; deployment files 2026-12-10; the academic CV's details
+   file 2026-12-12. Details in `packages/tailor/CLAUDE.md`.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the
@@ -138,7 +143,7 @@ of these loads only when work touches the directory or the files it names:
 | `apps/worker/CLAUDE.md` | which résumé is uploaded, and the owner's pinned choice (§15) |
 | `apps/dab/CLAUDE.md` | Data API Builder (§23) |
 | `packages/llm/CLAUDE.md` | providers, routing, OpenRouter, the fallback (§7); the local model and Ollama's hosted models (§14) |
-| `packages/tailor/CLAUDE.md` | comparing two models (§7); tailoring, the guard, the cover letter, the cache, editing at review (§15) |
+| `packages/tailor/CLAUDE.md` | comparing two models (§7); tailoring, the guard, the cover letter, the cache, editing at review (§15); the academic CV (§2.1) |
 | `packages/ats/CLAUDE.md` | the adapter contract (§8); reaching and filling a form (§15) |
 | `packages/crawler/CLAUDE.md` | the discovery direction (§1) and the rate-limit amendments (§2.6); the registry (§9, Phase 5); bespoke pages and the shared rate limiter (§15); duplicate boards (§25); noted companies and the deep dive (§28); registry repair and posting retention (§16) |
 | `packages/matching/CLAUDE.md` | the search area, eligibility, experience, labelling, résumé selection (§15); unknown values, search preferences, merging, base and personalized scores (§16); the feed's authorization filters (§18) |

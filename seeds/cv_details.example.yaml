@@ -1,0 +1,68 @@
+# The CV details file — the owner's own CV-only facts (CLAUDE.md §2.1).
+#
+# Copy this file to the path CV_DETAILS_PATH names (storage/profile/cv_details.yaml
+# by default; storage/ is gitignored) and replace every line with your own.
+# Everything here is made up so the file loads in tests.
+#
+# What happens to each section:
+#   - research, teaching, service bullets: rewritten for a posting under the
+#     same guard as résumé bullets, backed only by their own entry.
+#   - everything else: printed exactly as written. Never rewritten.
+#   - a section you leave out or leave empty is left off the CV.
+#
+# Your résumé's Summary, Experience, Projects, Skills, Education,
+# Certifications and Awards are read from the résumé itself, and every
+# non-fork GitHub repository is listed too. Don't repeat them here.
+
+research_interests:
+  - Example interest one
+  - Example interest two
+
+thesis:
+  title: An Example Thesis Title
+  degree: M.S. in Example Studies
+  institution: Example University
+  advisor: Dr. Example Advisor
+  year: "2026"
+  bullets:
+    - One sentence on what the thesis studied, as you would print it.
+
+coursework:
+  - Example Course A
+  - Example Course B
+
+research:
+  - title: Graduate Research Assistant
+    organization: Example Lab, Example University
+    location: Example City, EX
+    dates: Jan 2025 - Present
+    bullets:
+      - Built an example simulation model in Python to compare two queueing policies.
+      - Wrote the lab's data cleaning scripts for an example survey dataset.
+
+teaching:
+  - title: Graduate Teaching Assistant, Example Course A
+    organization: Example University
+    dates: Aug 2025 - Dec 2025
+    bullets:
+      - Led weekly lab sessions for an example class of 40 students.
+
+publications:
+  - "E. Author and A. Coauthor. An Example Paper Title. Example Conference, 2026."
+
+talks:
+  - "An Example Talk Title. Example Workshop, Example City, 2026."
+
+service:
+  - title: Peer Reviewer
+    organization: Example Student Journal
+    dates: "2025"
+
+awards:
+  - Example Scholarship, Example University, 2025
+
+references:
+  - name: Dr. Example Advisor
+    title: Associate Professor
+    organization: Example University
+    contact: advisor@example.edu
