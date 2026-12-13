@@ -37,7 +37,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from packages.matching import experience
 from packages.matching.experience import Demand, heading_kind, inline_requirements, line_demand
+from packages.matching.loosen import Unloosenable, loosened
+from packages.matching.pattern_set import PatternSet
 from packages.matching.skill_vocab import SKILLS, Skill, find_skills
 
 #: Bump when extraction changes, so the backfill knows which rows to redo.
@@ -374,19 +377,27 @@ class PostingRequirements:
 _BULLET_START = re.compile(r"^\s*(?:[-–—*•·▪]\s+|\d+[.)]\s+)")
 
 
-def _is_content(line: str, vocabulary: Sequence[Skill]) -> bool:
-    """Whether a short line is an item rather than a heading."""
-    if _BULLET_START.match(line):
-        return True
-    # A recognized requirements heading stays a heading however it is written.
-    kind = heading_kind(line)
-    if kind in (Demand.MANDATORY, Demand.PREFERRED):
-        return False
-    # "Kubernetes" or "PhD in Machine Learning" on a line of its own names a
-    # thing; an unrecognized heading does not.
-    return bool(find_skills(line, vocabulary)) or any(
-        pattern.search(line) for _level, pattern in _EDUCATION_PATTERNS
+def _line_screen() -> PatternSet | None:
+    """Find possible rule matches on a line, including in any of its clauses.
+
+    Widening removes assertions such as word boundaries, which can change when
+    a clause is cut out of a line. The original patterns confirm each hit.
+    """
+    patterns = (
+        *(pattern for _, pattern in _EDUCATION_PATTERNS),
+        *(pattern for _, pattern in experience.DEMAND_PATTERNS),
+        _NOT_REQUIRED,
     )
+    try:
+        screen = PatternSet([loosened(pattern) for pattern in patterns])
+    except Unloosenable:
+        return None
+    return screen if screen.native else None
+
+
+_LINE_SCREEN = _line_screen()
+_EDUCATION_COUNT = len(_EDUCATION_PATTERNS)
+_ALL_CANDIDATES = (True,) * (_EDUCATION_COUNT + len(experience.DEMAND_PATTERNS) + 1)
 
 
 def extract(text: str | None, *, vocabulary: Sequence[Skill] = SKILLS) -> PostingRequirements:
@@ -406,22 +417,48 @@ def extract(text: str | None, *, vocabulary: Sequence[Skill] = SKILLS) -> Postin
         line = raw.strip()
         if not line:
             continue
+        kind = None
         inline = inline_requirements(line)
         if inline is not None:
             heading, line = Demand.MANDATORY, inline
-        else:
-            kind = None if _is_content(line, vocabulary) else heading_kind(line)
-            if kind is not None:
+        elif not _BULLET_START.match(line):
+            kind = heading_kind(line)
+            if kind in (Demand.MANDATORY, Demand.PREFERRED):
                 heading = kind
                 continue
-        requirement = _FROM_DEMAND[line_demand(line, heading)]
+
+        candidates = _LINE_SCREEN.found(line) if _LINE_SCREEN is not None else _ALL_CANDIDATES
+        levels = [
+            level
+            for (level, pattern), hit in zip(
+                _EDUCATION_PATTERNS, candidates[:_EDUCATION_COUNT], strict=True
+            )
+            if hit and pattern.search(line)
+        ]
+        line_skills = None
+        if kind is Demand.AMBIGUOUS and not levels:
+            line_skills = find_skills(line, vocabulary)
+            if not line_skills:
+                heading = kind
+                continue
+
+        demand_possible = any(candidates[_EDUCATION_COUNT:-1])
+        negated = candidates[-1]
+        requirement = _FROM_DEMAND[line_demand(line, heading) if demand_possible else heading]
         # Demand/negation belongs to the clause naming this skill. A denied
         # Python demand must not erase required Kafka in the preceding clause.
         for clause in _CLAUSE_BREAK.split(line):
-            skill_requirement = _FROM_DEMAND[line_demand(clause, heading)]
-            if _NOT_REQUIRED.search(clause):
+            skill_requirement = requirement
+            if demand_possible and clause != line:
+                skill_requirement = _FROM_DEMAND[line_demand(clause, heading)]
+            if negated and _NOT_REQUIRED.search(clause):
                 skill_requirement = Requirement.UNCLASSIFIED
-            for skill in find_skills(clause, vocabulary):
+            skills = (
+                line_skills
+                if line_skills is not None and clause == line
+                else find_skills(clause, vocabulary)
+            )
+            for skill in skills:
                 current = best.get(skill.key)
                 option = is_option(clause, skill)
                 direct_required = (
@@ -440,7 +477,6 @@ def extract(text: str | None, *, vocabulary: Sequence[Skill] = SKILLS) -> Postin
                         skill.key, skill.label, skill_requirement, _quote(clause), option
                     )
 
-        levels = [level for level, pattern in _EDUCATION_PATTERNS if pattern.search(line)]
         if levels:
             # "BS or MS" accepts the lower one.
             lowest = min(levels, key=EDUCATION_LEVELS.index)

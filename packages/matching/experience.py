@@ -189,6 +189,10 @@ _LINE_PREFERRED = re.compile(
 _LINE_MANDATORY = re.compile(
     r"\b(?:required|must\s+have|minimum|at\s+least|no\s+less\s+than)\b", re.I
 )
+DEMAND_PATTERNS = (
+    (Demand.PREFERRED, _LINE_PREFERRED),
+    (Demand.MANDATORY, _LINE_MANDATORY),
+)
 
 #: Bullet glyphs and list punctuation stripped before asking whether the line
 #: *opens* with its years phrase.
@@ -324,10 +328,9 @@ def inline_requirements(line: str) -> str | None:
 
 def _demand_of(line: str, heading: Demand) -> Demand:
     """The line's own wording first, then the heading it sits under."""
-    if _LINE_PREFERRED.search(line):
-        return Demand.PREFERRED
-    if _LINE_MANDATORY.search(line):
-        return Demand.MANDATORY
+    for demand, pattern in DEMAND_PATTERNS:
+        if pattern.search(line):
+            return demand
     return heading
 
 
@@ -396,6 +399,7 @@ def line_demand(line: str, heading: Demand) -> Demand:
 
 
 __all__ = [
+    "DEMAND_PATTERNS",
     "Demand",
     "PostingExperience",
     "YearsDemand",
