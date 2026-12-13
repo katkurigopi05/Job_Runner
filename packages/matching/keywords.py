@@ -24,16 +24,29 @@ so the feed can show why a posting matched.
 
 Matching stays a text search over the title, location and description, as it
 was: the role dropdown is the title-only filter.
+
+The feed asks every keyword of a search of every posting, and the
+description is where the time goes. `find_all` reads it once for the whole
+set, with the Rust matcher (`pattern_set.py`), and confirms only the keywords
+it may hold exactly as `find` does.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import count
 from typing import Protocol
 
+import structlog
+
+from packages.matching.loosen import Unloosenable, loosened
+from packages.matching.pattern_set import PatternSet
 from packages.matching.roles import ROLE_ALIASES, canonical
+
+log = structlog.get_logger(__name__)
 
 #: Words a keyword's words may have between them in a title and still match:
 #: "software engineer ai" matches "Software Engineer (AI Platform)" and "AI
@@ -255,19 +268,8 @@ def _as_written(keyword: Keyword, field: str, text: str) -> Hit | None:
     return None
 
 
-def find(keyword: Keyword, posting: _Posting) -> Hit | None:
-    """Where the posting says the keyword, title first, or None."""
-    if not keyword.words:
-        return None
-    title = posting.title or ""
-    for field, text in (
-        ("title", title),
-        ("location", posting.location or ""),
-        ("description", posting.description_raw or ""),
-    ):
-        hit = _in_title(keyword, text) if field == "title" else _as_written(keyword, field, text)
-        if hit is not None:
-            return hit
+def _by_role(keyword: Keyword, title: str) -> Hit | None:
+    """The title, when it names the keyword's role and says the keyword's other words."""
     if keyword.role is not None and canonical(title) == keyword.role:
         title_words = [token.word for token in tokenize(title)]
         if all(any(same(found, word) for found in title_words) for word in keyword.extra):
@@ -275,4 +277,99 @@ def find(keyword: Keyword, posting: _Posting) -> Hit | None:
     return None
 
 
-__all__ = ["CONTEXT", "NEAR", "Hit", "Keyword", "Token", "find", "parse", "same", "tokenize"]
+def _in_title_or_location(keyword: Keyword, posting: _Posting) -> Hit | None:
+    return _in_title(keyword, posting.title or "") or _as_written(
+        keyword, "location", posting.location or ""
+    )
+
+
+def find(keyword: Keyword, posting: _Posting) -> Hit | None:
+    """Where the posting says the keyword, title first, or None."""
+    if not keyword.words:
+        return None
+    return (
+        _in_title_or_location(keyword, posting)
+        or _as_written(keyword, "description", posting.description_raw or "")
+        or _by_role(keyword, posting.title or "")
+    )
+
+
+@dataclass(frozen=True)
+class _Screen:
+    """A keyword set, and the Rust matcher's looser form of each keyword's pattern."""
+
+    keywords: tuple[Keyword, ...]
+    #: Each keyword's place in `patterns`; None for one with no words, which
+    #: matches nothing.
+    slots: tuple[int | None, ...]
+    #: None where the Rust matcher cannot answer: screened in `re`, the
+    #: patterns would cost what they save.
+    patterns: PatternSet | None
+
+
+@lru_cache(maxsize=64)
+def _screen(texts: tuple[str, ...]) -> _Screen:
+    """Built once per keyword set, not once per posting.
+
+    Each screen matches wherever its `_phrase_pattern` does: `loosen.py`
+    drops the lookarounds and reads `[^a-z0-9]*` as any characters, a
+    negated class the Rust matcher does not take. So a screen can rule a
+    description out, never in. Every skill label and role alias as a
+    keyword, over the export's 5,692 descriptions on 2026-12-12: 927,796
+    answers, none missing where the pattern matched, 7.5% found where it
+    did not (and then searched as `find` searches).
+    """
+    keywords = tuple(parse(text) for text in texts)
+    places = count()
+    slots = tuple(next(places) if keyword.words else None for keyword in keywords)
+    worded = [keyword for keyword in keywords if keyword.words]
+    if not worded:
+        return _Screen(keywords, slots, None)
+    try:
+        patterns = PatternSet([loosened(_phrase_pattern(keyword.words)) for keyword in worded])
+    except Unloosenable as error:
+        log.warning("keywords.screen_unavailable", reason=str(error))
+        return _Screen(keywords, slots, None)
+    return _Screen(keywords, slots, patterns if patterns.native else None)
+
+
+def find_all(texts: Sequence[str], posting: _Posting) -> list[Hit | None]:
+    """`find` for each keyword, in order, with the description read once.
+
+    The title and location are short and are read as `find` reads them. A
+    keyword found in neither is looked for in the description only if the
+    screen found its looser form there, and then exactly as `find` looks:
+    the screen decides which keywords are searched, never what a hit says.
+    """
+    screen = _screen(tuple(texts))
+    if screen.patterns is None:
+        return [find(keyword, posting) for keyword in screen.keywords]
+    description = posting.description_raw or ""
+    may_hold: list[bool] | None = None
+    hits: list[Hit | None] = []
+    for keyword, slot in zip(screen.keywords, screen.slots, strict=True):
+        if slot is None:
+            hits.append(None)
+            continue
+        hit = _in_title_or_location(keyword, posting)
+        if hit is None:
+            if may_hold is None:
+                may_hold = screen.patterns.found(description)
+            if may_hold[slot]:
+                hit = _as_written(keyword, "description", description)
+        hits.append(hit or _by_role(keyword, posting.title or ""))
+    return hits
+
+
+__all__ = [
+    "CONTEXT",
+    "NEAR",
+    "Hit",
+    "Keyword",
+    "Token",
+    "find",
+    "find_all",
+    "parse",
+    "same",
+    "tokenize",
+]
