@@ -21,8 +21,7 @@ from datetime import UTC, datetime, timedelta
 from packages.core.models import Posting
 from packages.matching.eligibility import Sponsorship
 from packages.matching.keywords import Hit
-from packages.matching.keywords import find as find_keyword
-from packages.matching.keywords import parse as parse_keyword
+from packages.matching.keywords import find_all as find_keywords
 from packages.matching.locality import (
     area_exclusion,
     is_domestic,
@@ -341,10 +340,11 @@ def matches(posting: Posting, filters: SearchFilters) -> FilterVerdict:
 
     # Whole words, a phrase or words near each other, and a role's other titles
     # (`keywords.py`). It was a substring test, so "ai" matched "maintain" and
-    # a role name with a word after it dropped the word.
+    # a role name with a word after it dropped the word. The description is
+    # read once for every keyword (`keywords.find_all`).
     hits: list[Hit] = []
-    for keyword in filters.keywords:
-        hit = find_keyword(parse_keyword(keyword), posting)
+    found = find_keywords(filters.keywords, posting)
+    for keyword, hit in zip(filters.keywords, found, strict=True):
         if hit is None:
             reasons.append(f"missing keyword {keyword!r}")
         else:
