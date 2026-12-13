@@ -8,10 +8,14 @@ would have wanted.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
+from packages.matching import experience, requirements
+from packages.matching.loosen import loosened
 from packages.matching.requirements import Requirement, extract, read_compensation
-from packages.matching.skill_vocab import normalize_skill
+from packages.matching.skill_vocab import Skill, normalize_skill
 
 # --------------------------------------------------------------------------
 # Compensation
@@ -253,6 +257,59 @@ def test_a_required_degree_outranks_a_preferred_higher_one() -> None:
     )
 
 
+def test_the_requirements_screen_uses_the_installed_rust_matcher(rust_batch_class: object) -> None:
+    assert requirements._LINE_SCREEN is not None
+    assert requirements._LINE_SCREEN.native
+
+
+def test_the_requirements_screen_covers_every_line_demand_pattern(
+    rust_batch_class: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_rule = (experience.Demand.MANDATORY, re.compile(r"\bcompulsory\b", re.I))
+    rules = (*experience.DEMAND_PATTERNS, new_rule)
+    monkeypatch.setattr(experience, "DEMAND_PATTERNS", rules)
+    screen = requirements._line_screen()
+
+    assert screen is not None
+    assert all(loosened(pattern) in screen.patterns for _, pattern in rules)
+    monkeypatch.setattr(requirements, "_LINE_SCREEN", screen)
+
+    reading = extract(
+        "Preferred qualifications:\n- Python compulsory\n- Kafka required or preferred"
+    )
+    assert [skill.skill for skill in reading.skills_by(Requirement.REQUIRED)] == ["python"]
+    assert [skill.skill for skill in reading.skills_by(Requirement.PREFERRED)] == ["kafka"]
+
+
+@pytest.mark.parametrize("prefix", ["", "\ud800 "])
+def test_unicode_education_and_separate_clause_demands(prefix: str) -> None:
+    reading = extract(
+        "Requirements:\n"
+        f"- {prefix}BS or MS in ingénierie\n"
+        "- Bachelor’s\u00a0degree in ingénierie\n"
+        f"- {prefix}Python is not\u00a0required; Kafka preferred; Kubernetes required"
+    )
+
+    assert reading.education is not None
+    assert reading.education.level == "bachelor"
+    assert reading.education.requirement is Requirement.REQUIRED
+    assert reading.education.quote == f"- {prefix}BS or MS in ingénierie"
+    assert [(skill.skill, skill.requirement, skill.quote) for skill in reading.skills] == [
+        ("kubernetes", Requirement.REQUIRED, "Kubernetes required"),
+        ("kafka", Requirement.PREFERRED, "Kafka preferred"),
+        ("python", Requirement.UNCLASSIFIED, f"- {prefix}Python is not required"),
+    ]
+
+
+def test_custom_vocabulary_keeps_an_unbulleted_skill_under_its_heading() -> None:
+    vocabulary = [Skill("custom", "Élan", re.compile(r"\bÉlan\b", re.I))]
+    reading = extract("Requirements:\nÉlan\n- Python", vocabulary=vocabulary)
+
+    assert [(skill.skill, skill.requirement, skill.quote) for skill in reading.skills] == [
+        ("custom", Requirement.REQUIRED, "Élan")
+    ]
+
+
 # --------------------------------------------------------------------------
 # The stored shape
 # --------------------------------------------------------------------------
@@ -260,17 +317,21 @@ def test_a_required_degree_outranks_a_preferred_higher_one() -> None:
 
 def test_silence_is_named_in_the_stored_shape() -> None:
     stored = extract("We are a friendly team.").as_json()
+    unknown = stored["unknown"]
 
     assert stored["compensation"] is None
     assert stored["education"] is None
-    assert set(stored["unknown"]) == {"compensation", "skills", "education"}
+    assert isinstance(unknown, list)
+    assert set(unknown) == {"compensation", "skills", "education"}
 
 
 def test_a_figure_with_no_period_is_named_as_unknown_period() -> None:
     stored = extract("Salary range: £60,000 to £75,000").as_json()
+    unknown = stored["unknown"]
 
-    assert "pay_period" in stored["unknown"]
-    assert "compensation" not in stored["unknown"]
+    assert isinstance(unknown, list)
+    assert "pay_period" in unknown
+    assert "compensation" not in unknown
 
 
 def test_an_empty_posting_reads_as_nothing_known() -> None:
