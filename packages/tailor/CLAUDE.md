@@ -1049,3 +1049,57 @@ approve (owner, 2026-12-05), one call each. The Kaggle model is started only
 when a bullet can gain a term or a project would be sent
 (`project_rewrite.sends_to_model`: not a fork, not private, a description to
 rewrite). `tests/test_resume_studio.py`, `tests/test_project_tailoring.py`.
+
+## The academic CV (2026-12-12)
+
+The owner asked for "CV rewriting, same as the résumé" and chose a long
+academic CV over a synonym for the résumé or a cover letter. Their three
+decisions: facts come from a CV details file they fill in; it is sent when a
+posting asks for a CV or is a research role; it is tailored the way the
+résumé is. This first part builds the document. Sending it with an
+application is not built yet. `cv_details.py`, `cv.py`, `make cv`;
+`tests/test_cv_details.py`, `test_cv_build.py`, `test_cv_guard.py`,
+`test_cv_render.py`.
+
+What a later change could quietly undo:
+
+- **A CV is a `ParsedResume` with more sections.** That is why the rewriter,
+  the guard, the summary and the renderer needed no CV path of their own.
+  `build_cv` only copies: the résumé's lines section for section, the
+  details file's lines as written, and its fields joined with commas. Every
+  line it adds is in `raw_lines`, which the guard reads as "was this in the
+  source".
+- **Every CV-only section is attributed** (`guard._ATTRIBUTED_SECTIONS`,
+  which `targeted._shared` also reads). Shared, a research interest backed
+  "reinforcement learning" on a project bullet, a course backed "Bayesian"
+  on a research bullet and a publication's title backed "graph neural
+  networks" on a teaching bullet. `test_cv_guard.py` fails each one with the
+  sections taken back out. A résumé never has these sections, so its corpus
+  did not change.
+- **Only research, teaching and service bullets are rewritten.** They are
+  the end of `TAILORABLE_SECTIONS`, after Experience and Projects, so a
+  résumé's order is unchanged. The thesis, coursework, interests,
+  publications, talks and references are printed exactly as the owner wrote
+  them.
+- **The details file refuses a misspelled key** (`extra="forbid"`): a section
+  silently dropped is a CV shorter than the owner believes. Its errors name
+  the field path and never the value, because the value is the owner's CV.
+- **The CV lists every repository.** The résumé's ranking for the posting
+  goes first, then the rest, pinned first, then most recently pushed
+  (`order_repositories`). Forks, private repositories, ones the owner
+  excluded and ones the résumé's Projects already names are left off
+  (`other_repositories`). They print after the résumé's own Projects under
+  "Other Repositories" (`AssemblyOptions.repositories_after_source`); a
+  résumé still prints repositories first.
+- **Nothing is cut to fit.** `cv_options` never sets the compact layout, a
+  page limit or `select_to_fit`, whatever `RESUME_LAYOUT` says. Only the
+  face comes from settings.
+- **Titles and bullets are classified by the heuristic every résumé line
+  is.** A title that reads as a sentence would be offered to the model, and
+  a bullet that reads as a name would be set in bold and never tailored.
+  `layout_warnings` lists both by field path and `make cv` prints them;
+  nothing is refused.
+- **`make cv` writes no résumé row.** The PDF goes to `storage/cv/` and is
+  attached to nothing, so no picker, list or cache can mistake it for a
+  résumé version. Storing CVs beside résumés needs a document-kind column,
+  which belongs with sending one.

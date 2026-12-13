@@ -1,6 +1,6 @@
 .PHONY: install rust lock up down migrate revision test lint fmt typecheck check \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
-        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
+        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
 PY := .venv/bin
@@ -382,6 +382,13 @@ crawl:
 # work on where the crawler cannot reach a board.
 load-golden:
 	$(PY)/python -m scripts.load_golden
+
+# make cv [posting=<id>] [run=1] [provider=NAME] [resume=<version>] — the
+# academic CV: the base résumé, CV_DETAILS_PATH and every repository. With a
+# posting it is ordered for it; run=1 rewrites its bullets under the guard.
+# Stored under storage/cv/ and attached to nothing.
+cv:
+	$(PY)/python -m scripts.make_cv $(posting) $(if $(filter 1,$(run)),--run,) $(if $(provider),--provider $(provider),) $(if $(resume),--resume $(resume),)
 
 review-resume:
 	@test -n "$(r)" || (echo "set r=<résumé path>" && exit 1)

@@ -236,6 +236,10 @@ class Settings(BaseSettings):
     #: posting (`packages/tailor/summary.py`). Built only from the résumé's
     #: facts whatever `TAILOR_FABRICATION_GUARD` says.
     tailor_summary: bool = False
+    #: The owner's CV details file (`packages/tailor/cv_details.py`): the
+    #: academic CV's own facts, which no model writes. PII, so under storage/
+    #: and never committed; `seeds/cv_details.example.yaml` is the template.
+    cv_details_path: Path = Path("storage/profile/cv_details.yaml")
     #: Include a live GitHub coverage report during application review.
     tailor_live_github_code: bool = False
     #: The face a tailored résumé and its cover letter are set in
