@@ -669,13 +669,53 @@ Routing, each from one word (`tests/test_chat_intent_routing.py`,
 The semantic experiment, still off (`CHAT_SEMANTIC_CANDIDATES`):
 
 - **What the keywords found keeps its order.** A posting whose title holds
-  two of the question's search terms is held where it is
-  (`ANCHOR_TITLE_TERMS`, chosen on dev questions and then run on 80 others);
+  two of the question's search terms, and three quarters of whose own search
+  words the question says, is held where it is
+  (`ANCHOR_TITLE_TERMS`, chosen on dev questions and then run on 80 others;
+  `ANCHOR_TITLE_SHARE`, 2026-12-14, below);
   semantic candidates merge by rank below it. Held only when a second list
   or a second model could move it, so with both off the order is the keyword
   order. Two always: letting a question's only search term be enough held
   thirty Network Engineer titles ahead of a Customer Experience Manager
   role, because "network" was the one word rare enough to search for.
+- **Two words are not a name (2026-12-14).** Two terms alone held any title
+  sharing two ordinary words with a question that describes a job. On 300
+  paraphrased questions written from postings with Qwen vectors (the RAG
+  comparison's fresh set, 2026-12-13), every posting above the target was
+  often one held this way (26 of them on one question), and switching the
+  hold off took MRR from 0.661 to 0.809. A title is now held only when the
+  question also says three quarters of the title's own search words
+  (`ANCHOR_TITLE_SHARE`). Those are read as a question's are
+  (`_title_words`: framing words out, and words in more than 30% of
+  postings), and counted against every word the owner typed, a place or a
+  work mode included: "incident commander jobs in San Jose" names a title
+  ending "San Jose" by four of its five words.
+  - **Chosen on the odd-numbered half of those questions only.** They are all
+    paraphrases, so the hold can only cost there, and MRR rose with the share
+    up to holding nothing: 0.618 at the old rule, 0.742 at 0.75, 0.761 with
+    nothing held. The line comes from the owner's own question, "What
+    Support Engineer I weekend shift roles are open?". It says four of the
+    five words of "Support Engineer I (FC, Weekend Shift)", or three of four
+    when "engineer" is over the 30% line (39% in October, 15% now). 0.75 is
+    the highest share that holds it either way.
+  - **Held out, the even half:** MRR 0.703 to 0.843 (+0.140 [+0.088,
+    +0.193], 44 better, 7 worse); with nothing held, 0.857. All 300: 0.661
+    to 0.793, first place 161 to 209, in the five shown 248 to 272.
+  - **`make eval-retrieval`:** 3 of its 80 cases are still open; the same
+    ranks with the old rule and the new one.
+  - **The saved questions** (`seeds/chat_judgment_questions.json` and
+    `seeds/retrieval_questions.json`, 195): 83 ordered heads of five change.
+    Read one by one: 15 better, 17 worse, 51 neither. The worse ones are
+    mostly questions that name a job (15 of 17), in two ways. A short title
+    the question covers by chance is still held while longer ones are let
+    go, so it moves to the top ("Security Engineer" for a presales engineer
+    at a network security company). And the role asked for, in titles with
+    more words than the question says (a team, a schedule), is no longer
+    held, and the merge lets in postings that share nothing with it. Neither
+    can be measured against a known target here: the saved questions'
+    postings have closed. `tests/test_chat_semantic_candidates.py` holds the
+    owner's question, a paraphrase sharing two title words, and the San Jose
+    question; each failed before.
 - **The second model reads the title above the chunk.** A chunk never
   contains it. `main` reached the same conclusion from its own measurement
   and drew the line one step finer (§21): a model that *judges* reads the

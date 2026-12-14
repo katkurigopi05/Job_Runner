@@ -318,10 +318,10 @@ async def test_with_neither_on_the_order_is_the_keyword_order(db_session, experi
     found = await R.retrieve(db_session, "weekend shift support roles")
     held = R._named_by_its_title(
         R._Hit(second.id, second.title, None, second.url, None, None),
-        ["weekend", "shift", "support"],
+        ["weekend", "shift", "support", "engineer"],
     )
 
-    assert held, "the title holds all three words"
+    assert held, "the terms are four of the title's five words"
     assert set(_ids(found)) == {first.id, second.id}
     # The keyword scan's own order: the title match counts twice there already.
     assert _ids(found)[0] == second.id
@@ -336,4 +336,90 @@ def test_a_question_with_one_search_term_names_no_title() -> None:
 
     assert not R._named_by_its_title(network_engineer, ["network"])
     assert not R._named_by_its_title(network_engineer, [])
-    assert R._named_by_its_title(network_engineer, ["network", "senior", "kafka"])
+    assert R._named_by_its_title(network_engineer, ["network", "senior", "engineer"])
+
+
+# --------------------------------------------------------------------------
+# Two of a title's words are not its name (2026-12-14)
+# --------------------------------------------------------------------------
+#
+# A title holding two of the question's search terms used to be held, however
+# many other words it had. On 300 paraphrased questions (`sets/fresh.md`)
+# that held postings sharing two ordinary words ahead of the one described,
+# and switching the hold off took MRR from 0.661 to 0.809. A title is now held
+# when the question also says three quarters of the title's own search words
+# (`ANCHOR_TITLE_SHARE`).
+
+SUPPORT_ENGINEER_I = "What Support Engineer I weekend shift roles are open?"
+
+
+async def test_a_title_the_question_spells_out_stays_first(db_session, experiment):
+    """The owner's question names "Support Engineer I (FC, Weekend Shift)" by
+    most of its words, and that title is still held first. A title that shares
+    only "weekend" and "shift" was held right behind it, ahead of the posting
+    both the keywords and the vectors found."""
+    named, liked = await _named_and_liked(db_session)
+    chance = await _posting(
+        db_session,
+        await _company(db_session),
+        "Weekend Shift Coordinator, Fulfillment Operations",
+        "Plan the dock schedule.",
+    )
+
+    found = await R.retrieve(db_session, SUPPORT_ENGINEER_I)
+
+    assert _ids(found)[:2] == [named.id, liked.id]
+    assert chance.id in _ids(found)
+
+
+async def test_a_paraphrase_sharing_two_title_words_holds_nothing(db_session, experiment):
+    """A question that describes a job shares a couple of words with other
+    titles by chance. "payment" and "systems" are two of five in this title,
+    which the question does not name."""
+    company = await _company(db_session)
+    chance = await _posting(
+        db_session,
+        company,
+        "Payment Systems Analyst, Finance Operations",
+        "Reconcile the ledgers.",
+    )
+    described = await _posting(
+        db_session,
+        company,
+        "Site Reliability Engineer",
+        "Keep payment systems running through the night, on call.",
+    )
+    await _chunk(db_session, described)
+
+    found = await R.retrieve(
+        db_session, "Which roles keep payment systems running through the night on call?"
+    )
+
+    assert _ids(found)[0] == described.id
+    assert chance.id in _ids(found)
+
+
+async def test_a_place_the_question_names_counts_as_said(db_session, experiment):
+    """ "San Jose" is taken out of the question to filter by, and is still
+    something the owner said. Counted from what was left, the question said
+    two of this title's five words and the title was not held."""
+    company = await _company(db_session)
+    named = await _posting(
+        db_session,
+        company,
+        "Incident Commander Reliability San Jose",
+        "Coordinate outages.",
+        location="San Jose, CA",
+    )
+    liked = await _posting(
+        db_session,
+        company,
+        "Operations Lead",
+        "Act as incident commander during outages.",
+        location="San Jose, CA",
+    )
+    await _chunk(db_session, liked)
+
+    found = await R.retrieve(db_session, "Any incident commander jobs in San Jose?")
+
+    assert _ids(found)[:2] == [named.id, liked.id]
