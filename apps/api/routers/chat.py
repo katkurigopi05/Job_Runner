@@ -1702,7 +1702,13 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
     evidence = ready.selection_evidence
     assert evidence is not None
     selection = constrain_selection(parse_selection(raw, evidence), ready.question)
-    if not selection.valid or not selection.items:
+    # Nothing chosen: an abstention ("none of these answers it") or output that
+    # did not validate. The closest excerpts are still shown, so the answer keeps
+    # its coverage, but they are reference and none is cited. Marking them cited
+    # turned "none of these" into eight citations of postings that do not
+    # answer: 7 of main's 12 misses on the A1 benchmark (2026-12-14).
+    chosen = selection.valid and bool(selection.items)
+    if not chosen:
         lead = (
             "No answer to the requested task was established by this selection. "
             "Closest retrieved source excerpts follow."
@@ -1727,7 +1733,7 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
     reply = reply_for(ready, model, answer)
     # Citation-looking text inside a source quote is source material. Only
     # validated catalogue labels may supply the response citation metadata.
-    labels = set(selection.source_labels)
+    labels = set(selection.source_labels) if chosen else set()
     return reply.model_copy(
         update={
             "unsupported_citations": [],

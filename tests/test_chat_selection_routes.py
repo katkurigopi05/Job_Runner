@@ -164,3 +164,24 @@ async def test_sponsorship_summary_never_repeats_a_removed_raw_excerpt(worker_se
     assert isinstance(small, chat.Ready)
     assert small.selection_evidence == ()
     assert "SENTINEL_RAW_SOURCE" not in small.factual_answer
+
+
+@pytest.mark.parametrize(
+    ("raw", "cited"),
+    [
+        ('{"ids":["P1"]}', ["P1"]),
+        ('{"ids":[]}', []),
+        ('{"ids":["P999"]}', []),
+        ("75 jobs ground LLM answers on company documents.", []),
+    ],
+)
+def test_only_a_selected_posting_is_cited(raw, cited):
+    """An abstention still shows the closest excerpts, as reference and never as citations.
+
+    The A1 benchmark (2026-12-14) found 7 of main's 12 misses here: the model
+    chose no posting, and the fallback excerpts were marked cited, so "none of
+    these" read as 8 citations of postings that do not answer.
+    """
+    reply = chat.selection_reply_for(_ready(), "test", raw)
+    assert "Build LLM orchestration tools." in reply.reply
+    assert [source.label for source in reply.sources if source.cited] == cited

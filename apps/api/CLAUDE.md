@@ -662,6 +662,19 @@ renders count, scope and omission notices itself. It does not accept model
 prose or treat a valid ID as proof of relevance. Invalid output or abstention
 shows a conservative evidence fallback without another provider call.
 
+**The fallback cites nothing** (2026-12-14). It shows the closest eight
+excerpts under "No answer to the requested task was established", and they
+used to be marked cited, so an abstention read as eight citations of postings
+the model had just said do not answer. On the 50-question A1 benchmark
+(Kaggle Qwen4, 2026-12-14) 8 answers took the fallback and all 8 failed. Seven
+had no right posting: #1, #2, #6, #133 and #256, whose postings had closed, and
+#464 and #467, which are not about the database. The model had said "none" on
+each, and each was scored as citing wrong postings. Rescored from the same
+replies with the fallback uncited, main goes from 38 to 45 of 50 with no model
+call added; the eighth, #254, has a right posting the search did not find. Only
+a validated selection marks a source cited now; the fallback's excerpts stay
+listed, uncited. `test_only_a_selected_posting_is_cited`.
+
 Plain and streaming routes call the same selection function. The streaming
 route sends no partial model selection or factual prose; validation finishes
 before its closing reply. Provider failures retain the existing error and
