@@ -984,10 +984,13 @@ ANSWER_TEMPERATURE = 0.2
 #: is shown `retrieve.DEFAULT_LIMIT` (five). Five is the local model's window:
 #: Ollama runs at OLLAMA_NUM_CTX=4096, and its prompt must not grow. Kaggle's
 #: model reads 131,072 tokens, and on the assistant benchmark three of its
-#: misses (#252, #253, #257) were postings ranked just past the five. The
-#: ranking, the counts and the list under the answer do not change: the same
-#: postings in the same order, ten more of them shown and labelled, ten fewer
-#: listed after them (`.claude/rules/assistant-search.md`, §22).
+#: misses (#252, #253, #257) were postings ranked just past the five. Where
+#: keywords decide (all 50 A1 questions), the ranking, the counts and the list
+#: under the answer do not change: the same postings in the same order, ten
+#: more of them shown and labelled, ten fewer listed after them
+#: (`.claude/rules/assistant-search.md`, §22). Where vectors answer alone (no
+#: distinguishing term), the limit is also the candidate window, so fifteen
+#: candidates are read and counted there instead of five (codex-1, 2026-12-14).
 KAGGLE_PASSAGES = 15
 
 
