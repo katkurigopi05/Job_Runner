@@ -41,6 +41,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter
@@ -121,7 +122,13 @@ from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, targ
 from packages.matching.graph_questions import TopicUnavailable
 from packages.matching.graph_rag import GraphResult, graph_intent, retrieve_graph
 from packages.matching.level import LevelCount
-from packages.matching.retrieve import Passage, Retrieval, asks_about_own_applications, retrieve
+from packages.matching.retrieve import (
+    DEFAULT_LIMIT,
+    Passage,
+    Retrieval,
+    asks_about_own_applications,
+    retrieve,
+)
 from packages.matching.roles import display_name
 from packages.matching.sponsored import SponsorshipCount
 from packages.matching.tiers import RELATED_PREFIX
@@ -973,6 +980,21 @@ def cited_labels(reply: str) -> set[str]:
 ANSWER_TOKENS = 600
 ANSWER_TEMPERATURE = 0.2
 
+#: Postings Kaggle's model is shown with an excerpt, where every other model
+#: is shown `retrieve.DEFAULT_LIMIT` (five). Five is the local model's window:
+#: Ollama runs at OLLAMA_NUM_CTX=4096, and its prompt must not grow. Kaggle's
+#: model reads 131,072 tokens, and on the assistant benchmark three of its
+#: misses (#252, #253, #257) were postings ranked just past the five. The
+#: ranking, the counts and the list under the answer do not change: the same
+#: postings in the same order, ten more of them shown and labelled, ten fewer
+#: listed after them (`.claude/rules/assistant-search.md`, §22).
+KAGGLE_PASSAGES = 15
+
+
+def passages_for(selected: str) -> int:
+    """How many postings the model that answers is shown: fifteen for Kaggle, else five."""
+    return KAGGLE_PASSAGES if selected == "kaggle" else DEFAULT_LIMIT
+
 
 @dataclass(frozen=True)
 class Ready:
@@ -1158,12 +1180,16 @@ async def prepare(
     owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
     context = owner_facts.context
     try:
+        # Only Kaggle's search is asked for more; every other provider's call
+        # is today's, argument for argument.
+        limit = passages_for(selected)
+        search = retrieve if limit == DEFAULT_LIMIT else partial(retrieve, limit=limit)
         if lexical_only:
-            found = await retrieve(session, question, lexical_only=True)
+            found = await search(session, question, lexical_only=True)
         elif chunk_search.qwen_enabled(settings):
-            found = await retrieve(session, question, free_embedder=selected == LOCAL_PROVIDER)
+            found = await search(session, question, free_embedder=selected == LOCAL_PROVIDER)
         else:
-            found = await retrieve(session, question)
+            found = await search(session, question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
     # A rate of the owner's applications is computed here and handed over. If

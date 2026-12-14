@@ -486,6 +486,18 @@ Three things to keep:
 - **Five is what fits in a prompt, not the answer.** `more_sources` exists for
   every search, not only role questions. They were never shown to the model,
   so they carry no citation label and are never marked cited.
+  Five is the local model's window (OLLAMA_NUM_CTX=4096), and its prompt
+  must not grow. Kaggle's model reads 131,072 tokens, so a question it
+  answers is searched for fifteen (`chat.KAGGLE_PASSAGES`,
+  `chat.passages_for`); every other provider's search call is unchanged
+  (2026-12-14, owner-approved). Measured offline on the 50 A1 questions:
+  the ranking, every count and the full list are identical, the first five
+  are the same postings, and the local prompts are byte-identical. A right
+  answer is now among what Kaggle is shown for 22 of 24 answerable
+  questions, not 19: #252, #253 and #257's targets were ranked 8th, 6th
+  and 7th. Its selection prompts went from a median of 1,271 to 2,767
+  Qwen3 tokens (largest 3,141). A facts answer that lists postings lists
+  fifteen for Kaggle too, and the list under it is ten shorter.
 - **A posting the area leaves out is counted once**, by id. One posting can be
   found by its role and by its exact title; the first version counted it
   twice, and two of the area tests caught it.
