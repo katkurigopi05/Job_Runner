@@ -366,6 +366,26 @@ _HIRING_MANAGER = re.compile(r"\bhiring managers?\b")
 #: "My job applications" is about applications. "job" there says what kind,
 #: and alone it made the question one about postings.
 _JOB_APPLICATION = re.compile(r"\bjobs?\s+(applications?)\b")
+#: "Opening" is a job word, and also the start of a piece of writing: "a
+#: strong cover letter opening", "a good opening line". That one is not a job
+#: opening, as a hiring manager is not a hiring post. "How do I write a strong
+#: cover letter opening?" was searched on 2026-12-14 for this word alone.
+_LETTER_OPENING = re.compile(
+    r"\b(?:(?:cover\s+)?letters?|r[ée]sum[ée]s?|e-?mails?|pitch(?:es)?|speech(?:es)?)"
+    r"\s+open(?:ing|er)s?\b"
+    r"|\bopen(?:ing|er)s?\s+(?:lines?|paragraphs?|sentences?|statements?|remarks?)\b"
+)
+#: A whole message that is only a greeting, thanks or goodbye names nothing
+#: to search for. "Good morning!" was searched on 2026-12-14: some titles say
+#: "Morning", so it read as a bare title. Matched against the whole message,
+#: so "Good morning! Any Python jobs?" is still a search.
+_PLEASANTRY = re.compile(
+    r"\s*(?:(?:hi|hello|hey)(?:\s+there)?|good\s+(?:morning|afternoon|evening|night)"
+    r"|thanks|thank\s+you|bye|goodbye|see\s+you)"
+    r"(?:[\s,]+(?:so\s+much|a\s+lot|again|that'?s\s+all(?:\s+for\s+now)?))*"
+    r"\s*[.!?]*\s*",
+    re.IGNORECASE,
+)
 
 #: One thing under two spellings, each rewritten to the one titles use.
 #:
@@ -2870,6 +2890,8 @@ async def _retrieve(
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
+    if _PLEASANTRY.fullmatch(question):
+        return Retrieval(attempted=False)
     question = _STORAGE_PHRASE.sub(" ", question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
@@ -2880,7 +2902,9 @@ async def _retrieve(
     words = {word.rstrip(".") for word in _RAW_WORD.findall(question.lower())}
     # "Hiring manager" is a person who replies, not a posting. Without this,
     # "did the hiring manager reply?" counted as asking about jobs.
-    unframed = _JOB_APPLICATION.sub(r" \1 ", _HIRING_MANAGER.sub(" ", question.lower()))
+    unframed = _JOB_APPLICATION.sub(
+        r" \1 ", _LETTER_OPENING.sub(" ", _HIRING_MANAGER.sub(" ", question.lower()))
+    )
     asks_about_jobs = bool({w.rstrip(".") for w in _RAW_WORD.findall(unframed)} & _POSTING_WORDS)
     # "Do I have any applications that need me to review them?" is about the
     # owner's applications. It named no job and no company, and was searched

@@ -663,6 +663,24 @@ Routing, each from one word (`tests/test_chat_intent_routing.py`,
   Zendesk and DoorDash. Not fixed: "post man" typed as two words, and a tool
   named like a company that *is* hiring ("managing Okta administration" is
   still Okta's own postings).
+- **A message that is only a pleasantry is not searched** (`_PLEASANTRY`,
+  2026-12-14). "Good morning!" was: some titles say "Morning", so every word
+  of it was in one title. It is matched against the whole message, so "Good
+  morning! Any Python jobs?" is still a search.
+- **A letter's opening is not a job opening** (`_LETTER_OPENING`, the same
+  day). "opening" is a job word, so "How do I write a strong cover letter
+  opening?" was searched and the model handed 30 postings. "cover letter
+  opening", "opening line" and the like are taken out before the job words
+  are read, as "hiring manager" is. "Any openings for Python?" and "Which jobs
+  ask for a cover letter?" are still searched.
+
+  Both were found by the 50-question A1 benchmark, where the model chose no
+  posting for either. Across the 1,518 distinct saved questions (both
+  benchmark sets, the paraphrased 500, the fresh 300 and the judged set) the
+  two rules match 4, all in the benchmark's non-database group; "hello" and
+  "Thanks, that's all for now" were already not searched. The rules were
+  written knowing those questions, so they are general forms, not their
+  wordings. `tests/test_chat_small_talk.py`.
 
 ## §27: the semantic experiment
 

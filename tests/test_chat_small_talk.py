@@ -1,0 +1,89 @@
+"""A greeting, and a letter's opening, are not questions about postings.
+
+Found by the 50-question A1 benchmark on 2026-12-14. Both were routed in
+code, before any model was asked:
+
+    "Good morning!"                                 searched: 33 postings
+        mention "morning", and a title says it
+    "How do I write a strong cover letter opening?" searched: "opening" is a
+        job word, and the model was handed 30 postings to choose from
+
+The model chose none in either case. What a later change could undo: a whole
+message that is only a pleasantry is not searched, and a letter's opening is
+not a job opening. A greeting with a question after it still is, and so is
+every other "opening".
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from packages.matching.retrieve import retrieve
+from tests.test_chat_title_words import _company, _posting
+
+
+async def _shift_postings(session):
+    company = await _company(session, "Brightside")
+    await _posting(session, company, "Morning Shift Barista", "Open the cafe at dawn.")
+    await _posting(session, company, "Thanks Coordinator", "Write donor letters.")
+    await _posting(
+        session,
+        company,
+        "Python Engineer",
+        "Python services. Openings for strong writers of cover letter openings.",
+    )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Good morning!",
+        "good morning",
+        "Thanks!",
+        "Thanks, that's all for now",
+        "Thank you so much.",
+        "Hi there",
+        "Bye!",
+    ],
+)
+async def test_a_message_that_is_only_a_pleasantry_is_not_searched(db_session, question):
+    await _shift_postings(db_session)
+
+    found = await retrieve(db_session, question)
+
+    assert found.attempted is False, question
+    assert found.passages == ()
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How do I write a strong cover letter opening?",
+        "What makes a good opening line?",
+        "Tips for the opening paragraph of my cover letter",
+    ],
+)
+async def test_the_opening_of_a_letter_is_not_a_job_opening(db_session, question):
+    await _shift_postings(db_session)
+
+    found = await retrieve(db_session, question)
+
+    assert found.attempted is False, question
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Good morning! Any Python jobs?",
+        "Thanks! Show me Python openings.",
+        "Morning Shift Barista",
+        "Any openings for Python?",
+        "Which jobs ask for a cover letter?",
+    ],
+)
+async def test_a_question_after_the_greeting_is_still_searched(db_session, question):
+    await _shift_postings(db_session)
+
+    found = await retrieve(db_session, question)
+
+    assert found.attempted is True, question
