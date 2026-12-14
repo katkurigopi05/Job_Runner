@@ -1752,14 +1752,16 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
             (
                 ready.selection_summary or render_postings(ready.found, include_sources=False),
                 lead,
-                render_selection(selection),
+                render_selection(selection, cited=chosen),
             )
         )
     )
     reply = reply_for(ready, model, answer)
     # Citation-looking text inside a source quote is source material. Only
     # validated catalogue labels may supply the response citation metadata.
-    labels = set(selection.source_labels) if chosen else set()
+    # A graph's relationships are computed from the owner's skill graph, not
+    # retrieved, and are shown and cited as before when none is chosen.
+    labels = set(selection.source_labels) if chosen or ready.graph_result is not None else set()
     return reply.model_copy(
         update={
             "unsupported_citations": [],

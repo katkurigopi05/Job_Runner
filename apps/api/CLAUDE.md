@@ -672,8 +672,14 @@ had no right posting: #1, #2, #6, #133 and #256, whose postings had closed, and
 each, and each was scored as citing wrong postings. Rescored from the same
 replies with the fallback uncited, main goes from 38 to 45 of 50 with no model
 call added; the eighth, #254, has a right posting the search did not find. Only
-a validated selection marks a source cited now; the fallback's excerpts stay
-listed, uncited. `test_only_a_selected_posting_is_cited`.
+a validated selection marks a source cited now. The fallback's excerpts stay
+listed, and their text names the source in plain words ("Source text from P1,
+not cited"), so the text and the metadata agree: the first version cleared the
+metadata and left "[P1]" in the text, which codex-1's independent check found.
+A graph's relationships are computed from the owner's skill graph, not
+retrieved, and keep main's fallback, cited, with their gap drill-downs.
+`test_only_a_selected_posting_is_cited`,
+`test_a_graph_abstention_keeps_showing_its_computed_relationships`.
 
 Plain and streaming routes call the same selection function. The streaming
 route sends no partial model selection or factual prose; validation finishes

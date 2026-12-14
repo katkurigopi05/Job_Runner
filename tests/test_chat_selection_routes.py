@@ -185,3 +185,39 @@ def test_only_a_selected_posting_is_cited(raw, cited):
     reply = chat.selection_reply_for(_ready(), "test", raw)
     assert "Build LLM orchestration tools." in reply.reply
     assert [source.label for source in reply.sources if source.cited] == cited
+    # The text agrees with the metadata: a fallback excerpt carries no
+    # citation markup a reader, or `cited_labels`, would take for one.
+    assert chat.cited_labels(reply.reply) == set(cited)
+
+
+@pytest.mark.parametrize("raw", ['{"ids":[]}', '{"ids":["P999"]}', "not a selection"])
+def test_a_graph_abstention_keeps_showing_its_computed_relationships(raw):
+    """Graph evidence is computed from the owner's skill graph, not retrieved.
+
+    Main shows and cites the first relationships when the model chooses none,
+    and the abstention fix for posting excerpts leaves that as it was. Clearing
+    the citations alone would have left them in the text with their gap
+    drill-downs gone (codex-1's check, 2026-12-14).
+    """
+    from dataclasses import replace
+
+    from apps.api.chat_selection import EvidenceItem
+    from packages.matching.graph_rag import GraphEvidence, GraphResult
+
+    ready = _ready()
+    graph = GraphResult(
+        found=ready.found,
+        summary="1 job reviewed.",
+        evidence=(GraphEvidence("P1", "Python required by 1 job.", "Python required."),),
+        answer_summary="Graph answer.",
+    )
+    ready = replace(
+        ready,
+        graph_result=graph,
+        selection_evidence=(
+            EvidenceItem(id="P1", text="Python required by 1 job.", source_label="P1"),
+        ),
+    )
+    reply = chat.selection_reply_for(ready, "test", raw)
+    assert "[P1]" in reply.reply
+    assert [source.label for source in reply.sources if source.cited] == ["P1"]
