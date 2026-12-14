@@ -23,6 +23,7 @@ from apps.api.routers import kaggle as api
 from packages.llm import kaggle, kaggle_choice, kaggle_qwen4, kaggle_setup
 from packages.llm.kaggle_connection import save_connection
 from packages.llm.provider import LLMError
+from scripts import kaggle_qwen4_helper as helper4_module
 from tests.test_kaggle_setup import SAVED, SERVER, FakeSession
 
 QWEN4 = kaggle.QWEN4_MODEL
@@ -187,8 +188,12 @@ def fake_kernel(monkeypatch, session, *, fail: str | None = None):
                 state="ready" if ready else "model_not_ready",
                 model=self.model if ready else None,
                 detail="Ready" if ready else "Not ready",
-                agent_slots=(1 if self.model == QWEN4 else 3) if ready else 0,
+                agent_slots=(qwen4_slots(k) if self.model == QWEN4 else 3) if ready else 0,
             )
+
+    def qwen4_slots(k) -> int:
+        """This checkout's helper reports its slots; "old" is one installed before #417."""
+        return 1 if k.get("helper4") == "old" else helper4_module.SERVER_SLOTS
 
     def gpu_free() -> bool:
         return not any(
@@ -255,6 +260,22 @@ async def test_switching_to_qwen4_stages_files_before_releasing_27b(saved_file, 
     assert events == ["fetch4", "release27", "start4", "helper4"]
     assert kaggle_choice.read_choice() == QWEN4
     assert session.started == session.deleted == []
+
+
+async def test_a_ready_qwen4_is_left_alone(saved_file, monkeypatch):
+    session = FakeSession({SAVED: {"qwen4_model": True, "helper4": True}})
+    events = fake_kernel(monkeypatch, session)
+    assert await load(session, saved_file, QWEN4) == "ready"
+    assert events == []
+
+
+async def test_a_ready_qwen4_with_an_older_helper_is_started_again(saved_file, monkeypatch):
+    """Setup returned at "ready", so a session kept the one-slot helper after #417."""
+    session = FakeSession({SAVED: {"qwen4_model": True, "helper4": "old"}})
+    events = fake_kernel(monkeypatch, session)
+    assert await load(session, saved_file, QWEN4) == "ready"
+    assert events == ["fetch4", "start4", "helper4"]
+    assert session.state[SAVED]["helper4"] is True
 
 
 async def test_switching_to_27b_stops_qwen4_first(saved_file, monkeypatch):
