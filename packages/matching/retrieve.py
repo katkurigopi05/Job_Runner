@@ -367,18 +367,20 @@ _HIRING_MANAGER = re.compile(r"\bhiring managers?\b")
 #: and alone it made the question one about postings.
 _JOB_APPLICATION = re.compile(r"\bjobs?\s+(applications?)\b")
 #: "Opening" is a job word, and also the start of a piece of writing: "a
-#: strong cover letter opening", "a good opening line". That one is not a job
+#: strong cover letter opening", "the opening paragraph". That one is not a job
 #: opening, as a hiring manager is not a hiring post. "How do I write a strong
-#: cover letter opening?" was searched on 2026-12-14 for this word alone.
+#: cover letter opening?" was searched on 2026-12-14 for this word alone. Not
+#: "opening line": a kitchen has one ("Any opening line cook shifts?").
 _LETTER_OPENING = re.compile(
     r"\b(?:(?:cover\s+)?letters?|r[ée]sum[ée]s?|e-?mails?|pitch(?:es)?|speech(?:es)?)"
     r"\s+open(?:ing|er)s?\b"
-    r"|\bopen(?:ing|er)s?\s+(?:lines?|paragraphs?|sentences?|statements?|remarks?)\b"
+    r"|\bopen(?:ing|er)s?\s+(?:paragraphs?|sentences?|statements?|remarks?)\b"
 )
 #: A whole message that is only a greeting, thanks or goodbye names nothing
 #: to search for. "Good morning!" was searched on 2026-12-14: some titles say
 #: "Morning", so it read as a bare title. Matched against the whole message,
-#: so "Good morning! Any Python jobs?" is still a search.
+#: so "Good morning! Any Python jobs?" is still a search, and only after
+#: company names are read, so an employer called "Good Afternoon" is found.
 _PLEASANTRY = re.compile(
     r"\s*(?:(?:hi|hello|hey)(?:\s+there)?|good\s+(?:morning|afternoon|evening|night)"
     r"|thanks|thank\s+you|bye|goodbye|see\s+you)"
@@ -2890,8 +2892,7 @@ async def _retrieve(
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
-    if _PLEASANTRY.fullmatch(question):
-        return Retrieval(attempted=False)
+    pleasantry = bool(_PLEASANTRY.fullmatch(question))
     question = _STORAGE_PHRASE.sub(" ", question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
@@ -2927,6 +2928,8 @@ async def _retrieve(
     companies, company_words, company_names, not_hiring = await _named_companies(
         session, words, frequencies, question
     )
+    if pleasantry and not companies:
+        return Retrieval(attempted=False)
     mode_spans = _remote_work_spans(question)
     if population is not None and remote_share_roles:
         # The explicit predicate remains a work mode when a city or level

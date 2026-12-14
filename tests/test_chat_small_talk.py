@@ -59,7 +59,7 @@ async def test_a_message_that_is_only_a_pleasantry_is_not_searched(db_session, q
     "question",
     [
         "How do I write a strong cover letter opening?",
-        "What makes a good opening line?",
+        "What makes a good opening paragraph?",
         "Tips for the opening paragraph of my cover letter",
     ],
 )
@@ -87,3 +87,27 @@ async def test_a_question_after_the_greeting_is_still_searched(db_session, quest
     found = await retrieve(db_session, question)
 
     assert found.attempted is True, question
+
+
+async def test_a_company_named_like_a_greeting_is_still_found(db_session):
+    """A registry name is read before the greeting rule (codex-1, 2026-12-14)."""
+    company = await _company(db_session, "Good Afternoon")
+    job = await _posting(db_session, company, "Inventory Specialist", "Track packaging stock.")
+
+    found = await retrieve(db_session, "Good Afternoon", lexical_only=True)
+
+    assert found.attempted is True
+    assert job.id in {p.posting_id for p in found.passages}
+
+
+async def test_an_opening_line_cook_is_a_job(db_session):
+    """ "Opening line" is a kitchen's as well as a letter's, so it is not taken out."""
+    company = await _company(db_session)
+    job = await _posting(
+        db_session, company, "Prep Cook", "We need prep cooks for the opening line."
+    )
+
+    found = await retrieve(db_session, "Any opening line cook shifts?", lexical_only=True)
+
+    assert found.attempted is True
+    assert job.id in {p.posting_id for p in found.passages}
