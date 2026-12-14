@@ -37,6 +37,7 @@ from packages.llm.kaggle import (
 )
 from packages.llm.kaggle_connection import save_connection
 from packages.llm.provider import LLMError
+from scripts.kaggle_qwen4_helper import SERVER_SLOTS as QWEN4_SERVER_SLOTS
 
 SESSION_HOST = "kkb-production.jupyter-proxy.kaggle.net"
 HELPER_FILE = Path(__file__).resolve().parents[2] / "scripts" / "kaggle_helper.py"
@@ -393,6 +394,21 @@ async def _unload_8b(
             facts[kernel.id]["model"] = False
 
 
+def _current(status: KaggleStatus, model: str) -> bool:
+    """Whether a ready helper is this checkout's.
+
+    Setup used to return as soon as the model reported ready, so a helper or
+    server changed in this checkout never reached a session that already had
+    the model loaded: Qwen4 kept one slot after `--parallel 4` merged
+    (2026-12-13). Qwen4's helper reports its slot count, and a different count
+    is an older helper. Starting it again restarts llama-server when its
+    arguments changed, which drops the old helper, and the new one is installed.
+    """
+    if not status.agent_slots:
+        return False
+    return model != kaggle.QWEN4_MODEL or status.agent_slots == QWEN4_SERVER_SLOTS
+
+
 async def _prepare(
     session: Session,
     kernels: list[KernelInfo],
@@ -404,7 +420,7 @@ async def _prepare(
     """Make `model` ready in `connection`'s kernel; raise rather than accept another."""
     provider = KaggleProvider(connection=connection, model=model)
     status = await provider.health()
-    if status.state == "ready" and status.model == model and status.agent_slots:
+    if status.state == "ready" and status.model == model and _current(status, model):
         return status
     if model == kaggle.QWEN4_MODEL:
         await _start_qwen4(session, kernels, facts, connection, say)
@@ -413,10 +429,10 @@ async def _prepare(
         await _start_27b(facts, connection, say)
         helper, name = helper_cell(qwen38=True), "Installing 27B helper"
     status = await provider.health()
-    if status.state != "ready" or not status.agent_slots:
+    if status.state != "ready" or not _current(status, model):
         await _step(connection, helper, name, 180, say)
         status = await provider.health()
-    if status.state != "ready" or status.model != model or not status.agent_slots:
+    if status.state != "ready" or status.model != model or not _current(status, model):
         raise LLMError(f"{SHORT_NAMES[model]} did not become ready; no other model was selected.")
     return status
 
