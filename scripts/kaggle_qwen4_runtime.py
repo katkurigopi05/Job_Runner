@@ -7,9 +7,10 @@ machine goes through `Machine`, so the tests run it here against a fake.
 What it repeats is the owner's own test of 2026-12-07: both files of the
 UD-IQ4_XS quant and the official llama.cpp b13024 CUDA 12.8 build, staged and
 checked before the current model is unloaded; then llama-server on loopback
-with one request slot, an even layer split over the two T4s, thinking off, and
-the per-layer n-gram table ("engram") kept in RAM through mmap and lazy
-loading. It answered 42 and 36 to the two questions in `CHECKS`.
+with an even layer split over the two T4s, thinking off, and the per-layer
+n-gram table ("engram") kept in RAM through mmap and lazy loading. It answered
+42 and 36 to the two questions in `CHECKS`. That test had one request slot; the
+server now has `PARALLEL_SLOTS`, sharing one cache (owner's request, 2026-12-13).
 
 What it prints is fixed text and numbers: never a path from the session link.
 Every failure it raises is one of the sentences in `KNOWN_FAILURES`, which
@@ -289,13 +290,20 @@ def fetch_all(directory: Path = ROOT, *, machine: Machine | None = None, say: Sa
 # --- processes and memory ----------------------------------------------------
 
 
+#: llama-server's `--parallel`. With `--kv-unified` the slots share one cache of
+#: the whole context, so a single request may still use all of it. Owner's
+#: request of 2026-12-13. Must equal `kaggle_qwen4_helper.SERVER_SLOTS`; this
+#: file cannot import it.
+PARALLEL_SLOTS = 4
+
+
 def server_args(binary: Path, model: Path, context: int, port: int = PORT) -> list[str]:
     return [
         str(binary), "--model", str(model), "--host", "127.0.0.1", "--port", str(port),
-        "--ctx-size", str(context), "--parallel", "1",
+        "--ctx-size", str(context), "--parallel", str(PARALLEL_SLOTS),
         "--split-mode", "layer", "--tensor-split", "1,1", "--n-gpu-layers", "all",
         "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
-        "--reasoning", "off", "--alias", ALIAS,
+        "--reasoning", "off", "--alias", ALIAS, "--kv-unified",
     ]  # fmt: skip
 
 

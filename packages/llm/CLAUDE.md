@@ -24,8 +24,15 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
 - **Pinned identity.** 27B: the saved bundle's checksum. Qwen4: both files'
   SHA-256 at Hugging Face revision 252c8a4e (the second is the n-gram
   "engram" table), llama.cpp b13024's CUDA 12.8 archive, 131,072 tokens
-  (16,384, then 32,768, until 2026-12-08), one slot, thinking off, checked by
-  the helper against llama-server's `/props`.
+  (16,384, then 32,768, until 2026-12-08), four slots sharing that one
+  cache (`--parallel 4 --kv-unified`; one until 2026-12-13), thinking off,
+  checked by the helper against llama-server's `/props`. Four slots are the
+  owner's request of 2026-12-13, to shorten the queue when several callers
+  wait. A shared cache keeps every request's limit at 131,072: a hard split
+  would have cut each one to 32,768. The helper starts a request only while
+  every running prompt and answer budget fits in the context together. A
+  request that does not fit waits at the head of the queue, and chat still
+  goes first.
 - **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.

@@ -36,7 +36,7 @@ class FakeServer:
         self.stop_type = stop_type
         self.healthy = True
         self.n_ctx = helper.CONTEXT_TOKENS
-        self.slots = 1
+        self.slots = helper.SERVER_SLOTS
         self.model_path = f"/kaggle/tmp/jobrunner-qwen4/{helper.MODEL_FILE}"
         self.templates: list[dict] = []
         self.completions: list[dict] = []
@@ -44,6 +44,11 @@ class FakeServer:
         self.ids: dict[str, int] = {}
         self.release = threading.Event()
         self.release.set()
+        #: A user text's own gate, held in place of `release`, and its own length.
+        self.gates: dict[str, threading.Event] = {}
+        self.sizes: dict[str, int] = {}
+        self.started: list[str] = []
+        self.lock = threading.Lock()
 
     def get(self, path: str, timeout: float = 10.0) -> dict:
         if path == "/health":
@@ -64,12 +69,19 @@ class FakeServer:
         assert path == "/tokenize"
         assert body["add_special"] is False and body["parse_special"] is True
         marker = self.ids.setdefault(body["content"], len(self.ids))
-        return {"tokens": [marker, *range(self.prompt_tokens - 1)]}
+        size = self.sizes.get(body["content"], self.prompt_tokens)
+        return {"tokens": [marker, *range(size - 1)]}
+
+    def user_of(self, body: dict) -> str:
+        return next(user for user, marker in self.ids.items() if marker == body["prompt"][0])
 
     def stream(self, path: str, body: dict, cancelled: threading.Event):
         assert path == "/completion"
-        self.completions.append(body)
-        self.release.wait(timeout=5)
+        user = self.user_of(body)
+        with self.lock:
+            self.completions.append(body)
+            self.started.append(user)
+        self.gates.get(user, self.release).wait(timeout=5)
         if cancelled.is_set():
             return
         yield {"content": self.answer, "stop": False}
@@ -149,7 +161,7 @@ def test_health_reports_identity_without_generating():
         "thinking": False,
         "model_sha256": kaggle.QWEN4_SHA256,
         "engram_sha256": kaggle.QWEN4_ENGRAM_SHA256,
-        "agent_slots": 1,
+        "agent_slots": helper.SERVER_SLOTS,
     }
     assert fake.completions == []
     fake.healthy = False
@@ -212,19 +224,91 @@ def test_cancel_stops_the_stream_and_frees_the_queue():
     assert not complete.busy()
 
 
-def test_chat_goes_before_queued_rewrites():
+def started(fake: FakeServer, count: int) -> list[str]:
+    """What has reached the model once `count` requests have, after a moment for strays."""
+    deadline = time.monotonic() + 5
+    while len(fake.started) < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.05)
+    return list(fake.started)
+
+
+def hold(fake: FakeServer, *users: str) -> None:
+    for user in users:
+        fake.gates[user] = threading.Event()
+
+
+def test_requests_generate_in_every_slot_at_once():
     fake = FakeServer()
     fake.release.clear()
     complete = helper.install(IDENTITY, server=fake)
-    first, rewrite, chat = (str(uuid4()) for _ in range(3))
-    complete.submit(first, payload(role="resume", user="first"))
-    complete.submit(rewrite, payload(role="resume", user="rewrite"))
-    complete.submit(chat, payload(role="assistant", user="chat"))
+    keys = [str(uuid4()) for _ in range(helper.SERVER_SLOTS + 2)]
+    for number, key in enumerate(keys):
+        complete.submit(key, payload(user=f"q{number}"))
+    assert sorted(started(fake, helper.SERVER_SLOTS)) == sorted(
+        f"q{number}" for number in range(helper.SERVER_SLOTS)
+    )
     fake.release.set()
-    for key in (first, chat, rewrite):
+    assert all(wait_for(complete, key)["status"] == "ok" for key in keys)
+    assert len(fake.started) == len(keys)
+
+
+def test_running_requests_share_one_context():
+    """Two prompts that fit alone but not together run one after the other."""
+    fake = FakeServer()
+    half = helper.CONTEXT_TOKENS // 2
+    fake.sizes = {"first": half, "second": half}
+    hold(fake, "first")
+    complete = helper.install(IDENTITY, server=fake)
+    first, second = str(uuid4()), str(uuid4())
+    complete.submit(first, payload(user="first", max_tokens=64))
+    complete.submit(second, payload(user="second", max_tokens=64))
+    assert started(fake, 1) == ["first"]
+    complete.poll(second)
+    assert started(fake, 1) == ["first"]
+    fake.gates["first"].set()
+    assert wait_for(complete, first)["status"] == "ok"
+    assert wait_for(complete, second)["status"] == "ok"
+    assert fake.started == ["first", "second"]
+
+
+def test_a_request_that_does_not_fit_yet_is_not_passed():
+    fake = FakeServer()
+    # Fits alone (CONTEXT_TOKENS - 32 with its budget), not beside "small".
+    fake.sizes = {"big": helper.CONTEXT_TOKENS - 1024 - 32}
+    hold(fake, "small")
+    complete = helper.install(IDENTITY, server=fake)
+    small, big, later = (str(uuid4()) for _ in range(3))
+    complete.submit(small, payload(role="resume", user="small"))
+    complete.submit(big, payload(role="resume", user="big", max_tokens=1024))
+    complete.submit(later, payload(role="resume", user="later"))
+    complete.poll(later)
+    assert started(fake, 1) == ["small"]
+    fake.gates["small"].set()
+    for key in (small, big, later):
+        assert wait_for(complete, key)["status"] == "ok"
+    assert fake.started == ["small", "big", "later"]
+
+
+def test_chat_goes_before_queued_rewrites():
+    fake = FakeServer()
+    fillers = [f"filler{number}" for number in range(helper.SERVER_SLOTS)]
+    hold(fake, *fillers)
+    complete = helper.install(IDENTITY, server=fake)
+    keys = {user: str(uuid4()) for user in [*fillers, "rewrite", "chat"]}
+    for user in fillers:
+        complete.submit(keys[user], payload(role="resume", user=user))
+    complete.submit(keys["rewrite"], payload(role="resume", user="rewrite"))
+    complete.submit(keys["chat"], payload(role="assistant", user="chat"))
+    assert sorted(started(fake, len(fillers))) == sorted(fillers)
+    fake.gates[fillers[0]].set()
+    wait_for(complete, keys[fillers[0]])
+    assert started(fake, len(fillers) + 1)[len(fillers) :] == ["chat"]
+    for user in fillers[1:]:
+        fake.gates[user].set()
+    for key in keys.values():
         wait_for(complete, key)
-    names = {marker: user for user, marker in fake.ids.items()}
-    assert [names[body["prompt"][0]] for body in fake.completions] == ["first", "chat", "rewrite"]
+    assert fake.started[len(fillers) :] == ["chat", "rewrite"]
 
 
 @pytest.mark.parametrize(
