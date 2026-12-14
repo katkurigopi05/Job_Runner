@@ -198,12 +198,20 @@ def test_server_arguments_are_the_owner_tested_ones_at_the_chosen_context(direct
     args = runtime.server_args(Path("/bin/llama-server"), directory / "model.gguf", 16384)
     pairs = dict(zip(args[1::2], args[2::2], strict=False))
     assert pairs["--host"] == "127.0.0.1"
-    assert pairs["--ctx-size"] == "16384" and pairs["--parallel"] == "1"
+    assert pairs["--ctx-size"] == "16384" and pairs["--parallel"] == "4"
+    assert args[-1] == "--kv-unified"
     assert pairs["--split-mode"] == "layer" and pairs["--tensor-split"] == "1,1"
     assert pairs["--n-gpu-layers"] == "all"
     assert pairs["--load-mode"] == "mmap" and pairs["--lazy-mode"] == "on"
     assert pairs["-ot"] == "per_layer_token_embd=CPU"
     assert pairs["--reasoning"] == "off"
+
+
+def test_server_slots_match_the_helper_queue():
+    """The helper fills as many slots as llama-server has, and checks the count in `/props`."""
+    from scripts import kaggle_qwen4_helper as helper
+
+    assert runtime.PARALLEL_SLOTS == helper.SERVER_SLOTS
 
 
 def fetched(machine, directory) -> None:

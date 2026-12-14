@@ -28,8 +28,11 @@ CONTEXT_TOKENS = 131072
 MODEL_SHA256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
 #: The second file holds only the per-layer n-gram table ("engram").
 ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
-#: llama-server's `--parallel`: one request generates at a time.
-SERVER_SLOTS = 1
+#: llama-server's `--parallel`, started with `--kv-unified`: up to four requests
+#: generate at once and share one cache of CONTEXT_TOKENS, so any one of them may
+#: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
+#: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
+SERVER_SLOTS = 4
 MAX_REQUESTS = 32
 RESULT_TTL = 60.0
 REQUEST_TTL = 300.0
@@ -142,12 +145,18 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
 
 
 class Agents:
-    """Queue state is changed only on the Jupyter shell thread; one worker generates."""
+    """Queue state is changed only on the Jupyter shell thread.
+
+    Up to SERVER_SLOTS requests generate at once. They share one cache, so a
+    request starts only while every running prompt and answer budget, its own
+    included, fits in CONTEXT_TOKENS; a request that does not fit waits at the
+    head of the queue, and nothing behind it passes it.
+    """
 
     def __init__(self, server: Server) -> None:
         self.server = server
         self.requests: dict[str, Request] = {}
-        self.running: Request | None = None
+        self.running: tuple[Request, ...] = ()
         self.pool = ThreadPoolExecutor(max_workers=SERVER_SLOTS)
 
     def _parse(self, payload: dict[str, Any], role: str) -> Request:
@@ -192,16 +201,21 @@ class Agents:
         except Exception:
             return json.dumps(_result("error"))
 
+    @staticmethod
+    def _collect(request: Request, now: float) -> None:
+        assert request.future is not None
+        try:
+            request.response = request.future.result()
+        except Exception:
+            request.response = _result("error")
+        request.tokens = []
+        request.finished = now
+
     def _reap(self, now: float) -> None:
-        request = self.running
-        if request is not None and request.future is not None and request.future.done():
-            try:
-                request.response = request.future.result()
-            except Exception:
-                request.response = _result("error")
-            request.tokens = []
-            request.finished = now
-            self.running = None
+        done = tuple(r for r in self.running if r.future is not None and r.future.done())
+        for request in done:
+            self._collect(request, now)
+        self.running = tuple(r for r in self.running if r not in done)
         for key, queued in list(self.requests.items()):
             expired = queued.finished is not None and now - queued.finished > RESULT_TTL
             if expired or now - queued.created > REQUEST_TTL:
@@ -210,19 +224,22 @@ class Agents:
 
     def _run(self) -> None:
         self._reap(monotonic())
-        if self.running is not None:
-            return
         pending = [
             request
             for request in self.requests.values()
             if request.future is None and request.response is None
         ]
-        if not pending:
-            return
-        chat = [request for request in pending if request.role == "assistant"]
-        upcoming = chat[0] if chat else pending[0]
-        self.running = upcoming
-        upcoming.future = self.pool.submit(_generate, self.server, upcoming)
+        # Chat first, then the rest, each in the order it arrived.
+        queue = [r for r in pending if r.role == "assistant"]
+        queue += [r for r in pending if r.role != "assistant"]
+        used = sum(r.prompt_tokens + r.budget for r in self.running)
+        for upcoming in queue:
+            needed = upcoming.prompt_tokens + upcoming.budget
+            if len(self.running) >= SERVER_SLOTS or used + needed > CONTEXT_TOKENS:
+                return
+            used += needed
+            self.running = (*self.running, upcoming)
+            upcoming.future = self.pool.submit(_generate, self.server, upcoming)
 
     def submit(self, key: str, payload_json: str) -> str:
         try:
@@ -260,7 +277,7 @@ class Agents:
     def busy(self) -> bool:
         """Whether a request is queued, generating, or waiting to be collected."""
         self._reap(monotonic())
-        return bool(self.requests) or self.running is not None
+        return bool(self.requests) or bool(self.running)
 
 
 def _identity_is_pinned(identity: dict[str, Any], props: dict[str, Any]) -> bool:
