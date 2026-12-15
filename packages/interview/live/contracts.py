@@ -266,26 +266,40 @@ class Readiness(_Model):
     disclosure: RemoteDisclosure
 
 
+class AnswerClosed(Exception):
+    """Audio arrived for an answer already finalized or discarded (a late retry)."""
+
+
 class StreamingTranscriber(Protocol):
     """Incremental local transcription. Synchronous: callers use `asyncio.to_thread`.
 
-    Keys are answer ids. Chunk numbers start at 0. A repeated chunk number is
-    ignored (a retried upload is not heard twice), and a gap is allowed (a lost
-    chunk is lost, not waited for). Raw audio is held in memory only, and is
-    dropped by `finalize` and by `discard`.
+    An answer is keyed by its session *and* its answer id, so two sessions never
+    share a buffer. Chunk numbers start at 0. A repeated chunk number is ignored
+    (a retried upload is not heard twice), and a gap is allowed (a lost chunk is
+    lost, not waited for). Raw audio is held in memory only.
+
+    Lifecycle: an answer is open from its first chunk until a *successful*
+    `finalize` or a `discard`, which drop its audio and close it. A closed key
+    is remembered (bounded), so a late chunk for it raises `AnswerClosed` and
+    never starts a new buffer; a retake uses a fresh answer id. A failed
+    `finalize` (decoder error) raises, keeps the audio and leaves the answer
+    open, so the same call can be retried. The model loads from local files
+    only; when it is not installed, calls raise rather than download.
     """
 
-    def append(self, answer_id: uuid.UUID, seq: int, pcm: bytes) -> PartialTranscript: ...
+    def append(
+        self, session_id: uuid.UUID, answer_id: uuid.UUID, seq: int, pcm: bytes
+    ) -> PartialTranscript: ...
 
-    def finalize(self, answer_id: uuid.UUID) -> FinalTranscript | None:
+    def finalize(self, session_id: uuid.UUID, answer_id: uuid.UUID) -> FinalTranscript | None:
         """The whole answer's transcript and metrics, or None if no audio arrived.
 
-        Called a second time for the same id it returns None: the engine keeps
-        the persisted turn and answers from that.
+        Called again after a successful finalize it returns None: the engine
+        keeps the persisted turn and answers from that.
         """
         ...
 
-    def discard(self, answer_id: uuid.UUID) -> None: ...
+    def discard(self, session_id: uuid.UUID, answer_id: uuid.UUID) -> None: ...
 
     def ready(self) -> tuple[str, bool]:
         """The model's name, and whether it is loaded."""
