@@ -53,7 +53,10 @@ connections.
 Rules for every route:
 - Errors use the shared envelope (`ApiError`, `ErrorCode`).
 - An unknown session gives `not_found`.
-- Audio routes check that the session exists, is `active`, and that `answer_id` is a UUID.
+- Every route that needs an active session (audio, `next`, finalize) uses the lead's
+  `apps/api/routers/interview_live_guard.require_active_session` dependency. It reads the
+  table with plain SQL, so the audio router does not import the engine's model; speech's
+  tests override it. `answer_id` is a UUID path parameter.
 
 ## Database (one migration, owned by the engine agent)
 
@@ -225,7 +228,7 @@ process-wide instance.
 |---|---|---|---|
 | `migrations/versions/*live_interview*` and `packages/core/models_interview_live.py` | ✔ | | |
 | `packages/interview/live/{engine,questions,store,notes}.py` | ✔ | | |
-| `apps/api/routers/interview_live.py`, plus registering both routers in `apps/api/main.py` | ✔ | | |
+| `apps/api/routers/interview_live.py`, registering it in `apps/api/main.py`, and the one import line for the new models module | ✔ | | |
 | `packages/interview/live/speech.py`, `apps/api/routers/interview_live_audio.py` | | ✔ | |
 | `tests/test_interview_live_*.py` | `_engine`, `_api` | `_speech` | |
 | `apps/web/**` for the interview and the NAV entry | | | ✔ |
