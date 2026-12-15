@@ -111,3 +111,18 @@ async def test_an_opening_line_cook_is_a_job(db_session):
 
     assert found.attempted is True
     assert job.id in {p.posting_id for p in found.passages}
+
+
+def test_a_long_run_of_spaces_is_read_in_linear_time():
+    """CodeQL py/polynomial-redos on PR #421: overlapping whitespace quantifiers
+    made a whole-message match quadratic, 0.39 s at 8,000 spaces and 4x per
+    doubling. The message is the owner's input, so it is read in one pass."""
+    import time
+
+    from packages.matching.retrieve import _is_pleasantry
+
+    started = time.perf_counter()
+    for text in ("thanks" + " " * 200_000 + "x", "thanks," + " ," * 100_000 + "x"):
+        assert _is_pleasantry(text) is False
+    assert time.perf_counter() - started < 0.5
+    assert _is_pleasantry("  Thanks ,   that's  all   for now !  ")

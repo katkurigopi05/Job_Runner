@@ -381,13 +381,23 @@ _LETTER_OPENING = re.compile(
 #: "Morning", so it read as a bare title. Matched against the whole message,
 #: so "Good morning! Any Python jobs?" is still a search, and only after
 #: company names are read, so an employer called "Good Afternoon" is found.
+#: Matched against the message with its whitespace collapsed (`_is_pleasantry`),
+#: so the pattern holds single spaces only: overlapping whitespace quantifiers
+#: made the first version quadratic on a long run of spaces (CodeQL
+#: py/polynomial-redos, PR #421).
 _PLEASANTRY = re.compile(
-    r"\s*(?:(?:hi|hello|hey)(?:\s+there)?|good\s+(?:morning|afternoon|evening|night)"
-    r"|thanks|thank\s+you|bye|goodbye|see\s+you)"
-    r"(?:[\s,]+(?:so\s+much|a\s+lot|again|that'?s\s+all(?:\s+for\s+now)?))*"
-    r"\s*[.!?]*\s*",
+    r"(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)"
+    r"|thanks|thank you|bye|goodbye|see you)"
+    r"(?: ?,? (?:so much|a lot|again|that'?s all(?: for now)?))*"
+    r"(?: ?[.!?])*",
     re.IGNORECASE,
 )
+
+
+def _is_pleasantry(text: str) -> bool:
+    """The whole message is a greeting, thanks or goodbye. Linear in its length."""
+    return _PLEASANTRY.fullmatch(" ".join(text.split())) is not None
+
 
 #: One thing under two spellings, each rewritten to the one titles use.
 #:
@@ -2892,7 +2902,7 @@ async def _retrieve(
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
-    pleasantry = bool(_PLEASANTRY.fullmatch(question))
+    pleasantry = _is_pleasantry(question)
     question = _STORAGE_PHRASE.sub(" ", question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
