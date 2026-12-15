@@ -1,0 +1,295 @@
+"""Shared contract for the live mock interview (Wave 1, 2026-12-15).
+
+The lead owns this file. Agents build against it and do not change it; a change
+they need goes to the lead, who changes it here and tells every agent. The API
+shapes below are mirrored by hand in `apps/web/src/lib/interview-live.ts`.
+
+What it fixes in place:
+
+- The session's coarse state, kept on the server (`SessionState`), and the
+  browser's conversation phase (`Phase`), kept in the client and saved in the
+  checkpoint only so that a refreshed page can recover.
+- The request and response models of `/interview/live/*`
+  (`docs/implementation/LIVE_INTERVIEW_CONTRACT.md` lists the routes).
+- The streaming transcriber's interface (`StreamingTranscriber`): the speech
+  agent implements it in `packages/interview/live/speech.py`, and the engine
+  calls it through `get_transcriber`, a FastAPI dependency that tests override.
+
+Privacy, by construction: raw audio exists only in the transcriber's memory
+until `finalize` or `discard`, and no model here has a field for audio or video.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+InterviewType = Literal[
+    "recruiter_screen",
+    "hr",
+    "behavioral",
+    "technical",
+    "hiring_manager",
+    "system_design",
+    "project_deep_dive",
+    "leadership",
+    "final_round",
+    "salary_negotiation",
+]
+Difficulty = Literal["easy", "medium", "hard", "adaptive"]
+Interviewer = Literal["friendly", "neutral", "challenging"]
+#: "companion" (captions and notes during a real interview) is not in Wave 1.
+#: It waits for the owner's decision, and it will never suggest answers.
+Mode = Literal["mock", "guided"]
+FeedbackMode = Literal["off", "minimal", "guided", "detailed"]
+
+#: The server's coarse state. Transitions (anything else is `invalid_state`):
+#:   created -> active (start); active -> paused (pause); paused -> active
+#:   (resume); active|paused -> completed (finish, or time ran out).
+#: Every action is idempotent: starting an active session returns it unchanged.
+SessionState = Literal["created", "active", "paused", "completed"]
+SessionAction = Literal["start", "pause", "resume", "finish"]
+
+#: The browser's conversation phase. Saved in the checkpoint for recovery only.
+Phase = Literal[
+    "IDLE",
+    "PREPARING",
+    "SPEAKING",
+    "LISTENING",
+    "TRANSCRIBING",
+    "THINKING",
+    "PAUSED",
+    "RECOVERING",
+    "COMPLETED",
+]
+
+#: Preset lengths in minutes; any whole number in [MIN, MAX] is accepted.
+DURATION_PRESETS = (15, 30, 45, 60)
+MIN_DURATION_MINUTES = 5
+MAX_DURATION_MINUTES = 120
+
+#: The audio the browser sends: mono, 16 kHz, signed 16-bit little-endian PCM.
+SAMPLE_RATE = 16_000
+#: One chunk's ceiling (about 65 s of audio). Larger bodies get `invalid_request`.
+MAX_CHUNK_BYTES = 2 * 1024 * 1024
+#: One answer's ceiling (10 minutes). Past it, `append` refuses more audio.
+MAX_ANSWER_SECONDS = 600
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SessionCreate(_Model):
+    interview_type: InterviewType
+    difficulty: Difficulty = "adaptive"
+    duration_minutes: int = Field(30, ge=MIN_DURATION_MINUTES, le=MAX_DURATION_MINUTES)
+    interviewer: Interviewer = "neutral"
+    mode: Mode = "mock"
+    feedback: FeedbackMode = "minimal"
+    application_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
+    resume_id: uuid.UUID | None = None
+    #: The owner's consent, for this session only, to send question and answer
+    #: text to their Kaggle notebook for follow-ups and evaluation. Off means
+    #: every question, follow-up and score is made on this machine.
+    remote_ai: bool = False
+
+
+class Word(_Model):
+    word: str
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    probability: float | None = Field(None, ge=0, le=1)
+
+
+class DeliveryMetrics(_Model):
+    """Measured from the audio and the transcript, never by a model."""
+
+    duration_s: float = Field(ge=0)
+    words: int = Field(ge=0)
+    words_per_minute: float | None = None
+    filler_count: int = Field(0, ge=0)
+    fillers: dict[str, int] = Field(default_factory=dict)
+    long_pauses: int = Field(0, ge=0)
+    longest_pause_s: float | None = None
+    repeated_phrases: list[str] = Field(default_factory=list)
+    #: `coach_media.analyze_pcm_samples`'s label: inaudible, quiet, good, loud, clipping.
+    volume: str | None = None
+    clipping_ratio: float | None = Field(None, ge=0, le=1)
+
+
+class PartialTranscript(_Model):
+    answer_id: uuid.UUID
+    #: The highest chunk number received so far.
+    seq: int = Field(ge=0)
+    #: Everything heard so far: stable_text plus a tail that may still change.
+    text: str
+    #: The prefix that will not change any more.
+    stable_text: str
+    audio_s: float = Field(ge=0)
+
+
+class FinalTranscript(_Model):
+    text: str
+    words: tuple[Word, ...] = ()
+    metrics: DeliveryMetrics
+
+
+class EvaluationNote(_Model):
+    """One judgment about an answer, labelled by who made it."""
+
+    #: measured: counted from audio or text. rules: code's reading of the
+    #: transcript (e.g. STAR coverage). model: an AI's opinion, with consent only.
+    source: Literal["measured", "rules", "model"]
+    category: str
+    status: Literal["pass", "warn", "flag", "not_measured"]
+    detail: str
+
+
+class InterviewerTurn(_Model):
+    seq: int = Field(ge=0)
+    kind: Literal["question", "followup", "closing"]
+    question_key: str
+    text: str
+    topic: str
+    difficulty: Literal["easy", "medium", "hard"]
+    #: Where the question came from: bank, plan, resume, project, model.
+    source: Literal["bank", "plan", "resume", "project", "model"]
+    created_at: datetime
+
+
+class CandidateTurn(_Model):
+    seq: int = Field(ge=0)
+    answer_id: uuid.UUID
+    #: The interviewer turn this answers.
+    question_seq: int = Field(ge=0)
+    text: str
+    corrected: bool = False
+    words: tuple[Word, ...] = ()
+    metrics: DeliveryMetrics
+    notes: tuple[EvaluationNote, ...] = ()
+    created_at: datetime
+
+
+class AnswerFinalize(_Model):
+    question_seq: int = Field(ge=0)
+    #: Text the owner typed instead of speaking, or as a correction of what was
+    #: heard. When set and audio was received, the audio's metrics are kept.
+    text: str | None = Field(None, max_length=20_000)
+
+
+class TurnCorrection(_Model):
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class Checkpoint(_Model):
+    """What a refreshed page needs to carry on where it was."""
+
+    phase: Phase = "IDLE"
+    #: The answer being recorded, so its buffered audio can be finalized or discarded.
+    open_answer_id: uuid.UUID | None = None
+
+
+class SessionView(_Model):
+    id: uuid.UUID
+    config: SessionCreate
+    state: SessionState
+    #: Seconds of active (unpaused) time used, and left.
+    elapsed_s: float = Field(ge=0)
+    remaining_s: float = Field(ge=0)
+    current_difficulty: Literal["easy", "medium", "hard"]
+    turns: tuple[InterviewerTurn | CandidateTurn, ...] = ()
+    checkpoint: Checkpoint = Checkpoint()
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class SessionSummary(_Model):
+    id: uuid.UUID
+    interview_type: InterviewType
+    state: SessionState
+    questions: int = Field(ge=0)
+    answers: int = Field(ge=0)
+    duration_minutes: int
+    elapsed_s: float = Field(ge=0)
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
+class SessionPage(_Model):
+    items: tuple[SessionSummary, ...]
+    next_cursor: str | None = None
+
+
+class QuestionReport(_Model):
+    question_seq: int
+    question: str
+    answer: str | None
+    metrics: DeliveryMetrics | None
+    notes: tuple[EvaluationNote, ...] = ()
+
+
+class SessionReport(_Model):
+    session_id: uuid.UUID
+    questions: tuple[QuestionReport, ...]
+    #: Totals over every answer, measured.
+    totals: DeliveryMetrics | None
+    #: Plain lines on what to practise next, each labelled by its source.
+    next_steps: tuple[EvaluationNote, ...] = ()
+    #: True when any note came from a model (the owner consented to remote AI).
+    used_remote_ai: bool = False
+
+
+class RemoteDisclosure(_Model):
+    """Shown before the owner turns remote AI on: what would leave the machine."""
+
+    provider: Literal["kaggle"] = "kaggle"
+    sends: tuple[str, ...]
+    never_sends: tuple[str, ...]
+
+
+class Readiness(_Model):
+    whisper_model: str
+    whisper_loaded: bool
+    ffmpeg: bool
+    kaggle_state: str
+    remote_available: bool
+    disclosure: RemoteDisclosure
+
+
+class StreamingTranscriber(Protocol):
+    """Incremental local transcription. Synchronous: callers use `asyncio.to_thread`.
+
+    Keys are answer ids. Chunk numbers start at 0. A repeated chunk number is
+    ignored (a retried upload is not heard twice), and a gap is allowed (a lost
+    chunk is lost, not waited for). Raw audio is held in memory only, and is
+    dropped by `finalize` and by `discard`.
+    """
+
+    def append(self, answer_id: uuid.UUID, seq: int, pcm: bytes) -> PartialTranscript: ...
+
+    def finalize(self, answer_id: uuid.UUID) -> FinalTranscript | None:
+        """The whole answer's transcript and metrics, or None if no audio arrived.
+
+        Called a second time for the same id it returns None: the engine keeps
+        the persisted turn and answers from that.
+        """
+        ...
+
+    def discard(self, answer_id: uuid.UUID) -> None: ...
+
+    def ready(self) -> tuple[str, bool]:
+        """The model's name, and whether it is loaded."""
+        ...
+
+
+def get_transcriber() -> StreamingTranscriber:
+    """The process's transcriber: a FastAPI dependency, overridden in tests."""
+    from packages.interview.live import speech
+
+    return speech.get_transcriber()
