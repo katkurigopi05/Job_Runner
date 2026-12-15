@@ -26,7 +26,8 @@ with no keyword overlap, and can also admit unrelated results. Company and
 area filters still apply; explicit role/title pools are not widened.
 
 What the keywords found keeps the order it has with the experiment off. A
-posting whose title holds two of the question's search terms keeps its place
+posting whose title holds two of the question's search terms, and three
+quarters of whose own title words the question says, keeps its place
 outright (`_named_by_its_title`), and the semantic candidates are merged by
 rank with the rest, below it. The first version merged the two whole lists as
 equals, and a question that named a job by its title lost that job from the
@@ -201,6 +202,23 @@ MAX_TERMS = 8
 #: company", whose other words are all too common to search for), and it
 #: held thirty Network Engineer titles ahead of the job that was asked for.
 ANCHOR_TITLE_TERMS = 2
+
+#: And the share of the title's own search words the question must say
+#: (`_named_by_its_title`, 2026-12-14). Two terms alone held any title that
+#: shares two ordinary words with a question that describes a job: on 300
+#: paraphrased questions it held postings ahead of the one described, and
+#: switching the hold off took MRR from 0.661 to 0.809. A title's search words
+#: are read as a question's are (`_title_words`).
+#:
+#: Three quarters, chosen on the odd-numbered half of those questions. They
+#: are all paraphrases, so there the hold can only cost, and MRR rose with the
+#: share up to holding nothing (0.618 at the old rule, 0.742 here, 0.761 with
+#: none held). What sets the line is the owner's own question: "What Support
+#: Engineer I weekend shift roles are open?" says four of the five search words
+#: of "Support Engineer I (FC, Weekend Shift)", and three of four when
+#: "engineer" is over the 30% line, as it was in October. 0.75 is the highest
+#: share that holds it either way. `.claude/rules/assistant-search.md` (§27).
+ANCHOR_TITLE_SHARE = 0.75
 
 #: The fusion constant from the RRF paper (Cormack et al., 2009), and the value
 #: the owner's own Attorney.AI uses. Borrowed, not tuned: there are no labels
@@ -2529,15 +2547,39 @@ async def _semantic_candidates(
     return kept, {hit.posting_id: nearest[hit.posting_id] for hit in kept}, outside
 
 
-def _named_by_its_title(hit: _Hit, terms: list[str]) -> bool:
-    """Whether the question's own search terms name this posting in its title.
+def _title_words(title: str, frequencies: idf.DocumentFrequencies | None = None) -> list[str]:
+    """The words a title would be searched by: read as a question's are.
 
-    Two of them, as whole words (`ANCHOR_TITLE_TERMS`). "What Support Engineer
-    I weekend shift roles are open?" names "Support Engineer I (FC, Weekend
-    Shift)" this way: `support`, `weekend`, `shift`. A posting named so keeps
-    the place the keyword scan gave it. Semantic candidates are merged in
-    below it, and the second model is not asked about it. A question with one
-    search term names nothing this way.
+    `_search_terms` without its cap: framing words out, and with corpus
+    statistics, a word in more than 30% of postings ("engineer") too.
+    """
+    words = [t for t in dict.fromkeys(tokenize(title)) if t not in _FRAMING_WORDS]
+    if frequencies is not None and frequencies.usable:
+        words = [t for t in words if frequencies.is_distinguishing(t)]
+    return words
+
+
+def _named_by_its_title(
+    hit: _Hit,
+    terms: list[str],
+    said: frozenset[str] | None = None,
+    frequencies: idf.DocumentFrequencies | None = None,
+) -> bool:
+    """Whether the question names this posting by its title's words.
+
+    Two of the question's search terms, as whole words (`ANCHOR_TITLE_TERMS`),
+    and the question says three quarters of the title's own search words
+    (`ANCHOR_TITLE_SHARE`). "What Support Engineer I weekend shift roles are
+    open?" names "Support Engineer I (FC, Weekend Shift)" this way: `support`,
+    `engineer`, `weekend`, `shift`, four of its five. A paraphrase that shares "weekend"
+    and "shift" with "Weekend Shift Coordinator, Fulfillment Operations" does
+    not: two of five. A posting named so keeps the place the keyword scan gave
+    it. Semantic candidates are merged in below it, and the second model is
+    not asked about it. A question with one search term names nothing this way.
+
+    `said` is every word the question says, read before a place or a work mode
+    is taken out of it to filter by, so "senior", "San Jose" and "remote" still
+    count as said; without it, the terms.
 
     Not the same as `_titles_in_question`, which wants the whole title in the
     question and puts it first of all. This is the looser thing a person does
@@ -2549,7 +2591,11 @@ def _named_by_its_title(hit: _Hit, terms: list[str]) -> bool:
     held = sum(
         1 for term in terms if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", title)
     )
-    return held >= ANCHOR_TITLE_TERMS
+    if held < ANCHOR_TITLE_TERMS:
+        return False
+    spoken = frozenset(terms) if said is None else said
+    own = _title_words(hit.title or "", frequencies)
+    return sum(1 for word in own if word in spoken) >= ANCHOR_TITLE_SHARE * len(own)
 
 
 def _fuse_candidates(*rankings: list[uuid.UUID]) -> dict[uuid.UUID, float]:
@@ -2940,6 +2986,11 @@ async def _retrieve(
     )
     if pleasantry and not companies:
         return Retrieval(attempted=False)
+    # Every word the owner said, for whether the question names a title
+    # (`_named_by_its_title`). A place and a work mode are taken out below to
+    # filter by, and are still said: "incident commander jobs in San Jose"
+    # names "Incident Commander Reliability San Jose" by four of its five words.
+    said_words = frozenset(tokenize(question))
     mode_spans = _remote_work_spans(question)
     if population is not None and remote_share_roles:
         # The explicit predicate remains a work mode when a city or level
@@ -3512,7 +3563,9 @@ async def _retrieve(
         judging = reranker is not None and reranker.judges
         held: list[_Hit] = []
         if role_pool is None and (semantic or (reranker is not None and not judging)):
-            held = [hit for hit in loose if _named_by_its_title(hit, terms)]
+            held = [
+                hit for hit in loose if _named_by_its_title(hit, terms, said_words, frequencies)
+            ]
             kept = {hit.posting_id for hit in held}
             loose = [hit for hit in loose if hit.posting_id not in kept]
         if semantic:
