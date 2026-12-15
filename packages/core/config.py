@@ -519,6 +519,13 @@ class Settings(BaseSettings):
     #: still found by keywords, unranked by meaning, and counted in the reply.
     chat_qwen_only: bool = False
 
+    #: Corrective RAG (`matching/crag.py`): Kaggle grades the postings it is
+    #: about to be shown, and a weak grade searches again with its rewrite
+    #: before the answer. Kaggle only, through the provider the owner picked;
+    #: at most two extra calls a question; a failed reply keeps the search as
+    #: it was. Off as shipped: off is today's behaviour, call for call.
+    chat_crag: bool = False
+
     #: What the assistant does with a title that names no level when a
     #: question names one ("senior data engineer jobs").
     #:
