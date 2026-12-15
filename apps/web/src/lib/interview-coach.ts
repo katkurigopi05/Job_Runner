@@ -188,6 +188,7 @@ export interface MediaAnalysisOut {
 }
 
 export interface CoachReviewRequest {
+  use_kaggle: boolean;
   question: string;
   question_type: QuestionType;
   target_role?: string | null;
@@ -285,6 +286,7 @@ export async function fetchCoachContext(): Promise<CoachContextOut> {
 export async function analyzeCoachMedia(file: Blob, filename: string): Promise<MediaAnalysisOut> {
   const form = new FormData();
   form.append("file", file, filename);
+  form.append("use_kaggle", "false");
   const res = await fetch("/api/interview-coach/analyze-media", {
     method: "POST",
     body: form,

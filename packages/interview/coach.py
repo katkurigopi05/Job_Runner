@@ -38,10 +38,8 @@ from packages.llm.kaggle import (
     DETAILS,
     MODEL_LABELS,
     QWEN4_MODEL,
-    ConnectionFailure,
     KaggleProvider,
     connection_path,
-    not_ready_detail,
     read_connection,
 )
 from packages.llm.privacy import protect_provider
@@ -87,43 +85,19 @@ def coach_provider() -> LLMProvider:
     return protect_provider(KaggleProvider(model=QWEN4_MODEL, audit_task="interview_coach"))
 
 
-async def kaggle_35b_readiness() -> dict[str, Any]:
-    """Check whether Kaggle is connected AND specifically Qwen4 35B-A3B is loaded."""
+def kaggle_35b_configuration() -> dict[str, Any]:
+    """Describe local configuration without opening the notebook connection."""
     try:
-        saved = read_connection(connection_path())
+        read_connection(connection_path())
     except LLMError:
-        return {
-            "model": QWEN4_MODEL,
-            "label": COACH_MODEL_LABEL,
-            "ready": False,
-            "state": "unconfigured",
-            "detail": DETAILS["unconfigured"],
-        }
-    try:
-        status = await KaggleProvider(connection=saved, model=QWEN4_MODEL).health()
-    except ConnectionFailure as exc:
-        return {
-            "model": QWEN4_MODEL,
-            "label": COACH_MODEL_LABEL,
-            "ready": False,
-            "state": exc.state,
-            "detail": DETAILS[exc.state],
-        }
-    except LLMError as exc:
-        return {
-            "model": QWEN4_MODEL,
-            "label": COACH_MODEL_LABEL,
-            "ready": False,
-            "state": "unreachable",
-            "detail": str(exc),
-        }
-    ready = status.state == "ready" and status.model == QWEN4_MODEL
-    detail = status.detail if ready else not_ready_detail(QWEN4_MODEL)
+        state, detail = "unconfigured", DETAILS["unconfigured"]
+    else:
+        state, detail = "unchecked", "Kaggle readiness is checked during an opted-in review."
     return {
         "model": QWEN4_MODEL,
         "label": COACH_MODEL_LABEL,
-        "ready": ready,
-        "state": "ready" if ready else status.state,
+        "ready": False,
+        "state": state,
         "detail": detail,
     }
 
@@ -569,12 +543,23 @@ def build_offline_report(body: CoachInput, sig: ComputedSignals, notice: str) ->
 async def evaluate_answer(
     body: CoachInput,
     *,
+    use_kaggle: bool = False,
     provider: LLMProvider | None = None,
 ) -> CoachRunOutcome:
-    """Compute metrics, query Qwen4 35B-A3B (1 Pydantic retry), and guard `optimized_answer`."""
+    """Compute local metrics, with optional Kaggle feedback and a guarded rewrite."""
     sig = compute_signals(body)
     if not sig.transcript:
         raise ValueError("Provide an answer transcript or audio/word timestamps to review.")
+
+    if not use_kaggle:
+        return CoachRunOutcome(
+            report=build_offline_report(body, sig, "local review"),
+            signals=sig,
+            mode="offline_metrics",
+            model=None,
+            kaggle_notice=None,
+            guard=GuardCheckSummary(checked=0, ok=True),
+        )
 
     active_provider = provider
     mode: CoachMode = "kaggle_qwen4_35b"

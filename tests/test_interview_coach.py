@@ -225,7 +225,7 @@ async def test_ground_rules_preserve_provided_numbers_and_refuse_av_guesses() ->
             )
         ]
     )
-    outcome = await coach.evaluate_answer(body, provider=provider)
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
     by_id = {c.id: c for c in outcome.report.categories}
 
     assert [c.id for c in outcome.report.categories] == list(CATEGORY_IDS)
@@ -275,7 +275,7 @@ async def test_pydantic_retries_once_on_malformed_json_and_guards_fabrications()
             ),
         ]
     )
-    outcome = await coach.evaluate_answer(body, provider=provider)
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
     assert len(provider.calls) == 3
     assert outcome.guard.ok is True
     assert outcome.guard.retried is True
@@ -309,6 +309,69 @@ def test_audio_and_video_signal_extractors() -> None:
     backlit_frame = np.full((120, 160, 3), 235, dtype=np.uint8)
     backlit_frame[30:93, 48:112, :] = 30
     assert coach_media.classify_frame_lighting([backlit_frame]) == "backlit"
+
+
+@pytest.mark.parametrize("choice", [{}, {"use_kaggle": False}])
+async def test_api_local_review_never_builds_a_provider(client: Any, monkeypatch, choice) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Local Coach must never build a Kaggle provider")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={"transcript": "I built and tested a reporting pipeline.", **choice},
+    )
+    assert response.status_code == 200
+    assert response.json()["mode"] == "offline_metrics"
+    assert response.json()["model"] is None
+    assert response.json()["kaggle_notice"] is None
+    assert "local review" in response.json()["report"]["headline"]
+
+
+async def test_api_rejects_string_consent(client: Any, monkeypatch) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("String input must never build a Kaggle provider")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={"transcript": "This is a sample answer.", "use_kaggle": "true"},
+    )
+    assert response.status_code == 400
+
+
+async def test_api_context_never_constructs_a_kaggle_client(client: Any, monkeypatch) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Opening Coach must never construct a Kaggle provider")
+
+    monkeypatch.setattr(coach, "read_connection", lambda _path: object())
+    monkeypatch.setattr(coach, "KaggleProvider", forbid_provider)
+    response = await client.get("/interview-coach/context")
+    assert response.status_code == 200
+    assert response.json()["kaggle_35b"]["state"] == "unchecked"
+
+
+@pytest.mark.parametrize("choice", [None, "false", "true"])
+async def test_api_media_analysis_stays_local(client: Any, monkeypatch, choice) -> None:
+    from apps.api.routers import interview_coach
+
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Media analysis must never build a Kaggle provider")
+
+    async def analyze_locally(payload: bytes, filename: str) -> coach_media.MediaAnalysisResult:
+        assert payload == b"synthetic audio"
+        assert filename == "sample.wav"
+        return coach_media.MediaAnalysisResult()
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    monkeypatch.setattr(coach, "KaggleProvider", forbid_provider)
+    monkeypatch.setattr(interview_coach, "analyze_media", analyze_locally)
+    response = await client.post(
+        "/interview-coach/analyze-media",
+        files={"file": ("sample.wav", b"synthetic audio", "audio/wav")},
+        data={} if choice is None else {"use_kaggle": choice},
+    )
+    assert response.status_code == 200
 
 
 async def test_api_media_analysis_and_retake_progress(
@@ -359,6 +422,7 @@ async def test_api_media_analysis_and_retake_progress(
         json={
             "question": "Tell me about a data pipeline you built.",
             "question_type": "technical",
+            "use_kaggle": True,
             "target_role": "Data Engineer",
             "transcript": (
                 "Um I built a Python pipeline and uh it improved query speed um significantly "
@@ -378,6 +442,7 @@ async def test_api_media_analysis_and_retake_progress(
         json={
             "question": "Tell me about a data pipeline you built.",
             "question_type": "technical",
+            "use_kaggle": True,
             "target_role": "Data Engineer",
             "transcript": (
                 "I built, automated, and shipped a Python pipeline that improved query speed "
@@ -397,3 +462,4 @@ async def test_api_media_analysis_and_retake_progress(
     listed = await client.get("/interview-coach/attempts")
     assert listed.status_code == 200
     assert len(listed.json()) == 2
+    assert len(scripted.calls) == 2

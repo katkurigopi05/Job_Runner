@@ -168,15 +168,17 @@ export function InterviewCoachReportView({
               </span>
               <span className="rounded bg-paper-high px-2 py-0.5 font-mono text-xs text-ink-soft">
                 {mode === "kaggle_qwen4_35b"
-                  ? `Agent: ${model ?? "Qwen4 35B-A3B"}`
+                  ? `Made with Kaggle · ${model ?? "Qwen4 35B-A3B"}`
                   : mode === "stub"
                     ? "Stub provider"
-                    : "Local metrics mode"}
+                    : "Made locally"}
               </span>
-              <span className="rounded bg-go-soft px-2 py-0.5 font-mono text-xs text-go">
-                Fabrication guard: {guard.ok ? "verified" : "fallback to transcript"}
-                {guard.redacted_tokens.length > 0 ? ` (${guard.redacted_tokens.length} marked [CONFIRM])` : ""}
-              </span>
+              {mode !== "offline_metrics" ? (
+                <span className="rounded bg-go-soft px-2 py-0.5 font-mono text-xs text-go">
+                  Fabrication guard: {guard.ok ? "verified" : "fallback to transcript"}
+                  {guard.redacted_tokens.length > 0 ? ` (${guard.redacted_tokens.length} marked [CONFIRM])` : ""}
+                </span>
+              ) : null}
             </div>
             <h3 className="text-lg font-semibold text-ink">{report.headline}</h3>
             <p className="text-sm text-ink-soft">
