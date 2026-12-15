@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useState } from "react";
 
+import { KaggleTelemetry } from "@/components/kaggle-telemetry";
+
 type KaggleState =
   | "unconfigured"
   | "unreachable"
@@ -21,6 +23,7 @@ interface KaggleStatus {
   kernel_options?: { id: string; label: string; state: KaggleState; model: string | null }[];
   model: string | null;
   context_tokens: number | null;
+  agent_slots?: number;
 }
 
 interface SetupStatus {
@@ -279,6 +282,14 @@ export function KaggleConnection() {
         stops this one first, since only one fits on the GPUs; Jobrunner never switches by itself.
         Restarting Kaggle requires reconnecting here and loading a model again.
       </p>
+      {!pending && status?.state === "ready" && (
+        <KaggleTelemetry
+          key={`${status.kernel_id}:${status.model}`}
+          model={status.model}
+          slots={status.agent_slots ?? 0}
+          contextTokens={status.context_tokens}
+        />
+      )}
       {error ? <p role="alert" className="text-xs text-stop">{error}</p> : null}
       {expanded ? (
         <form

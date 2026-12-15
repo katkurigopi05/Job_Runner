@@ -24,11 +24,12 @@ from typing import Any, Literal, TypeVar
 from uuid import UUID, uuid4
 
 import certifi
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from websockets.asyncio.client import connect as WebSocketConnect
 from websockets.exceptions import InvalidStatus
 
 from packages.llm.audit import record
+from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
 from packages.llm.prompts import identify
 from packages.llm.provider import DEFAULT_TEMPERATURE, LLMError, PromptTooLong
 
@@ -428,6 +429,24 @@ class KaggleProvider:
             else DETAILS[state],
             kernel_id=self.connection.kernel_id,
         )
+
+    async def metrics(self) -> KaggleMetrics | None:
+        """Sample the saved kernel without sending a prompt or starting work."""
+        model = self._preferred_model
+        if model not in LOADABLE:
+            return None
+        try:
+            result = await self._exchange(metrics_expression(HELPERS[model]), timeout=5)
+            return KaggleMetrics.model_validate(
+                {
+                    **result,
+                    "model": model,
+                    "shared_context": model == QWEN4_MODEL,
+                    "sampled_at": datetime.now(UTC),
+                }
+            )
+        except (LLMError, ValidationError):
+            return None
 
     async def _complete_with_agents(self, payload: str) -> dict[str, Any]:
         key = str(uuid4())

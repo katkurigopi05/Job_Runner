@@ -25,6 +25,7 @@ from packages.llm.kaggle import (
     connection_path,
     read_connection,
 )
+from packages.llm.kaggle_metrics import KaggleMetrics
 from packages.llm.kaggle_qwen27 import DATASET_REQUIRED, DatasetNotConfigured
 from packages.llm.provider import LLMError
 
@@ -167,6 +168,17 @@ class ConnectRequest(BaseModel):
 @router.get("/status", response_model=KaggleStatus)
 async def kaggle_status() -> KaggleStatus:
     return await kaggle_connection.saved_status()
+
+
+@router.get("/metrics", response_model=KaggleMetrics | None)
+async def kaggle_metrics() -> KaggleMetrics | None:
+    if _setup_task is not None and not _setup_task.done():
+        return None
+    try:
+        provider = KaggleProvider(connection_file=connection_path())
+    except LLMError:
+        return None
+    return await provider.metrics()
 
 
 @router.post("/connect", response_model=KaggleStatus)
