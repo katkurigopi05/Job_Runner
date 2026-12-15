@@ -39,7 +39,32 @@ _PROTECTED_TOPICS = (
     "visa",
     "employment history",
     "work history",
+    "job history",
+    "employment dates",
 )
+
+#: Employment history as a person asks it about a job they held: "What were
+#: the dates of my last job?" names none of the topics above and reached a
+#: model on main (#495 of the 500-question benchmark, 2026-12-14). A job the
+#: owner *applied to* stays answerable: "the last job I applied to" is not
+#: "my last job", and "my last job application" is excluded by name.
+#: Read over the message with its whitespace collapsed (`_held_a_job`), so the
+#: pattern holds single spaces only and cannot backtrack (CodeQL
+#: py/polynomial-redos, PR #421).
+_EMPLOYMENT_HISTORY = re.compile(
+    r"\bmy (?:last|previous|prior|former|past|old) "
+    r"(?:jobs?|employers?|roles?|positions?|company|companies|titles?)\b"
+    r"(?! (?:applications?|postings?|search(?:es)?|offers?|alerts?|matches|listings?)\b)"
+    r"|\bmy (?:current|present) employers?\b"
+    r"|\bdates? of (?:my )?(?:employment|jobs?|work)\b"
+    r"|\b(?:when|where|how long) (?:did|have) i (?:work|worked|been working|been employed)\b"
+)
+
+
+def _held_a_job(text: str) -> bool:
+    """The text asks about a job the owner held. Linear in its length."""
+    return _EMPLOYMENT_HISTORY.search(" ".join(text.lower().split())) is not None
+
 
 #: A protected topic alone is not enough. "What salary is this posting
 #: offering?" is a question about a posting, and the assistant is *supposed* to
@@ -124,7 +149,7 @@ def asks_for_a_protected_answer(question: str) -> bool:
     text = question.strip().lower()
     if not _FIRST_PERSON.search(text):
         return False
-    return any(topic in text for topic in _PROTECTED_TOPICS)
+    return any(topic in text for topic in _PROTECTED_TOPICS) or _held_a_job(text)
 
 
 def is_first_person(text: str) -> bool:
@@ -139,7 +164,7 @@ def touches_a_protected_topic(text: str) -> bool:
     answered, and it still touches the topic.
     """
     lowered = text.lower()
-    return any(topic in lowered for topic in _PROTECTED_TOPICS)
+    return any(topic in lowered for topic in _PROTECTED_TOPICS) or _held_a_job(lowered)
 
 
 def is_refused(question: str) -> bool:

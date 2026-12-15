@@ -41,6 +41,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter
@@ -121,7 +122,13 @@ from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, targ
 from packages.matching.graph_questions import TopicUnavailable
 from packages.matching.graph_rag import GraphResult, graph_intent, retrieve_graph
 from packages.matching.level import LevelCount
-from packages.matching.retrieve import Passage, Retrieval, asks_about_own_applications, retrieve
+from packages.matching.retrieve import (
+    DEFAULT_LIMIT,
+    Passage,
+    Retrieval,
+    asks_about_own_applications,
+    retrieve,
+)
 from packages.matching.roles import display_name
 from packages.matching.sponsored import SponsorshipCount
 from packages.matching.tiers import RELATED_PREFIX
@@ -973,6 +980,24 @@ def cited_labels(reply: str) -> set[str]:
 ANSWER_TOKENS = 600
 ANSWER_TEMPERATURE = 0.2
 
+#: Postings Kaggle's model is shown with an excerpt, where every other model
+#: is shown `retrieve.DEFAULT_LIMIT` (five). Five is the local model's window:
+#: Ollama runs at OLLAMA_NUM_CTX=4096, and its prompt must not grow. Kaggle's
+#: model reads 131,072 tokens, and on the assistant benchmark three of its
+#: misses (#252, #253, #257) were postings ranked just past the five. Where
+#: keywords decide (all 50 A1 questions), the ranking, the counts and the list
+#: under the answer do not change: the same postings in the same order, ten
+#: more of them shown and labelled, ten fewer listed after them
+#: (`.claude/rules/assistant-search.md`, §22). Where vectors answer alone (no
+#: distinguishing term), the limit is also the candidate window, so fifteen
+#: candidates are read and counted there instead of five (codex-1, 2026-12-14).
+KAGGLE_PASSAGES = 15
+
+
+def passages_for(selected: str) -> int:
+    """How many postings the model that answers is shown: fifteen for Kaggle, else five."""
+    return KAGGLE_PASSAGES if selected == "kaggle" else DEFAULT_LIMIT
+
 
 @dataclass(frozen=True)
 class Ready:
@@ -1158,12 +1183,16 @@ async def prepare(
     owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
     context = owner_facts.context
     try:
+        # Only Kaggle's search is asked for more; every other provider's call
+        # is today's, argument for argument.
+        limit = passages_for(selected)
+        search = retrieve if limit == DEFAULT_LIMIT else partial(retrieve, limit=limit)
         if lexical_only:
-            found = await retrieve(session, question, lexical_only=True)
+            found = await search(session, question, lexical_only=True)
         elif chunk_search.qwen_enabled(settings):
-            found = await retrieve(session, question, free_embedder=selected == LOCAL_PROVIDER)
+            found = await search(session, question, free_embedder=selected == LOCAL_PROVIDER)
         else:
-            found = await retrieve(session, question)
+            found = await search(session, question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
     # A rate of the owner's applications is computed here and handed over. If
@@ -1702,7 +1731,13 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
     evidence = ready.selection_evidence
     assert evidence is not None
     selection = constrain_selection(parse_selection(raw, evidence), ready.question)
-    if not selection.valid or not selection.items:
+    # Nothing chosen: an abstention ("none of these answers it") or output that
+    # did not validate. The closest excerpts are still shown, so the answer keeps
+    # its coverage, but they are reference and none is cited. Marking them cited
+    # turned "none of these" into eight citations of postings that do not
+    # answer: 7 of main's 12 misses on the A1 benchmark (2026-12-14).
+    chosen = selection.valid and bool(selection.items)
+    if not chosen:
         lead = (
             "No answer to the requested task was established by this selection. "
             "Closest retrieved source excerpts follow."
@@ -1720,14 +1755,16 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
             (
                 ready.selection_summary or render_postings(ready.found, include_sources=False),
                 lead,
-                render_selection(selection),
+                render_selection(selection, cited=chosen),
             )
         )
     )
     reply = reply_for(ready, model, answer)
     # Citation-looking text inside a source quote is source material. Only
     # validated catalogue labels may supply the response citation metadata.
-    labels = set(selection.source_labels)
+    # A graph's relationships are computed from the owner's skill graph, not
+    # retrieved, and are shown and cited as before when none is chosen.
+    labels = set(selection.source_labels) if chosen or ready.graph_result is not None else set()
     return reply.model_copy(
         update={
             "unsupported_citations": [],

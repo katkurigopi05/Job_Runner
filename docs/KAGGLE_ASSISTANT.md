@@ -11,6 +11,26 @@ application/profile/skill context. Recruiter mail and mail-bearing history
 remain withheld unless **share mail** is enabled for that question. Protected
 profile questions are still refused in code. Nothing falls back to another model.
 
+## Live GPU and inference metrics
+
+Open **Assistant → Kaggle GPU (remote)**. Once the notebook is ready, the
+panel refreshes about every five seconds while the tab is visible. It waits
+while the dashboard is loading a model.
+
+- **Active requests and queue** show model requests by chat or résumé work,
+  the number waiting, and how long the oldest request has waited.
+- **Context reserved** totals the input tokens and maximum answer budgets of
+  active requests. Qwen4 shares 131,072 tokens across up to four slots. Qwen3.8
+  27B keeps separate contexts and supports up to three slots as memory permits.
+- **GPU readings** show compute utilization, used and total VRAM, and
+  temperature per device. Unavailable readings appear as dashes.
+
+The panel calls the local `GET /chat/kaggle/metrics` endpoint. It reads
+the installed helper's queue and samples `nvidia-smi` over the existing
+authenticated notebook connection. It sends no prompt and returns only
+numeric readings, the model, and the sample time. No notebook restart or
+helper reinstall is required.
+
 ## Web search in Kaggle chat
 
 The **Web search** switch starts on. Turn it off before sending a

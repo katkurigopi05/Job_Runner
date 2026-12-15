@@ -166,7 +166,7 @@ def is_bare_selection(text: str) -> bool:
     )
 
 
-def render_selection(result: SelectionResult) -> str:
+def render_selection(result: SelectionResult, *, cited: bool = True) -> str:
     """Copy selected exact texts as clearly marked source material.
 
     A fence longer than every run in the source prevents embedded instructions,
@@ -174,12 +174,20 @@ def render_selection(result: SelectionResult) -> str:
     Only a validated ``source_label`` supplies a citation outside that fence.
     Invalid and explicitly empty selections render nothing; the caller supplies
     any coverage-preserving fallback rather than presenting an empty answer.
+    With ``cited=False`` (that fallback) each excerpt names its source in
+    plain words, which no citation parser reads as a citation.
     """
     if not result.valid:
         return ""
     blocks = []
     for item in result.items:
-        citation = f" [{item.source_label}]" if item.source_label is not None else ""
+        label = item.source_label
+        if label is None:
+            citation = ""
+        elif cited:
+            citation = f" [{label}]"
+        else:
+            citation = f" from {label}, not cited"
         longest = max((len(run) for run in re.findall(r"`+", item.text)), default=0)
         fence = "`" * max(3, longest + 1)
         blocks.append(f"Source text{citation}:\n{fence}text\n{item.text}\n{fence}")

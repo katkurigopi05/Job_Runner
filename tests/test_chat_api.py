@@ -90,7 +90,7 @@ async def test_kaggle_default_uses_lexical_retrieval_and_remote_generation(clien
 
     assert answered.status_code == 200, answered.text
     assert answered.json()["provider"] == "kaggle"
-    assert calls == [{"lexical_only": True}]
+    assert calls == [{"lexical_only": True, "limit": chat_module.KAGGLE_PASSAGES}]
 
 
 async def test_naming_a_cloud_provider_routes_there_and_says_so(

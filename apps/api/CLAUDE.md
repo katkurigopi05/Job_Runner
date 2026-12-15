@@ -122,6 +122,16 @@ authorization, sponsorship, employment history, or salary, the route returns a
 refusal and points at the profile. The system prompt says the same thing, but
 the prompt is a request and this is a rule — the check runs in code.
 
+**A job the owner held is employment history** (2026-12-14). The topics name
+"employment history"; a person says "my last job". "What were the dates of my
+last job?" reached a model on main, #495 of the 500-question benchmark and the
+one sensitive question of eight it did not refuse. `_EMPLOYMENT_HISTORY` in
+`protected_questions.py` reads a job, employer, role or title the owner held
+("my previous employer", "how long did I work at"), and the two-message rule
+reads it too. A job applied to is answered: "the last job I applied to" and
+"my last job application" are not employment. Of 1,518 saved questions it
+changes only #495. `tests/test_chat_job_history_refused.py`.
+
 **Grounded, not freehand.** The model is handed real counts, the actual
 application, and its recent replies, and told to say when it does not know. An
 assistant that invents an application status is worse than no assistant.
@@ -661,6 +671,25 @@ responses fail closed. The server copies source excerpts inside fences and
 renders count, scope and omission notices itself. It does not accept model
 prose or treat a valid ID as proof of relevance. Invalid output or abstention
 shows a conservative evidence fallback without another provider call.
+
+**The fallback cites nothing** (2026-12-14). It shows the closest eight
+excerpts under "No answer to the requested task was established", and they
+used to be marked cited, so an abstention read as eight citations of postings
+the model had just said do not answer. On the 50-question A1 benchmark
+(Kaggle Qwen4, 2026-12-14) 8 answers took the fallback and all 8 failed. Seven
+had no right posting: #1, #2, #6, #133 and #256, whose postings had closed, and
+#464 and #467, which are not about the database. The model had said "none" on
+each, and each was scored as citing wrong postings. Rescored from the same
+replies with the fallback uncited, main goes from 38 to 45 of 50 with no model
+call added; the eighth, #254, has a right posting the search did not find. Only
+a validated selection marks a source cited now. The fallback's excerpts stay
+listed, and their text names the source in plain words ("Source text from P1,
+not cited"), so the text and the metadata agree: the first version cleared the
+metadata and left "[P1]" in the text, which codex-1's independent check found.
+A graph's relationships are computed from the owner's skill graph, not
+retrieved, and keep main's fallback, cited, with their gap drill-downs.
+`test_only_a_selected_posting_is_cited`,
+`test_a_graph_abstention_keeps_showing_its_computed_relationships`.
 
 Plain and streaming routes call the same selection function. The streaming
 route sends no partial model selection or factual prose; validation finishes

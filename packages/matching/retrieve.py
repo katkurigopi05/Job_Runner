@@ -384,6 +384,38 @@ _HIRING_MANAGER = re.compile(r"\bhiring managers?\b")
 #: "My job applications" is about applications. "job" there says what kind,
 #: and alone it made the question one about postings.
 _JOB_APPLICATION = re.compile(r"\bjobs?\s+(applications?)\b")
+#: "Opening" is a job word, and also the start of a piece of writing: "a
+#: strong cover letter opening", "the opening paragraph". That one is not a job
+#: opening, as a hiring manager is not a hiring post. "How do I write a strong
+#: cover letter opening?" was searched on 2026-12-14 for this word alone. Not
+#: "opening line": a kitchen has one ("Any opening line cook shifts?").
+_LETTER_OPENING = re.compile(
+    r"\b(?:(?:cover\s+)?letters?|r[ée]sum[ée]s?|e-?mails?|pitch(?:es)?|speech(?:es)?)"
+    r"\s+open(?:ing|er)s?\b"
+    r"|\bopen(?:ing|er)s?\s+(?:paragraphs?|sentences?|statements?|remarks?)\b"
+)
+#: A whole message that is only a greeting, thanks or goodbye names nothing
+#: to search for. "Good morning!" was searched on 2026-12-14: some titles say
+#: "Morning", so it read as a bare title. Matched against the whole message,
+#: so "Good morning! Any Python jobs?" is still a search, and only after
+#: company names are read, so an employer called "Good Afternoon" is found.
+#: Matched against the message with its whitespace collapsed (`_is_pleasantry`),
+#: so the pattern holds single spaces only: overlapping whitespace quantifiers
+#: made the first version quadratic on a long run of spaces (CodeQL
+#: py/polynomial-redos, PR #421).
+_PLEASANTRY = re.compile(
+    r"(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)"
+    r"|thanks|thank you|bye|goodbye|see you)"
+    r"(?: ?,? (?:so much|a lot|again|that'?s all(?: for now)?))*"
+    r"(?: ?[.!?])*",
+    re.IGNORECASE,
+)
+
+
+def _is_pleasantry(text: str) -> bool:
+    """The whole message is a greeting, thanks or goodbye. Linear in its length."""
+    return _PLEASANTRY.fullmatch(" ".join(text.split())) is not None
+
 
 #: One thing under two spellings, each rewritten to the one titles use.
 #:
@@ -2916,6 +2948,7 @@ async def _retrieve(
 ) -> Retrieval:
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
+    pleasantry = _is_pleasantry(question)
     question = _STORAGE_PHRASE.sub(" ", question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
@@ -2926,7 +2959,9 @@ async def _retrieve(
     words = {word.rstrip(".") for word in _RAW_WORD.findall(question.lower())}
     # "Hiring manager" is a person who replies, not a posting. Without this,
     # "did the hiring manager reply?" counted as asking about jobs.
-    unframed = _JOB_APPLICATION.sub(r" \1 ", _HIRING_MANAGER.sub(" ", question.lower()))
+    unframed = _JOB_APPLICATION.sub(
+        r" \1 ", _LETTER_OPENING.sub(" ", _HIRING_MANAGER.sub(" ", question.lower()))
+    )
     asks_about_jobs = bool({w.rstrip(".") for w in _RAW_WORD.findall(unframed)} & _POSTING_WORDS)
     # "Do I have any applications that need me to review them?" is about the
     # owner's applications. It named no job and no company, and was searched
@@ -2949,6 +2984,8 @@ async def _retrieve(
     companies, company_words, company_names, not_hiring = await _named_companies(
         session, words, frequencies, question
     )
+    if pleasantry and not companies:
+        return Retrieval(attempted=False)
     # Every word the owner said, for whether the question names a title
     # (`_named_by_its_title`). A place and a work mode are taken out below to
     # filter by, and are still said: "incident commander jobs in San Jose"

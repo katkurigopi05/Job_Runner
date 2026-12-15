@@ -486,6 +486,18 @@ Three things to keep:
 - **Five is what fits in a prompt, not the answer.** `more_sources` exists for
   every search, not only role questions. They were never shown to the model,
   so they carry no citation label and are never marked cited.
+  Five is the local model's window (OLLAMA_NUM_CTX=4096), and its prompt
+  must not grow. Kaggle's model reads 131,072 tokens, so a question it
+  answers is searched for fifteen (`chat.KAGGLE_PASSAGES`,
+  `chat.passages_for`); every other provider's search call is unchanged
+  (2026-12-14, owner-approved). Measured offline on the 50 A1 questions:
+  the ranking, every count and the full list are identical, the first five
+  are the same postings, and the local prompts are byte-identical. A right
+  answer is now among what Kaggle is shown for 22 of 24 answerable
+  questions, not 19: #252, #253 and #257's targets were ranked 8th, 6th
+  and 7th. Its selection prompts went from a median of 1,271 to 2,767
+  Qwen3 tokens (largest 3,141). A facts answer that lists postings lists
+  fifteen for Kaggle too, and the list under it is ten shorter.
 - **A posting the area leaves out is counted once**, by id. One posting can be
   found by its role and by its exact title; the first version counted it
   twice, and two of the area tests caught it.
@@ -663,6 +675,28 @@ Routing, each from one word (`tests/test_chat_intent_routing.py`,
   Zendesk and DoorDash. Not fixed: "post man" typed as two words, and a tool
   named like a company that *is* hiring ("managing Okta administration" is
   still Okta's own postings).
+- **A message that is only a pleasantry is not searched** (`_PLEASANTRY`,
+  2026-12-14). "Good morning!" was: some titles say "Morning", so every word
+  of it was in one title. It is matched against the whole message, so "Good
+  morning! Any Python jobs?" is still a search. Company names are read
+  first, so an employer called "Good Afternoon" is still found.
+- **A letter's opening is not a job opening** (`_LETTER_OPENING`, the same
+  day). "opening" is a job word, so "How do I write a strong cover letter
+  opening?" was searched and the model handed 30 postings. "cover letter
+  opening", "opening paragraph" and the like are taken out before the job
+  words are read, as "hiring manager" is. Not "opening line": "Any opening
+  line cook shifts?" is a job. "Any openings for Python?" and "Which jobs ask
+  for a cover letter?" are still searched.
+
+  Both were found by the 50-question A1 benchmark, where the model chose no
+  posting for either. Across the 1,487 distinct saved questions (the
+  benchmark's 500, the paraphrased 500 with its 15 trap wordings, the fresh
+  300, the judged set and both retrieval sets) the two rules match 4, all in
+  the benchmark's non-database group; "hello" and "Thanks, that's all for
+  now" were already not searched. The rules were written knowing those
+  questions, so they are general forms, not their wordings. codex-1's
+  independent check found the two exceptions above before this merged.
+  `tests/test_chat_small_talk.py`.
 
 ## §27: the semantic experiment
 
