@@ -98,7 +98,10 @@ async def test_model_prose_with_an_unknown_citation_is_rejected(
     assert body["unsupported_citations"] == []
     assert "P7" not in body["reply"]
     assert "Stream Engineer needs it" not in body["reply"]
-    assert {s["label"] for s in body["sources"] if s["cited"]} == {"P1", "P2", "P3"}
+    # Prose is not a selection, so the closest excerpts are shown as reference
+    # and none is cited (2026-12-14; it used to mark all three cited).
+    assert {s["label"] for s in body["sources"]} >= {"P1", "P2", "P3"}
+    assert {s["label"] for s in body["sources"] if s["cited"]} == set()
 
 
 async def test_citing_only_what_was_supplied_reports_nothing(

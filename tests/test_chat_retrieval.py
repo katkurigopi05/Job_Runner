@@ -628,7 +628,9 @@ async def test_the_model_is_handed_the_retrieved_postings(
         await _posting(worker_session, company, title, body)
     await worker_session.commit()
 
-    recorder, seen = _recorder("Streamco's data role uses Kafka [P1].")
+    # The selection protocol: the model names the evidence it chose. Prose is
+    # not a selection, and since 2026-12-14 a fallback after one cites nothing.
+    recorder, seen = _recorder('{"ids":["P1"]}')
     monkeypatch.setattr(chat_module.llm_router, "build_provider", lambda name=None: recorder())
 
     answered = await client.post("/chat", json={"message": "any Kafka roles open?"})
