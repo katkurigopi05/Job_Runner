@@ -170,7 +170,9 @@ export function ActiveStage({
   } else if (isThinking) {
     micStatusText = "Preparing the next question…";
   } else if (isListening) {
-    if (pushToTalk) {
+    if (machine.audioClosedForOpenAnswer) {
+      micStatusText = "Audio stream closed for this answer — finish or retake to continue";
+    } else if (pushToTalk) {
       micStatusText = pttHolding
         ? "Push-to-talk active — recording"
         : "Push-to-talk ready — hold Space or button to speak";
@@ -482,7 +484,12 @@ export function ActiveStage({
 
                 <Button
                   variant="secondary"
-                  disabled={!isListening || isPaused || actionBusy || !machine.audioSentForOpenAnswer}
+                  disabled={
+                    !isListening ||
+                    isPaused ||
+                    actionBusy ||
+                    (!machine.audioSentForOpenAnswer && !machine.audioClosedForOpenAnswer)
+                  }
                   onClick={onDiscardSpokenAnswer}
                 >
                   Retake answer

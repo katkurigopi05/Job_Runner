@@ -492,3 +492,81 @@ test("history lists saved sessions, opens a report, and deletes a session", asyn
     ),
   ).toBe(true);
 });
+
+test("409 invalid_state on audio PUT stops sending chunks without retrying or showing offline", async ({
+  page,
+  request,
+  runtimeErrors,
+}) => {
+  await installSpeechStub(page, { speakDurationMs: 60 });
+  await page.goto("/interview/live");
+  await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Start interview", exact: true }).click();
+  await expect(page).toHaveURL(/\/interview\/live\?session=/);
+
+  // Use push-to-talk so chunks keep streaming until we trigger server-side closure.
+  await page.getByRole("button", { name: /Push-to-talk:/i }).click();
+  const pttButton = page.getByRole("button", { name: /Hold to speak/i });
+  await expect(pttButton).toBeEnabled();
+  await pttButton.dispatchEvent("pointerdown", { pointerId: 1, button: 0 });
+
+  // Wait for chunk seq=0 to arrive and extract sessionId + answerId.
+  let audioPath = "";
+  await expect
+    .poll(
+      async () => {
+        const calls = await getCalls(request);
+        const match = calls.find(
+          (c) =>
+            c.method === "PUT" &&
+            /^\/interview\/live\/sessions\/[^/]+\/answers\/[^/]+\/audio$/.test(c.path),
+        );
+        if (match) audioPath = match.path;
+        return Boolean(match);
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+
+  // Close the answer on the server (as if already discarded/finalized elsewhere),
+  // so the next audio chunk receives 409 invalid_state.
+  const delRes = await request.delete(`${apiOrigin}${audioPath}`);
+  expect(delRes.status()).toBe(204);
+
+  // Client receives 409, stops sending chunks for this answer, and keeps connection Online.
+  await expect(
+    page.getByText("Audio stream closed for this answer — finish or retake to continue"),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Online", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Offline|Reconnecting/i)).toHaveCount(0);
+
+  const countImmediatelyAfter409 = (await getCalls(request)).filter(
+    (c) => c.method === "PUT" && c.path === audioPath,
+  ).length;
+
+  // Wait past multiple chunk intervals (0.6s) and retry backoffs to prove no further chunks or retries.
+  await page.waitForTimeout(1_600);
+
+  const audioCallsFinal = (await getCalls(request)).filter(
+    (c) => c.method === "PUT" && c.path === audioPath,
+  );
+  expect(audioCallsFinal.length).toBe(countImmediatelyAfter409);
+
+  // Every seq sent for that answer is unique (zero retries of the 409'd chunk).
+  const seqQueries = audioCallsFinal.map((c) => c.query);
+  expect(new Set(seqQueries).size).toBe(seqQueries.length);
+  await expect(page.getByText("Online", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Offline|Reconnecting/i)).toHaveCount(0);
+
+  // Retaking resets to a fresh answerId and re-enables speaking.
+  await page.getByRole("button", { name: "Retake answer", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Hold to speak/i })).toBeEnabled();
+
+  // Account for Chromium's native network error log for the intentional HTTP 409 only.
+  for (let i = runtimeErrors.length - 1; i >= 0; i -= 1) {
+    if (/Failed to load resource: the server responded with a status of 409/.test(runtimeErrors[i])) {
+      runtimeErrors.splice(i, 1);
+    }
+  }
+});

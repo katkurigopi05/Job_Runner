@@ -7,6 +7,7 @@ import {
   INTERVIEW_TYPE_LABELS,
   NOTE_SOURCE_LABELS,
   NOTE_STATUS_LABELS,
+  VOLUME_LABELS,
   formatClock,
   type DeliveryMetrics,
   type EvaluationNote,
@@ -55,7 +56,7 @@ function MetricsRow({ metrics }: { metrics: DeliveryMetrics }) {
         <dd className="mt-0.5 font-mono text-sm text-ink">
           {metrics.long_pauses}
           {metrics.longest_pause_s !== null ? ` (max ${metrics.longest_pause_s.toFixed(1)}s)` : ""}
-          {metrics.volume ? ` · ${metrics.volume}` : ""}
+          {metrics.volume ? ` · ${VOLUME_LABELS[metrics.volume] ?? metrics.volume}` : ""}
         </dd>
       </div>
       {metrics.repeated_phrases.length > 0 ? (

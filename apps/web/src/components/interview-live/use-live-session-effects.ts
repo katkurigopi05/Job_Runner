@@ -62,7 +62,8 @@ export function useWorkletModeSync(params: {
       machine.phase === "LISTENING" &&
       machine.inputMode === "voice" &&
       !machine.micDenied &&
-      machine.openAnswerId !== null
+      machine.openAnswerId !== null &&
+      !machine.audioClosedForOpenAnswer
     ) {
       controller.setMode(pushToTalk ? (pttHolding ? "ptt_recording" : "ptt_idle") : "listening");
     } else {
@@ -74,6 +75,7 @@ export function useWorkletModeSync(params: {
     machine.inputMode,
     machine.micDenied,
     machine.openAnswerId,
+    machine.audioClosedForOpenAnswer,
     pushToTalk,
     pttHolding,
   ]);

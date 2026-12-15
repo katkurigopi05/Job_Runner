@@ -23,6 +23,7 @@ export type ActiveDifficulty = "easy" | "medium" | "hard";
 export type Interviewer = "friendly" | "neutral" | "challenging";
 export type Mode = "mock" | "guided";
 export type FeedbackMode = "off" | "minimal" | "guided" | "detailed";
+export type VolumeLabel = "ok" | "too_quiet" | "too_loud" | "clipping" | "inaudible";
 
 export type SessionState = "created" | "active" | "paused" | "completed";
 export type SessionAction = "start" | "pause" | "resume" | "finish";
@@ -75,7 +76,7 @@ export interface DeliveryMetrics {
   long_pauses: number;
   longest_pause_s: number | null;
   repeated_phrases: string[];
-  volume: string | null;
+  volume: VolumeLabel | null;
   clipping_ratio: number | null;
 }
 
@@ -295,6 +296,14 @@ export const NOTE_SOURCE_LABELS: Record<EvaluationNote["source"], string> = {
   model: "Remote AI",
 };
 
+export const VOLUME_LABELS: Record<VolumeLabel, string> = {
+  ok: "OK",
+  too_quiet: "Too quiet",
+  too_loud: "Too loud",
+  clipping: "Clipping",
+  inaudible: "Inaudible",
+};
+
 export function isInterviewerTurn(turn: SessionTurn): turn is InterviewerTurn {
   return "kind" in turn;
 }
@@ -449,15 +458,30 @@ export interface RetryOptions {
   maxRetries?: number;
   baseDelayMs?: number;
   signal?: AbortSignal;
-  onAttemptFailed?: (attempt: number, error: unknown) => void;
+  uploadFn?: (
+    sessionId: string,
+    answerId: string,
+    seq: number,
+    pcm: Uint8Array,
+  ) => Promise<PartialTranscript>;
+  onAttemptFailed?: (attempt: number, error: unknown, exhausted: boolean) => void;
   onRecovered?: () => void;
 }
 
-function isRetryableError(error: unknown): boolean {
+/** Retry only network errors and 5xx responses; 4xx (including 409 invalid_state) is final. */
+export function isRetryableAudioError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return false;
+  }
   if (error instanceof InterviewLiveApiError) {
-    return error.status >= 500 || error.status === 429 || error.status === 408;
+    return error.status >= 500;
   }
   return true;
+}
+
+/** True when the server rejected an audio chunk because the answer was finalized or discarded. */
+export function isAudioChunkConflict(error: unknown): boolean {
+  return error instanceof InterviewLiveApiError && error.status === 409;
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -487,22 +511,26 @@ export async function uploadAudioChunkWithRetry(
 ): Promise<PartialTranscript> {
   const maxRetries = options?.maxRetries ?? 3;
   const baseDelayMs = options?.baseDelayMs ?? 300;
+  const uploader = options?.uploadFn ?? uploadAudioChunk;
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (options?.signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
     try {
-      const partial = await uploadAudioChunk(sessionId, answerId, seq, pcm);
+      const partial = await uploader(sessionId, answerId, seq, pcm);
       if (attempt > 0) options?.onRecovered?.();
       return partial;
     } catch (err) {
       lastError = err;
-      if (!isRetryableError(err) || attempt === maxRetries) {
-        options?.onAttemptFailed?.(attempt + 1, err);
+      if (!isRetryableAudioError(err)) {
         throw err;
       }
-      options?.onAttemptFailed?.(attempt + 1, err);
+      const exhausted = attempt === maxRetries;
+      options?.onAttemptFailed?.(attempt + 1, err, exhausted);
+      if (exhausted) {
+        throw err;
+      }
       const backoffMs = baseDelayMs * 2 ** attempt;
       await delay(backoffMs, options?.signal);
     }

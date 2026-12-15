@@ -12,6 +12,12 @@ import {
   shouldListenForBargeIn,
   toCheckpoint,
 } from "../src/lib/interview-live-machine.ts";
+import {
+  InterviewLiveApiError,
+  isAudioChunkConflict,
+  isRetryableAudioError,
+  uploadAudioChunkWithRetry,
+} from "../src/lib/interview-live.ts";
 
 function run(actions, start = initialMachineState()) {
   return actions.reduce((state, action) => interviewMachineReducer(state, action), start);
@@ -410,5 +416,141 @@ describe("recovery planning and transitions", () => {
     ]);
     assert.equal(state.phase, "IDLE");
     assert.equal(state.error, "No such interview session.");
+  });
+});
+
+describe("409 invalid_state audio chunk finality and retry policy", () => {
+  test("AUDIO_ANSWER_CLOSED stops capture without marking connection offline", () => {
+    const listening = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+      { type: "CONNECTION_STATUS", status: "retrying" },
+    ]);
+    assert.equal(shouldCaptureAudio(listening), true);
+
+    const closed = interviewMachineReducer(listening, {
+      type: "AUDIO_ANSWER_CLOSED",
+      answerId: "ans-1",
+    });
+    assert.equal(closed.audioClosedForOpenAnswer, true);
+    assert.equal(shouldCaptureAudio(closed), false);
+    assert.equal(closed.connection, "online");
+    assert.equal(closed.error, null);
+
+    // Late ACK for the closed answer is ignored
+    const afterStaleAck = interviewMachineReducer(closed, {
+      type: "AUDIO_CHUNK_ACK",
+      partial: { answerId: "ans-1", seq: 2, text: "late", stableText: "", audioS: 1.2 },
+    });
+    assert.equal(afterStaleAck, closed);
+
+    // Closing an unrelated answerId is ignored
+    const unrelated = interviewMachineReducer(listening, {
+      type: "AUDIO_ANSWER_CLOSED",
+      answerId: "ans-other",
+    });
+    assert.equal(unrelated, listening);
+
+    // Retaking with a fresh answerId re-enables audio capture
+    const retaken = interviewMachineReducer(closed, {
+      type: "DISCARD_ANSWER",
+      nextOpenAnswerId: "ans-2",
+    });
+    assert.equal(retaken.audioClosedForOpenAnswer, false);
+    assert.equal(shouldCaptureAudio(retaken), true);
+  });
+
+  test("409 invalid_state is final: no retries and no offline callback", async () => {
+    const conflict = new InterviewLiveApiError(
+      "Audio answer is already finalized or discarded.",
+      409,
+      "invalid_state",
+    );
+    assert.equal(isAudioChunkConflict(conflict), true);
+    assert.equal(isRetryableAudioError(conflict), false);
+    assert.equal(isRetryableAudioError(new InterviewLiveApiError("Bad request", 400)), false);
+    assert.equal(isRetryableAudioError(new InterviewLiveApiError("Rate limited", 429)), false);
+    assert.equal(isRetryableAudioError(new InterviewLiveApiError("Timeout", 408)), false);
+    assert.equal(isRetryableAudioError(new InterviewLiveApiError("Server error", 503)), true);
+    assert.equal(isRetryableAudioError(new TypeError("Failed to fetch")), true);
+
+    let attempts = 0;
+    let failedCallbacks = 0;
+    await assert.rejects(
+      () =>
+        uploadAudioChunkWithRetry("sess-1", "ans-1", 2, new Uint8Array(64), {
+          maxRetries: 3,
+          baseDelayMs: 1,
+          uploadFn: async () => {
+            attempts += 1;
+            throw conflict;
+          },
+          onAttemptFailed: () => {
+            failedCallbacks += 1;
+          },
+        }),
+      (err) => err === conflict,
+    );
+    assert.equal(attempts, 1);
+    assert.equal(failedCallbacks, 0);
+  });
+
+  test("network errors and 5xx retry with the same seq up to maxRetries and recover", async () => {
+    const seenSeqs = [];
+    const failStates = [];
+    let recovered = 0;
+
+    const result = await uploadAudioChunkWithRetry("sess-1", "ans-1", 4, new Uint8Array(64), {
+      maxRetries: 3,
+      baseDelayMs: 1,
+      uploadFn: async (_sid, aid, seq) => {
+        seenSeqs.push(seq);
+        if (seenSeqs.length === 1) throw new TypeError("Network error");
+        if (seenSeqs.length === 2) throw new InterviewLiveApiError("Bad gateway", 502);
+        return { answer_id: aid, seq, text: "hello", stable_text: "hello", audio_s: 0.6 };
+      },
+      onAttemptFailed: (attempt, _err, exhausted) => {
+        failStates.push({ attempt, exhausted });
+      },
+      onRecovered: () => {
+        recovered += 1;
+      },
+    });
+
+    assert.deepEqual(seenSeqs, [4, 4, 4]);
+    assert.deepEqual(failStates, [
+      { attempt: 1, exhausted: false },
+      { attempt: 2, exhausted: false },
+    ]);
+    assert.equal(recovered, 1);
+    assert.equal(result.seq, 4);
+  });
+
+  test("exhausted 5xx retries report exhausted=true on the final attempt", async () => {
+    let attempts = 0;
+    const failStates = [];
+    await assert.rejects(
+      () =>
+        uploadAudioChunkWithRetry("sess-1", "ans-1", 1, new Uint8Array(64), {
+          maxRetries: 3,
+          baseDelayMs: 1,
+          uploadFn: async () => {
+            attempts += 1;
+            throw new InterviewLiveApiError("Service unavailable", 503);
+          },
+          onAttemptFailed: (attempt, _err, exhausted) => {
+            failStates.push({ attempt, exhausted });
+          },
+        }),
+      (err) => err instanceof InterviewLiveApiError && err.status === 503,
+    );
+    assert.equal(attempts, 4);
+    assert.deepEqual(failStates, [
+      { attempt: 1, exhausted: false },
+      { attempt: 2, exhausted: false },
+      { attempt: 3, exhausted: false },
+      { attempt: 4, exhausted: true },
+    ]);
   });
 });

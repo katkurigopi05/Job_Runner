@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  fetchReadiness,
+  fetchSetupOptions,
+  type Readiness,
+  type SetupApplicationOption,
+  type SetupResumeOption,
+} from "@/lib/interview-live";
+import {
   LiveAudioController,
   listAudioInputDevices,
   startLocalCameraPreview,
@@ -44,6 +51,46 @@ export function clearAudioSentFlag(sessionId: string, answerId: string | null): 
   } catch {
     // Ignore storage cleanup errors.
   }
+}
+
+export function useSetupData() {
+  const [readiness, setReadiness] = useState<Readiness | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState<boolean>(true);
+  const [readinessError, setReadinessError] = useState<string | null>(null);
+  const [applications, setApplications] = useState<SetupApplicationOption[]>([]);
+  const [resumes, setResumes] = useState<SetupResumeOption[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    setReadinessLoading(true);
+    void fetchReadiness()
+      .then((data) => {
+        if (!active) return;
+        setReadiness(data);
+        setReadinessError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setReadinessError(
+          err instanceof Error ? err.message : "Could not load interview readiness.",
+        );
+      })
+      .finally(() => {
+        if (active) setReadinessLoading(false);
+      });
+
+    void fetchSetupOptions().then((opts) => {
+      if (!active) return;
+      setApplications(opts.applications);
+      setResumes(opts.resumes);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return { readiness, readinessLoading, readinessError, applications, resumes };
 }
 
 export function useLiveMedia(phaseKey: string) {

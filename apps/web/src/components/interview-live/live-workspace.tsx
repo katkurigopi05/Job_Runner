@@ -9,6 +9,7 @@ import {
   clearAudioSentFlag,
   markAudioSent,
   useLiveMedia,
+  useSetupData,
 } from "@/components/interview-live/use-live-media";
 import {
   upsertTurn,
@@ -24,22 +25,19 @@ import {
   createSession,
   createUuid,
   discardAudio,
-  fetchReadiness,
   fetchSession,
   fetchSessionReport,
-  fetchSetupOptions,
   finalizeAnswer,
+  isAudioChunkConflict,
+  isRetryableAudioError,
   requestNextQuestion,
   runSessionAction,
   uploadAudioChunkWithRetry,
   type CandidateTurn,
   type InterviewerTurn,
-  type Readiness,
   type SessionCreate,
   type SessionReport,
   type SessionView,
-  type SetupApplicationOption,
-  type SetupResumeOption,
 } from "@/lib/interview-live";
 import { isPermissionDeniedError } from "@/lib/interview-live-audio";
 import {
@@ -77,11 +75,7 @@ export function LiveInterviewWorkspace() {
     stopMicTest,
   } = media;
 
-  const [readiness, setReadiness] = useState<Readiness | null>(null);
-  const [readinessLoading, setReadinessLoading] = useState<boolean>(true);
-  const [readinessError, setReadinessError] = useState<string | null>(null);
-  const [applications, setApplications] = useState<SetupApplicationOption[]>([]);
-  const [resumes, setResumes] = useState<SetupResumeOption[]>([]);
+  const { readiness, readinessLoading, readinessError, applications, resumes } = useSetupData();
 
   const [session, setSession] = useState<SessionView | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState<InterviewerTurn | null>(null);
@@ -101,6 +95,7 @@ export function LiveInterviewWorkspace() {
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
   const uploadAbortRef = useRef<AbortController | null>(null);
   const activeAnswerIdRef = useRef<string | null>(null);
+  const closedAnswerIdsRef = useRef<Set<string>>(new Set());
   const finalizingAnswerRef = useRef<string | null>(null);
   const lastSavedCheckpointKeyRef = useRef<string>("");
   const finishSpokenRef = useRef<() => void>(() => {});
@@ -124,36 +119,6 @@ export function LiveInterviewWorkspace() {
     } finally {
       if (runTokenRef.current === token) setReportLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    setReadinessLoading(true);
-    void fetchReadiness()
-      .then((data) => {
-        if (!active) return;
-        setReadiness(data);
-        setReadinessError(null);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setReadinessError(
-          err instanceof Error ? err.message : "Could not load interview readiness.",
-        );
-      })
-      .finally(() => {
-        if (active) setReadinessLoading(false);
-      });
-
-    void fetchSetupOptions().then((opts) => {
-      if (!active) return;
-      setApplications(opts.applications);
-      setResumes(opts.resumes);
-    });
-
-    return () => {
-      active = false;
-    };
   }, []);
 
   useEffect(() => {
@@ -197,6 +162,7 @@ export function LiveInterviewWorkspace() {
       const sessionId = current.sessionId;
       const answerId = current.openAnswerId;
       if (!sessionId || !answerId || activeAnswerIdRef.current !== answerId) return;
+      if (closedAnswerIdsRef.current.has(answerId)) return;
 
       const seq = chunkSeqRef.current;
       chunkSeqRef.current += 1;
@@ -207,17 +173,19 @@ export function LiveInterviewWorkspace() {
         .catch(() => undefined)
         .then(async () => {
           if (runTokenRef.current !== token || signal?.aborted) return;
-          if (activeAnswerIdRef.current !== answerId) return;
+          if (activeAnswerIdRef.current !== answerId || closedAnswerIdsRef.current.has(answerId)) {
+            return;
+          }
           try {
             const partial = await uploadAudioChunkWithRetry(sessionId, answerId, seq, pcm, {
               maxRetries: 3,
               baseDelayMs: 300,
               signal,
-              onAttemptFailed: (attempt) => {
+              onAttemptFailed: (_attempt, _err, exhausted) => {
                 if (runTokenRef.current !== token) return;
                 dispatch({
                   type: "CONNECTION_STATUS",
-                  status: attempt >= 4 ? "offline" : "retrying",
+                  status: exhausted ? "offline" : "retrying",
                 });
               },
               onRecovered: () => {
@@ -225,7 +193,13 @@ export function LiveInterviewWorkspace() {
                 dispatch({ type: "CONNECTION_STATUS", status: "online" });
               },
             });
-            if (runTokenRef.current !== token || activeAnswerIdRef.current !== answerId) return;
+            if (
+              runTokenRef.current !== token ||
+              activeAnswerIdRef.current !== answerId ||
+              closedAnswerIdsRef.current.has(answerId)
+            ) {
+              return;
+            }
             markAudioSent(sessionId, answerId);
             dispatch({
               type: "AUDIO_CHUNK_ACK",
@@ -240,15 +214,24 @@ export function LiveInterviewWorkspace() {
           } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") return;
             if (runTokenRef.current !== token) return;
-            if (err instanceof InterviewLiveApiError && err.code === "invalid_state") {
-              void handleSessionCompletedFromApi(sessionId, token);
+            if (isAudioChunkConflict(err)) {
+              // 409 invalid_state is final for this answer (already finalized or discarded):
+              // stop sending chunks for it without retrying or marking connection offline.
+              closedAnswerIdsRef.current.add(answerId);
+              if (activeAnswerIdRef.current === answerId) {
+                uploadAbortRef.current?.abort();
+                audioRef.current?.setMode("idle");
+                setPttHolding(false);
+                dispatch({ type: "AUDIO_ANSWER_CLOSED", answerId });
+              }
               return;
             }
+            if (!isRetryableAudioError(err)) return;
             dispatch({ type: "CONNECTION_STATUS", status: "offline" });
           }
         });
     },
-    [handleSessionCompletedFromApi],
+    [audioRef],
   );
 
   const ensureVoiceMicrophone = useCallback(async (): Promise<boolean> => {
@@ -325,6 +308,7 @@ export function LiveInterviewWorkspace() {
     setPttHolding(false);
     cancelActiveSpeech();
     uploadAbortRef.current?.abort();
+    closedAnswerIdsRef.current.clear();
     await audioRef.current?.stop();
     try {
       const finished = await runSessionAction(sessionId, "finish");
@@ -362,7 +346,9 @@ export function LiveInterviewWorkspace() {
     try {
       const controller = audioRef.current;
       if (controller?.isRunning()) {
-        await controller.flush();
+        if (!current.audioClosedForOpenAnswer && !closedAnswerIdsRef.current.has(answerId)) {
+          await controller.flush();
+        }
         controller.setMode("idle");
       }
       await uploadChainRef.current.catch(() => undefined);
@@ -481,6 +467,7 @@ export function LiveInterviewWorkspace() {
       const token = runTokenRef.current + 1;
       runTokenRef.current = token;
       await stopMicTest();
+      closedAnswerIdsRef.current.clear();
       clearReport();
       setCurrentQuestion(null);
       lastSavedCheckpointKeyRef.current = "";
@@ -657,6 +644,7 @@ export function LiveInterviewWorkspace() {
     lastSavedCheckpointKeyRef.current = "";
     cancelActiveSpeech();
     uploadAbortRef.current?.abort();
+    closedAnswerIdsRef.current.clear();
     await audioRef.current?.stop();
     setSession(null);
     setCurrentQuestion(null);

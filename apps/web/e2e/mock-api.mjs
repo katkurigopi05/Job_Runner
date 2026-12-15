@@ -110,12 +110,14 @@ const LIVE_QUESTIONS = [
 let liveSessionCounter = 0;
 let liveSessions = new Map();
 let liveAudioBuffers = new Map();
+let liveClosedAnswers = new Set();
 let liveReports = new Map();
 
 function resetLiveInterview() {
   liveSessionCounter = 0;
   liveSessions = new Map();
   liveAudioBuffers = new Map();
+  liveClosedAnswers = new Set();
   liveReports = new Map();
 }
 
@@ -136,7 +138,7 @@ function liveBuildMetrics(text, audioS) {
     long_pauses: 0,
     longest_pause_s: null,
     repeated_phrases: [],
-    volume: duration > 0 ? "good" : null,
+    volume: duration > 0 ? "ok" : null,
     clipping_ratio: duration > 0 ? 0.0 : null,
   };
 }
@@ -179,7 +181,7 @@ function liveBuildReport(session) {
         long_pauses: 0,
         longest_pause_s: null,
         repeated_phrases: [],
-        volume: totalDuration > 0 ? "good" : null,
+        volume: totalDuration > 0 ? "ok" : null,
         clipping_ratio: totalDuration > 0 ? 0.0 : null,
       }
     : null;
@@ -294,11 +296,16 @@ function handleInterviewLive(req, res, url, rawBuf, body, json) {
     const bufKey = `${sessionId}:${answerId}`;
     if (req.method === "DELETE") {
       liveAudioBuffers.delete(bufKey);
+      liveClosedAnswers.add(bufKey);
       res.writeHead(204);
       res.end();
       return true;
     }
     if (req.method === "PUT") {
+      if (liveClosedAnswers.has(bufKey)) {
+        liveError(json, "invalid_state", "Audio answer is already finalized or discarded.", 409);
+        return true;
+      }
       const seq = Number(url.searchParams.get("seq") ?? 0);
       const entry = liveAudioBuffers.get(bufKey) ?? { seqs: new Set(), totalBytes: 0, maxSeq: 0 };
       if (!entry.seqs.has(seq)) {
@@ -348,6 +355,7 @@ function handleInterviewLive(req, res, url, rawBuf, body, json) {
     const entry = liveAudioBuffers.get(bufKey);
     const audioS = entry ? entry.totalBytes / 32000 : 0;
     liveAudioBuffers.delete(bufKey);
+    liveClosedAnswers.add(bufKey);
     const text =
       (typeof body?.text === "string" && body.text.trim()) ||
       "I led the database migration and reduced query latency by forty percent.";

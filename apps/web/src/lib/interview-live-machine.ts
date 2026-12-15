@@ -62,6 +62,8 @@ export interface InterviewMachineState {
   currentQuestionSeq: number | null;
   openAnswerId: string | null;
   audioSentForOpenAnswer: boolean;
+  /** True when the API returned 409 invalid_state for openAnswerId (already finalized/discarded). */
+  audioClosedForOpenAnswer: boolean;
   lastUploadedSeq: number;
   partial: PartialState | null;
   bargedIn: boolean;
@@ -81,6 +83,7 @@ export type InterviewMachineAction =
   | { type: "BARGE_IN"; openAnswerId: string }
   | { type: "REPLAY_QUESTION" }
   | { type: "AUDIO_CHUNK_ACK"; partial: PartialState }
+  | { type: "AUDIO_ANSWER_CLOSED"; answerId: string }
   | { type: "END_OF_ANSWER" }
   | { type: "DISCARD_ANSWER"; nextOpenAnswerId: string }
   | { type: "ANSWER_FINALIZED" }
@@ -124,6 +127,7 @@ export function initialMachineState(): InterviewMachineState {
     currentQuestionSeq: null,
     openAnswerId: null,
     audioSentForOpenAnswer: false,
+    audioClosedForOpenAnswer: false,
     lastUploadedSeq: -1,
     partial: null,
     bargedIn: false,
@@ -241,7 +245,8 @@ export function shouldCaptureAudio(state: InterviewMachineState): boolean {
     state.phase === "LISTENING" &&
     state.inputMode === "voice" &&
     !state.micDenied &&
-    state.openAnswerId !== null
+    state.openAnswerId !== null &&
+    !state.audioClosedForOpenAnswer
   );
 }
 
@@ -330,6 +335,7 @@ export function interviewMachineReducer(
           currentQuestionSeq: action.questionSeq,
           openAnswerId: null,
           audioSentForOpenAnswer: false,
+          audioClosedForOpenAnswer: false,
           lastUploadedSeq: -1,
           partial: null,
           bargedIn: false,
@@ -343,6 +349,7 @@ export function interviewMachineReducer(
         currentQuestionSeq: action.questionSeq,
         openAnswerId: action.openAnswerId ?? null,
         audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,
         bargedIn: false,
@@ -359,6 +366,7 @@ export function interviewMachineReducer(
         phase: "LISTENING",
         openAnswerId: keepExisting ? state.openAnswerId : action.openAnswerId,
         audioSentForOpenAnswer: keepExisting ? state.audioSentForOpenAnswer : false,
+        audioClosedForOpenAnswer: keepExisting ? state.audioClosedForOpenAnswer : false,
         lastUploadedSeq: keepExisting ? state.lastUploadedSeq : -1,
         partial: keepExisting ? state.partial : null,
         bargedIn: false,
@@ -373,6 +381,7 @@ export function interviewMachineReducer(
         phase: "LISTENING",
         openAnswerId: keepExisting ? state.openAnswerId : action.openAnswerId,
         audioSentForOpenAnswer: keepExisting ? state.audioSentForOpenAnswer : false,
+        audioClosedForOpenAnswer: keepExisting ? state.audioClosedForOpenAnswer : false,
         lastUploadedSeq: keepExisting ? state.lastUploadedSeq : -1,
         partial: keepExisting ? state.partial : null,
         bargedIn: true,
@@ -391,11 +400,21 @@ export function interviewMachineReducer(
     case "AUDIO_CHUNK_ACK": {
       if (state.phase !== "LISTENING" && state.phase !== "TRANSCRIBING") return state;
       if (!state.openAnswerId || action.partial.answerId !== state.openAnswerId) return state;
+      if (state.audioClosedForOpenAnswer) return state;
       return {
         ...state,
         audioSentForOpenAnswer: true,
         lastUploadedSeq: Math.max(state.lastUploadedSeq, action.partial.seq),
         partial: action.partial,
+        connection: "online",
+      };
+    }
+
+    case "AUDIO_ANSWER_CLOSED": {
+      if (!state.openAnswerId || action.answerId !== state.openAnswerId) return state;
+      return {
+        ...state,
+        audioClosedForOpenAnswer: true,
         connection: "online",
       };
     }
@@ -406,6 +425,7 @@ export function interviewMachineReducer(
         ...state,
         openAnswerId: action.nextOpenAnswerId,
         audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,
         bargedIn: false,
@@ -429,6 +449,7 @@ export function interviewMachineReducer(
         phase: "THINKING",
         openAnswerId: null,
         audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,
         bargedIn: false,
@@ -516,6 +537,7 @@ export function interviewMachineReducer(
         openAnswerId:
           action.openAnswerId !== undefined ? action.openAnswerId : null,
         audioSentForOpenAnswer: action.audioSentForOpenAnswer ?? false,
+        audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,
         pausedFrom:
@@ -543,6 +565,7 @@ export function interviewMachineReducer(
         pausedFrom: null,
         openAnswerId: null,
         audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,
         bargedIn: false,
