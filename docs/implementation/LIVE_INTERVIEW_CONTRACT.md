@@ -109,7 +109,10 @@ Implements `contracts.StreamingTranscriber`, with `get_transcriber()` returning 
 process-wide instance.
 
 - Reuse `coach_media._whisper_model()`: `base.en`, CPU int8, loaded once.
-- Reuse `analyze_pcm_samples` for duration, volume, clipping and pauses.
+- Reuse `analyze_pcm_samples` for duration, the volume label (its own values: `ok`,
+  `too_quiet`, `too_loud`, `clipping`, `inaudible`; `coach_schema.VolumeLabel`) and pauses.
+  `clipping_ratio` is computed beside it, by the same measure: the share of samples at or
+  above 0.985 of full scale.
 - **Partial:** transcribe the audio received so far.
   - Keep a committed prefix: text from audio more than about 10 s before the end, once two
     passes agree on it. Re-transcribe only the tail window.

@@ -27,6 +27,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from packages.interview.coach_schema import VolumeLabel
+
 InterviewType = Literal[
     "recruiter_screen",
     "hr",
@@ -117,8 +119,10 @@ class DeliveryMetrics(_Model):
     long_pauses: int = Field(0, ge=0)
     longest_pause_s: float | None = None
     repeated_phrases: list[str] = Field(default_factory=list)
-    #: `coach_media.analyze_pcm_samples`'s label: inaudible, quiet, good, loud, clipping.
-    volume: str | None = None
+    #: `coach_media.analyze_pcm_samples`'s label, as the Coach reports it.
+    volume: VolumeLabel | None = None
+    #: The share of samples at or above 0.985 of full scale: the same measure
+    #: `analyze_pcm_samples` computes for its "clipping" label, exposed as a number.
     clipping_ratio: float | None = Field(None, ge=0, le=1)
 
 
