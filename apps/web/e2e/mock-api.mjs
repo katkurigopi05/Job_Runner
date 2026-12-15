@@ -99,6 +99,7 @@ const server = createServer(async (req, res) => {
   }
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
+  if (key === "GET /chat/defaults") return json({ provider: "ollama" });
   if (key === "GET /candidates") return json([{ id: candidateId, full_name: "Alex Rivera", email: "alex@example.com" }]);
   if (key === "GET /profiles") return json([profile]);
   if (key === `PATCH /profiles/${profileId}`) return json({ ...profile, ...body });
