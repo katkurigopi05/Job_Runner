@@ -1,0 +1,414 @@
+// Unit tests for the live mock interview conversation state machine.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  findUnansweredQuestionSeq,
+  hasTurnForAnswer,
+  initialMachineState,
+  interviewMachineReducer,
+  planRecovery,
+  shouldCaptureAudio,
+  shouldListenForBargeIn,
+  toCheckpoint,
+} from "../src/lib/interview-live-machine.ts";
+
+function run(actions, start = initialMachineState()) {
+  return actions.reduce((state, action) => interviewMachineReducer(state, action), start);
+}
+
+describe("happy-path phase transitions", () => {
+  test("IDLE -> PREPARING -> THINKING -> SPEAKING -> LISTENING -> TRANSCRIBING -> THINKING -> COMPLETED", () => {
+    let state = initialMachineState();
+    assert.equal(state.phase, "IDLE");
+    assert.equal(toCheckpoint(state), null);
+
+    state = interviewMachineReducer(state, { type: "PREPARE_START" });
+    assert.equal(state.phase, "PREPARING");
+    assert.equal(toCheckpoint(state), null);
+
+    state = interviewMachineReducer(state, { type: "SESSION_STARTED", sessionId: "sess-1" });
+    assert.equal(state.phase, "THINKING");
+    assert.equal(state.sessionId, "sess-1");
+    assert.deepEqual(toCheckpoint(state), { phase: "THINKING", open_answer_id: null });
+
+    state = interviewMachineReducer(state, {
+      type: "QUESTION_RECEIVED",
+      questionSeq: 0,
+      speak: true,
+    });
+    assert.equal(state.phase, "SPEAKING");
+    assert.equal(state.currentQuestionSeq, 0);
+    assert.equal(shouldCaptureAudio(state), false);
+    assert.equal(shouldListenForBargeIn(state), true);
+
+    state = interviewMachineReducer(state, { type: "SPEAK_FINISHED", openAnswerId: "ans-1" });
+    assert.equal(state.phase, "LISTENING");
+    assert.equal(state.openAnswerId, "ans-1");
+    assert.equal(shouldCaptureAudio(state), true);
+    assert.equal(shouldListenForBargeIn(state), false);
+    assert.deepEqual(toCheckpoint(state), { phase: "LISTENING", open_answer_id: "ans-1" });
+
+    state = interviewMachineReducer(state, {
+      type: "AUDIO_CHUNK_ACK",
+      partial: {
+        answerId: "ans-1",
+        seq: 0,
+        text: "I led the migration",
+        stableText: "I led",
+        audioS: 0.6,
+      },
+    });
+    assert.equal(state.phase, "LISTENING");
+    assert.equal(state.audioSentForOpenAnswer, true);
+    assert.equal(state.lastUploadedSeq, 0);
+    assert.equal(state.partial?.stableText, "I led");
+
+    state = interviewMachineReducer(state, { type: "END_OF_ANSWER" });
+    assert.equal(state.phase, "TRANSCRIBING");
+    assert.equal(shouldCaptureAudio(state), false);
+
+    state = interviewMachineReducer(state, { type: "ANSWER_FINALIZED" });
+    assert.equal(state.phase, "THINKING");
+    assert.equal(state.openAnswerId, null);
+    assert.equal(state.audioSentForOpenAnswer, false);
+    assert.equal(state.partial, null);
+
+    state = interviewMachineReducer(state, { type: "COMPLETE" });
+    assert.equal(state.phase, "COMPLETED");
+    assert.equal(shouldCaptureAudio(state), false);
+  });
+
+  test("text-only fallback transitions THINKING directly to LISTENING when speak is false", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-text-only" },
+    ]);
+    assert.equal(state.phase, "LISTENING");
+    assert.equal(state.openAnswerId, "ans-text-only");
+    assert.equal(state.currentQuestionSeq, 0);
+  });
+
+  test("PREPARE_FAILED returns cleanly to IDLE with error message", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "PREPARE_FAILED", error: "API unreachable" },
+    ]);
+    assert.equal(state.phase, "IDLE");
+    assert.equal(state.error, "API unreachable");
+  });
+
+  test("FINALIZE_FAILED returns to LISTENING with error so user can retry or type", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: true },
+      { type: "SPEAK_FINISHED", openAnswerId: "ans-1" },
+      { type: "END_OF_ANSWER" },
+      { type: "FINALIZE_FAILED", error: "Temporary transcription error" },
+    ]);
+    assert.equal(state.phase, "LISTENING");
+    assert.equal(state.openAnswerId, "ans-1");
+    assert.equal(state.error, "Temporary transcription error");
+  });
+});
+
+describe("half-duplex, barge-in, replay, and retake", () => {
+  test("BARGE_IN interrupts SPEAKING and opens LISTENING with bargedIn flag", () => {
+    const speaking = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: true },
+    ]);
+    assert.equal(shouldCaptureAudio(speaking), false);
+    assert.equal(shouldListenForBargeIn(speaking), true);
+
+    const listening = interviewMachineReducer(speaking, {
+      type: "BARGE_IN",
+      openAnswerId: "ans-barge",
+    });
+    assert.equal(listening.phase, "LISTENING");
+    assert.equal(listening.bargedIn, true);
+    assert.equal(listening.openAnswerId, "ans-barge");
+    assert.equal(shouldCaptureAudio(listening), true);
+  });
+
+  test("BARGE_IN is ignored outside SPEAKING", () => {
+    const listening = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+    ]);
+    const unchanged = interviewMachineReducer(listening, {
+      type: "BARGE_IN",
+      openAnswerId: "ans-other",
+    });
+    assert.equal(unchanged, listening);
+  });
+
+  test("REPLAY_QUESTION mutes capture while re-speaking and preserves openAnswerId", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: true },
+      { type: "SPEAK_FINISHED", openAnswerId: "ans-1" },
+      {
+        type: "AUDIO_CHUNK_ACK",
+        partial: { answerId: "ans-1", seq: 0, text: "hello", stableText: "", audioS: 0.6 },
+      },
+      { type: "REPLAY_QUESTION" },
+    ]);
+    assert.equal(state.phase, "SPEAKING");
+    assert.equal(shouldCaptureAudio(state), false);
+    assert.equal(state.openAnswerId, "ans-1");
+
+    const resumed = interviewMachineReducer(state, {
+      type: "SPEAK_FINISHED",
+      openAnswerId: "ans-ignored",
+    });
+    assert.equal(resumed.phase, "LISTENING");
+    assert.equal(resumed.openAnswerId, "ans-1");
+    assert.equal(resumed.audioSentForOpenAnswer, true);
+  });
+
+  test("DISCARD_ANSWER resets openAnswerId and clears live partial for retake", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+      {
+        type: "AUDIO_CHUNK_ACK",
+        partial: { answerId: "ans-1", seq: 1, text: "wrong start", stableText: "wrong", audioS: 1.2 },
+      },
+      { type: "DISCARD_ANSWER", nextOpenAnswerId: "ans-2" },
+    ]);
+    assert.equal(state.phase, "LISTENING");
+    assert.equal(state.openAnswerId, "ans-2");
+    assert.equal(state.audioSentForOpenAnswer, false);
+    assert.equal(state.lastUploadedSeq, -1);
+    assert.equal(state.partial, null);
+  });
+
+  test("AUDIO_CHUNK_ACK ignores stale answerIds", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-2" },
+      {
+        type: "AUDIO_CHUNK_ACK",
+        partial: { answerId: "ans-1", seq: 0, text: "stale", stableText: "", audioS: 0.6 },
+      },
+    ]);
+    assert.equal(state.audioSentForOpenAnswer, false);
+    assert.equal(state.partial, null);
+  });
+});
+
+describe("pause and resume from every phase", () => {
+  const pausableSetup = [
+    {
+      name: "SPEAKING",
+      actions: [
+        { type: "PREPARE_START" },
+        { type: "SESSION_STARTED", sessionId: "sess-1" },
+        { type: "QUESTION_RECEIVED", questionSeq: 0, speak: true },
+      ],
+    },
+    {
+      name: "LISTENING",
+      actions: [
+        { type: "PREPARE_START" },
+        { type: "SESSION_STARTED", sessionId: "sess-1" },
+        { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+      ],
+    },
+    {
+      name: "TRANSCRIBING",
+      actions: [
+        { type: "PREPARE_START" },
+        { type: "SESSION_STARTED", sessionId: "sess-1" },
+        { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+        { type: "END_OF_ANSWER" },
+      ],
+    },
+    {
+      name: "THINKING",
+      actions: [
+        { type: "PREPARE_START" },
+        { type: "SESSION_STARTED", sessionId: "sess-1" },
+      ],
+    },
+  ];
+
+  for (const scenario of pausableSetup) {
+    test(`pauses from ${scenario.name} and resumes back to ${scenario.name}`, () => {
+      const before = run(scenario.actions);
+      assert.equal(before.phase, scenario.name);
+
+      const paused = interviewMachineReducer(before, { type: "PAUSE" });
+      assert.equal(paused.phase, "PAUSED");
+      assert.equal(paused.pausedFrom, scenario.name);
+      assert.equal(shouldCaptureAudio(paused), false);
+      assert.equal(shouldListenForBargeIn(paused), false);
+
+      // Idempotent second pause
+      assert.equal(interviewMachineReducer(paused, { type: "PAUSE" }), paused);
+
+      const resumed = interviewMachineReducer(paused, {
+        type: "RESUME",
+        openAnswerId: "ans-fallback",
+      });
+      assert.equal(resumed.phase, scenario.name);
+      assert.equal(resumed.pausedFrom, null);
+      if (scenario.name === "LISTENING") {
+        assert.equal(resumed.openAnswerId, "ans-1");
+      }
+    });
+  }
+
+  test("PAUSE is ignored in IDLE, PREPARING, RECOVERING, and COMPLETED", () => {
+    const idle = initialMachineState();
+    assert.equal(interviewMachineReducer(idle, { type: "PAUSE" }), idle);
+
+    const preparing = interviewMachineReducer(idle, { type: "PREPARE_START" });
+    assert.equal(interviewMachineReducer(preparing, { type: "PAUSE" }), preparing);
+
+    const recovering = interviewMachineReducer(idle, {
+      type: "RECOVERY_START",
+      sessionId: "sess-1",
+    });
+    assert.equal(interviewMachineReducer(recovering, { type: "PAUSE" }), recovering);
+
+    const completed = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "COMPLETE" },
+    ]);
+    assert.equal(interviewMachineReducer(completed, { type: "PAUSE" }), completed);
+  });
+});
+
+describe("mic permission denied and input mode", () => {
+  test("MIC_DENIED switches to typed mode and disables voice capture", () => {
+    const state = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+      { type: "MIC_DENIED" },
+    ]);
+    assert.equal(state.micDenied, true);
+    assert.equal(state.inputMode, "typed");
+    assert.equal(shouldCaptureAudio(state), false);
+    assert.ok(state.error?.includes("Microphone permission"));
+  });
+});
+
+describe("recovery planning and transitions", () => {
+  test("finalizes open_answer_id when audio was sent on an active session", () => {
+    const session = {
+      id: "sess-1",
+      state: "active",
+      turns: [{ seq: 0, kind: "question" }],
+      checkpoint: { phase: "LISTENING", open_answer_id: "ans-open" },
+    };
+    const plan = planRecovery(session, true);
+    assert.equal(plan.action, "finalize_open_answer");
+    assert.equal(plan.openAnswerId, "ans-open");
+    assert.equal(plan.questionSeq, 0);
+
+    const state = run([
+      { type: "RECOVERY_START", sessionId: "sess-1" },
+      { type: "RECOVERY_LOADED", session, hasBufferedAudio: true },
+      { type: "RECOVERY_COMPLETE", nextPhase: "THINKING", openAnswerId: null },
+    ]);
+    assert.equal(state.phase, "THINKING");
+    assert.equal(state.openAnswerId, null);
+    assert.equal(state.recovery, null);
+  });
+
+  test("discards open_answer_id when no audio was sent on an active session", () => {
+    const session = {
+      id: "sess-1",
+      state: "active",
+      turns: [{ seq: 0, kind: "question" }],
+      checkpoint: { phase: "LISTENING", open_answer_id: "ans-empty" },
+    };
+    const plan = planRecovery(session, false);
+    assert.equal(plan.action, "discard_open_answer");
+    assert.equal(plan.openAnswerId, "ans-empty");
+    assert.equal(plan.questionSeq, 0);
+  });
+
+  test("skips finalize/discard when open_answer_id is already stored in turns", () => {
+    const session = {
+      id: "sess-1",
+      state: "active",
+      turns: [
+        { seq: 0, kind: "question" },
+        { seq: 1, answer_id: "ans-done", question_seq: 0 },
+      ],
+      checkpoint: { phase: "TRANSCRIBING", open_answer_id: "ans-done" },
+    };
+    assert.equal(hasTurnForAnswer(session.turns, "ans-done"), true);
+    assert.equal(findUnansweredQuestionSeq(session.turns), null);
+    const plan = planRecovery(session, true);
+    assert.equal(plan.action, "fetch_next");
+    assert.equal(plan.openAnswerId, null);
+  });
+
+  test("recovers a paused session directly into PAUSED without active-only mutations", () => {
+    const session = {
+      id: "sess-2",
+      state: "paused",
+      turns: [{ seq: 0, kind: "question" }],
+      checkpoint: { phase: "LISTENING", open_answer_id: "ans-paused" },
+    };
+    const plan = planRecovery(session, true);
+    assert.equal(plan.action, "none");
+    assert.equal(plan.nextPhase, "PAUSED");
+    assert.equal(plan.pausedFrom, "LISTENING");
+    assert.equal(plan.openAnswerId, "ans-paused");
+
+    const state = run([
+      { type: "RECOVERY_START", sessionId: "sess-2" },
+      { type: "RECOVERY_LOADED", session, hasBufferedAudio: true },
+      {
+        type: "RECOVERY_COMPLETE",
+        nextPhase: "PAUSED",
+        currentQuestionSeq: 0,
+        openAnswerId: "ans-paused",
+        pausedFrom: "LISTENING",
+        audioSentForOpenAnswer: true,
+      },
+    ]);
+    assert.equal(state.phase, "PAUSED");
+    assert.equal(state.pausedFrom, "LISTENING");
+    assert.equal(state.openAnswerId, "ans-paused");
+    assert.equal(state.audioSentForOpenAnswer, true);
+  });
+
+  test("recovers a completed session into COMPLETED to load its report", () => {
+    const session = {
+      id: "sess-3",
+      state: "completed",
+      turns: [
+        { seq: 0, kind: "question" },
+        { seq: 1, answer_id: "ans-1", question_seq: 0 },
+      ],
+      checkpoint: { phase: "COMPLETED", open_answer_id: null },
+    };
+    const plan = planRecovery(session, false);
+    assert.equal(plan.action, "load_report");
+    assert.equal(plan.nextPhase, "COMPLETED");
+  });
+
+  test("RECOVERY_FAILED returns cleanly to IDLE with error", () => {
+    const state = run([
+      { type: "RECOVERY_START", sessionId: "missing" },
+      { type: "RECOVERY_FAILED", error: "No such interview session." },
+    ]);
+    assert.equal(state.phase, "IDLE");
+    assert.equal(state.error, "No such interview session.");
+  });
+});
