@@ -229,4 +229,4 @@ process-wide instance.
 | `packages/interview/live/speech.py`, `apps/api/routers/interview_live_audio.py` | | ✔ | |
 | `tests/test_interview_live_*.py` | `_engine`, `_api` | `_speech` | |
 | `apps/web/**` for the interview and the NAV entry | | | ✔ |
-| `contracts.py`, this file, `MASTER_PROGRESS.md` | lead | lead | lead |
+| `contracts.py`, `interview_live_guard.py`, this file, `MASTER_PROGRESS.md`; registering the audio router at integration | lead | lead | lead |
