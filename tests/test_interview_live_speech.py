@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import builtins
 import logging
+import os
+import re
 import shutil
 import subprocess
+import wave
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -157,6 +162,10 @@ def test_repeated_seq_and_gap(local_model, transcriber):
     assert transcriber.append(SESSION_ID, key, 3, pcm) == after_gap
     assert len(local_model) == 2
     assert all(options["beam_size"] == 1 for _, options in local_model)
+    assert all(options["condition_on_previous_text"] is False for _, options in local_model)
+    assert all(options["repetition_penalty"] > 1 for _, options in local_model)
+    assert all(options["temperature"] == 0.0 for _, options in local_model)
+    assert all(options["max_new_tokens"] == 48 for _, options in local_model)
 
 
 def test_final_metrics_and_release(local_model, transcriber):
@@ -175,6 +184,11 @@ def test_final_metrics_and_release(local_model, transcriber):
     assert local_model[-1][0] == 8 * SAMPLE_RATE
     assert local_model[-1][1]["vad_filter"] is True
     assert local_model[-1][1]["word_timestamps"] is True
+    assert local_model[-1][1]["condition_on_previous_text"] is False
+    assert local_model[-1][1]["temperature"] == (0.0, 0.2)
+    assert local_model[-1][1]["compression_ratio_threshold"] == 2.4
+    assert local_model[-1][1]["log_prob_threshold"] == -1.0
+    assert local_model[-1][1]["max_new_tokens"] is None
 
     metrics = final.metrics
     assert metrics.duration_s == 8
@@ -528,6 +542,30 @@ def test_cached_whisper_transcribes_local_synthetic_speech(
     assert final.metrics.words > 0
     assert transcriber.ready() == ("base.en", True)
     assert list(audio_dir.iterdir()) == []
+
+
+def test_e2e_cut_off_answer_finalizes_without_a_repetition_loop(transcriber):
+    audio_dir = os.environ.get("INTERVIEW_LIVE_E2E_AUDIO_DIR")
+    if not audio_dir:
+        pytest.skip("set INTERVIEW_LIVE_E2E_AUDIO_DIR to the synthetic E2E clips")
+    with wave.open(str(Path(audio_dir) / "answer3.wav"), "rb") as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (SAMPLE_RATE, 1, 2)
+        frames_per_chunk = SAMPLE_RATE * 6 // 10
+        key = uuid4()
+        for seq in range(4):
+            pcm = wav.readframes(frames_per_chunk)
+            assert len(pcm) == 2 * frames_per_chunk
+            transcriber.append(SESSION_ID, key, seq, pcm)
+
+    started = perf_counter()
+    final = transcriber.finalize(SESSION_ID, key)
+    elapsed = perf_counter() - started
+    assert final is not None and final.metrics.duration_s == 2.4
+    words = re.findall(r"[a-z]+", final.text.lower())
+    assert "scheduling" in words
+    assert max(Counter(words).values()) <= 2
+    assert max(Counter(zip(words, words[1:], strict=False)).values(), default=0) <= 2
+    assert elapsed < 2, f"the cut-off finalization took {elapsed:.3f} s"
 
 
 @pytest.fixture
