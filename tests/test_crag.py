@@ -600,3 +600,133 @@ async def test_a_follow_up_question_is_left_to_main(crag_on, search, worker_sess
     )
 
     assert ready.found is search[0]
+
+
+# --- Review fixes (2026-12-15) ------------------------------------------------
+
+
+def test_a_decline_states_no_count_from_the_abandoned_search():
+    """A: "27 postings mention orchestration" over "Returned list: 0 jobs" was the old reply."""
+    abandoned = _found(
+        match_total=27,
+        matched_term="orchestration",
+        company_total=9,
+        outside_area=4,
+        role_total=12,
+        roles=("platform engineer",),
+        area="California and US remote",
+    )
+
+    declined = crag._declined(abandoned)
+    said = render_postings(declined, include_sources=False)
+
+    assert "27" not in said and "mention" not in said and "12 open postings" not in said
+    assert "left out" not in said
+    assert "Returned list: 0 jobs (0 listings)." in said
+    # Kept: what was read and where, which the decline is still about.
+    assert (declined.searched, declined.area) == (abandoned.searched, abandoned.area)
+    assert "Search area: California and US remote." in said
+
+
+async def test_a_rebuilt_list_is_not_described_by_the_old_querys_counts(offline):
+    found = _found(match_total=27, matched_term="orchestration", role_total=12, work_mode="remote")
+    provider = QueueProvider(_grade("ambiguous", ("P3",), rewrite="platform jobs"))
+
+    out = await _correct(found, provider, AsyncMock(return_value=_found(title="Platform")))
+
+    said = render_postings(out.found, include_sources=False)
+    assert (out.found.match_total, out.found.matched_term, out.found.role_total) == (None,) * 3
+    assert out.found.work_mode is None
+    assert "27" not in said and "12 open postings" not in said
+    assert f"Returned list: {len(_ids(out.found))} jobs" in said
+
+
+async def test_the_wide_keyword_scan_fills_its_pool_in_area_newest_first(db_session, monkeypatch):
+    """B: an ordered pool, with rows outside the area never taking a slot."""
+    monkeypatch.setattr(crag, "BM25_POOL", 2)
+    monkeypatch.setattr(retrieve, "_outside_area", lambda hit: "Abroad" in (hit.title or ""))
+    acme = await _company(db_session, "Acme")
+    # Inserted oldest first, so an unordered scan reads the oldest rows first.
+    oldest = await _posting(db_session, acme, "Orchestration Engineer", "orchestration", days_ago=9)
+    middle = await _posting(db_session, acme, "Orchestration Engineer", "orchestration", days_ago=5)
+    newest = await _posting(db_session, acme, "Orchestration Engineer", "orchestration", days_ago=3)
+    for days in (0, 1, 2):
+        await _posting(db_session, acme, "Abroad Orchestration", "orchestration", days_ago=days)
+
+    ids = await crag._bm25_candidates(
+        db_session, ("orchestration",), companies=(), area_waived=False
+    )
+
+    assert set(ids) == {newest.id, middle.id}
+    assert oldest.id not in ids
+
+
+async def test_a_listed_posting_shown_after_a_rebuild_keeps_what_the_list_knew(monkeypatch):
+    """C: kind, listing count, locations and tier survive a promotion from the list."""
+    listed = Listed(
+        uuid.uuid4(),
+        "AI Engineer",
+        "Example Labs",
+        "San Francisco, CA",
+        "https://example.test/ai",
+        kind="AI engineer",
+        listing_count=3,
+        locations=("San Francisco, CA", "Remote"),
+        tier=1,
+    )
+    hit = retrieve._Hit(
+        listed.posting_id, "AI Engineer", "San Francisco, CA", listed.url, "Build agents.", "Ex"
+    )
+    monkeypatch.setattr(retrieve, "_hits_for", AsyncMock(return_value={listed.posting_id: hit}))
+    monkeypatch.setattr(retrieve, "_application_statuses", AsyncMock(return_value={}))
+
+    out = await crag._rebuild(
+        Session(),  # type: ignore[arg-type]
+        _found(shown=0, listed=0),
+        [listed.posting_id],
+        QUESTION,
+        limit=SHOWN,
+        reranked_by="crag:ambiguous",
+        known={listed.posting_id: listed},
+    )
+
+    (shown,) = out.passages
+    assert shown.excerpt == "Build agents."  # read from the row
+    assert (shown.kind, shown.listing_count, shown.locations, shown.tier) == (
+        "AI engineer",
+        3,
+        ("San Francisco, CA", "Remote"),
+        1,
+    )
+    assert out.listing_total == 3
+
+
+@pytest.mark.parametrize(
+    ("replies", "search_returns"),
+    [
+        ((_grade("ambiguous", ("P2",), rewrite="platform jobs"),), "Platform"),
+        ((_grade("incorrect", rewrite="platform jobs"),), "Platform"),
+    ],
+    ids=["ambiguous", "incorrect"],
+)
+async def test_a_database_error_while_rebuilding_keeps_mains_retrieval(
+    offline, monkeypatch, replies, search_returns
+):
+    """D: the rebuild reads the database; its failure is a fallback, not a 500."""
+    monkeypatch.setattr(
+        retrieve,
+        "_application_statuses",
+        AsyncMock(side_effect=RuntimeError("connection lost to Platform 1")),
+    )
+    found = _found()
+
+    with structlog.testing.capture_logs() as logged:
+        out = await _correct(
+            found, QueueProvider(*replies), AsyncMock(return_value=_found(title=search_returns))
+        )
+
+    assert out.found is found
+    assert out.trace is not None and out.trace.fell_back
+    (event,) = [e for e in logged if e["event"] == "crag.fell_back"]
+    assert event["stage"] == "rebuild" and event["reason"] == "RuntimeError"
+    assert "Platform" not in repr(logged)

@@ -67,8 +67,12 @@ GRADE_TOKENS = 320
 VERIFY_TOKENS = 160
 #: Characters of each posting's excerpt in a grading prompt.
 GRADE_EXCERPT_CHARS = 340
-#: The wide keyword scan: rows read, terms used, postings kept for fusing.
+#: The wide keyword scan: postings scored, terms used, postings kept for fusing.
 BM25_POOL = 400
+#: Rows the scan may read to fill its pool, newest first, when rows outside the
+#: search area are skipped: three pools' worth, so the pool fills unless most
+#: matches are out of the area, and the scan never reads the whole corpus.
+BM25_ROWS = 3 * BM25_POOL
 BM25_TERMS = 6
 BM25_KEPT = 40
 #: Characters of a description BM25 scores, after the title twice.
@@ -200,15 +204,18 @@ async def correct(
     fused, known = await _widen(session, question, found, graded, search)
     if graded.grade == "ambiguous":
         confirmed = [p.posting_id for p in found.passages if p.label in graded.relevant_ids]
-        out = await _rebuild(
-            session,
-            found,
-            [*confirmed, *fused, *_ids(found)],
-            question,
-            limit=limit,
-            reranked_by="crag:ambiguous",
-            known=known,
-        )
+        try:
+            out = await _rebuild(
+                session,
+                found,
+                [*confirmed, *fused, *_ids(found)],
+                question,
+                limit=limit,
+                reranked_by="crag:ambiguous",
+                known=known,
+            )
+        except Exception as exc:
+            return _fell_back(found, "rebuild", exc, spent, started, graded=graded)
         return _finish(out, graded, spent, started, corrective_ran=True)
     return await _verify(
         session, question, found, graded, fused, known, provider, limit, spent, started
@@ -248,15 +255,18 @@ async def _verify(
     """An "incorrect" grade: the corrective list if a second call finds a match in it."""
     if not fused:
         return _finish(_declined(found), graded, spent, started, corrective_ran=True)
-    candidate = await _rebuild(
-        session,
-        found,
-        fused,
-        question,
-        limit=limit,
-        reranked_by="crag:incorrect-corrected",
-        known=known,
-    )
+    try:
+        candidate = await _rebuild(
+            session,
+            found,
+            fused,
+            question,
+            limit=limit,
+            reranked_by="crag:incorrect-corrected",
+            known=known,
+        )
+    except Exception as exc:
+        return _fell_back(found, "rebuild", exc, spent, started, graded=graded)
     try:
         prompt = _prompt(question, candidate.passages, heading="CORRECTIVE RETRIEVED POSTINGS")
         raw = await _ask(provider, _VERIFY_SYSTEM, prompt, spent, verify=True)
@@ -429,7 +439,11 @@ async def _bm25_candidates(
     """A relaxed keyword scan of open postings, ranked by BM25. Read-only.
 
     It keeps to the companies the question named, and to the search area
-    unless the question waived it.
+    unless the question waived it. The pool is the newest `BM25_POOL` matches
+    (id breaks a tie) in the area, so a common term gets the same pool every
+    time. The area rule (`locality.area_exclusion`) reads the location, title
+    and description in Python, so it cannot go in the SQL; rows outside it
+    are skipped before they take a slot, from up to `BM25_ROWS` read.
     """
     clean = [term for term in terms if _TERM.fullmatch(term)][:BM25_TERMS]
     if not clean:
@@ -449,17 +463,28 @@ async def _bm25_candidates(
                 )
             ),
         )
-        .limit(BM25_POOL)
+        .order_by(Posting.first_seen_at.desc().nulls_last(), Posting.id)
+        .limit(BM25_ROWS)
     )
     if companies:
         stmt = stmt.where(func.lower(Company.name).in_([name.lower() for name in companies]))
     ids = list((await session.execute(stmt)).scalars())
-    hits = await retrieve._hits_for(session, ids)
+    pool: list[retrieve._Hit] = []
+    for start in range(0, len(ids), BM25_POOL):
+        page = ids[start : start + BM25_POOL]
+        hits = await retrieve._hits_for(session, page)
+        pool.extend(
+            hit
+            for pid in page
+            if (hit := hits.get(pid)) is not None
+            and (area_waived or not retrieve._outside_area(hit))
+        )
+        if len(pool) >= BM25_POOL:
+            break
     docs = {
-        str(posting_id): f"{hit.title or ''} {hit.title or ''} "
+        str(hit.posting_id): f"{hit.title or ''} {hit.title or ''} "
         f"{(hit.description or '')[:BM25_DESCRIPTION_CHARS]}"
-        for posting_id, hit in hits.items()
-        if area_waived or not retrieve._outside_area(hit)
+        for hit in pool[:BM25_POOL]
     }
     if not docs:
         return []
@@ -508,13 +533,42 @@ def _promote(found: Retrieval, labels: tuple[str, ...], reranked_by: str) -> Ret
 
 def _declined(found: Retrieval) -> Retrieval:
     """Nothing shown and nothing listed: main's reply for a search that found nothing."""
-    return replace(
-        found,
-        passages=(),
-        more=(),
-        job_total=0,
-        listing_total=0,
-        reranked_by="crag:incorrect-abstain",
+    return _restated(found, [], [], reranked_by="crag:incorrect-abstain")
+
+
+def _restated(
+    base: Retrieval, passages: Sequence[Passage], more: Sequence[Listed], *, reranked_by: str
+) -> Retrieval:
+    """A list the original query's counts no longer describe, with none of them.
+
+    Every count and filter result of the abandoned search goes (the matches, the
+    role, title, place, level and sponsorship counts, the postings left out, the
+    remote filter), so nothing in the reply describes this list by the old query.
+    Kept is what is still true of it: how much of the corpus was read and how
+    (`searched`, `unsearchable`, Qwen's coverage and any fallback notice), the
+    search area and its waiver, which the rewrite search and the BM25 scan both
+    applied, and the companies the question named, with those not hiring.
+    """
+    every: list[Passage | Listed] = [*passages, *more]
+    return Retrieval(
+        attempted=True,
+        passages=_relabel(passages),
+        more=tuple(more),
+        job_total=len(every),
+        listing_total=sum(item.listing_count for item in every),
+        ranked=len(every),
+        reranked_by=reranked_by,
+        searched=base.searched,
+        unsearchable=base.unsearchable,
+        area=base.area,
+        area_waived=base.area_waived,
+        companies=base.companies,
+        not_hiring=base.not_hiring,
+        qwen_searched=base.qwen_searched,
+        bge_fallback_searched=base.bge_fallback_searched,
+        qwen_only=base.qwen_only,
+        qwen_uncovered=base.qwen_uncovered,
+        embedding_fallback=base.embedding_fallback,
     )
 
 
@@ -528,7 +582,11 @@ async def _rebuild(
     reranked_by: str,
     known: dict[uuid.UUID, Passage | Listed],
 ) -> Retrieval:
-    """`base`'s counts and filters over a new list: `limit` shown, every other one listed."""
+    """A new list, `limit` shown and every other one listed, read inside a savepoint.
+
+    It reads the database, so a failure there rolls back to the savepoint and
+    is raised for the caller to fall back on main's search.
+    """
     order = list(dict.fromkeys(ordered))
     shown_ids, more_ids = order[:limit], order[limit:]
     # A posting shown with an excerpt it does not have yet, or not seen at all.
@@ -536,8 +594,9 @@ async def _rebuild(
         *(pid for pid in shown_ids if not isinstance(known.get(pid), Passage)),
         *(pid for pid in more_ids if pid not in known),
     ]
-    hits = await retrieve._hits_for(session, unread) if unread else {}
-    statuses = await retrieve._application_statuses(session, shown_ids)
+    async with session.begin_nested():
+        hits = await retrieve._hits_for(session, unread) if unread else {}
+        statuses = await retrieve._application_statuses(session, shown_ids)
     passages = [
         shown
         for pid in shown_ids
@@ -546,16 +605,7 @@ async def _rebuild(
     more = [
         listed for pid in more_ids if (listed := _as_listed(pid, known.get(pid), hits.get(pid)))
     ]
-    every: list[Passage | Listed] = [*passages, *more]
-    return replace(
-        base,
-        passages=_relabel(passages),
-        more=tuple(more),
-        ranked=max(base.ranked, len(order)),
-        reranked_by=reranked_by,
-        job_total=len(every),
-        listing_total=sum(item.listing_count for item in every),
-    )
+    return _restated(base, passages, more, reranked_by=reranked_by)
 
 
 def _as_shown(
@@ -565,35 +615,39 @@ def _as_shown(
     status: str | None,
     question: str,
 ) -> Passage | None:
-    """A posting to show with an excerpt (labelled later), or None if nothing is known of it."""
+    """A posting to show with an excerpt (labelled later), or None if nothing is known of it.
+
+    The excerpt comes from the posting's row when it was read; what the list
+    knew of it (kind, listing count, locations, tier) is carried over.
+    """
     if isinstance(prior, Passage):
         return prior
     if hit is not None:
-        return Passage(
-            label="",
-            posting_id=pid,
-            title=hit.title or "(untitled)",
-            company=hit.company,
-            location=hit.location,
-            url=hit.url,
-            excerpt=retrieve.excerpt(hit.description or "", question),
-            application_status=status,
+        title, company, location, url = (
+            hit.title or "(untitled)",
+            hit.company,
+            hit.location,
+            hit.url,
         )
-    if prior is None:
+        text = retrieve.excerpt(hit.description or "", question)
+    elif prior is not None:
+        title, company, location, url = prior.title, prior.company, prior.location, prior.url
+        text = prior.excerpt or prior.title
+    else:
         return None
     return Passage(
         label="",
         posting_id=pid,
-        title=prior.title,
-        company=prior.company,
-        location=prior.location,
-        url=prior.url,
-        excerpt=prior.excerpt or prior.title,
+        title=title,
+        company=company,
+        location=location,
+        url=url,
+        excerpt=text,
         application_status=status,
-        kind=prior.kind,
-        listing_count=prior.listing_count,
-        locations=prior.locations,
-        tier=prior.tier,
+        kind=prior.kind if prior else None,
+        listing_count=prior.listing_count if prior else 1,
+        locations=prior.locations if prior else (),
+        tier=prior.tier if prior else 0,
     )
 
 
