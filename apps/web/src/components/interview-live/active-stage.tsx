@@ -49,6 +49,8 @@ export interface ActiveStageProps {
   cameraError: string | null;
   cameraVideoRef: RefObject<HTMLVideoElement | null>;
   onToggleCamera: (enabled: boolean) => void;
+  audioGapNotice?: string | null;
+  onDismissAudioGapNotice?: () => void;
   actionBusy: boolean;
 }
 
@@ -129,6 +131,8 @@ export function ActiveStage({
   cameraError,
   cameraVideoRef,
   onToggleCamera,
+  audioGapNotice,
+  onDismissAudioGapNotice,
   actionBusy,
 }: ActiveStageProps) {
   const [typedDraft, setTypedDraft] = useState("");
@@ -236,6 +240,25 @@ export function ActiveStage({
           <p role="alert" className="aside aside-stop py-1 text-sm text-stop">
             {machine.error}
           </p>
+        ) : null}
+
+        {audioGapNotice ? (
+          <div
+            role="alert"
+            className="aside aside-attn flex flex-wrap items-center justify-between gap-2 py-1 text-sm"
+          >
+            <span className="text-ink">{audioGapNotice}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => onSwitchInputMode("typed")}>
+                Type instead
+              </Button>
+              {onDismissAudioGapNotice ? (
+                <Button variant="ghost" size="sm" onClick={onDismissAudioGapNotice}>
+                  Dismiss
+                </Button>
+              ) : null}
+            </div>
+          </div>
         ) : null}
 
         <div className="space-y-3 border-t border-rule pt-4" aria-live="polite">

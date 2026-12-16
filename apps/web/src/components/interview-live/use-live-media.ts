@@ -25,6 +25,7 @@ import {
 
 const WAVEFORM_BARS = 32;
 
+// Boolean flag only ("1") for reload recovery; holds no audio, transcript, or résumé content.
 export function markAudioSent(sessionId: string, answerId: string): void {
   try {
     sessionStorage.setItem(`jobrunner:interview-live:audio-sent:${sessionId}:${answerId}`, "1");

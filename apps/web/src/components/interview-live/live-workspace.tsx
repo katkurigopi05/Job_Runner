@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ActiveStage } from "@/components/interview-live/active-stage";
+import { AnswerAudioUploadQueue } from "@/components/interview-live/audio-upload-queue";
 import { ReportView } from "@/components/interview-live/report-view";
 import { SetupPanel } from "@/components/interview-live/setup-panel";
 import {
@@ -88,12 +89,11 @@ export function LiveInterviewWorkspace() {
   const [speakNonce, setSpeakNonce] = useState<number>(0);
   const [pushToTalk, setPushToTalk] = useState<boolean>(false);
   const [pttHolding, setPttHolding] = useState<boolean>(false);
+  const [audioGapNotice, setAudioGapNotice] = useState<string | null>(null);
 
   const runTokenRef = useRef<number>(0);
   const loadedSessionIdRef = useRef<string | null>(null);
-  const chunkSeqRef = useRef<number>(0);
-  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
-  const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadQueueRef = useRef<AnswerAudioUploadQueue | null>(null);
   const activeAnswerIdRef = useRef<string | null>(null);
   const closedAnswerIdsRef = useRef<Set<string>>(new Set());
   const finalizingAnswerRef = useRef<string | null>(null);
@@ -127,16 +127,25 @@ export function LiveInterviewWorkspace() {
     return () => {
       tokenRef.current += 1;
       cancelActiveSpeech();
-      uploadAbortRef.current?.abort();
+      uploadQueueRef.current?.abort();
+      uploadQueueRef.current = null;
       void activeAudioRef.current?.stop();
       stopCamera();
     };
   }, [audioRef, cancelActiveSpeech, stopCamera]);
 
+  useEffect(() => {
+    function onOnline() {
+      void uploadQueueRef.current?.retryPending();
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   const handleSessionCompletedFromApi = useCallback(
     async (sessionId: string, token: number) => {
       cancelActiveSpeech();
-      uploadAbortRef.current?.abort();
+      uploadQueueRef.current?.abort();
       await audioRef.current?.stop();
       try {
         const refreshed = await fetchSession(sessionId);
@@ -155,84 +164,66 @@ export function LiveInterviewWorkspace() {
     [audioRef, cancelActiveSpeech, loadReportForSession],
   );
 
-  const enqueueAudioChunk = useCallback(
-    (pcm: Uint8Array) => {
-      const current = machineRef.current;
-      if (!shouldCaptureAudio(current)) return;
-      const sessionId = current.sessionId;
-      const answerId = current.openAnswerId;
-      if (!sessionId || !answerId || activeAnswerIdRef.current !== answerId) return;
-      if (closedAnswerIdsRef.current.has(answerId)) return;
-
-      const seq = chunkSeqRef.current;
-      chunkSeqRef.current += 1;
-      const signal = uploadAbortRef.current?.signal;
+  const createUploadQueue = useCallback(
+    (sessionId: string, answerId: string) => {
       const token = runTokenRef.current;
-
-      uploadChainRef.current = uploadChainRef.current
-        .catch(() => undefined)
-        .then(async () => {
-          if (runTokenRef.current !== token || signal?.aborted) return;
-          if (activeAnswerIdRef.current !== answerId || closedAnswerIdsRef.current.has(answerId)) {
+      return new AnswerAudioUploadQueue({
+        uploadChunk: (seq, pcm, signal, callbacks) =>
+          uploadAudioChunkWithRetry(sessionId, answerId, seq, pcm, {
+            maxRetries: 3,
+            baseDelayMs: 300,
+            signal,
+            onAttemptFailed: callbacks.onAttemptFailed,
+            onRecovered: callbacks.onRecovered,
+          }),
+        isConflictError: isAudioChunkConflict,
+        isRetryableError: isRetryableAudioError,
+        onConnectionStatus: (status) => {
+          if (runTokenRef.current !== token || activeAnswerIdRef.current !== answerId) return;
+          dispatch({ type: "CONNECTION_STATUS", status });
+        },
+        onPartial: (partial) => {
+          if (
+            runTokenRef.current !== token ||
+            activeAnswerIdRef.current !== answerId ||
+            closedAnswerIdsRef.current.has(answerId)
+          ) {
             return;
           }
-          try {
-            const partial = await uploadAudioChunkWithRetry(sessionId, answerId, seq, pcm, {
-              maxRetries: 3,
-              baseDelayMs: 300,
-              signal,
-              onAttemptFailed: (_attempt, _err, exhausted) => {
-                if (runTokenRef.current !== token) return;
-                dispatch({
-                  type: "CONNECTION_STATUS",
-                  status: exhausted ? "offline" : "retrying",
-                });
-              },
-              onRecovered: () => {
-                if (runTokenRef.current !== token) return;
-                dispatch({ type: "CONNECTION_STATUS", status: "online" });
-              },
-            });
-            if (
-              runTokenRef.current !== token ||
-              activeAnswerIdRef.current !== answerId ||
-              closedAnswerIdsRef.current.has(answerId)
-            ) {
-              return;
-            }
-            markAudioSent(sessionId, answerId);
-            dispatch({
-              type: "AUDIO_CHUNK_ACK",
-              partial: {
-                answerId: partial.answer_id,
-                seq: partial.seq,
-                text: partial.text,
-                stableText: partial.stable_text,
-                audioS: partial.audio_s,
-              },
-            });
-          } catch (err) {
-            if (err instanceof DOMException && err.name === "AbortError") return;
-            if (runTokenRef.current !== token) return;
-            if (isAudioChunkConflict(err)) {
-              // 409 invalid_state is final for this answer (already finalized or discarded):
-              // stop sending chunks for it without retrying or marking connection offline.
-              closedAnswerIdsRef.current.add(answerId);
-              if (activeAnswerIdRef.current === answerId) {
-                uploadAbortRef.current?.abort();
-                audioRef.current?.setMode("idle");
-                setPttHolding(false);
-                dispatch({ type: "AUDIO_ANSWER_CLOSED", answerId });
-              }
-              return;
-            }
-            if (!isRetryableAudioError(err)) return;
-            dispatch({ type: "CONNECTION_STATUS", status: "offline" });
-          }
-        });
+          markAudioSent(sessionId, answerId);
+          dispatch({
+            type: "AUDIO_CHUNK_ACK",
+            partial: {
+              answerId: partial.answer_id,
+              seq: partial.seq,
+              text: partial.text,
+              stableText: partial.stable_text,
+              audioS: partial.audio_s,
+            },
+          });
+        },
+        onConflict: () => {
+          // 409 invalid_state is final for this answer (already finalized or discarded):
+          // stop sending chunks for it without retrying or marking connection offline.
+          closedAnswerIdsRef.current.add(answerId);
+          if (runTokenRef.current !== token || activeAnswerIdRef.current !== answerId) return;
+          audioRef.current?.setMode("idle");
+          setPttHolding(false);
+          dispatch({ type: "AUDIO_ANSWER_CLOSED", answerId });
+        },
+      });
     },
     [audioRef],
   );
+
+  const enqueueAudioChunk = useCallback((pcm: Uint8Array) => {
+    const current = machineRef.current;
+    if (!shouldCaptureAudio(current)) return;
+    const answerId = current.openAnswerId;
+    if (!answerId || activeAnswerIdRef.current !== answerId) return;
+    if (closedAnswerIdsRef.current.has(answerId)) return;
+    uploadQueueRef.current?.enqueue(pcm);
+  }, []);
 
   const ensureVoiceMicrophone = useCallback(async (): Promise<boolean> => {
     const controller = getAudioController();
@@ -307,7 +298,7 @@ export function LiveInterviewWorkspace() {
     setActionBusy(true);
     setPttHolding(false);
     cancelActiveSpeech();
-    uploadAbortRef.current?.abort();
+    uploadQueueRef.current?.abort();
     closedAnswerIdsRef.current.clear();
     await audioRef.current?.stop();
     try {
@@ -351,8 +342,19 @@ export function LiveInterviewWorkspace() {
         }
         controller.setMode("idle");
       }
-      await uploadChainRef.current.catch(() => undefined);
+      const drain = uploadQueueRef.current
+        ? await uploadQueueRef.current.drainBeforeFinalize()
+        : { deliveredCount: 0, lostSeqs: [], closedByConflict: false };
       if (runTokenRef.current !== token) return;
+
+      if (drain.lostSeqs.length > 0 && drain.deliveredCount === 0 && !drain.closedByConflict) {
+        dispatch({
+          type: "FINALIZE_FAILED",
+          error:
+            "None of your spoken answer was received while offline. Retake your answer or switch to Type instead.",
+        });
+        return;
+      }
 
       const candidateTurn: CandidateTurn = await finalizeAnswer(sessionId, answerId, {
         question_seq: questionSeq,
@@ -360,6 +362,12 @@ export function LiveInterviewWorkspace() {
       });
       if (runTokenRef.current !== token) return;
       clearAudioSentFlag(sessionId, answerId);
+      if (drain.lostSeqs.length > 0) {
+        const count = drain.lostSeqs.length;
+        setAudioGapNotice(
+          `Part of your previous answer (${count} audio ${count === 1 ? "segment" : "segments"}) was not received while offline. Review and correct the transcript below, or switch to Type instead.`,
+        );
+      }
       setSession((prev) =>
         prev ? { ...prev, turns: upsertTurn(prev.turns, candidateTurn) } : prev,
       );
@@ -396,14 +404,14 @@ export function LiveInterviewWorkspace() {
 
   useEffect(() => {
     const nextId = machine.openAnswerId;
+    const sessionId = machine.sessionId;
     if (nextId !== activeAnswerIdRef.current) {
-      uploadAbortRef.current?.abort();
+      uploadQueueRef.current?.abort();
       activeAnswerIdRef.current = nextId;
-      chunkSeqRef.current = 0;
-      uploadChainRef.current = Promise.resolve();
-      uploadAbortRef.current = nextId ? new AbortController() : null;
+      uploadQueueRef.current =
+        nextId && sessionId ? createUploadQueue(sessionId, nextId) : null;
     }
-  }, [machine.openAnswerId]);
+  }, [createUploadQueue, machine.openAnswerId, machine.sessionId]);
 
   useWorkletModeSync({ audioRef, machine, pushToTalk, pttHolding });
   useLocalSpeechEffect({
@@ -468,6 +476,7 @@ export function LiveInterviewWorkspace() {
       runTokenRef.current = token;
       await stopMicTest();
       closedAnswerIdsRef.current.clear();
+      setAudioGapNotice(null);
       clearReport();
       setCurrentQuestion(null);
       lastSavedCheckpointKeyRef.current = "";
@@ -508,7 +517,7 @@ export function LiveInterviewWorkspace() {
     const current = machineRef.current;
     if (current.phase !== "LISTENING" || !current.sessionId || !current.openAnswerId) return;
     const oldAnswerId = current.openAnswerId;
-    uploadAbortRef.current?.abort();
+    uploadQueueRef.current?.abort();
     clearAudioSentFlag(current.sessionId, oldAnswerId);
     audioRef.current?.setMode("idle");
     await discardAudio(current.sessionId, oldAnswerId).catch(() => undefined);
@@ -643,8 +652,10 @@ export function LiveInterviewWorkspace() {
     loadedSessionIdRef.current = null;
     lastSavedCheckpointKeyRef.current = "";
     cancelActiveSpeech();
-    uploadAbortRef.current?.abort();
+    uploadQueueRef.current?.abort();
+    uploadQueueRef.current = null;
     closedAnswerIdsRef.current.clear();
+    setAudioGapNotice(null);
     await audioRef.current?.stop();
     setSession(null);
     setCurrentQuestion(null);
@@ -762,6 +773,8 @@ export function LiveInterviewWorkspace() {
       cameraError={media.cameraError}
       cameraVideoRef={media.cameraVideoRef}
       onToggleCamera={(enabled) => void media.handleToggleCamera(enabled)}
+      audioGapNotice={audioGapNotice}
+      onDismissAudioGapNotice={() => setAudioGapNotice(null)}
       actionBusy={actionBusy}
     />
   );

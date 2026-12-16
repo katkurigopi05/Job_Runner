@@ -72,6 +72,7 @@ export class LiveAudioController {
   private mode: WorkletMode = "idle";
   private flushResolvers: (() => void)[] = [];
   private activeDeviceId: string | undefined;
+  private generation = 0;
 
   isRunning(): boolean {
     return this.stream !== null && this.worklet !== null;
@@ -81,8 +82,56 @@ export class LiveAudioController {
     return this.activeDeviceId;
   }
 
+  private async releaseResources(
+    stream: MediaStream | null,
+    context: AudioContext | null,
+    source: MediaStreamAudioSourceNode | null,
+    worklet: AudioWorkletNode | null,
+    sink: GainNode | null,
+  ): Promise<void> {
+    try {
+      worklet?.port.postMessage({ type: "set_mode", mode: "idle" });
+      if (worklet) worklet.port.onmessage = null;
+      source?.disconnect();
+      worklet?.disconnect();
+      sink?.disconnect();
+    } catch {
+      // Ignore disconnect errors during teardown.
+    }
+
+    if (context) {
+      await context.close().catch(() => undefined);
+    }
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+    }
+  }
+
+  private async teardownActive(): Promise<void> {
+    const resolvers = this.flushResolvers.splice(0);
+    for (const resolve of resolvers) resolve();
+
+    const stream = this.stream;
+    const context = this.context;
+    const source = this.source;
+    const worklet = this.worklet;
+    const sink = this.sink;
+
+    this.stream = null;
+    this.context = null;
+    this.source = null;
+    this.worklet = null;
+    this.sink = null;
+    this.mode = "idle";
+    this.activeDeviceId = undefined;
+
+    await this.releaseResources(stream, context, source, worklet, sink);
+  }
+
   async start(options: AudioControllerOptions): Promise<void> {
-    await this.stop();
+    const myGen = ++this.generation;
+    await this.teardownActive();
+    if (this.generation !== myGen) return;
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone capture is not available in this browser.");
@@ -105,19 +154,37 @@ export class LiveAudioController {
       audio: audioConstraints,
       video: false,
     });
+    if (this.generation !== myGen) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    let ctx: AudioContext | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let worklet: AudioWorkletNode | null = null;
+    let sink: GainNode | null = null;
 
     try {
-      const ctx = new AudioContext();
+      ctx = new AudioContext();
       if (ctx.state === "suspended") {
         await ctx.resume().catch(() => undefined);
+      }
+      if (this.generation !== myGen) {
+        await this.releaseResources(stream, ctx, null, null, null);
+        return;
       }
       if (!ctx.audioWorklet) {
         throw new Error("AudioWorklet is not supported in this browser.");
       }
 
       await ctx.audioWorklet.addModule(WORKLET_URL);
-      const source = ctx.createMediaStreamSource(stream);
-      const worklet = new AudioWorkletNode(ctx, "pcm-capture-processor", {
+      if (this.generation !== myGen) {
+        await this.releaseResources(stream, ctx, null, null, null);
+        return;
+      }
+
+      source = ctx.createMediaStreamSource(stream);
+      worklet = new AudioWorkletNode(ctx, "pcm-capture-processor", {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         channelCount: 1,
@@ -127,10 +194,11 @@ export class LiveAudioController {
         },
       });
       // Connect through a zero-gain sink so Chromium consistently schedules the worklet.
-      const sink = ctx.createGain();
+      sink = ctx.createGain();
       sink.gain.value = 0;
 
       worklet.port.onmessage = (event: MessageEvent) => {
+        if (this.generation !== myGen) return;
         const msg = event.data;
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "chunk" && msg.pcm instanceof ArrayBuffer) {
@@ -157,6 +225,11 @@ export class LiveAudioController {
       worklet.connect(sink);
       sink.connect(ctx.destination);
 
+      if (this.generation !== myGen) {
+        await this.releaseResources(stream, ctx, source, worklet, sink);
+        return;
+      }
+
       this.stream = stream;
       this.context = ctx;
       this.source = source;
@@ -165,7 +238,7 @@ export class LiveAudioController {
       this.activeDeviceId = options.deviceId;
       this.mode = "idle";
     } catch (err) {
-      stream.getTracks().forEach((track) => track.stop());
+      await this.releaseResources(stream, ctx, source, worklet, sink);
       throw err;
     }
   }
@@ -199,33 +272,8 @@ export class LiveAudioController {
   }
 
   async stop(): Promise<void> {
-    const resolvers = this.flushResolvers.splice(0);
-    for (const resolve of resolvers) resolve();
-
-    try {
-      this.worklet?.port.postMessage({ type: "set_mode", mode: "idle" });
-      if (this.worklet) this.worklet.port.onmessage = null;
-      this.source?.disconnect();
-      this.worklet?.disconnect();
-      this.sink?.disconnect();
-    } catch {
-      // Ignore disconnect errors during teardown.
-    }
-
-    if (this.context) {
-      await this.context.close().catch(() => undefined);
-    }
-    if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop());
-    }
-
-    this.stream = null;
-    this.context = null;
-    this.source = null;
-    this.worklet = null;
-    this.sink = null;
-    this.mode = "idle";
-    this.activeDeviceId = undefined;
+    this.generation += 1;
+    await this.teardownActive();
   }
 }
 
