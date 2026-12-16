@@ -6,8 +6,7 @@ nothing else (`engine.posting_questions`). The questions that pass the
 follow-up validator are kept in the session's memory and join the plan,
 résumé and project questions with source "posting". When the notebook does
 not answer, or answers with nothing usable, the session uses the bank as
-before. A failure to reach it also keeps the rest of the session local, as a
-failed follow-up does.
+before. No answer is ever sent during an interview (owner, 2026-12-15).
 
 No transaction stays open across the call. The memory is written under the
 session's row lock, read fresh, so a `next` meanwhile keeps its own keys.
@@ -73,34 +72,31 @@ async def prepare(db: AsyncSession, session_id: uuid.UUID) -> None:
         return
     posting = await store.posting_text(db, config.application_id)
     await db.commit()  # no transaction stays open across the remote call
-    texts, kaggle_failed = await _ask(session_id, posting)
+    texts = await _ask(session_id, posting)
     row = await store.get_session(db, session_id, lock=True)
     if row is None or asked(row.memory or {}):
         await db.commit()
         return
-    memory = {**(row.memory or {}), _MEMORY_KEY: list(texts)}
-    row.memory = engine.remember_remote_down(memory) if kaggle_failed else memory
+    row.memory = {**(row.memory or {}), _MEMORY_KEY: list(texts)}
     await db.commit()
 
 
-async def _ask(
-    session_id: uuid.UUID, posting: tuple[str, str] | None
-) -> tuple[tuple[str, ...], bool]:
-    """The validated questions, and whether Kaggle failed to answer."""
+async def _ask(session_id: uuid.UUID, posting: tuple[str, str] | None) -> tuple[str, ...]:
+    """The validated questions, or none when Kaggle gives nothing usable."""
     if posting is None:
         log.info("interview_live_posting_skipped", session_id=str(session_id), reason="no_text")
-        return (), False
+        return ()
     started = perf_counter()
     try:
         texts = await engine.posting_questions(*posting)
     except engine.UnusableReply:
         log.warning("interview_live_posting_refused", session_id=str(session_id))
-        return (), False
+        return ()
     except engine.REMOTE_FAILURES as exc:
         log.warning(
             "interview_live_posting_fallback", session_id=str(session_id), error=type(exc).__name__
         )
-        return (), True
+        return ()
     log.info(
         "interview_live_posting_questions",
         session_id=str(session_id),
@@ -108,4 +104,4 @@ async def _ask(
         sent_chars=len(posting[0]) + len(posting[1]),
         model_ms=round((perf_counter() - started) * 1000),
     )
-    return texts, False
+    return texts

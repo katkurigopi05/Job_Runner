@@ -1,11 +1,12 @@
 """The live mock interview's session routes (docs/implementation/LIVE_INTERVIEW_CONTRACT.md).
 
-Everything here runs on this machine except two optional calls to the owner's
-Kaggle notebook, made only when the owner ticked remote AI for the session: a
-follow-up's wording, sending only the question and the answer's transcript
-(`engine.remote_followup`), and, for a session started from an application,
-questions from the posting, sending only its title and description, once
-(`posting.prepare`). Logs carry ids, lengths and timings, never what was said.
+Everything here runs on this machine except one optional call to the owner's
+Kaggle notebook: for a session started from an application with remote AI
+ticked, questions from the posting, sending only its title and description,
+once (`posting.prepare`). No answer leaves the machine during an interview:
+follow-ups are worded by the local templates (owner, 2026-12-15). The review
+of a finished session is in `interview_live_review.py`. Logs carry ids,
+lengths and timings, never what was said.
 
 `next` and `finalize` for one session are serialized in this process by a
 per-session lock, so a retried request waits and then finds what the first
@@ -302,68 +303,6 @@ def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:
     ]
 
 
-def _local_note(detail: str) -> EvaluationNote:
-    return EvaluationNote(source="rules", category="remote_followup", status="warn", detail=detail)
-
-
-_WITHHELD = (
-    "This follow-up stayed on this machine: the question or the answer touched pay, "
-    "work authorization, sponsorship or employment history, which never go to a model."
-)
-_UNUSABLE = (
-    "Kaggle's reply was not one plain interview question, so the local template asked this "
-    "follow-up."
-)
-
-
-async def _remote_wording(
-    row: InterviewLiveSession, planned: engine.Planned
-) -> tuple[str | None, tuple[EvaluationNote, ...], bool]:
-    """Kaggle's wording of a rule-chosen follow-up, with the owner's consent only.
-
-    Returns the model's question (or None, when the local template asks), a
-    note saying why it is local, and whether Kaggle failed, which keeps the
-    rest of the session local. A §2.2 topic is caught before any provider is
-    built; a plan or project question is not sent, only the answer.
-    """
-    config = store.config_of(row)
-    if planned.followup is None or not config.remote_ai:
-        return None, (), False
-    if engine.stays_local(config.interview_type, planned.parent_question, planned.parent_answer):
-        log.info("interview_live_remote_withheld", session_id=str(row.id))
-        return None, (_local_note(_WITHHELD),), False
-    if engine.remote_down(row.memory or {}):
-        return None, (_local_note("Kaggle did not answer earlier in this session."),), False
-    shared = engine.shareable_question(planned.parent_key)
-    started = perf_counter()
-    try:
-        text = await engine.remote_followup(
-            planned.parent_question if shared else None,
-            planned.parent_answer,
-            planned.followup.reason,
-            config.interviewer,
-        )
-    except engine.UnusableReply:
-        log.warning("interview_live_remote_refused", session_id=str(row.id))
-        return None, (_local_note(_UNUSABLE),), False
-    except engine.REMOTE_FAILURES as exc:
-        error = type(exc).__name__
-        log.warning("interview_live_remote_fallback", session_id=str(row.id), error=error)
-        detail = (
-            f"Kaggle did not answer ({error}); the local template asked this follow-up, "
-            "and the rest of this session stays local."
-        )
-        return None, (_local_note(detail),), True
-    log.info(
-        "interview_live_remote_followup",
-        session_id=str(row.id),
-        chars=len(text),
-        question_sent=shared,
-        model_ms=round((perf_counter() - started) * 1000),
-    )
-    return text, (), False
-
-
 _REPEAT = EvaluationNote(
     source="rules",
     category="repeat",
@@ -376,29 +315,24 @@ _REPEAT = EvaluationNote(
 
 
 def _interviewer_row(
-    row: InterviewLiveSession,
-    seq: int,
-    planned: engine.Planned,
-    model_text: str | None,
-    own_notes: tuple[EvaluationNote, ...],
-    now: datetime,
+    row: InterviewLiveSession, seq: int, planned: engine.Planned, now: datetime
 ) -> InterviewLiveTurn:
     interviewer = store.config_of(row).interviewer
-    every_note = (*own_notes, _REPEAT) if planned.repeat else own_notes
+    every_note = (_REPEAT,) if planned.repeat else ()
     return InterviewLiveTurn(
         session_id=row.id,
         seq=seq,
         role=store.INTERVIEWER,
         kind=planned.kind,
         question_key=planned.question_key,
-        text=engine.spoken(planned, interviewer, model_text),
+        text=engine.spoken(planned, interviewer),
         corrected=False,
         words=[],
         metrics={},
         notes=[n.model_dump(mode="json") for n in every_note],
         topic=planned.topic,
         difficulty=planned.difficulty,
-        source="model" if model_text else planned.source,
+        source=planned.source,
         created_at=now,
     )
 
@@ -459,9 +393,9 @@ async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Inter
         if pending is not None:
             return store.interviewer_turn(pending)
         planned = await _plan(db, row, turns, now)
-        await db.commit()  # no transaction stays open across a remote call
-        model_text, own_notes, kaggle_failed = await _remote_wording(row, planned)
-        # Paused meanwhile is fine: the turn waits as the pending question.
+        await db.commit()
+        # A turn is inserted only under the row lock. Paused meanwhile is fine:
+        # the turn waits as the pending question.
         row = await _locked_open(db, session_id, now)
         turns = await store.turns_of(db, row.id)
         pending = store.pending_question(turns)
@@ -469,11 +403,9 @@ async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Inter
             await db.commit()
             return store.interviewer_turn(pending)
         seq = store.next_seq(turns)
-        turn = _interviewer_row(row, seq, planned, model_text, own_notes, now)
+        turn = _interviewer_row(row, seq, planned, now)
         db.add(turn)
-        _remember(row, seq, planned, model_text or planned.plain)
-        if kaggle_failed:
-            row.memory = engine.remember_remote_down(row.memory or {})
+        _remember(row, seq, planned, planned.plain)
         try:
             await db.flush()
             await db.commit()
@@ -742,7 +674,10 @@ async def correct_turn(
     db: SessionDep,
     now: NowDep,
 ) -> CandidateTurn:
-    """Replace an answer's transcript. Measured notes stay; rule notes are read again."""
+    """Replace an answer's transcript. Measured notes stay; rule notes are read again.
+
+    A review's model notes go: they judged the old text, and the answer may be
+    reviewed again."""
     async with _session_lock(session_id):
         row = await _load(db, session_id, lock=True)
         await _settle(db, row, now, locked=True)
@@ -756,7 +691,7 @@ async def correct_turn(
         if not text:
             raise ApiError(ErrorCode.INVALID_REQUEST, "The corrected text is empty.")
         style, plain = _question_meta(row, turns, target.question_seq)
-        kept = [n for n in store.notes_of(target.notes) if n.source != "rules"]
+        kept = [n for n in store.notes_of(target.notes) if n.source == "measured"]
         target.text = text
         target.corrected = True
         target.notes = [

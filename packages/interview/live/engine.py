@@ -1,14 +1,16 @@
 """The live interview's state machine, clock, choice of next turn and difficulty.
 
-Pure apart from `remote_followup`, the only function that leaves the machine.
-It runs only when the owner ticked remote AI for the session
-(`SessionCreate.remote_ai`), never for an answer or question that touches a
-§2.2 topic (`stays_local`), and sends what `REMOTE_DISCLOSURE` lists: the
-answer's transcript, and the question only when it is the bank's wording or a
-résumé section heading (`shareable_question`). What comes back is spoken only
-if it is one genuine interviewer question (`allowed_followup`). Those three
-checks live in `protected.py` and are re-exported here. Readiness reads the
-local configuration and contacts nothing (`kaggle_configuration`).
+Pure apart from `posting_questions`, the only function that leaves the machine
+during an interview. It runs once, at the start, only when the owner ticked
+remote AI and started from an application, and sends what `REMOTE_DISCLOSURE`
+lists: the posting's title and description. No answer leaves the machine
+during an interview: follow-ups are worded by the local templates (owner,
+2026-12-15). Reviewing answers afterwards is the owner's choice, answer by
+answer (`review.py`). What comes back is kept only if it is one genuine
+interviewer question (`allowed_followup`); `flag_reason` and
+`shareable_question` serve the review. The three live in `protected.py` and are
+re-exported here. Readiness reads the local configuration and contacts nothing
+(`kaggle_configuration`).
 
 The clock counts active time only. `elapsed_s` is the time banked by earlier
 pauses; while the session is active, now minus `active_since` is added. A
@@ -43,8 +45,8 @@ from packages.interview.live.notes import (
     word_count,
 )
 from packages.interview.live.protected import allowed_followup as allowed_followup
+from packages.interview.live.protected import flag_reason as flag_reason
 from packages.interview.live.protected import shareable_question as shareable_question
-from packages.interview.live.protected import stays_local as stays_local
 from packages.interview.live.questions import (
     BANK,
     CLOSING_KEY,
@@ -75,12 +77,8 @@ ADAPTIVE_START: Level = "medium"
 STEP_AFTER = 2
 #: The audit trail's name for this feature's remote calls.
 AUDIT_TASK = "interview_live"
-#: How long a remote follow-up may take before the local template asks instead.
+#: How long the posting call may take before the bank is used instead.
 REMOTE_TIMEOUT_S = 20.0
-#: The most of a transcript a remote follow-up sends.
-MAX_REMOTE_ANSWER_CHARS = 4000
-MAX_REMOTE_QUESTION_CHARS = 600
-REMOTE_MAX_TOKENS = 200
 #: Questions written from the posting: how many are kept, and how much is sent.
 MAX_POSTING_QUESTIONS = 3
 MAX_POSTING_TITLE_CHARS = 300
@@ -91,34 +89,27 @@ OUTCOME_TYPES: frozenset[InterviewType] = frozenset(
     {"behavioral", "project_deep_dive", "leadership"}
 )
 
-#: What leaves the machine when the owner ticks remote AI, shown before they can.
+#: What leaves the machine when the owner ticks remote AI, shown before they can
+#: (owner, 2026-12-15: no answer is sent during an interview).
 REMOTE_DISCLOSURE = RemoteDisclosure(
     sends=(
-        "The transcript of your answer to the question just asked.",
-        "That question's text, when it is one of the built-in questions or names a "
-        "résumé section heading. A question built from your projects or a saved plan "
-        "is not sent.",
-        "The interviewer style you picked, and why a follow-up is asked "
-        "(for example, that the answer was brief).",
-        "The job posting's title and description, when the interview is started from an "
-        "application: once, at the start, to write up to three questions from it.",
+        "the job posting's title and description, when the interview is started from an "
+        "application",
     ),
     never_sends=(
-        "Audio or video.",
-        "Your résumé text, profile or projects.",
-        "Anything from salary practice, and any answer or question that touches salary, "
-        "work authorization, sponsorship or employment history: those follow-ups are "
-        "asked by the local template.",
-        "Recruiter mail.",
+        "your answers",
+        "audio or video",
+        "your résumé text, profile, plans or projects",
+        "recruiter mail",
     ),
 )
 
-#: Remote failures that fall back to the local template, and keep the rest of the session local.
+#: Remote failures after which the bank's questions are used.
 REMOTE_FAILURES = (LLMError, AuditUnavailable, QuotaExceeded, TimeoutError)
 
 
 class UnusableReply(Exception):
-    """Kaggle answered, but not with one plain interview question."""
+    """Kaggle answered, but with no usable interview question."""
 
 
 class InvalidEdge(Exception):
@@ -421,10 +412,6 @@ class Planned:
     #: The question was asked in a recent session: the bank had nothing fresh left.
     repeat: bool = False
     followup: Followup | None = None
-    #: For a follow-up: the question it follows (its key and plain text) and the answer.
-    parent_key: str = ""
-    parent_question: str = ""
-    parent_answer: str = ""
 
 
 def _closing(interviewer: Interviewer, level: Level, index: int) -> Planned:
@@ -460,7 +447,7 @@ def plan_next(
         return _closing(interviewer, level, index)
     last = history[-1] if history else None
     if last is not None and last.kind == "question" and last.answer is not None:
-        style, plain = turn_meta(memory, last.seq) or ("concept", "")
+        style, _plain = turn_meta(memory, last.seq) or ("concept", "")
         outcome = asks_for_an_outcome(style, interview_type)
         followup = followup_for(style, last.answer, asks_outcome=outcome)
         if followup is not None:
@@ -474,9 +461,6 @@ def plan_next(
                 style=style,
                 index=index,
                 followup=followup,
-                parent_key=last.question_key,
-                parent_question=plain,
-                parent_answer=last.answer,
             )
     choice = choose_question(
         personal=personal,
@@ -569,76 +553,13 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 
 
 # --------------------------------------------------------------------------
-# Remote AI: only with the owner's consent, and never for a §2.2 topic
+# Remote AI: the posting's questions, only with the owner's consent
 # --------------------------------------------------------------------------
-
-_REMOTE_SYSTEM = (
-    "You are the interviewer in a mock job interview. Ask exactly one short follow-up "
-    "question about the candidate's answer, in at most 25 words. Begin it with What, How, "
-    "Why, When, Which, Who, Tell me, Walk me through, or Can, Could or Would you. Write "
-    "one plain clause, with no commas, dashes or dates. Do not praise or give feedback, do "
-    "not restate or assume anything about the candidate (their role, experience or "
-    "employer), and do not ask about pay, work authorization, sponsorship or past employers."
-)
-
-#: Session memory key: Kaggle failed once, so the rest of the session asks locally.
-_REMOTE_DOWN = "remote_down"
-
-
-def remote_down(memory: Mapping[str, Any]) -> bool:
-    return bool(memory.get(_REMOTE_DOWN))
-
-
-def remember_remote_down(memory: Mapping[str, Any]) -> dict[str, Any]:
-    return {**memory, _REMOTE_DOWN: True}
-
-
-class RemoteFollowup(BaseModel):
-    #: Bounded loosely here; `allowed_followup` decides what may be spoken.
-    question: str = Field(max_length=2000)
 
 
 def kaggle_provider() -> LLMProvider:
     """The owner's Kaggle notebook, audited as this feature. Raises LLMError when unset."""
     return KaggleProvider(audit_task=AUDIT_TASK)
-
-
-async def remote_followup(
-    question: str | None, answer: str, reason: FollowupReason, interviewer: Interviewer
-) -> str:
-    """One follow-up from Kaggle, sending the answer and, when given, the question.
-
-    The caller has already checked `stays_local` and `shareable_question`, so
-    nothing here decides what may leave. Raises one of REMOTE_FAILURES when
-    Kaggle does not answer, and UnusableReply when its answer is not one plain
-    question; the caller falls back to the local template either way.
-    """
-    provider = protect_provider(kaggle_provider())
-    focus = {
-        "short": "the answer was brief",
-        "star": "the situation or the candidate's own actions were unclear",
-        "result": "the outcome was not stated",
-    }[reason]
-    sent: dict[str, str] = {"interviewer_style": interviewer, "focus": focus}
-    if question is not None:
-        sent["question"] = question[:MAX_REMOTE_QUESTION_CHARS]
-    sent["answer"] = answer[:MAX_REMOTE_ANSWER_CHARS]
-    try:
-        async with asyncio.timeout(REMOTE_TIMEOUT_S):
-            result = await complete_structured(
-                provider,
-                json.dumps(sent, ensure_ascii=False),
-                RemoteFollowup,
-                system=_REMOTE_SYSTEM,
-                max_retries=0,
-                max_tokens=REMOTE_MAX_TOKENS,
-            )
-    except StructuredOutputError:
-        raise UnusableReply("not one question") from None
-    reply = " ".join(result.question.split())
-    if not allowed_followup(reply):
-        raise UnusableReply("not one plain question")
-    return reply
 
 
 _POSTING_SYSTEM = (

@@ -171,8 +171,8 @@ def names_a_protected_topic(text: str) -> bool:
 
     The live interview reads a candidate's answer this way. There "at my last
     company we…" opens an ordinary story rather than asking for employment
-    history, and blocking it would keep every follow-up local
-    (`packages/interview/live/engine.stays_local`, brief 43).
+    history, and flagging it would leave every story unticked in the review
+    (`packages/interview/live/protected.flag_reason`, briefs 43 and 51).
     """
     lowered = text.lower()
     return any(topic in lowered for topic in _PROTECTED_TOPICS)

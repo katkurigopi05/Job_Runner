@@ -11,7 +11,7 @@ What has to hold:
 - no call without remote AI, without an application, or for salary practice;
 - a question about pay, sponsorship or work authorization is refused, even when
   the posting names them;
-- a failure falls back to the bank, and the session then stays local.
+- a failure falls back to the bank.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from packages.core.models import Application, Posting
 from packages.interview.live import engine, posting
 from packages.interview.live.questions import BANK, Question, plan_questions
 from packages.llm.provider import LLMError
@@ -37,15 +36,12 @@ from tests.interview_live_support import (
     finalize,
     next_turn,
     open_live,
-    owner_material,
+    owner_material_with_posting,
     strong,
 )
+from tests.interview_live_support import POSTING_DESCRIPTION as DESCRIPTION
+from tests.interview_live_support import POSTING_TITLE as TITLE
 
-TITLE = "Senior Platform Engineer"
-DESCRIPTION = (
-    "You will own our Kafka ingestion pipeline and its on-call rotation. Visa sponsorship "
-    "is available. The salary range is $150,000 to $180,000. Work authorization required."
-)
 GOOD = [
     "How would you design a Kafka ingestion pipeline that survives a broker outage?",
     "What would you check first when consumer lag keeps growing?",
@@ -198,8 +194,8 @@ def test_in_a_project_deep_dive_the_owner_s_projects_lead() -> None:
     assert [q.source for q in joined] == ["project", "posting"]
 
 
-def test_a_posting_question_is_never_sent_with_a_followup() -> None:
-    """Neither disclosure lists it among what a follow-up or a review sends."""
+def test_a_posting_question_is_never_sent_with_a_review() -> None:
+    """The review's disclosure covers only the bank's own questions."""
     [question] = posting.questions_of({"posting_questions": [GOOD[0]]})
 
     assert not engine.shareable_question(question.key)
@@ -220,20 +216,6 @@ async def live(client: AsyncClient, committing_sessionmaker: Any):
         yield opened
 
 
-async def _with_posting(live: Live, description: str | None = DESCRIPTION) -> dict[str, uuid.UUID]:
-    """The owner's material, its application now pointing at a posting."""
-    ids = await owner_material(live)
-    async with live.maker() as session:
-        row = Posting(url="https://example.com/job", title=TITLE, description_raw=description)
-        session.add(row)
-        await session.flush()
-        application = await session.get(Application, ids["application"])
-        assert application is not None
-        application.posting_id = row.id
-        await session.commit()
-    return ids
-
-
 async def _start(live: Live, ids: dict[str, uuid.UUID], **config: Any) -> str:
     body = {"application_id": str(ids["application"]), "resume_id": str(ids["resume"]), **config}
     session_id = (await create(live, **body))["id"]
@@ -245,7 +227,7 @@ async def _start(live: Live, ids: dict[str, uuid.UUID], **config: Any) -> str:
 async def test_a_session_from_an_application_asks_once_and_sends_only_the_posting(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     provider = ScriptedProvider(_reply(GOOD[:3]))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
@@ -273,7 +255,7 @@ async def test_a_session_from_an_application_asks_once_and_sends_only_the_postin
 async def test_without_remote_ai_no_provider_is_built(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     built = Built(ScriptedProvider(_reply(GOOD)))
     monkeypatch.setattr(engine, "kaggle_provider", built)
 
@@ -297,7 +279,7 @@ async def test_without_an_application_no_provider_is_built(
 async def test_salary_practice_never_asks_the_notebook(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     built = Built(ScriptedProvider(_reply(GOOD)))
     monkeypatch.setattr(engine, "kaggle_provider", built)
 
@@ -309,7 +291,7 @@ async def test_salary_practice_never_asks_the_notebook(
 async def test_a_posting_without_a_description_is_not_sent(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live, description="   ")
+    ids = await owner_material_with_posting(live, description="   ")
     built = Built(ScriptedProvider(_reply(GOOD)))
     monkeypatch.setattr(engine, "kaggle_provider", built)
 
@@ -318,10 +300,10 @@ async def test_a_posting_without_a_description_is_not_sent(
     assert built.count == 0
 
 
-async def test_an_unreachable_notebook_falls_back_to_the_bank_and_stays_local(
+async def test_an_unreachable_notebook_falls_back_to_the_bank(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     built = Built(ScriptedProvider(LLMError("notebook stopped")))
     monkeypatch.setattr(engine, "kaggle_provider", built)
 
@@ -331,14 +313,14 @@ async def test_an_unreachable_notebook_falls_back_to_the_bank_and_stays_local(
     after = await next_turn(live, session_id)
 
     assert first["source"] != "posting" and after["source"] != "posting"
-    assert after["source"] != "model"
-    assert built.count == 1  # the short answer's follow-up stayed local
+    assert after["kind"] == "followup" and after["source"] != "model"
+    assert built.count == 1  # the posting call; the follow-up is always local
 
 
 async def test_a_reply_with_only_protected_questions_falls_back_to_the_bank(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     provider = ScriptedProvider(_reply(PROTECTED))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
@@ -355,7 +337,7 @@ async def test_a_reply_with_only_protected_questions_falls_back_to_the_bank(
 async def test_the_posting_is_asked_about_once_per_session(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     built = Built(ScriptedProvider(_reply(GOOD[:2])))
     monkeypatch.setattr(engine, "kaggle_provider", built)
 
@@ -369,7 +351,7 @@ async def test_the_posting_is_asked_about_once_per_session(
 async def test_a_report_with_a_posting_question_says_remote_ai_was_used(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = await _with_posting(live)
+    ids = await owner_material_with_posting(live)
     monkeypatch.setattr(engine, "kaggle_provider", lambda: ScriptedProvider(_reply(GOOD[:3])))
 
     session_id = await _start(live, ids, remote_ai=True)

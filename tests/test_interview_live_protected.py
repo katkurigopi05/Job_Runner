@@ -1,15 +1,15 @@
-"""What §2.2 keeps off the network in a live interview, and what Kaggle may say.
+"""Which answers the review pre-unticks, and what a model's question may be.
 
-Unit tests of `engine.stays_local` and `engine.allowed_followup`: no database and
-no provider. `test_interview_live_remote.py` checks through the API that a refused
-case builds no provider and sends no prompt.
+Unit tests of `engine.flag_reason` and `engine.allowed_followup`: no database and
+no provider. The filter is not a promise (owner, 2026-12-15): it only decides
+which answers the review's preview shows unticked, and why. The owner sees the
+exact text and ticks what may be sent (`test_interview_live_review.py`).
 
-The rule is the lead's reading of §2.2 for a mock interview (brief 43):
-- an answer stating eligibility or pay is always local;
-- employment history is local when the question asks for it, or when the answer
-  is mainly employers with dates;
-- an ordinary story that mentions one employer is not, or no follow-up would ever
-  be remote.
+What it flags (briefs 43, 46, 47 and 51):
+- an answer stating eligibility or pay;
+- employment history, when the question asks for it or the answer lists
+  employers with dates;
+- not an ordinary story that mentions one employer or one year.
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ STORY_QUESTION = "Tell me about a time you disagreed with a teammate."
 
 
 def _local(answer: str, question: str = STORY_QUESTION) -> bool:
-    return engine.stays_local("behavioral", question, answer)
+    """Flagged: the preview starts this answer unticked."""
+    return engine.flag_reason("behavioral", question, answer) is not None
 
 
 # --------------------------------------------------------------------------
@@ -44,7 +45,7 @@ def _local(answer: str, question: str = STORY_QUESTION) -> bool:
         "I would need visa sponsorship.",
     ],
 )
-def test_an_answer_stating_eligibility_stays_local(answer: str) -> None:
+def test_an_answer_stating_eligibility_is_flagged(answer: str) -> None:
     assert _local(answer)
 
 
@@ -59,7 +60,7 @@ def test_an_answer_stating_eligibility_stays_local(answer: str) -> None:
         "Around 150k, give or take.",
     ],
 )
-def test_an_answer_stating_pay_stays_local(answer: str) -> None:
+def test_an_answer_stating_pay_is_flagged(answer: str) -> None:
     assert _local(answer)
 
 
@@ -71,7 +72,7 @@ def test_an_answer_stating_pay_stays_local(answer: str) -> None:
         "I joined Delta in 2019. Before that I worked for Echo from 2016 to 2019.",
     ],
 )
-def test_an_answer_that_is_mainly_employers_with_dates_stays_local(answer: str) -> None:
+def test_an_answer_that_is_mainly_employers_with_dates_is_flagged(answer: str) -> None:
     assert _local(answer)
 
 
@@ -88,7 +89,7 @@ def test_an_answer_that_is_mainly_employers_with_dates_stays_local(answer: str) 
         "I fixed a race in the scheduler.",
     ],
 )
-def test_an_ordinary_story_that_mentions_an_employer_may_be_sent(answer: str) -> None:
+def test_an_ordinary_story_that_mentions_an_employer_is_not_flagged(answer: str) -> None:
     assert not _local(answer)
 
 
@@ -109,16 +110,16 @@ def test_an_ordinary_story_that_mentions_an_employer_may_be_sent(answer: str) ->
         "What salary are you looking for?",
     ],
 )
-def test_a_question_asking_for_history_eligibility_or_pay_stays_local(question: str) -> None:
+def test_a_question_asking_for_history_eligibility_or_pay_is_flagged(question: str) -> None:
     assert _local("I started in support and moved to engineering.", question)
 
 
-def test_a_question_about_work_done_at_a_last_company_may_be_sent() -> None:
+def test_a_question_about_work_done_at_a_last_company_is_not_flagged() -> None:
     assert not _local("We cut the build time in half.", "What did you ship at your last company?")
 
 
-def test_salary_practice_always_stays_local() -> None:
-    assert engine.stays_local("salary_negotiation", "How would you open?", "Politely.")
+def test_salary_practice_is_always_flagged_as_pay() -> None:
+    assert engine.flag_reason("salary_negotiation", "How would you open?", "Politely.") == "pay"
 
 
 def test_only_bank_and_resume_heading_questions_are_shared() -> None:
@@ -256,18 +257,18 @@ PROBE_HISTORY_QUESTIONS = [
 
 
 @pytest.mark.parametrize("answer", PROBE_LOCAL_ANSWERS)
-def test_every_probe_answer_stating_eligibility_pay_or_history_stays_local(answer: str) -> None:
-    assert engine.stays_local("behavioral", PROBE_QUESTION, answer)
+def test_every_probe_answer_stating_eligibility_pay_or_history_is_flagged(answer: str) -> None:
+    assert _local(answer, PROBE_QUESTION)
 
 
 @pytest.mark.parametrize("answer", PROBE_SENT_ANSWERS)
-def test_a_probe_story_may_still_be_sent(answer: str) -> None:
-    assert not engine.stays_local("behavioral", PROBE_QUESTION, answer)
+def test_a_probe_story_is_not_flagged(answer: str) -> None:
+    assert not _local(answer, PROBE_QUESTION)
 
 
 @pytest.mark.parametrize("question", PROBE_HISTORY_QUESTIONS)
-def test_every_probe_question_asking_for_history_stays_local(question: str) -> None:
-    assert engine.stays_local("behavioral", question, "I led it.")
+def test_every_probe_question_asking_for_history_is_flagged(question: str) -> None:
+    assert _local("I led it.", question)
 
 
 PROBE_SPOKEN_REPLIES = [
@@ -406,14 +407,14 @@ PROBE2_SENT_ANSWERS = [
 
 
 @pytest.mark.parametrize("answer", PROBE2_LOCAL_ANSWERS)
-def test_every_second_probe_answer_stating_pay_eligibility_or_history_stays_local(
+def test_every_second_probe_answer_stating_pay_eligibility_or_history_is_flagged(
     answer: str,
 ) -> None:
     assert _local(answer, PROBE_QUESTION)
 
 
 @pytest.mark.parametrize("answer", PROBE2_SENT_ANSWERS)
-def test_a_second_probe_story_may_still_be_sent(answer: str) -> None:
+def test_a_second_probe_story_is_not_flagged(answer: str) -> None:
     assert not _local(answer, PROBE_QUESTION)
 
 
@@ -490,5 +491,62 @@ WORDS_THAT_OVER_BLOCK = [
 
 
 @pytest.mark.parametrize("answer", WORDS_THAT_OVER_BLOCK)
-def test_a_story_using_an_eligibility_word_stays_local_on_purpose(answer: str) -> None:
+def test_a_story_using_an_eligibility_word_is_flagged_on_purpose(answer: str) -> None:
     assert _local(answer, PROBE_QUESTION)
+
+
+# --------------------------------------------------------------------------
+# Brief 51: a reason for each flag, and the last probe's cheap wins
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ("I'm on 150 base plus bonus.", "pay"),
+        ("My TC is 250.", "pay"),
+        ("I was quoted 160 by the recruiter.", "pay"),
+        ("I bill 95 an hour.", "pay"),
+        ("I'm happy with my salary.", "pay"),
+        ("I'm on an H-1B.", "work_authorization"),
+        ("My permit runs out in June.", "work_authorization"),
+        ("My visa was stamped last month.", "work_authorization"),
+        ("My petition was approved.", "work_authorization"),
+        ("I have indefinite leave.", "work_authorization"),
+        ("I have full work rights here.", "work_authorization"),
+        ("I can work for any employer.", "work_authorization"),
+        ("Acme 2019/2021, Globex 2021/2024.", "employment_history"),
+        ("Acme '19–'22, Globex '22–'24.", "employment_history"),
+        ("Acme FY19 until FY21, then Globex FY21 to FY24.", "employment_history"),
+        ("Three years at Acme, then two at Globex.", "employment_history"),
+        ("I spent 4 years with a bank before moving to a startup.", "employment_history"),
+        ("My work history is mostly fintech.", "employment_history"),
+    ],
+)
+def test_each_flag_says_why(answer: str, reason: str) -> None:
+    assert engine.flag_reason("behavioral", PROBE_QUESTION, answer) == reason
+
+
+@pytest.mark.parametrize(
+    ("question", "reason"),
+    [
+        ("What are your salary expectations?", "pay"),
+        ("Do you need sponsorship?", "work_authorization"),
+        ("Walk me through your résumé.", "employment_history"),
+        ("Why did you leave your last job?", "employment_history"),
+    ],
+)
+def test_a_question_s_topic_flags_the_answer_whatever_it_says(question: str, reason: str) -> None:
+    assert engine.flag_reason("behavioral", question, "I led it.") == reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "I spent 4 years on the platform team and learned a lot.",
+        "The vendor quoted 3 weeks for the fix.",
+        "We stamp each build with its commit.",
+    ],
+)
+def test_the_cheap_wins_leave_ordinary_stories_unflagged(answer: str) -> None:
+    assert engine.flag_reason("behavioral", PROBE_QUESTION, answer) is None

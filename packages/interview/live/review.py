@@ -1,12 +1,27 @@
-"""Consent-scoped Kaggle content notes for an already completed interview."""
+"""The owner's review of a finished interview with their Kaggle notebook, answer by answer.
+
+Owner's decision (2026-12-15): no filter can keep pay, work authorization or
+employment history away from a model, so the owner approves each answer.
+`candidates` builds, locally, every answer exactly as it would be sent, with
+the filter's reason for starting it unticked (`engine.flag_reason`). The
+preview shows them; `content_review` sends only the answers the owner ticked,
+flagged or not, each with its question when that is the bank's wording.
+
+Every reply is checked here (codex-2's checks, brief 50): a fixed category and
+status, a vetted phrase, an excerpt that is an exact sentence of the answer, a
+coaching question that passes `allowed_followup`, an outline that describes
+structure only, and no §2.2 topic in the note.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import re
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Literal
 
 import structlog
@@ -15,11 +30,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from packages.interview.live import engine
 from packages.interview.live.contracts import (
     MODEL_NOTE_CATEGORIES,
+    CandidateTurn,
     EvaluationNote,
+    FlagReason,
     InterviewerTurn,
     InterviewType,
-    SessionReport,
+    ReviewPreview,
+    ReviewPreviewItem,
 )
+from packages.interview.live.protected import protected_reason
 from packages.llm.privacy import protect_provider
 from packages.llm.structured import StructuredOutputError, complete_structured
 
@@ -27,6 +46,9 @@ log = structlog.get_logger(__name__)
 
 _REVIEW_TIMEOUT_S = 180.0
 _MAX_NOTE_CHARS = 240
+#: The most of an answer, and of its question, that is sent; the preview shows the same cut.
+MAX_ANSWER_CHARS = 4000
+MAX_QUESTION_CHARS = 600
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 # Kaggle makes the content judgments and selects advice. Only these instructions
@@ -96,44 +118,73 @@ class _ReviewReply(BaseModel):
 
 
 @dataclass(frozen=True)
-class ReviewPair:
+class Candidate:
+    """One answer, exactly as it would be sent, built on this machine."""
+
+    answer_id: uuid.UUID
     question_seq: int
-    answer: str
+    #: The question text sent with it, or None when it stays local.
     question: str | None
+    #: The answer text sent, verbatim (cut at MAX_ANSWER_CHARS).
+    answer: str
+    #: The stored transcript the answer was cut from, to notice a correction.
+    transcript: str
+    flag_reason: FlagReason | None
+    #: It already holds model notes, so it is not sent again.
+    reviewed: bool
 
 
-def review_pairs(
-    interview_type: InterviewType, report: SessionReport, asked: Mapping[int, InterviewerTurn]
-) -> tuple[ReviewPair, ...]:
-    pairs = []
-    for item in report.questions:
-        turn = asked.get(item.question_seq)
-        if turn is None or not item.answer or not item.answer.strip():
+def _shared_question(turn: InterviewerTurn) -> str | None:
+    """The review's disclosure covers the bank's own questions only."""
+    if turn.source != "bank" or turn.kind != "question":
+        return None
+    if not engine.shareable_question(turn.question_key):
+        return None
+    return turn.text[:MAX_QUESTION_CHARS]
+
+
+def candidates(
+    interview_type: InterviewType,
+    asked: Mapping[int, InterviewerTurn],
+    answers: Sequence[CandidateTurn],
+) -> tuple[Candidate, ...]:
+    """Every answer with text, in the order given, as the preview shows it."""
+    found = []
+    for answer in answers:
+        turn = asked.get(answer.question_seq)
+        if turn is None or not answer.text.strip():
             continue
-        if engine.stays_local(interview_type, turn.text, item.answer):
-            continue
-        # The review disclosure covers only questions from the bank, narrower
-        # than the live follow-up disclosure. Check the source and shared rule.
-        question = (
-            turn.text[: engine.MAX_REMOTE_QUESTION_CHARS]
-            if turn.source == "bank"
-            and turn.kind == "question"
-            and engine.shareable_question(turn.question_key)
-            else None
+        found.append(
+            Candidate(
+                answer_id=answer.answer_id,
+                question_seq=answer.question_seq,
+                question=_shared_question(turn),
+                answer=answer.text[:MAX_ANSWER_CHARS],
+                transcript=answer.text,
+                flag_reason=engine.flag_reason(interview_type, turn.text, answer.text),
+                reviewed=any(note.source == "model" for note in answer.notes),
+            )
         )
-        pairs.append(
-            ReviewPair(item.question_seq, item.answer[: engine.MAX_REMOTE_ANSWER_CHARS], question)
+    return tuple(found)
+
+
+def preview(found: Sequence[Candidate]) -> ReviewPreview:
+    return ReviewPreview(
+        items=tuple(
+            ReviewPreviewItem(
+                answer_id=c.answer_id,
+                question_seq=c.question_seq,
+                question=c.question,
+                answer=c.answer,
+                flagged=c.flag_reason is not None,
+                flag_reason=c.flag_reason,
+            )
+            for c in found
         )
-    return tuple(pairs)
+    )
 
 
-def is_reviewed(report: SessionReport) -> bool:
-    return any(note.source == "model" for question in report.questions for note in question.notes)
-
-
-def _validated_note(
-    interview_type: InterviewType, pair: ReviewPair, raw: object
-) -> EvaluationNote | None:
+def _validated_note(pair: Candidate, raw: object) -> EvaluationNote | None:
     try:
         draft = _NoteDraft.model_validate(raw)
     except ValidationError:
@@ -159,19 +210,17 @@ def _validated_note(
         if not evidence or evidence not in sentences:
             return None
         detail = f"{detail} Answer excerpt: “{evidence}”"
-    if len(detail) > _MAX_NOTE_CHARS or engine.stays_local(interview_type, detail, detail):
+    if len(detail) > _MAX_NOTE_CHARS or protected_reason(detail) is not None:
         return None
     return EvaluationNote(
         source="model", category=draft.category, status=draft.status, detail=detail
     )
 
 
-def checked_notes(
-    interview_type: InterviewType, pair: ReviewPair, raw_notes: Sequence[object]
-) -> tuple[EvaluationNote, ...]:
+def checked_notes(pair: Candidate, raw_notes: Sequence[object]) -> tuple[EvaluationNote, ...]:
     by_category: dict[str, EvaluationNote] = {}
     for raw in raw_notes:
-        note = _validated_note(interview_type, pair, raw)
+        note = _validated_note(pair, raw)
         if note is not None:
             by_category.setdefault(note.category, note)
     if not any(
@@ -185,21 +234,22 @@ def checked_notes(
 
 
 async def content_review(
-    interview_type: InterviewType, report: SessionReport, asked: Mapping[int, InterviewerTurn]
-) -> SessionReport:
-    """Review eligible pairs and assemble a result only after all calls complete."""
-    if is_reviewed(report):
-        return report
-    pairs = review_pairs(interview_type, report, asked)
-    if not pairs:
-        return report
+    ticked: Sequence[Candidate],
+) -> dict[uuid.UUID, tuple[EvaluationNote, ...]]:
+    """Kaggle's checked notes for the answers the owner ticked, by answer id.
 
-    additions: dict[int, tuple[EvaluationNote, ...]] = {}
+    Sends each answer, and its question when it is shareable; nothing else.
+    Raises ReviewUnavailable when Kaggle cannot complete every call, so a
+    partial review is never saved. A reply that is not valid JSON, or whose
+    notes all fail the checks, adds nothing for that answer.
+    """
+    added: dict[uuid.UUID, tuple[EvaluationNote, ...]] = {}
+    started = perf_counter()
     try:
         # KaggleProvider.complete checks readiness before sending each prompt.
         async with asyncio.timeout(_REVIEW_TIMEOUT_S):
             provider = protect_provider(engine.kaggle_provider())
-            for pair in pairs:
+            for pair in ticked:
                 sent = {"answer": pair.answer}
                 if pair.question is not None:
                     sent["question"] = pair.question
@@ -214,26 +264,19 @@ async def content_review(
                     )
                 except StructuredOutputError:
                     continue
-                notes = checked_notes(interview_type, pair, reply.notes)
+                notes = checked_notes(pair, reply.notes)
                 if notes:
-                    additions[pair.question_seq] = notes
+                    added[pair.answer_id] = notes
     except Exception as exc:
         # Transport and validation errors may carry a prompt or a private URL.
         log.warning("interview_live_review_failed", error_type=type(exc).__name__)
         raise ReviewUnavailable from None
-
-    if not additions:
-        return report
-    return report.model_copy(
-        update={
-            "questions": tuple(
-                question.model_copy(
-                    update={"notes": (*question.notes, *additions[question.question_seq])}
-                )
-                if question.question_seq in additions
-                else question
-                for question in report.questions
-            ),
-            "used_remote_ai": True,
-        }
+    log.info(
+        "interview_live_review",
+        sent=len(ticked),
+        flagged_sent=sum(1 for pair in ticked if pair.flag_reason is not None),
+        noted=len(added),
+        sent_chars=sum(len(pair.answer) + len(pair.question or "") for pair in ticked),
+        model_ms=round((perf_counter() - started) * 1000),
     )
+    return added

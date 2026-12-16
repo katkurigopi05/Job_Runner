@@ -335,7 +335,8 @@ def next_steps(notes: Iterable[EvaluationNote], answered: int) -> tuple[Evaluati
     marked: Counter[tuple[str, str]] = Counter()
     flagged: set[tuple[str, str]] = set()
     for note in notes:
-        if note.category in SESSION_CATEGORIES:
+        # A review's notes stay with their answer; next steps come from this machine.
+        if note.category in SESSION_CATEGORIES or note.source == "model":
             continue
         if note.status in {"warn", "flag"}:
             marked[(note.source, note.category)] += 1

@@ -22,7 +22,7 @@ from httpx import AsyncClient, Response
 
 from apps.api.main import app
 from apps.api.routers import interview_live
-from packages.core.models import Application, Candidate, Profile, Project, Resume, User
+from packages.core.models import Application, Candidate, Posting, Profile, Project, Resume, User
 from packages.core.models_interview import InterviewPlan, InterviewRound
 from packages.core.models_interview_live import InterviewLiveTurn
 from packages.interview.live.contracts import FinalTranscript, get_transcriber
@@ -268,3 +268,28 @@ async def owner_material(live: Live) -> dict[str, uuid.UUID]:
         session.add(plan)
         await session.commit()
         return {"resume": resume.id, "plan": plan.id, "application": application.id}
+
+
+POSTING_TITLE = "Senior Platform Engineer"
+POSTING_DESCRIPTION = (
+    "You will own our Kafka ingestion pipeline and its on-call rotation. Visa sponsorship "
+    "is available. The salary range is $150,000 to $180,000. Work authorization required."
+)
+
+
+async def owner_material_with_posting(
+    live: Live, description: str | None = POSTING_DESCRIPTION
+) -> dict[str, uuid.UUID]:
+    """The owner's material, its application now pointing at a posting."""
+    ids = await owner_material(live)
+    async with live.maker() as session:
+        row = Posting(
+            url="https://example.com/job", title=POSTING_TITLE, description_raw=description
+        )
+        session.add(row)
+        await session.flush()
+        application = await session.get(Application, ids["application"])
+        assert application is not None
+        application.posting_id = row.id
+        await session.commit()
+    return ids

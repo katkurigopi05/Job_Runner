@@ -1,20 +1,20 @@
-"""What a live interview keeps off the network, and what Kaggle's reply may be.
+"""Which answers the review pre-unticks, and what Kaggle's reply may be.
 
-Both checks run in code around the one remote call the live interview makes,
-the follow-up's wording (`engine.remote_followup`), and both fail closed: a
-case they refuse is asked by the local template.
-
-- `stays_local` runs before any provider is built. It is the lead's reading of
-  §2.2 for a mock interview (briefs 43, 46 and 47, decided 2026-12-15).
-  Eligibility is read by word, pay by a money word near an amount, and
-  employment history by two dated spans or two dated employment mentions, or
-  by a question asking for it. An ordinary story that mentions one employer,
-  or one year, is not local, or no follow-up would ever be remote. The shared
-  matcher (`apps/api/protected_questions.py`) supplies the topic words. The
-  interview's own patterns sit here beside it.
-- `allowed_followup` validates the reply positively: one sentence that opens
-  with an interrogative and ends with its only question mark, with no premise
-  about the candidate, no praise and no protected topic.
+- `flag_reason` is a filter, not a promise (owner, 2026-12-15). Three rounds of
+  probes showed that no wording filter keeps pay, work authorization or
+  employment history from a model: the last round leaked 32 of 60 fresh
+  wordings. So the owner approves each answer on the review's preview, which
+  shows the exact text. This only decides which answers start unticked, and
+  says why: pay, work_authorization or employment_history. It reads
+  eligibility by word, pay by a money word near an amount, and history by two
+  dated spans, two dated employment mentions, a sequence of tenures, or a
+  question asking for it (briefs 43, 46, 47 and 51). The shared matcher
+  (`apps/api/protected_questions.py`) supplies the topic words.
+- `allowed_followup` validates a model's question positively: one sentence that
+  opens with an interrogative and ends with its only question mark, with no
+  premise about the candidate, no praise and no protected topic. It checks the
+  posting's questions and the review's coaching questions.
+- `shareable_question` says which question texts a review may send.
 
 Moved out of `engine.py`, which re-exports the three public names.
 """
@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 
 from apps.api.protected_questions import names_a_protected_topic, touches_a_protected_topic
-from packages.interview.live.contracts import InterviewType
+from packages.interview.live.contracts import FlagReason, InterviewType
 
 #: The longest follow-up from Kaggle that is spoken, in words and in characters.
 MAX_FOLLOWUP_WORDS = 30
@@ -50,7 +50,8 @@ _MONEY = re.compile(
 _ELIGIBILITY = re.compile(
     r"\b(?:visas?|passports?|citizens?|citizenship|nationals?|nationality|naturali[sz]\w*"
     r"|pr|green[\s-]?cards?|blue[\s-]?cards?|permanent(?:ly)? resid\w*|residency"
-    r"|residence permits?|work permits?|ead|opt|cpt|tn|ilr"
+    r"|residence permits?|work permits?|permits?|ead|opt|cpt|tn|ilr|stamped"
+    r"|petitions?|indefinite leave|work rights|any employer"
     r"|h[\s-]?(?:1|one)[\s-]?b|[lo][\s-]?(?:1|one)|h[\s-]?4|j[\s-]?1|e[\s-]?3"
     r"|sponsor\w*|immigra\w*|asylum|refugees?|settled status|leave to remain"
     r"|(?:authori[sz]ed|eligible|allowed|permitted|entitled|cleared) to work|right to work"
@@ -108,14 +109,15 @@ def _words(text: str) -> frozenset[str]:
 #: Words that are pay beside any amount.
 _STRONG_MONEY = _words(
     "salary salaries pay pays paid paying comp compensation bonus bonuses equity offer offers"
-    " offered ctc take-home wage wages stipend lpa tax taxes pre-tax pretax"
+    " offered ctc tc take-home wage wages stipend lpa tax taxes pre-tax pretax"
 )
 #: Words that are pay beside an amount only when the amount is not counting
 #: something: "I'm on 150" is pay, "I worked on 3 services" is a story. Preceded by
 #: "my" or "total" ("my base", "total package") they are strong.
 _WEAK_MONEY = _words(
     "package base rate earn earns earning earned make makes making get gets getting got on at"
-    " bring brings clear clears cleared give gives gave giving offering"
+    " bring brings clear clears cleared give gives gave giving offering quoted bill bills"
+    " billed billing"
 )
 _SMALL_NUMBERS = _words(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
@@ -254,49 +256,89 @@ _MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 )
+#: A year as written in a span: "2019", "'19", "FY19", "FY2019".
+_YEARISH = r"(?:(?:19|20)\d{2}|'\d{2}|fy\s?'?(?:19|20)?\d{2})"
 #: A dated span: "2019-2022", "2024 to present", "Jan 2019 to Mar 2022",
-#: "March 2019 – June 2022". Two of them make an employment history.
+#: "March 2019 – June 2022", "'19–'22", "FY19/FY22". Two of them make an
+#: employment history.
 _YEAR_RANGE = re.compile(
-    rf"\b(?:19|20)\d{{2}}\s*(?:-|–|—|to|until|till|through|thru)\s*"
-    rf"(?:{_MONTH}\s+)?(?:(?:19|20)\d{{2}}|present|now|today|current)\b",
+    rf"(?<!\w){_YEARISH}\s*(?:-|–|—|/|to|until|till|through|thru)\s*"
+    rf"(?:{_MONTH}\s+)?(?:{_YEARISH}|present|now|today|current)\b",
+    re.I,
+)
+#: Tenures in sequence: "three years at Acme, then two at Globex".
+_TENURES = re.compile(
+    rf"\b(?:\d+|{_NUMBER_WORD}|a few|several|a couple of)\s+(?:years?|yrs?|months?)\s+"
+    r"(?:at|with)\b[^.?!]{0,80}?\b(?:then|before|after that|followed by|and later)\b",
     re.I,
 )
 _SENTENCES = re.compile(r"(?<=[.!?;])\s+")
 
 
-def stays_local(interview_type: InterviewType, question: str, answer: str) -> bool:
-    """Whether §2.2 keeps this follow-up off the network, before any provider is built.
+def flag_reason(interview_type: InterviewType, question: str, answer: str) -> FlagReason | None:
+    """Why the review's preview starts this answer unticked, or None.
 
-    Salary practice always. Otherwise: a question touching pay, eligibility or
-    employment history, or asking for that history; or an answer stating
-    eligibility or pay, or one that is mainly employers with dates. An ordinary
-    story that mentions an employer ("at my last company we…") may be sent.
+    Salary practice is always pay. Otherwise the question touching pay,
+    eligibility or employment history, or asking for that history; or the
+    answer stating eligibility or pay, or listing employers with dates. An
+    ordinary story that mentions one employer or one year is not flagged.
     """
     if interview_type == "salary_negotiation":
-        return True
-    return _protected_question(question) or _protected_answer(answer)
+        return "pay"
+    return _question_reason(question) or _answer_reason(answer)
 
 
-def _states_eligibility_or_pay(text: str) -> bool:
-    patterns = (_ELIGIBILITY, _PAY, _MONEY)
-    return any(pattern.search(text) for pattern in patterns) or _pay_in_context(text)
+def protected_reason(text: str) -> FlagReason | None:
+    """A §2.2 topic in a text a model wrote: a review note must have none."""
+    return _question_reason(text) or _answer_reason(text)
 
 
-def _protected_question(text: str) -> bool:
-    """An interviewer's question, ours or Kaggle's, that touches §2.2."""
-    return (
-        touches_a_protected_topic(text)
-        or _states_eligibility_or_pay(text)
-        or _ASKS_FOR_HISTORY.search(text) is not None
-    )
+def _stated_reason(text: str) -> FlagReason | None:
+    if _ELIGIBILITY.search(text):
+        return "work_authorization"
+    if _PAY.search(text) or _MONEY.search(text) or _pay_in_context(text):
+        return "pay"
+    return None
 
 
-def _protected_answer(text: str) -> bool:
-    return (
-        names_a_protected_topic(text)
-        or _states_eligibility_or_pay(text)
-        or _mainly_employers_with_dates(text)
-    )
+#: The shared matcher's topic words, by reason; anything else it matches is history.
+_SHARED_PAY = ("salary", "compensation", "how much should i", "paid")
+_SHARED_AUTHORIZATION = (
+    "work auth",
+    "authorized to work",
+    "authorised to work",
+    "right to work",
+    "sponsor",
+    "visa",
+)
+
+
+def _shared_reason(text: str, matches: bool) -> FlagReason | None:
+    if not matches:
+        return None
+    lowered = text.lower()
+    if any(word in lowered for word in _SHARED_PAY):
+        return "pay"
+    if any(word in lowered for word in _SHARED_AUTHORIZATION):
+        return "work_authorization"
+    return "employment_history"
+
+
+def _question_reason(text: str) -> FlagReason | None:
+    """An interviewer's question, ours or a model's, that touches §2.2."""
+    if reason := _stated_reason(text):
+        return reason
+    if _ASKS_FOR_HISTORY.search(text):
+        return "employment_history"
+    return _shared_reason(text, touches_a_protected_topic(text))
+
+
+def _answer_reason(text: str) -> FlagReason | None:
+    if reason := _stated_reason(text):
+        return reason
+    if _mainly_employers_with_dates(text):
+        return "employment_history"
+    return _shared_reason(text, names_a_protected_topic(text))
 
 
 def _mainly_employers_with_dates(text: str) -> bool:
@@ -305,16 +347,16 @@ def _mainly_employers_with_dates(text: str) -> bool:
     One dated sentence is a story ("I worked at Acme in 2021 on the billing
     migration."), so the half-of-the-sentences rule is gone (brief 47).
     """
-    if len(_YEAR_RANGE.findall(text)) >= 2:
+    if len(_YEAR_RANGE.findall(text)) >= 2 or _TENURES.search(text):
         return True
     sentences = [part for part in _SENTENCES.split(text) if part.strip()]
     dated = sum(len(set(_YEAR.findall(part))) for part in sentences if _EMPLOYED.search(part))
     return dated >= 2
 
 
-#: Question keys whose text is never sent: the owner's own material (a project's
-#: name, a saved plan), and a question Kaggle wrote from the posting, which
-#: neither disclosure lists among what a follow-up or a review sends.
+#: Question keys whose text a review never sends: the owner's own material (a
+#: project's name, a saved plan), and a question Kaggle wrote from the posting,
+#: which the review's disclosure does not list.
 _UNSHARED_SOURCES = ("plan:", "project:", "posting:")
 
 
@@ -442,4 +484,4 @@ def allowed_followup(text: str) -> bool:
         return False
     if _claims_about_the_candidate(line) or _PRAISE.search(line) or _YEAR.search(line):
         return False
-    return not _protected_question(line)
+    return _question_reason(line) is None

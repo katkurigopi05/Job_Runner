@@ -424,7 +424,6 @@ def test_a_followup_rule_fires_once_per_question() -> None:
     followup = _plan([_asked(0, question.key, "I did it.")], memory)
     assert followup is not None and followup.kind == "followup"
     assert followup.question_key == f"{question.key}:followup"
-    assert followup.parent_question == question.text
 
     memory = engine.remember_turn(memory, 2, followup.style, followup.plain)
     after = _plan(
