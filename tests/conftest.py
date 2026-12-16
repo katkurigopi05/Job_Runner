@@ -479,6 +479,8 @@ SHIPPED_DEFAULTS = {
     "TAILOR_SUMMARY": "false",
     # The assistant's search experiment (`.claude/rules/assistant-search.md`).
     "CHAT_SEMANTIC_CANDIDATES": "false",
+    # Corrective RAG: up to two more Kaggle calls a question (`matching/crag.py`).
+    "CHAT_CRAG": "false",
 }
 
 
