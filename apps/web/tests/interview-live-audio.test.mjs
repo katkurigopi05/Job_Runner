@@ -461,4 +461,51 @@ describe("Finding 3: exhausted-retry chunk resends with the same seq or notifies
     assert.equal(queue.isClosed(), true);
     assert.equal(queue.enqueue(new Uint8Array([3])), null);
   });
+
+  test("eviction with 34 backed-up chunks never drops in-flight head or shifts away the wrong chunk", async () => {
+    const headUploadStarted = deferred();
+    const headUploadGate = deferred();
+    const deliveredSeqs = [];
+
+    const queue = new AnswerAudioUploadQueue({
+      uploadChunk: async (seq) => {
+        if (seq === 0) {
+          headUploadStarted.resolve(undefined);
+          await headUploadGate.promise;
+        }
+        deliveredSeqs.push(seq);
+        return {
+          answer_id: "ans-1",
+          seq,
+          text: `chunk ${seq}`,
+          stable_text: "",
+          audio_s: (seq + 1) * 0.6,
+        };
+      },
+      isConflictError: isAudioChunkConflict,
+      isRetryableError: isRetryableAudioError,
+    });
+
+    // Enqueue head chunk 0 and wait until its upload is actively in flight.
+    queue.enqueue(new Uint8Array([0]));
+    await headUploadStarted.promise;
+
+    // Back up 33 more chunks (seqs 1..33; 34 total > default 32-chunk cap) while seq 0 is in flight.
+    for (let seq = 1; seq <= 33; seq += 1) {
+      queue.enqueue(new Uint8Array([seq]));
+    }
+
+    // Seqs 1 and 2 (oldest queued non-in-flight chunks) were evicted; seq 0 stays at head.
+    assert.deepEqual(queue.getPendingSeqs(), [0, ...Array.from({ length: 31 }, (_, i) => i + 3)]);
+
+    // Now let the in-flight head upload succeed and drain the remaining queued chunks.
+    headUploadGate.resolve(undefined);
+    const summary = await queue.drainBeforeFinalize();
+
+    const expectedDelivered = [0, ...Array.from({ length: 31 }, (_, i) => i + 3)];
+    assert.deepEqual(deliveredSeqs, expectedDelivered);
+    assert.equal(summary.deliveredCount, 32);
+    assert.deepEqual(summary.lostSeqs, [1, 2]);
+    assert.equal(summary.closedByConflict, false);
+  });
 });

@@ -60,6 +60,7 @@ export class AnswerAudioUploadQueue {
   private pending: PendingChunk[] = [];
   private droppedSeqs: number[] = [];
   private deliveredCount = 0;
+  private inFlight: PendingChunk | null = null;
   private draining: Promise<void> | null = null;
   private closed = false;
   private aborted = false;
@@ -76,10 +77,18 @@ export class AnswerAudioUploadQueue {
     const seq = this.nextSeq;
     this.nextSeq += 1;
     if (this.pending.length >= this.maxPendingChunks) {
-      const evicted = this.pending.shift();
-      if (evicted) {
-        this.droppedSeqs.push(evicted.seq);
+      // Never evict pending[0] while it is actively uploading in flight.
+      const evictIndex = this.inFlight !== null && this.pending[0] === this.inFlight ? 1 : 0;
+      if (evictIndex < this.pending.length) {
+        const [evicted] = this.pending.splice(evictIndex, 1);
+        if (evicted) {
+          this.droppedSeqs.push(evicted.seq);
+          this.options.onChunksLost?.(this.getLostSeqs());
+        }
+      } else {
+        this.droppedSeqs.push(seq);
         this.options.onChunksLost?.(this.getLostSeqs());
+        return seq;
       }
     }
     this.pending.push({ seq, pcm });
@@ -117,6 +126,7 @@ export class AnswerAudioUploadQueue {
 
   abort(): void {
     this.aborted = true;
+    this.inFlight = null;
     this.pending.length = 0;
     this.controller.abort();
   }
@@ -148,9 +158,17 @@ export class AnswerAudioUploadQueue {
     return run;
   }
 
+  private removePending(target: PendingChunk): boolean {
+    const index = this.pending.indexOf(target);
+    if (index === -1) return false;
+    this.pending.splice(index, 1);
+    return true;
+  }
+
   private async drainLoop(): Promise<void> {
     while (!this.closed && !this.aborted && this.pending.length > 0) {
       const head = this.pending[0];
+      this.inFlight = head;
       try {
         const partial = await this.options.uploadChunk(head.seq, head.pcm, this.controller.signal, {
           onAttemptFailed: (_attempt, _err, exhausted) => {
@@ -164,7 +182,7 @@ export class AnswerAudioUploadQueue {
           },
         });
         if (this.closed || this.aborted) return;
-        this.pending.shift();
+        this.removePending(head);
         this.deliveredCount += 1;
         if (this.hadOfflineFailure) {
           this.hadOfflineFailure = false;
@@ -183,7 +201,7 @@ export class AnswerAudioUploadQueue {
           return;
         }
         if (!this.options.isRetryableError(err)) {
-          this.pending.shift();
+          this.removePending(head);
           this.droppedSeqs.push(head.seq);
           this.options.onChunksLost?.(this.getLostSeqs());
           continue;
@@ -193,6 +211,10 @@ export class AnswerAudioUploadQueue {
         this.hadOfflineFailure = true;
         this.options.onConnectionStatus?.("offline");
         break;
+      } finally {
+        if (this.inFlight === head) {
+          this.inFlight = null;
+        }
       }
     }
   }
