@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Application, Project, Resume
+from packages.core.models import Application, Posting, Project, Resume
 from packages.core.models_interview import InterviewPlan, InterviewRound
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview.live import engine
@@ -324,6 +324,22 @@ async def missing_reference(db: AsyncSession, config: SessionCreate) -> str | No
         if ref is not None and await db.get(model, ref) is None:
             return name
     return None
+
+
+async def posting_text(db: AsyncSession, application_id: uuid.UUID) -> tuple[str, str] | None:
+    """The application's posting title and description, or None without a description.
+
+    These two columns are all the posting questions send (`engine.posting_questions`).
+    """
+    query = (
+        select(Posting.title, Posting.description_raw)
+        .join(Application, Application.posting_id == Posting.id)
+        .where(Application.id == application_id)
+    )
+    found = (await db.execute(query)).one_or_none()
+    if found is None or not (found.description_raw or "").strip():
+        return None
+    return found.title or "", found.description_raw
 
 
 async def plan_progress(db: AsyncSession, config: SessionCreate) -> dict[str, Any] | None:

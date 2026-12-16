@@ -312,13 +312,15 @@ def _mainly_employers_with_dates(text: str) -> bool:
     return dated >= 2
 
 
-#: Question keys whose text holds the owner's own material: a project's name, a saved plan.
-_PRIVATE_SOURCES = ("plan:", "project:")
+#: Question keys whose text is never sent: the owner's own material (a project's
+#: name, a saved plan), and a question Kaggle wrote from the posting, which
+#: neither disclosure lists among what a follow-up or a review sends.
+_UNSHARED_SOURCES = ("plan:", "project:", "posting:")
 
 
 def shareable_question(question_key: str) -> bool:
     """A question the disclosure covers: the bank's wording or a résumé section heading."""
-    return not question_key.startswith(_PRIVATE_SOURCES)
+    return not question_key.startswith(_UNSHARED_SOURCES)
 
 
 # --------------------------------------------------------------------------

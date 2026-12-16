@@ -32,7 +32,7 @@ Level = Literal["easy", "medium", "hard"]
 #: result. concept / design: technical reasoning. conversation: an exchange
 #: with no story to tell (motivation, negotiation).
 Style = Literal["intro", "story", "concept", "design", "conversation"]
-Source = Literal["bank", "plan", "resume", "project"]
+Source = Literal["bank", "plan", "resume", "project", "posting"]
 
 LEVELS: tuple[Level, ...] = get_args(Level)
 
@@ -376,6 +376,25 @@ def plan_questions(progress: Mapping[str, Any] | None) -> list[Question]:
         )
         for text in cleaned
         if len(text) <= MAX_PLAN_QUESTION_CHARS
+    ]
+
+
+def posting_questions(texts: Iterable[str]) -> list[Question]:
+    """Questions the owner's Kaggle notebook wrote from the application's posting.
+
+    Already validated by `engine.posting_questions` and kept in the session's
+    memory as text, so each `next` builds the same questions with the same keys.
+    """
+    return [
+        Question(
+            key=f"posting:{_digest(text)}",
+            text=text,
+            topic="the job posting",
+            difficulty="medium",
+            style="story" if text.lower().startswith(_STORY_OPENERS) else "concept",
+            source="posting",
+        )
+        for text in dict.fromkeys(" ".join(t.split()) for t in texts if t.strip())
     ]
 
 

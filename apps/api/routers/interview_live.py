@@ -1,10 +1,11 @@
 """The live mock interview's session routes (docs/implementation/LIVE_INTERVIEW_CONTRACT.md).
 
-Everything here runs on this machine except one optional call: a follow-up
-worded by the owner's Kaggle notebook, made only when the owner ticked remote
-AI for the session, and sending only the question and the answer's transcript
-(`engine.remote_followup`). Logs carry ids, lengths and timings, never what
-was said.
+Everything here runs on this machine except two optional calls to the owner's
+Kaggle notebook, made only when the owner ticked remote AI for the session: a
+follow-up's wording, sending only the question and the answer's transcript
+(`engine.remote_followup`), and, for a session started from an application,
+questions from the posting, sending only its title and description, once
+(`posting.prepare`). Logs carry ids, lengths and timings, never what was said.
 
 `next` and `finalize` for one session are serialized in this process by a
 per-session lock, so a retried request waits and then finds what the first
@@ -41,7 +42,7 @@ from apps.api.routers.interview_live_guard import (
 from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, notes, store
+from packages.interview.live import engine, notes, posting, store
 from packages.interview.live.contracts import (
     AnswerFinalize,
     CandidateTurn,
@@ -183,6 +184,7 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
     row = store.new_session(body, engine.initial_level(body.difficulty), now)
     db.add(row)
     await db.commit()
+    await posting.prepare(db, row.id)  # one Kaggle call, only with remote_ai and an application
     log.info(
         "interview_live_created",
         session_id=str(row.id),
@@ -280,7 +282,8 @@ async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list
         if "project" in sources:
             candidate = resume.candidate_id if resume is not None else None
             found["project"] = project_questions(await store.project_names(db, candidate))
-    return [q for source in sources for q in found.get(source, [])]
+    personal = [q for source in sources for q in found.get(source, [])]
+    return posting.merged(row.memory or {}, config.interview_type, personal)
 
 
 def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:

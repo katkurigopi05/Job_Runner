@@ -81,6 +81,11 @@ REMOTE_TIMEOUT_S = 20.0
 MAX_REMOTE_ANSWER_CHARS = 4000
 MAX_REMOTE_QUESTION_CHARS = 600
 REMOTE_MAX_TOKENS = 200
+#: Questions written from the posting: how many are kept, and how much is sent.
+MAX_POSTING_QUESTIONS = 3
+MAX_POSTING_TITLE_CHARS = 300
+MAX_POSTING_DESCRIPTION_CHARS = 8000
+POSTING_MAX_TOKENS = 400
 #: Interview types whose every question asks what came of the work.
 OUTCOME_TYPES: frozenset[InterviewType] = frozenset(
     {"behavioral", "project_deep_dive", "leadership"}
@@ -95,6 +100,8 @@ REMOTE_DISCLOSURE = RemoteDisclosure(
         "is not sent.",
         "The interviewer style you picked, and why a follow-up is asked "
         "(for example, that the answer was brief).",
+        "The job posting's title and description, when the interview is started from an "
+        "application: once, at the start, to write up to three questions from it.",
     ),
     never_sends=(
         "Audio or video.",
@@ -632,6 +639,57 @@ async def remote_followup(
     if not allowed_followup(reply):
         raise UnusableReply("not one plain question")
     return reply
+
+
+_POSTING_SYSTEM = (
+    "You are preparing a mock job interview from a job posting. Write up to three "
+    "interview questions about the work this posting describes. Each must be one short "
+    "question of at most 25 words, beginning with What, How, Why, When, Which, Who, Tell "
+    "me, Walk me through, or Can, Could or Would you, in one plain clause with no commas, "
+    "dashes or dates. Do not assume anything about the candidate, and never ask about "
+    "pay, salary, benefits, work authorization, visas, sponsorship or past employers, "
+    "even when the posting mentions them."
+)
+
+
+class PostingQuestions(BaseModel):
+    #: Bounded loosely here; `allowed_followup` decides what may be asked.
+    questions: list[str] = Field(max_length=10)
+
+
+async def posting_questions(title: str, description: str) -> tuple[str, ...]:
+    """Up to MAX_POSTING_QUESTIONS questions from the posting's title and description.
+
+    Sends those two fields and nothing else: no résumé, plan, profile or
+    answer. Each question must pass `allowed_followup`, which refuses one
+    about pay, sponsorship or work authorization even when the posting
+    mentions them. Raises one of REMOTE_FAILURES when Kaggle does not answer,
+    and UnusableReply when its answer is malformed or holds no usable
+    question; the caller falls back to the bank either way.
+    """
+    provider = protect_provider(kaggle_provider())
+    sent = {
+        "title": " ".join(title.split())[:MAX_POSTING_TITLE_CHARS],
+        "description": description[:MAX_POSTING_DESCRIPTION_CHARS],
+    }
+    try:
+        async with asyncio.timeout(REMOTE_TIMEOUT_S):
+            result = await complete_structured(
+                provider,
+                json.dumps(sent, ensure_ascii=False),
+                PostingQuestions,
+                system=_POSTING_SYSTEM,
+                max_retries=0,
+                max_tokens=POSTING_MAX_TOKENS,
+            )
+    except StructuredOutputError:
+        raise UnusableReply("not a list of questions") from None
+    kept = dict.fromkeys(
+        line for line in (" ".join(q.split()) for q in result.questions) if allowed_followup(line)
+    )
+    if not kept:
+        raise UnusableReply("no usable question")
+    return tuple(kept)[:MAX_POSTING_QUESTIONS]
 
 
 def kaggle_configuration() -> str:
