@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import { InterviewCoachReportView } from "@/components/interview-coach-report";
 import {
   STARTER_QUESTIONS,
@@ -70,6 +70,8 @@ export function InterviewCoachWorkspace({
   const [recording, setRecording] = useState<boolean>(false);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [analyzingMedia, setAnalyzingMedia] = useState<boolean>(false);
+  const [useKaggle, setUseKaggle] = useState(false);
+  const sharingDescriptionId = useId();
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -88,6 +90,7 @@ export function InterviewCoachWorkspace({
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const sampledLightingsRef = useRef<LightingLabel[]>([]);
+  const mediaCapturedRef = useRef<boolean>(false);
   const reportAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const loadData = useCallback(async () => {
@@ -130,7 +133,12 @@ export function InterviewCoachWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    setUseKaggle(false);
+  }, [applicationId, planId]);
+
   function pickApplication(appId: string) {
+    setUseKaggle(false);
     setSelectedAppId(appId);
     const app = context?.applications.find((item) => item.id === appId);
     if (!app) return;
@@ -144,6 +152,7 @@ export function InterviewCoachWorkspace({
   }
 
   function chooseQuestion(q: string, explicitType?: QuestionType) {
+    setUseKaggle(false);
     setQuestion(q);
     setQuestionType(explicitType ?? inferQuestionType(q));
   }
@@ -211,8 +220,35 @@ export function InterviewCoachWorkspace({
     setRecording(false);
   }
 
+  function setFieldResetConsent<T>(setter: (value: T) => void, value: T) {
+    setter(value);
+    setUseKaggle(false);
+  }
+
+  function clearMediaSignals() {
+    mediaCapturedRef.current = false;
+    setWords([]);
+    setMediaMetrics({});
+    setMediaNotes([]);
+    setManualDuration("");
+    setManualEyeContact("");
+    setManualVolume("");
+    setManualLighting("");
+  }
+
+  function handleTranscriptChange(next: string) {
+    setTranscript(next);
+    setUseKaggle(false);
+    if (mediaCapturedRef.current) {
+      clearMediaSignals();
+    } else {
+      setWords([]);
+    }
+  }
+
   async function processRecordedBlob(blob: Blob, filename: string) {
     if (blob.size === 0) return;
+    setUseKaggle(false);
     setAnalyzingMedia(true);
     try {
       const analysis = await analyzeCoachMedia(blob, filename);
@@ -224,26 +260,19 @@ export function InterviewCoachWorkspace({
         ...analysis.metrics,
         lighting: analysis.metrics.lighting ?? browserLighting ?? null,
       };
+      mediaCapturedRef.current = true;
       setMediaMetrics(mergedMetrics);
-      if (analysis.transcript.trim()) {
-        setTranscript(analysis.transcript);
-      }
-      if (analysis.words.length > 0) {
-        setWords(analysis.words);
-      }
+      setTranscript(analysis.transcript);
+      setWords(analysis.words);
       setMediaNotes(analysis.notes);
-      if (mergedMetrics.duration_sec) {
-        setManualDuration(String(mergedMetrics.duration_sec));
-      }
-      if (mergedMetrics.volume) {
-        setManualVolume(mergedMetrics.volume);
-      }
-      if (mergedMetrics.lighting) {
-        setManualLighting(mergedMetrics.lighting);
-      }
-      if (mergedMetrics.eye_contact_pct !== undefined && mergedMetrics.eye_contact_pct !== null) {
-        setManualEyeContact(String(mergedMetrics.eye_contact_pct));
-      }
+      setManualDuration(mergedMetrics.duration_sec ? String(mergedMetrics.duration_sec) : "");
+      setManualVolume(mergedMetrics.volume ?? "");
+      setManualLighting(mergedMetrics.lighting ?? "");
+      setManualEyeContact(
+        mergedMetrics.eye_contact_pct !== undefined && mergedMetrics.eye_contact_pct !== null
+          ? String(mergedMetrics.eye_contact_pct)
+          : "",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -255,6 +284,7 @@ export function InterviewCoachWorkspace({
     const file = ev.target.files?.[0];
     if (!file) return;
     setError("");
+    sampledLightingsRef.current = [];
     await processRecordedBlob(file, file.name);
     ev.target.value = "";
   }
@@ -265,6 +295,7 @@ export function InterviewCoachWorkspace({
       setError("Record or enter an answer transcript before requesting a coached review.");
       return;
     }
+    setUseKaggle(false);
     setSubmitting(true);
     try {
       const metricsPayload: CoachMetrics = { ...mediaMetrics };
@@ -286,6 +317,7 @@ export function InterviewCoachWorkspace({
       );
 
       const attempt = await submitCoachReview({
+        use_kaggle: useKaggle,
         question: question.trim() || "Tell me about yourself.",
         question_type: questionType,
         target_role: targetRole.trim() || null,
@@ -316,13 +348,9 @@ export function InterviewCoachWorkspace({
   }
 
   function handleRetake() {
+    setUseKaggle(false);
     setTranscript("");
-    setWords([]);
-    setMediaMetrics({});
-    setManualDuration("");
-    setManualEyeContact("");
-    setManualVolume("");
-    setManualLighting("");
+    clearMediaSignals();
     setCurrentAttempt(null);
   }
 
@@ -330,6 +358,7 @@ export function InterviewCoachWorkspace({
     setError("");
     try {
       const loaded = await fetchCoachAttempt(id);
+      setUseKaggle(false);
       setCurrentAttempt(loaded);
       setQuestion(loaded.question);
       setQuestionType(loaded.question_type);
@@ -359,15 +388,10 @@ export function InterviewCoachWorkspace({
             </p>
           </div>
           {context ? (
-            <span
-              className={`rounded-md px-2.5 py-1 font-mono text-xs ${
-                context.kaggle_35b.ready
-                  ? "bg-go-soft text-go"
-                  : "bg-attn-soft text-attn-text"
-              }`}
-              title={context.kaggle_35b.detail}
-            >
-              {context.kaggle_35b.label}: {context.kaggle_35b.ready ? "ready" : "offline (local metrics active)"}
+            <span className="text-xs text-ink-soft" title={context.kaggle_35b.detail}>
+              {context.kaggle_35b.state === "unconfigured"
+                ? "Kaggle setup needed for AI feedback"
+                : "Kaggle configured"}
             </span>
           ) : null}
         </div>
@@ -395,7 +419,7 @@ export function InterviewCoachWorkspace({
               <select
                 className={field}
                 value={selectedResumeId}
-                onChange={(e) => setSelectedResumeId(e.target.value)}
+                onChange={(e) => setFieldResetConsent(setSelectedResumeId, e.target.value)}
               >
                 <option value="">Default candidate résumé</option>
                 {context.resumes.map((res) => (
@@ -426,7 +450,7 @@ export function InterviewCoachWorkspace({
             <select
               className={field}
               value={questionType}
-              onChange={(e) => setQuestionType(e.target.value as QuestionType)}
+              onChange={(e) => setFieldResetConsent(setQuestionType, e.target.value as QuestionType)}
             >
               <option value="intro">Intro</option>
               <option value="behavioral">Behavioral (STAR · up to 140 s)</option>
@@ -474,7 +498,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   value={targetRole}
                   maxLength={200}
-                  onChange={(e) => setTargetRole(e.target.value)}
+                  onChange={(e) => setFieldResetConsent(setTargetRole, e.target.value)}
                   placeholder="e.g. Senior Backend Engineer"
                 />
               </label>
@@ -484,7 +508,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   rows={3}
                   value={jobDescription}
-                  onChange={(e) => setJobDescription(e.target.value)}
+                  onChange={(e) => setFieldResetConsent(setJobDescription, e.target.value)}
                   placeholder="Paste job requirements to score Alignment with Role..."
                 />
               </label>
@@ -494,7 +518,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   rows={3}
                   value={candidateProfile}
-                  onChange={(e) => setCandidateProfile(e.target.value)}
+                  onChange={(e) => setFieldResetConsent(setCandidateProfile, e.target.value)}
                   placeholder="Optional résumé facts the optimized answer is allowed to cite..."
                 />
               </label>
@@ -612,7 +636,7 @@ export function InterviewCoachWorkspace({
               className={field}
               rows={5}
               value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
+              onChange={(e) => handleTranscriptChange(e.target.value)}
               placeholder="Speak with the recorder above or type/paste your verbatim interview answer (including any ums or filler phrases)..."
             />
           </label>
@@ -684,6 +708,25 @@ export function InterviewCoachWorkspace({
             </p>
           ) : null}
 
+          <div className="space-y-1 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={useKaggle}
+                disabled={submitting || analyzingMedia || recording}
+                aria-describedby={sharingDescriptionId}
+                onChange={(e) => setUseKaggle(e.target.checked)}
+              />
+              Send this answer to my Kaggle notebook for AI feedback
+            </label>
+            <p id={sharingDescriptionId} className="text-xs text-ink-soft">
+              This sends the question, answer transcript, and up to 6,000 characters of the selected
+              or submitted résumé or profile text. It also sends the role, job description excerpt, word timings,
+              and current and prior attempt metrics when available. Audio, video, and recruiter mail
+              are never sent.
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -691,7 +734,7 @@ export function InterviewCoachWorkspace({
               onClick={() => void runCoachReview()}
               className={primaryBtn}
             >
-              {submitting ? "Scoring with Qwen4 35B-A3B…" : "Get 14-category coached review"}
+              {submitting ? "Reviewing answer…" : "Get 14-category coached review"}
             </button>
             {currentAttempt ? (
               <button type="button" onClick={handleRetake} className={secondaryBtn}>
