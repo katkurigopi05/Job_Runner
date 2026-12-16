@@ -14,7 +14,6 @@ import {
   MAX_DURATION_MINUTES,
   MIN_DURATION_MINUTES,
   MODE_LABELS,
-  disclosureSendsForSetup,
   type Difficulty,
   type FeedbackMode,
   type InterviewType,
@@ -109,12 +108,6 @@ export function SetupPanel({
   const micPercent = Math.min(100, Math.round(micTestLevel * 300));
   const remoteAvailable = Boolean(readiness?.remote_available);
   const remoteCheckboxDisabled = !remoteAvailable || !disclosureRead;
-  const disclosureSends = readiness
-    ? disclosureSendsForSetup(readiness.disclosure, {
-        applicationSelected: Boolean(applicationId),
-        remoteAi,
-      })
-    : [];
 
   function choosePreset(minutes: number) {
     setDurationMinutes(minutes);
@@ -311,13 +304,7 @@ export function SetupPanel({
             <select
               className={fieldClass}
               value={applicationId}
-              onChange={(e) => {
-                const next = e.target.value;
-                setApplicationId(next);
-                if (next && remoteAi) {
-                  setDisclosureOpen(true);
-                }
-              }}
+              onChange={(e) => setApplicationId(e.target.value)}
             >
               <option value="">Standalone practice</option>
               {applications.map((app) => (
@@ -497,8 +484,8 @@ export function SetupPanel({
           <div>
             <h2 className="text-base font-medium text-ink">Local readiness & remote AI consent</h2>
             <p className="mt-1 text-sm text-ink-soft">
-              Transcription and rule-based notes run locally by default. Remote AI is opt-in per
-              session.
+              Transcription, follow-ups, and rule-based notes always run locally. Remote AI is
+              opt-in per session for posting questions only.
             </p>
           </div>
           {readinessLoading ? (
@@ -573,7 +560,7 @@ export function SetupPanel({
                 <div>
                   <p className="text-xs font-medium text-ink">Sends</p>
                   <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
-                    {disclosureSends.map((line, index) => (
+                    {readiness.disclosure.sends.map((line, index) => (
                       <li key={index}>{line}</li>
                     ))}
                   </ul>
@@ -599,17 +586,15 @@ export function SetupPanel({
               type="checkbox"
               checked={remoteAi}
               disabled={remoteCheckboxDisabled}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setRemoteAi(checked);
-                if (checked && applicationId) {
-                  setDisclosureOpen(true);
-                }
-              }}
+              onChange={(e) => setRemoteAi(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-rule accent-brand disabled:opacity-50"
             />
             <span>
-              Enable remote AI (Kaggle) for follow-ups and evaluation notes in this session
+              Enable remote AI (Kaggle): write questions from the job posting (title and
+              description) only
+              <span className="block text-xs text-ink-faint">
+                Answers are never sent during the interview; follow-ups stay on this machine.
+              </span>
               {!remoteAvailable && readiness ? (
                 <span className="block text-xs text-ink-faint">
                   Kaggle is currently {readiness.kaggle_state}; session will run locally.

@@ -6,6 +6,8 @@
  * local API and are never persisted or logged.
  */
 
+import type { ReviewPreview, ReviewRequest } from "@/lib/interview-live-review";
+
 export type InterviewType =
   | "recruiter_screen"
   | "hr"
@@ -195,30 +197,6 @@ export interface RemoteDisclosure {
   never_sends: string[];
 }
 
-export const MODEL_NOTE_CATEGORIES = ["depth", "relevance", "answered", "outline"] as const;
-export type ModelNoteCategory = (typeof MODEL_NOTE_CATEGORIES)[number];
-
-export const POSTING_DISCLOSURE_LINE =
-  "the job posting's title and description, when the interview is started from an application";
-
-export const DEFAULT_REVIEW_DISCLOSURE: RemoteDisclosure = {
-  provider: "kaggle",
-  sends: [
-    "each answer's transcript, as text",
-    "the question it answered, when it is a question from the question bank",
-  ],
-  never_sends: [
-    "audio or video",
-    "answers about work authorization, sponsorship, salary or employment history",
-    "questions built from your plans, résumé or project names",
-    "résumé text, recruiter mail, profile answers or contact details",
-  ],
-};
-
-export interface ReviewRequest {
-  consent: true;
-}
-
 export interface Readiness {
   whisper_model: string;
   whisper_loaded: boolean;
@@ -339,50 +317,6 @@ export const VOLUME_LABELS: Record<VolumeLabel, string> = {
   clipping: "Clipping",
   inaudible: "Inaudible",
 };
-
-function isPostingDisclosureLine(line: string): boolean {
-  const lower = line.toLowerCase();
-  return lower.includes("posting") && lower.includes("title") && lower.includes("description");
-}
-
-/**
- * Returns the Setup disclosure's `sends` lines for the current selection.
- * Shows the posting title/description line when an application is selected,
- * without duplicating it if the backend already included it.
- */
-export function disclosureSendsForSetup(
-  disclosure: RemoteDisclosure,
-  options: { applicationSelected: boolean; remoteAi?: boolean },
-): string[] {
-  const withoutPosting = disclosure.sends.filter((line) => !isPostingDisclosureLine(line));
-  if (!options.applicationSelected) {
-    return withoutPosting;
-  }
-  const serverPostingLine = disclosure.sends.find((line) => isPostingDisclosureLine(line));
-  return [...withoutPosting, serverPostingLine ?? POSTING_DISCLOSURE_LINE];
-}
-
-export function hasModelReviewNotes(report: SessionReport): boolean {
-  return report.questions.some((question) =>
-    question.notes.some((note) => note.source === "model"),
-  );
-}
-
-export function partitionQuestionNotes(notes: readonly EvaluationNote[]): {
-  regularNotes: EvaluationNote[];
-  outlines: EvaluationNote[];
-} {
-  const regularNotes: EvaluationNote[] = [];
-  const outlines: EvaluationNote[] = [];
-  for (const note of notes) {
-    if (note.category === "outline") {
-      outlines.push(note);
-    } else {
-      regularNotes.push(note);
-    }
-  }
-  return { regularNotes, outlines };
-}
 
 export function isInterviewerTurn(turn: SessionTurn): turn is InterviewerTurn {
   return "kind" in turn;
@@ -662,9 +596,13 @@ export function fetchSessionReport(sessionId: string): Promise<SessionReport> {
   return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/report`);
 }
 
+export function fetchReviewPreview(sessionId: string): Promise<ReviewPreview> {
+  return liveFetch<ReviewPreview>(`/sessions/${encodeURIComponent(sessionId)}/review/preview`);
+}
+
 export function requestSessionReview(
   sessionId: string,
-  payload: ReviewRequest = { consent: true },
+  payload: ReviewRequest,
 ): Promise<SessionReport> {
   if (payload.consent !== true) {
     return Promise.reject(
@@ -675,10 +613,31 @@ export function requestSessionReview(
       ),
     );
   }
+  if (!Array.isArray(payload.answer_ids) || payload.answer_ids.length === 0) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "Select at least one answer before sending to Kaggle.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
+  if (payload.answer_ids.length > 100) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "At most 100 answers can be sent in a single review request.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
   return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ consent: true }),
+    body: JSON.stringify({
+      consent: true,
+      answer_ids: payload.answer_ids,
+    }),
   });
 }
 

@@ -1,57 +1,141 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  DEFAULT_REVIEW_DISCLOSURE,
   INTERVIEWER_SOURCE_LABELS,
   InterviewLiveApiError,
-  MODEL_NOTE_CATEGORIES,
   NOTE_SOURCE_LABELS,
-  POSTING_DISCLOSURE_LINE,
-  disclosureSendsForSetup,
-  hasModelReviewNotes,
-  partitionQuestionNotes,
+  fetchReviewPreview,
   requestSessionReview,
 } from "../src/lib/interview-live.ts";
+import {
+  DEFAULT_REVIEW_DISCLOSURE,
+  FLAG_REASON_LABELS,
+  MODEL_NOTE_CATEGORIES,
+  allAnswersReviewed,
+  formatSendAnswersLabel,
+  hasModelReviewNotes,
+  initialSelectedAnswerIds,
+  isPreviewItemReviewed,
+  orderedSelectedAnswerIds,
+  partitionQuestionNotes,
+  toggleAnswerSelection,
+} from "../src/lib/interview-live-review.ts";
 
-describe("Kaggle additions helpers and contract mirrors", () => {
-  it("labels posting questions as 'From the posting' and model notes as 'Remote AI'", () => {
+describe("Per-answer Kaggle review helpers and contract mirrors", () => {
+  it("labels posting questions, model notes, and all three plain flag reasons", () => {
     assert.equal(INTERVIEWER_SOURCE_LABELS.posting, "From the posting");
     assert.equal(NOTE_SOURCE_LABELS.model, "Remote AI");
     assert.deepEqual([...MODEL_NOTE_CATEGORIES], ["depth", "relevance", "answered", "outline"]);
+    assert.deepEqual(FLAG_REASON_LABELS, {
+      pay: "looks like it mentions pay",
+      work_authorization: "work authorization",
+      employment_history: "job history",
+    });
   });
 
-  it("shows the posting line in setup disclosure only when an application is chosen, without duplicates", () => {
-    const baseDisclosure = {
-      provider: "kaggle",
-      sends: ["Answer transcript text"],
-      never_sends: ["Audio or video"],
-    };
+  it("pre-unticks flagged answers and pre-ticks unflagged unreviewed answers", () => {
+    const items = [
+      {
+        answer_id: "ans-unflagged",
+        question_seq: 0,
+        question: "Tell me about a production bug.",
+        answer: "I isolated a slow query.",
+        flagged: false,
+        flag_reason: null,
+      },
+      {
+        answer_id: "ans-pay",
+        question_seq: 2,
+        question: null,
+        answer: "My salary target is 175k.",
+        flagged: true,
+        flag_reason: "pay",
+      },
+      {
+        answer_id: "ans-visa",
+        question_seq: 4,
+        question: "Any logistics?",
+        answer: "I need work authorization sponsorship.",
+        flagged: true,
+        flag_reason: "work_authorization",
+      },
+      {
+        answer_id: "ans-history",
+        question_seq: 6,
+        question: "Walk through your roles.",
+        answer: "I worked at Example Corp for two years.",
+        flagged: true,
+        flag_reason: "employment_history",
+      },
+    ];
 
-    assert.deepEqual(
-      disclosureSendsForSetup(baseDisclosure, { applicationSelected: false, remoteAi: true }),
-      ["Answer transcript text"],
-    );
-    assert.deepEqual(
-      disclosureSendsForSetup(baseDisclosure, { applicationSelected: true, remoteAi: true }),
-      ["Answer transcript text", POSTING_DISCLOSURE_LINE],
-    );
+    const initial = initialSelectedAnswerIds(items, null);
+    assert.deepEqual(initial, ["ans-unflagged"]);
 
-    const serverAlreadyHasPosting = {
-      provider: "kaggle",
-      sends: ["Answer transcript text", POSTING_DISCLOSURE_LINE],
-      never_sends: ["Audio or video"],
-    };
-    assert.deepEqual(
-      disclosureSendsForSetup(serverAlreadyHasPosting, { applicationSelected: true, remoteAi: true }),
-      ["Answer transcript text", POSTING_DISCLOSURE_LINE],
+    // Owner can still tick a flagged answer and untick an unflagged one.
+    const toggled = toggleAnswerSelection(
+      toggleAnswerSelection(initial, "ans-unflagged", false),
+      "ans-pay",
+      true,
     );
-    assert.deepEqual(
-      disclosureSendsForSetup(serverAlreadyHasPosting, { applicationSelected: false, remoteAi: true }),
-      ["Answer transcript text"],
-    );
+    assert.deepEqual(orderedSelectedAnswerIds(items, toggled, null), ["ans-pay"]);
+    assert.equal(formatSendAnswersLabel(0), "Send 0 answers to Kaggle");
+    assert.equal(formatSendAnswersLabel(1), "Send 1 answer to Kaggle");
+    assert.equal(formatSendAnswersLabel(2), "Send 2 answers to Kaggle");
   });
 
-  it("partitions outline notes from regular measured, rules, and model notes", () => {
+  it("marks already-reviewed answers as done and keeps them excluded from selection", () => {
+    const items = [
+      {
+        answer_id: "ans-1",
+        question_seq: 0,
+        question: "Q1",
+        answer: "Answer 1",
+        flagged: false,
+        flag_reason: null,
+      },
+      {
+        answer_id: "ans-2",
+        question_seq: 2,
+        question: null,
+        answer: "Answer 2",
+        flagged: false,
+        flag_reason: null,
+      },
+    ];
+    const partialReport = {
+      session_id: "sess-1",
+      questions: [
+        {
+          question_seq: 0,
+          question: "Q1",
+          answer: "Answer 1",
+          metrics: null,
+          notes: [{ source: "model", category: "depth", status: "pass", detail: "Clear depth." }],
+        },
+        {
+          question_seq: 2,
+          question: "Q2",
+          answer: "Answer 2",
+          metrics: null,
+          notes: [{ source: "rules", category: "relevance", status: "pass", detail: "On topic." }],
+        },
+      ],
+      totals: null,
+      next_steps: [],
+      used_remote_ai: true,
+    };
+
+    assert.equal(hasModelReviewNotes(partialReport), true);
+    assert.equal(allAnswersReviewed(partialReport), false);
+    assert.equal(isPreviewItemReviewed(items[0], partialReport), true);
+    assert.equal(isPreviewItemReviewed(items[1], partialReport), false);
+    assert.deepEqual(initialSelectedAnswerIds(items, partialReport), ["ans-2"]);
+    // Even if ans-1 were in selectedIds, orderedSelectedAnswerIds drops already-reviewed answers.
+    assert.deepEqual(orderedSelectedAnswerIds(items, ["ans-1", "ans-2"], partialReport), ["ans-2"]);
+  });
+
+  it("partitions outline notes from regular notes", () => {
     const notes = [
       { source: "measured", category: "delivery", status: "pass", detail: "40 words." },
       { source: "model", category: "depth", status: "warn", detail: "Add verification detail." },
@@ -69,76 +153,54 @@ describe("Kaggle additions helpers and contract mirrors", () => {
     );
   });
 
-  it("detects whether a report already contains model review notes", () => {
-    const localReport = {
-      session_id: "sess-1",
-      questions: [
-        {
-          question_seq: 0,
-          question: "Tell me about a bug.",
-          answer: "I traced a timeout.",
-          metrics: null,
-          notes: [{ source: "rules", category: "relevance", status: "pass", detail: "On topic." }],
-        },
-      ],
-      totals: null,
-      next_steps: [],
-      used_remote_ai: false,
-    };
-    assert.equal(hasModelReviewNotes(localReport), false);
-
-    const reviewedReport = {
-      ...localReport,
-      used_remote_ai: true,
-      questions: [
-        {
-          ...localReport.questions[0],
-          notes: [
-            ...localReport.questions[0].notes,
-            { source: "model", category: "depth", status: "warn", detail: "Add metric." },
-          ],
-        },
-      ],
-    };
-    assert.equal(hasModelReviewNotes(reviewedReport), true);
-  });
-
-  it("exposes default REVIEW_DISCLOSURE sends and never_sends matching the contract", () => {
+  it("exposes updated REVIEW_DISCLOSURE matching per-answer approval contract", () => {
     assert.equal(DEFAULT_REVIEW_DISCLOSURE.provider, "kaggle");
     assert.ok(
-      DEFAULT_REVIEW_DISCLOSURE.sends.some((line) => line.includes("each answer's transcript")),
+      DEFAULT_REVIEW_DISCLOSURE.sends.some((line) =>
+        line.includes("only the answers you tick, exactly as shown"),
+      ),
     );
     assert.ok(
       DEFAULT_REVIEW_DISCLOSURE.never_sends.some((line) =>
-        line.includes("work authorization, sponsorship, salary or employment history"),
+        line.includes("answers you leave unticked"),
       ),
     );
   });
 
-  it("requestSessionReview refuses non-true consent without calling fetch", async () => {
+  it("refuses to post review without true consent or with zero ticked answer_ids", async () => {
     const originalFetch = globalThis.fetch;
-    let called = false;
+    let calls = 0;
     globalThis.fetch = async () => {
-      called = true;
+      calls += 1;
       throw new Error("should not be called");
     };
     try {
       await assert.rejects(
-        () => requestSessionReview("sess-1", { consent: false }),
+        () => requestSessionReview("sess-1", { consent: false, answer_ids: ["ans-1"] }),
         (err) => err instanceof InterviewLiveApiError && err.status === 400,
       );
-      assert.equal(called, false);
+      await assert.rejects(
+        () => requestSessionReview("sess-1", { consent: true, answer_ids: [] }),
+        (err) => err instanceof InterviewLiveApiError && err.status === 400,
+      );
+      assert.equal(calls, 0);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it("requestSessionReview sends POST /review with {consent: true} and surfaces unreachable errors", async () => {
+  it("fetchReviewPreview uses GET /review/preview and requestSessionReview posts only ticked answer_ids", async () => {
     const originalFetch = globalThis.fetch;
     const requests = [];
     globalThis.fetch = async (url, init) => {
-      requests.push({ url: String(url), method: init?.method, body: init?.body });
-      if (requests.length === 1) {
+      requests.push({ url: String(url), method: init?.method ?? "GET", body: init?.body });
+      if (String(url).endsWith("/review/preview")) {
+        return new Response(
+          JSON.stringify({ items: [], disclosure: DEFAULT_REVIEW_DISCLOSURE }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (requests.length === 2) {
         return new Response(
           JSON.stringify({
             session_id: "sess-1",
@@ -161,18 +223,28 @@ describe("Kaggle additions helpers and contract mirrors", () => {
       );
     };
     try {
-      const ok = await requestSessionReview("sess-1", { consent: true });
+      await fetchReviewPreview("sess-1");
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].method, "GET");
+      assert.equal(requests[0].url, "/api/interview/live/sessions/sess-1/review/preview");
+
+      const ok = await requestSessionReview("sess-1", {
+        consent: true,
+        answer_ids: ["ans-1", "ans-3"],
+      });
       assert.equal(ok.used_remote_ai, true);
-      assert.equal(requests[0].url, "/api/interview/live/sessions/sess-1/review");
-      assert.equal(requests[0].method, "POST");
-      assert.deepEqual(JSON.parse(String(requests[0].body)), { consent: true });
+      assert.equal(requests[1].method, "POST");
+      assert.equal(requests[1].url, "/api/interview/live/sessions/sess-1/review");
+      assert.deepEqual(JSON.parse(String(requests[1].body)), {
+        consent: true,
+        answer_ids: ["ans-1", "ans-3"],
+      });
 
       await assert.rejects(
-        () => requestSessionReview("sess-1", { consent: true }),
+        () => requestSessionReview("sess-1", { consent: true, answer_ids: ["ans-1"] }),
         (err) =>
           err instanceof InterviewLiveApiError &&
           err.status === 500 &&
-          err.code === "internal_error" &&
           err.message.includes("nothing was saved"),
       );
     } finally {

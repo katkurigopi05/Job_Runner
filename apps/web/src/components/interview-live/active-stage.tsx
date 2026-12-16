@@ -211,8 +211,8 @@ export function ActiveStage({
               {INTERVIEW_TYPE_LABELS[session.config.interview_type]} ·{" "}
               <span className="font-mono text-ink">{questionProgress}</span>
             </span>
-            {session.config.remote_ai ? (
-              <Badge variant="attn">Remote AI (Kaggle) enabled</Badge>
+            {session.config.remote_ai && session.config.application_id ? (
+              <Badge variant="default">Posting questions · answers stay local</Badge>
             ) : (
               <Badge variant="default">Local only</Badge>
             )}

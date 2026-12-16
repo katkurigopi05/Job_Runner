@@ -5,15 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  DEFAULT_REVIEW_DISCLOSURE,
   INTERVIEW_TYPE_LABELS,
   InterviewLiveApiError,
   NOTE_SOURCE_LABELS,
   NOTE_STATUS_LABELS,
   VOLUME_LABELS,
+  fetchReviewPreview,
   formatClock,
-  hasModelReviewNotes,
-  partitionQuestionNotes,
   requestSessionReview,
   type DeliveryMetrics,
   type EvaluationNote,
@@ -21,6 +19,20 @@ import {
   type SessionReport,
   type SessionView,
 } from "@/lib/interview-live";
+import {
+  DEFAULT_REVIEW_DISCLOSURE,
+  FLAG_REASON_LABELS,
+  allAnswersReviewed,
+  formatSendAnswersLabel,
+  hasModelReviewNotes,
+  initialSelectedAnswerIds,
+  isPreviewItemReviewed,
+  orderedSelectedAnswerIds,
+  partitionQuestionNotes,
+  toggleAnswerSelection,
+  type ReviewPreview,
+  type ReviewRequest,
+} from "@/lib/interview-live-review";
 
 const STATUS_VARIANT: Record<EvaluationNote["status"], "go" | "attn" | "stop" | "wait"> = {
   pass: "go",
@@ -93,6 +105,7 @@ export function ReportView({
   loading,
   error,
   onReportUpdated,
+  onFetchPreview = fetchReviewPreview,
   onRequestReview = requestSessionReview,
   onStartNew,
 }: {
@@ -103,12 +116,18 @@ export function ReportView({
   loading: boolean;
   error: string | null;
   onReportUpdated?: (report: SessionReport) => void;
-  onRequestReview?: (sessionId: string) => Promise<SessionReport>;
+  onFetchPreview?: (sessionId: string) => Promise<ReviewPreview>;
+  onRequestReview?: (sessionId: string, payload: ReviewRequest) => Promise<SessionReport>;
   onStartNew: () => void;
 }) {
+  const [preview, setPreview] = useState<ReviewPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [locallyReviewedIds, setLocallyReviewedIds] = useState<Set<string>>(() => new Set());
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [reviewedSessionId, setReviewedSessionId] = useState<string | null>(null);
+
   const inFlightRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(report?.session_id ?? null);
   const mountedRef = useRef(true);
@@ -117,8 +136,12 @@ export function ReportView({
 
   useEffect(() => {
     activeSessionIdRef.current = reportSessionId;
+    setPreview(null);
+    setPreviewLoading(false);
+    setPreviewError(null);
+    setSelectedIds([]);
+    setLocallyReviewedIds(new Set());
     setReviewError(null);
-    setReviewedSessionId(null);
   }, [reportSessionId]);
 
   useEffect(() => {
@@ -157,34 +180,76 @@ export function ReportView({
     );
   }
 
-  const reviewDisclosure = readiness
-    ? (readiness.review_disclosure ?? DEFAULT_REVIEW_DISCLOSURE)
-    : null;
   const hasAnswers = report.questions.some((q) => Boolean(q.answer));
   const hasModelNotes = hasModelReviewNotes(report);
-  const alreadyReviewed = hasModelNotes || reviewedSessionId === report.session_id;
+  const everyAnswerDone =
+    allAnswersReviewed(report) ||
+    (preview !== null &&
+      preview.items.length > 0 &&
+      preview.items.every((item) => isPreviewItemReviewed(item, report, locallyReviewedIds)));
   const remoteAvailable = Boolean(readiness?.remote_available);
-  const canReviewWithKaggle =
-    Boolean(reviewDisclosure) && remoteAvailable && hasAnswers && !reviewing && !alreadyReviewed;
+  const reviewDisclosure =
+    preview?.disclosure ?? readiness?.review_disclosure ?? DEFAULT_REVIEW_DISCLOSURE;
 
-  async function handleReviewWithKaggle() {
-    if (!report || !canReviewWithKaggle || inFlightRef.current) return;
+  const activeAnswerIds = preview
+    ? orderedSelectedAnswerIds(preview.items, selectedIds, report, locallyReviewedIds)
+    : [];
+
+  async function handleOpenPreview() {
+    if (!report || previewLoading || reviewing) return;
     const targetSessionId = report.session_id;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setReviewError(null);
+    try {
+      const loaded = await onFetchPreview(targetSessionId);
+      if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
+      setPreview(loaded);
+      setSelectedIds(initialSelectedAnswerIds(loaded.items, report, locallyReviewedIds));
+    } catch (err) {
+      if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
+      setPreviewError(
+        err instanceof InterviewLiveApiError && err.message
+          ? err.message
+          : "Could not load the answer preview for this session.",
+      );
+    } finally {
+      if (mountedRef.current && activeSessionIdRef.current === targetSessionId) {
+        setPreviewLoading(false);
+      }
+    }
+  }
+
+  async function handleSendSelected() {
+    if (!report || !preview || activeAnswerIds.length === 0 || !remoteAvailable || inFlightRef.current) {
+      return;
+    }
+    const targetSessionId = report.session_id;
+    const sendingIds = activeAnswerIds.slice();
     inFlightRef.current = true;
     setReviewing(true);
     setReviewError(null);
     try {
-      const updated = await onRequestReview(targetSessionId);
+      const updated = await onRequestReview(targetSessionId, {
+        consent: true,
+        answer_ids: sendingIds,
+      });
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
-      setReviewedSessionId(targetSessionId);
+      const sentSet = new Set(sendingIds);
+      setLocallyReviewedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of sendingIds) next.add(id);
+        return next;
+      });
+      setSelectedIds((prev) => prev.filter((id) => !sentSet.has(id)));
       onReportUpdated?.(updated);
     } catch (err) {
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
-      if (err instanceof InterviewLiveApiError && err.message) {
-        setReviewError(err.message);
-      } else {
-        setReviewError("Could not reach your Kaggle notebook. Nothing was saved.");
-      }
+      setReviewError(
+        err instanceof InterviewLiveApiError && err.message
+          ? err.message
+          : "Could not reach your Kaggle notebook. Nothing was saved.",
+      );
     } finally {
       inFlightRef.current = false;
       if (mountedRef.current && activeSessionIdRef.current === targetSessionId) {
@@ -200,8 +265,12 @@ export function ReportView({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="go">Session complete</Badge>
-              <Badge variant={report.used_remote_ai ? "attn" : "default"}>
-                {report.used_remote_ai ? "Includes remote AI notes (Kaggle)" : "Local analysis only"}
+              <Badge variant={hasModelNotes || report.used_remote_ai ? "attn" : "default"}>
+                {hasModelNotes
+                  ? "Includes remote AI notes (Kaggle)"
+                  : report.used_remote_ai
+                    ? "Used remote AI (Kaggle)"
+                    : "Local analysis only"}
               </Badge>
               {session ? (
                 <span className="font-mono text-xs text-ink-faint">
@@ -241,66 +310,156 @@ export function ReportView({
           <div>
             <h3 className="text-base font-medium text-ink">Remote AI content review (Kaggle)</h3>
             <p className="mt-1 text-sm text-ink-soft">
-              Optional per-session review of your finished answers for depth, relevance, and answer
-              structure outlines. Nothing leaves this machine until you request it below.
+              Approve each answer before anything leaves this machine. Flagged answers start
+              unticked so you decide exactly what goes to your Kaggle notebook.
             </p>
           </div>
-          {alreadyReviewed ? (
+          {everyAnswerDone ? (
             <Badge variant="go">Reviewed with Kaggle</Badge>
           ) : reviewing ? (
-            <Badge variant="attn">Reviewing…</Badge>
+            <Badge variant="attn">Sending…</Badge>
+          ) : hasModelNotes ? (
+            <Badge variant="attn">Partially reviewed</Badge>
           ) : (
             <Badge variant="default">Optional</Badge>
           )}
         </div>
 
-        {alreadyReviewed ? (
-          <p role="status" className="aside py-1 text-sm text-ink-soft">
-            {hasModelNotes
-              ? "Remote AI notes and structure outlines have been added to the questions below."
-              : "Kaggle review completed — no additional remote notes were added for this session."}
+        {previewError ? (
+          <p role="alert" className="aside aside-stop py-1 text-sm text-stop">
+            {previewError}
           </p>
-        ) : (
+        ) : null}
+
+        {!preview ? (
           <div className="space-y-3">
-            {reviewDisclosure ? (
-              <div
-                id="kaggle-review-disclosure"
-                className="aside aside-attn space-y-3 py-1 text-sm text-ink-soft"
-              >
-                <p className="text-xs font-medium text-ink">
-                  Kaggle review disclosure (provider:{" "}
-                  <span className="font-mono">{reviewDisclosure.provider}</span>)
-                </p>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div>
-                    <p className="text-xs font-medium text-ink">Sends</p>
-                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
-                      {reviewDisclosure.sends.map((line, index) => (
-                        <li key={index}>{line}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-ink">Never sends</p>
-                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
-                      {reviewDisclosure.never_sends.map((line, index) => (
-                        <li key={index}>{line}</li>
-                      ))}
-                    </ul>
-                  </div>
+            {everyAnswerDone ? (
+              <p role="status" className="aside py-1 text-sm text-ink-soft">
+                All recorded answers in this session have already been reviewed with Kaggle.
+              </p>
+            ) : (
+              <>
+                {!readinessLoading && readiness && !remoteAvailable ? (
+                  <p className="text-xs text-ink-faint">
+                    Kaggle is currently {readiness.kaggle_state}. Configure your Kaggle notebook in
+                    Setup before requesting a remote review.
+                  </p>
+                ) : !hasAnswers ? (
+                  <p className="text-xs text-ink-faint">
+                    Record at least one answer before requesting a Kaggle review.
+                  </p>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    variant="default"
+                    disabled={!hasAnswers || previewLoading || (!readinessLoading && !remoteAvailable)}
+                    onClick={() => void handleOpenPreview()}
+                  >
+                    {previewLoading ? "Loading preview…" : "Review with Kaggle"}
+                  </Button>
+                  <span className="text-xs text-ink-faint">
+                    Opens a local preview of every answer before anything is sent.
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div
+              id="kaggle-review-disclosure"
+              className="aside aside-attn space-y-3 py-1 text-sm text-ink-soft"
+            >
+              <p className="text-xs font-medium text-ink">
+                Kaggle review disclosure (provider:{" "}
+                <span className="font-mono">{reviewDisclosure.provider}</span>)
+              </p>
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <p className="text-xs font-medium text-ink">Sends</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
+                    {reviewDisclosure.sends.map((line, index) => (
+                      <li key={index}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-ink">Never sends</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
+                    {reviewDisclosure.never_sends.map((line, index) => (
+                      <li key={index}>{line}</li>
+                    ))}
+                  </ul>
                 </div>
               </div>
-            ) : (
-              <p role="status" className="text-xs text-ink-soft">
-                {readinessLoading
-                  ? "Loading remote AI disclosure…"
-                  : "Remote AI disclosure is unavailable right now."}
+            </div>
+
+            {preview.items.length === 0 ? (
+              <p className="text-sm text-ink-soft">
+                There are no completed answers available to review in this session.
               </p>
+            ) : (
+              <div className="space-y-3" aria-label="Answers to approve for Kaggle review">
+                {preview.items.map((item, idx) => {
+                  const isDone = isPreviewItemReviewed(item, report, locallyReviewedIds);
+                  const isChecked = !isDone && selectedIds.includes(item.answer_id);
+                  const flagLabel = item.flag_reason
+                    ? FLAG_REASON_LABELS[item.flag_reason]
+                    : "flagged for your review";
+                  return (
+                    <div
+                      key={item.answer_id}
+                      data-testid={`review-preview-item-${item.answer_id}`}
+                      className="rounded-xl border border-rule bg-paper p-3.5 space-y-2"
+                    >
+                      <label className="flex items-start gap-2.5 text-sm text-ink">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={isDone || reviewing}
+                          onChange={(e) =>
+                            setSelectedIds((prev) =>
+                              toggleAnswerSelection(prev, item.answer_id, e.target.checked),
+                            )
+                          }
+                          className="mt-0.5 h-4 w-4 rounded border-rule accent-brand disabled:opacity-50"
+                        />
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">Answer {idx + 1}</span>
+                          {isDone ? (
+                            <Badge variant="go">Done</Badge>
+                          ) : item.flagged ? (
+                            <Badge variant="attn">{flagLabel}</Badge>
+                          ) : isChecked ? (
+                            <Badge variant="default">Selected</Badge>
+                          ) : (
+                            <Badge variant="default">Unticked</Badge>
+                          )}
+                        </span>
+                      </label>
+
+                      <div className="pl-6 space-y-2 text-xs">
+                        <div>
+                          <p className="text-ink-faint">Question</p>
+                          <p className={item.question ? "text-ink" : "italic text-ink-soft"}>
+                            {item.question ?? "question stays on this Mac"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-ink-faint">Exact answer text</p>
+                          <p className="whitespace-pre-wrap text-sm text-ink">{item.answer}</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
 
             {reviewing ? (
               <p role="status" aria-live="polite" className="aside aside-attn py-1 text-sm text-ink">
-                Reviewing your answers with your Kaggle notebook…
+                Sending selected answers to your Kaggle notebook…
               </p>
             ) : null}
 
@@ -313,26 +472,34 @@ export function ReportView({
             {!readinessLoading && readiness && !remoteAvailable ? (
               <p className="text-xs text-ink-faint">
                 Kaggle is currently {readiness.kaggle_state}. Configure your Kaggle notebook in
-                Setup before requesting a remote review.
-              </p>
-            ) : !hasAnswers ? (
-              <p className="text-xs text-ink-faint">
-                Record at least one answer before requesting a Kaggle review.
+                Setup before sending.
               </p>
             ) : null}
 
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 variant="default"
-                disabled={!canReviewWithKaggle}
-                aria-describedby={reviewDisclosure ? "kaggle-review-disclosure" : undefined}
-                onClick={() => void handleReviewWithKaggle()}
+                disabled={activeAnswerIds.length === 0 || reviewing || !remoteAvailable}
+                aria-describedby="kaggle-review-disclosure"
+                onClick={() => void handleSendSelected()}
               >
-                {reviewing ? "Reviewing with Kaggle…" : "Review with Kaggle"}
+                {reviewing
+                  ? "Sending to Kaggle…"
+                  : formatSendAnswersLabel(activeAnswerIds.length)}
               </Button>
-              <span className="text-xs text-ink-faint">
-                Pressing this button sends consent for this session only.
-              </span>
+              <Button
+                variant="secondary"
+                disabled={reviewing}
+                onClick={() => {
+                  setPreview(null);
+                  setReviewError(null);
+                }}
+              >
+                Close preview
+              </Button>
+              {everyAnswerDone ? (
+                <span className="text-xs text-go">All answers in this session are done.</span>
+              ) : null}
             </div>
           </div>
         )}
