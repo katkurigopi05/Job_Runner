@@ -17,6 +17,26 @@ Configure [Kaggle Qwen 27B](KAGGLE_ASSISTANT.md) and opt in on the confirmation 
 For a reproducible Chromium check against the running demo, run
 `cd apps/web && node e2e/interview-live.mjs`. Use `CHROMIUM_EXECUTABLE` to point at an existing Chromium binary.
 
+## Live mock interview
+
+`/interview/live` (**Interview** in the sidebar) runs a timed, spoken mock
+interview: several questions, a follow-up where an answer needs one, and a
+report at the end. Past sessions are at `/interview/history`. How to use it,
+and what stays on this Mac, is in [USAGE.md](USAGE.md#live-mock-interview--interviewlive).
+
+How it differs from the other two practice tools:
+
+| | Text mock (on a prep plan) | Interview Coach (`/coach`) | Live mock interview |
+|---|---|---|---|
+| Length | one question and one follow-up | one answer | a timed session, 15 to 60 minutes |
+| You answer by | typing | recording or pasting one answer | speaking, or typing instead |
+| Transcription | none | the whole recording, after Stop | live while you speak, final when the answer ends |
+| Interviewer | text | none | a local voice, with follow-ups and adaptive difficulty |
+| Feedback | rubric comments | 14 categories, including eye contact and lighting | delivery measured from your voice, rule-based notes and a report per question |
+| Camera | no | analysed in the browser for eye contact and lighting | an optional preview that is never analysed or stored |
+
+None of the three stores audio or video.
+
 ## Compare retrieval and inspect recovery
 
 ```bash

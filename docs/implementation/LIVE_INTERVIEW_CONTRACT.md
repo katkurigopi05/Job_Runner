@@ -36,16 +36,16 @@ connections.
 
 | Method and path | Owner | Body → response | Notes |
 |---|---|---|---|
-| `GET /readiness` | engine | → `Readiness` | whisper model name and load state; ffmpeg; Kaggle state; disclosure |
+| `GET /readiness` | engine | → `Readiness` | whisper model name and load state; ffmpeg; Kaggle's local configuration only, `unconfigured` or `unchecked`, never a network check (decided 2026-12-15); disclosure |
 | `POST /sessions` | engine | `SessionCreate` → `SessionView` | state `created` |
 | `GET /sessions?limit=&cursor=` | engine | → `SessionPage` | newest first, limit 1-100 (default 20) |
 | `GET /sessions/{id}` | engine | → `SessionView` | all turns and the checkpoint: what recovery reads |
 | `POST /sessions/{id}/{action}` | engine | → `SessionView` | action: start, pause, resume, finish; idempotent; a bad edge gives `invalid_state` |
 | `PUT /sessions/{id}/checkpoint` | engine | `Checkpoint` → `SessionView` | the browser saves its phase and open answer |
-| `POST /sessions/{id}/next` | engine | → `InterviewerTurn` | the next question or follow-up; if the last interviewer turn is unanswered, that same turn again (no duplicates on retry or refresh); `closing` when under 90 s remain |
+| `POST /sessions/{id}/next` | engine | → `InterviewerTurn` | the next question or follow-up; if the last interviewer turn is unanswered, that same turn again (no duplicates on retry or refresh); `closing` when under 90 s remain; a session whose time has run out is settled, then refused (decided 2026-12-15) |
 | `PUT /sessions/{id}/answers/{answer_id}/audio?seq=N` | speech | raw PCM body → `PartialTranscript` | `application/octet-stream`, mono 16 kHz s16le, ≤ `MAX_CHUNK_BYTES`; a repeated seq is ignored |
 | `DELETE /sessions/{id}/answers/{answer_id}/audio` | speech | → 204 | discard the buffer (retake) |
-| `POST /sessions/{id}/answers/{answer_id}/finalize` | engine | `AnswerFinalize` → `CandidateTurn` | calls `get_transcriber().finalize`; **idempotent by answer_id**: a second call returns the stored turn |
+| `POST /sessions/{id}/answers/{answer_id}/finalize` | engine | `AnswerFinalize` → `CandidateTurn` | calls `get_transcriber().finalize(session_id, answer_id)`; **idempotent by answer_id**: see "Decisions after review" |
 | `PATCH /sessions/{id}/turns/{seq}` | engine | `TurnCorrection` → `CandidateTurn` | transcript correction; metrics kept, `corrected=true` |
 | `GET /sessions/{id}/report` | engine | → `SessionReport` | built on finish, stored; 409-style `invalid_state` before finish |
 | `DELETE /sessions/{id}` | engine | → 204 | deletes the session and its turns |
@@ -53,10 +53,21 @@ connections.
 Rules for every route:
 - Errors use the shared envelope (`ApiError`, `ErrorCode`).
 - An unknown session gives `not_found`.
-- Every route that needs an active session (audio, `next`, finalize) uses the lead's
-  `apps/api/routers/interview_live_guard.require_active_session` dependency. It reads the
-  table with plain SQL, so the audio router does not import the engine's model; speech's
-  tests override it. `answer_id` is a UUID path parameter.
+- Every route that needs an active session uses a dependency from
+  `apps/api/routers/interview_live_guard.py`. It reads the table with plain SQL, so the
+  audio router does not import the engine's model; speech's tests override it. `answer_id`
+  is a UUID path parameter. There are three (decided 2026-12-15):
+  - `require_active_session` (audio): refuses a session not active, or whose time has run
+    out even before a request has marked it completed;
+  - `require_finalizable_session` (finalize): a new answer needs the stored state
+    `active`; an `answer_id` already saved passes, for an exact retry;
+  - `require_stored_active_session` (`next`): stored `active`, due or not, so the route
+    settles a due session under its row lock before refusing it.
+- **Expiry in the guard (decided 2026-12-15):** one SQL predicate, `EXPIRED`, says a
+  session's active time has reached its length. The guards read it, and `GET /sessions`
+  settles every due session with one `UPDATE … WHERE` before paging. `engine.expire` is
+  the same rule in Python. A report missing from a session settled that way is built the
+  first time it is read.
 
 ## Database (one migration, owned by the engine agent)
 
@@ -108,6 +119,14 @@ No column holds audio or video.
 Implements `contracts.StreamingTranscriber`, with `get_transcriber()` returning one
 process-wide instance.
 
+**Session-scoped (decided 2026-12-15, `1f790d6`):** keyed by `(session_id, answer_id)`:
+`append(session_id, answer_id, seq, pcm)`, `finalize(session_id, answer_id)`,
+`discard(session_id, answer_id)`.
+- A late chunk for a finalized or discarded answer raises `contracts.AnswerClosed`, and
+  the audio router returns `invalid_state`.
+- A failed finalize raises, keeps the audio and leaves the answer open. The engine returns
+  `internal_error`, saves no turn, and a retry works.
+
 - Reuse `coach_media._whisper_model()`: `base.en`, CPU int8, loaded once.
 - Reuse `analyze_pcm_samples` for duration, the volume label (its own values: `ok`,
   `too_quiet`, `too_loud`, `clipping`, `inaudible`; `coach_schema.VolumeLabel`) and pauses.
@@ -138,10 +157,21 @@ process-wide instance.
     never invented facts.
   - Dedupe by `question_key` within the session and against the last 5 sessions of the same
     type.
+  - **Bank fallback (decided 2026-12-15):** when no fresh question is left, the least
+    recently asked one is reused (an opener only at the start). The interviewer turn
+    carries a `repeat` note, which the report shows beside the question and never lists as
+    a next step.
 - **Follow-ups:** at most one per question, chosen by rules: an answer under 25 words, no
   result stated, or STAR parts missing for a behavioral question. Templates follow
   `mock._local_followup`. With `remote_ai`, the follow-up may come from Kaggle through
   `protect_provider` (audit task `interview_live`), and tests use a scripted provider.
+  - **No result stated (decided 2026-12-15):** asked of every story, and of every question
+    in a behavioural, project deep-dive or leadership interview except its opener and
+    plain conversation.
+  - **Before and after the remote call (decided 2026-12-15):** the protected-topic rule and
+    the follow-up validator under "Decisions after review". A follow-up either check
+    refuses is asked by the local template, with a note saying why. After one Kaggle
+    failure, the rest of the session stays local.
 - **Adaptive difficulty:** step up after two strong answers, down after two weak ones.
   "Strong" and "weak" are read by rules (length, STAR coverage, relevance overlap with the
   question's keywords).
@@ -197,12 +227,64 @@ process-wide instance.
     finalize → next; pause/resume; refresh recovery; microphone permission denied → "type
     instead"; delete from history.
 
+## Decisions after review (decided 2026-12-15)
+
+What the two reviews of the engine settled. Each holds a test in the engine's files.
+
+**Finalize and duplicate answer ids.**
+- An exact retry, meaning the same `answer_id` for the same question, returns the stored
+  turn. This holds even after the session has completed or been paused, so the closing
+  answer can be retried after the interview has finished.
+- The same `answer_id` for another question gets `invalid_state`. So does a new answer to
+  a session that is not stored as active.
+- An answer is inserted only under the session's row lock (`SELECT … FOR UPDATE`), taken
+  again after transcription. Finish, pause and expiry take the same lock. Either they wait
+  and the report holds the answer, or they came first and the answer is refused unsaved.
+- The deadline exception: a session still stored as active keeps an answer whose time ran
+  out while it was transcribed, then finishes in the same request.
+- Flush and commit share one recovery. A `(session_id, answer_id)` violation from another
+  worker returns the stored turn if it answers the same question, otherwise
+  `invalid_state`.
+
+**The protected-topic rule** (the lead's reading of §2.2 for a mock interview). It is
+checked in code before any provider is built, in
+`packages/interview/live/protected.stays_local`, using the shared topic words from
+`apps/api/protected_questions.py`.
+- **Always local:** salary-negotiation practice, and an answer stating eligibility or pay.
+  - Eligibility: citizenship, permanent residency or a green card, a visa or its type,
+    "authorized / eligible to work", needing or not needing sponsorship.
+  - Pay: salary, compensation, a rate, expected or current pay, an amount.
+- **Employment history is local when either is true:**
+  - the question asks for it: a résumé walk-through, why the candidate left, gaps, dates
+    of employment;
+  - the answer is mainly employers with dates: two sentences, or at least half of them,
+    pairing an employment verb with a year.
+- **An ordinary story that mentions one employer** ("at my last company we…") may be sent.
+  Blocking it would turn off every remote follow-up.
+
+**The follow-up validator** (`protected.allowed_followup`). Kaggle's reply is spoken only
+if it is one sentence that:
+- opens with an interrogative: what, how, why, when, where, which, who, whose, tell me,
+  walk me through, can / could / would you;
+- ends with its only "?";
+- has no clause before the question, no premise about the candidate ("you said you
+  led…", "since you…"), no feedback or praise, and no protected topic;
+- is at most 30 words.
+
+Anything else is replaced by the local template.
+
+**What is sent.** The answer's transcript is sent. The question's text is sent only when
+it is a bank question or a résumé section heading; a plan or project question is not
+sent. The interviewer style and the reason for the follow-up are sent too.
+`REMOTE_DISCLOSURE` lists exactly this.
+
 ## Acceptance (the reviewer checks each)
 
 1. Every route exists, follows the table, and has tests:
    - the state edges;
    - idempotent `next`, finalize and actions;
-   - the duplicate answer_id refused as a duplicate;
+   - a duplicate answer_id: the stored turn for the same question, `invalid_state` for
+     another (decided 2026-12-15, "Decisions after review");
    - not_found and invalid_state;
    - time expiry.
 2. The migration upgrades and downgrades on a scratch database, and `alembic check` is
@@ -230,9 +312,13 @@ process-wide instance.
 | Area | Engine | Speech | Frontend |
 |---|---|---|---|
 | `migrations/versions/*live_interview*` and `packages/core/models_interview_live.py` | ✔ | | |
-| `packages/interview/live/{engine,questions,store,notes}.py` | ✔ | | |
+| `packages/interview/live/{engine,questions,store,notes,protected}.py` | ✔ | | |
 | `apps/api/routers/interview_live.py`, registering it in `apps/api/main.py`, and the one import line for the new models module | ✔ | | |
 | `packages/interview/live/speech.py`, `apps/api/routers/interview_live_audio.py` | | ✔ | |
-| `tests/test_interview_live_*.py` | `_engine`, `_api` | `_speech` | |
+| `tests/test_interview_live_*.py` and `tests/interview_live_support.py` | `_engine`, `_api`, `_tables`, `_races`, `_remote`, `_protected`, the support module | `_speech` | |
 | `apps/web/**` for the interview and the NAV entry | | | ✔ |
 | `contracts.py`, `interview_live_guard.py`, this file, `MASTER_PROGRESS.md`; registering the audio router at integration | lead | lead | lead |
+
+The engine edited `interview_live_guard.py` (its expiry predicate and the finalize and
+`next` guards) and this file (the decisions below) with the lead's authorization
+(briefs 32, 42 and 43).
