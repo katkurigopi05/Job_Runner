@@ -570,3 +570,153 @@ test("409 invalid_state on audio PUT stops sending chunks without retrying or sh
     }
   }
 });
+
+test("setup disclosure lists posting line for application + remote AI and labels posting questions", async ({
+  page,
+  request,
+}) => {
+  expect((await request.post(`${apiOrigin}/__table-fixtures`)).ok()).toBeTruthy();
+  await installSpeechStub(page, { speakDurationMs: 60 });
+  await page.goto("/interview/live");
+
+  await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Review remote AI disclosure" }).click();
+
+  const disclosure = page.locator("#remote-ai-disclosure");
+  await expect(disclosure).toBeVisible();
+  await expect(disclosure).not.toContainText(/job posting's title and description/i);
+
+  // Choosing an application and ticking remote AI shows the posting line in the disclosure.
+  await page.getByLabel("Application (optional)").selectOption("synthetic-application");
+  const remoteCheckbox = page.getByRole("checkbox", { name: /Enable remote AI \(Kaggle\)/i });
+  await remoteCheckbox.check();
+  await expect(disclosure).toContainText(
+    "the job posting's title and description, when the interview is started from an application",
+  );
+
+  // Starting the session serves a question with source "posting", labelled "From the posting".
+  await page.getByRole("button", { name: "Start interview", exact: true }).click();
+  await expect(page).toHaveURL(/\/interview\/live\?session=/);
+  await expect(page.getByText("From the posting", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/reliable distributed pipelines/i).first()).toBeVisible();
+});
+
+test("report view shows review disclosure first, sends consent once, and renders Remote AI notes and outlines", async ({
+  page,
+  request,
+}) => {
+  await installSpeechStub(page, { speakDurationMs: 60 });
+  await page.goto("/interview/live");
+  await page.getByRole("button", { name: "Start interview", exact: true }).click();
+  await expect(page).toHaveURL(/\/interview\/live\?session=([^&]+)/);
+  const sessionId = new URL(page.url()).searchParams.get("session");
+  expect(sessionId).toBeTruthy();
+
+  await expect(page.getByText("Listening", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Type instead" }).click();
+  await page
+    .getByLabel("Type your answer")
+    .fill("I diagnosed a query timeout by profiling slow joins and added a composite index.");
+  await page.getByRole("button", { name: "Submit answer" }).click();
+  await expect(page.getByText(/profiling slow joins/i)).toBeVisible();
+
+  await page.getByRole("button", { name: "End interview", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Interview report" })).toBeVisible();
+  await expect(page.getByText("Local analysis only", { exact: true })).toBeVisible();
+
+  // Nothing is sent to /review before the owner consents.
+  const callsBeforeConsent = await getCalls(request);
+  expect(
+    callsBeforeConsent.filter(
+      (c) => c.method === "POST" && c.path === `/interview/live/sessions/${sessionId}/review`,
+    ),
+  ).toHaveLength(0);
+
+  // Review disclosure (sends and never sends) is shown before pressing "Review with Kaggle".
+  const reviewDisclosure = page.locator("#kaggle-review-disclosure");
+  await expect(reviewDisclosure).toBeVisible();
+  await expect(reviewDisclosure).toContainText("each answer's transcript, as text");
+  await expect(reviewDisclosure).toContainText(
+    "the question it answered, when it is a question from the question bank",
+  );
+  await expect(reviewDisclosure).toContainText(
+    "answers about work authorization, sponsorship, salary or employment history",
+  );
+  await expect(reviewDisclosure).toContainText(
+    "résumé text, recruiter mail, profile answers or contact details",
+  );
+
+  // Add a brief mock delay so the progress state is observable.
+  expect(
+    (await request.post(`${apiOrigin}/__live-review-mode`, { data: { delayMs: 250 } })).ok(),
+  ).toBeTruthy();
+
+  const reviewBtn = page.getByRole("button", { name: "Review with Kaggle", exact: true });
+  await expect(reviewBtn).toBeEnabled();
+  await reviewBtn.click();
+
+  await expect(page.getByText(/Reviewing your answers with your Kaggle notebook/i)).toBeVisible();
+  await expect(page.getByText("Reviewed with Kaggle", { exact: true })).toBeVisible();
+  await expect(page.getByText("Includes remote AI notes (Kaggle)", { exact: true })).toBeVisible();
+
+  // Model notes are labelled "Remote AI" and outlines appear under "How to structure it".
+  await expect(page.getByText("Remote AI", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText(/Explain how you confirmed the fix held under production load/i),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How to structure it" })).toBeVisible();
+  await expect(
+    page.getByText(/Open with the impact, explain how you isolated the cause/i),
+  ).toBeVisible();
+
+  // Verify { consent: true } was sent exactly once.
+  const callsAfterConsent = await getCalls(request);
+  const reviewCalls = callsAfterConsent.filter(
+    (c) => c.method === "POST" && c.path === `/interview/live/sessions/${sessionId}/review`,
+  );
+  expect(reviewCalls).toHaveLength(1);
+  expect(reviewCalls[0]?.body).toEqual({ consent: true });
+});
+
+test("report view shows plain error when Kaggle notebook is unreachable and keeps report local", async ({
+  page,
+  request,
+  runtimeErrors,
+}) => {
+  await installSpeechStub(page, { speakDurationMs: 60 });
+  await page.goto("/interview/live");
+  await page.getByRole("button", { name: "Start interview", exact: true }).click();
+  await expect(page).toHaveURL(/\/interview\/live\?session=([^&]+)/);
+
+  await expect(page.getByText("Listening", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Type instead" }).click();
+  await page
+    .getByLabel("Type your answer")
+    .fill("I rolled out staged migrations with automated verification checks.");
+  await page.getByRole("button", { name: "Submit answer" }).click();
+  await expect(page.getByText(/staged migrations/i)).toBeVisible();
+
+  await page.getByRole("button", { name: "End interview", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Interview report" })).toBeVisible();
+
+  expect(
+    (await request.post(`${apiOrigin}/__live-review-mode`, { data: { unreachable: true } })).ok(),
+  ).toBeTruthy();
+
+  const reviewBtn = page.getByRole("button", { name: "Review with Kaggle", exact: true });
+  await expect(page.locator("#kaggle-review-disclosure")).toBeVisible();
+  await reviewBtn.click();
+
+  await expect(page.locator("main").getByRole("alert")).toContainText(
+    "Kaggle notebook is unreachable; nothing was saved.",
+  );
+  await expect(page.getByText("Local analysis only", { exact: true })).toBeVisible();
+  await expect(reviewBtn).toBeEnabled();
+
+  // Account for Chromium's native network error log for the intentional HTTP 500 only.
+  for (let i = runtimeErrors.length - 1; i >= 0; i -= 1) {
+    if (/Failed to load resource: the server responded with a status of 500/.test(runtimeErrors[i])) {
+      runtimeErrors.splice(i, 1);
+    }
+  }
+});

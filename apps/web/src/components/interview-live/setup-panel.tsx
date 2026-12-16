@@ -14,6 +14,7 @@ import {
   MAX_DURATION_MINUTES,
   MIN_DURATION_MINUTES,
   MODE_LABELS,
+  disclosureSendsForSetup,
   type Difficulty,
   type FeedbackMode,
   type InterviewType,
@@ -108,6 +109,12 @@ export function SetupPanel({
   const micPercent = Math.min(100, Math.round(micTestLevel * 300));
   const remoteAvailable = Boolean(readiness?.remote_available);
   const remoteCheckboxDisabled = !remoteAvailable || !disclosureRead;
+  const disclosureSends = readiness
+    ? disclosureSendsForSetup(readiness.disclosure, {
+        applicationSelected: Boolean(applicationId),
+        remoteAi,
+      })
+    : [];
 
   function choosePreset(minutes: number) {
     setDurationMinutes(minutes);
@@ -304,7 +311,13 @@ export function SetupPanel({
             <select
               className={fieldClass}
               value={applicationId}
-              onChange={(e) => setApplicationId(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setApplicationId(next);
+                if (next && remoteAi) {
+                  setDisclosureOpen(true);
+                }
+              }}
             >
               <option value="">Standalone practice</option>
               {applications.map((app) => (
@@ -560,7 +573,7 @@ export function SetupPanel({
                 <div>
                   <p className="text-xs font-medium text-ink">Sends</p>
                   <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
-                    {readiness.disclosure.sends.map((line, index) => (
+                    {disclosureSends.map((line, index) => (
                       <li key={index}>{line}</li>
                     ))}
                   </ul>
@@ -586,7 +599,13 @@ export function SetupPanel({
               type="checkbox"
               checked={remoteAi}
               disabled={remoteCheckboxDisabled}
-              onChange={(e) => setRemoteAi(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setRemoteAi(checked);
+                if (checked && applicationId) {
+                  setDisclosureOpen(true);
+                }
+              }}
               className="mt-0.5 h-4 w-4 rounded border-rule accent-brand disabled:opacity-50"
             />
             <span>

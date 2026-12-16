@@ -715,8 +715,11 @@ export function LiveInterviewWorkspace() {
       <ReportView
         session={session}
         report={report}
+        readiness={readiness}
+        readinessLoading={readinessLoading}
         loading={reportLoading}
         error={reportError}
+        onReportUpdated={setReport}
         onStartNew={() => void handleStartNew()}
       />
     );

@@ -89,6 +89,19 @@ const liveReadiness = {
       "Saved salary expectations, work authorization, or recruiter emails",
     ],
   },
+  review_disclosure: {
+    provider: "kaggle",
+    sends: [
+      "each answer's transcript, as text",
+      "the question it answered, when it is a question from the question bank",
+    ],
+    never_sends: [
+      "audio or video",
+      "answers about work authorization, sponsorship, salary or employment history",
+      "questions built from your plans, résumé or project names",
+      "résumé text, recruiter mail, profile answers or contact details",
+    ],
+  },
 };
 const LIVE_QUESTIONS = [
   {
@@ -112,6 +125,7 @@ let liveSessions = new Map();
 let liveAudioBuffers = new Map();
 let liveClosedAnswers = new Set();
 let liveReports = new Map();
+let liveReviewMode = { unreachable: false, delayMs: 0 };
 
 function resetLiveInterview() {
   liveSessionCounter = 0;
@@ -119,6 +133,7 @@ function resetLiveInterview() {
   liveAudioBuffers = new Map();
   liveClosedAnswers = new Set();
   liveReports = new Map();
+  liveReviewMode = { unreachable: false, delayMs: 0 };
 }
 
 function liveError(json, code, message, status) {
@@ -216,7 +231,7 @@ function liveBuildReport(session) {
   };
 }
 
-function handleInterviewLive(req, res, url, rawBuf, body, json) {
+async function handleInterviewLive(req, res, url, rawBuf, body, json) {
   const pathname = url.pathname;
   if (!pathname.startsWith("/interview/live")) return false;
 
@@ -443,6 +458,58 @@ function handleInterviewLive(req, res, url, rawBuf, body, json) {
       return true;
     }
 
+    if (req.method === "POST" && sub === "review") {
+      if (session.state !== "completed") {
+        liveError(json, "invalid_state", "Session review is available only after the session finishes.", 409);
+        return true;
+      }
+      if (body?.consent !== true) {
+        liveError(json, "invalid_request", "Explicit consent: true is required to review with Kaggle.", 400);
+        return true;
+      }
+      if (liveReviewMode.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, liveReviewMode.delayMs));
+      }
+      if (liveReviewMode.unreachable) {
+        liveError(json, "internal_error", "Kaggle notebook is unreachable; nothing was saved.", 500);
+        return true;
+      }
+      const report = liveReports.get(sessionId) ?? liveBuildReport(session);
+      const alreadyReviewed = report.questions.some((q) =>
+        q.notes.some((note) => note.source === "model"),
+      );
+      if (!alreadyReviewed) {
+        for (const item of report.questions) {
+          if (!item.answer) continue;
+          item.notes = [
+            ...item.notes,
+            {
+              source: "model",
+              category: "relevance",
+              status: "pass",
+              detail: "Directly addressed the core question asked.",
+            },
+            {
+              source: "model",
+              category: "depth",
+              status: "warn",
+              detail: "Explain how you confirmed the fix held under production load.",
+            },
+            {
+              source: "model",
+              category: "outline",
+              status: "warn",
+              detail: "Open with the impact, explain how you isolated the cause, and end with the verified metric.",
+            },
+          ];
+        }
+        report.used_remote_ai = true;
+        liveReports.set(sessionId, report);
+      }
+      json(report);
+      return true;
+    }
+
     if (req.method === "POST" && sub === "next") {
       if (session.state !== "active") {
         liveError(json, "invalid_state", "The interview session is not active.", 409);
@@ -458,17 +525,25 @@ function handleInterviewLive(req, res, url, rawBuf, body, json) {
       }
       const askedCount = session.turns.filter((t) => "kind" in t).length;
       const isClosing = session.remaining_s < 90;
+      const usePostingQuestion =
+        !isClosing && askedCount === 0 && Boolean(session.config.application_id) && Boolean(session.config.remote_ai);
       const template = LIVE_QUESTIONS[askedCount % LIVE_QUESTIONS.length];
       const nextTurn = {
         seq: session.turns.length,
         kind: isClosing ? "closing" : "question",
-        question_key: isClosing ? "closing-wrap" : `${template.question_key}-${askedCount}`,
+        question_key: isClosing
+          ? "closing-wrap"
+          : usePostingQuestion
+            ? "posting-1"
+            : `${template.question_key}-${askedCount}`,
         text: isClosing
           ? "We are nearly out of time. What questions do you have for the team?"
-          : template.text,
-        topic: isClosing ? "closing" : template.topic,
+          : usePostingQuestion
+            ? "The posting highlights reliable distributed pipelines. Tell me about one you built and operated."
+            : template.text,
+        topic: isClosing ? "closing" : usePostingQuestion ? "posting" : template.topic,
         difficulty: session.current_difficulty,
-        source: "bank",
+        source: isClosing ? "bank" : usePostingQuestion ? "posting" : "bank",
         created_at: now,
       };
       session.turns.push(nextTurn);
@@ -571,6 +646,13 @@ const server = createServer(async (req, res) => {
     ];
     return json({ ok: true });
   }
+  if (key === "POST /__live-review-mode") {
+    liveReviewMode = {
+      unreachable: Boolean(body?.unreachable),
+      delayMs: Math.max(0, Number(body?.delayMs ?? 0)),
+    };
+    return json(liveReviewMode);
+  }
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
   if (key === "GET /chat/defaults") return json({ provider: "ollama" });
@@ -658,7 +740,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
-  if (handleInterviewLive(req, res, url, rawBuf, body, json)) return;
+  if (await handleInterviewLive(req, res, url, rawBuf, body, json)) return;
   console.error(`Unexpected mock API request: ${key}`);
   json({ error: { code: "not_found", message: `No synthetic fixture for ${key}` } }, 404);
 });

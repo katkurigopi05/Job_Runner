@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  INTERVIEWER_SOURCE_LABELS,
   NOTE_SOURCE_LABELS,
   NOTE_STATUS_LABELS,
   isCandidateTurn,
@@ -167,6 +168,9 @@ export function TranscriptPanel({
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ink-faint">
                   <span className="font-medium text-ink">Interviewer</span>
+                  {turn.source === "posting" ? (
+                    <Badge variant="attn">{INTERVIEWER_SOURCE_LABELS.posting}</Badge>
+                  ) : null}
                   <span className="font-mono">
                     {turn.kind} · {turn.topic} · {turn.difficulty}
                   </span>

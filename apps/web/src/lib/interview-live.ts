@@ -101,6 +101,8 @@ export interface EvaluationNote {
   detail: string;
 }
 
+export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting";
+
 export interface InterviewerTurn {
   seq: number;
   kind: "question" | "followup" | "closing";
@@ -108,7 +110,7 @@ export interface InterviewerTurn {
   text: string;
   topic: string;
   difficulty: ActiveDifficulty;
-  source: "bank" | "plan" | "resume" | "project" | "model";
+  source: InterviewerSource;
   created_at: string;
 }
 
@@ -193,6 +195,30 @@ export interface RemoteDisclosure {
   never_sends: string[];
 }
 
+export const MODEL_NOTE_CATEGORIES = ["depth", "relevance", "answered", "outline"] as const;
+export type ModelNoteCategory = (typeof MODEL_NOTE_CATEGORIES)[number];
+
+export const POSTING_DISCLOSURE_LINE =
+  "the job posting's title and description, when the interview is started from an application";
+
+export const DEFAULT_REVIEW_DISCLOSURE: RemoteDisclosure = {
+  provider: "kaggle",
+  sends: [
+    "each answer's transcript, as text",
+    "the question it answered, when it is a question from the question bank",
+  ],
+  never_sends: [
+    "audio or video",
+    "answers about work authorization, sponsorship, salary or employment history",
+    "questions built from your plans, résumé or project names",
+    "résumé text, recruiter mail, profile answers or contact details",
+  ],
+};
+
+export interface ReviewRequest {
+  consent: true;
+}
+
 export interface Readiness {
   whisper_model: string;
   whisper_loaded: boolean;
@@ -200,6 +226,7 @@ export interface Readiness {
   kaggle_state: string;
   remote_available: boolean;
   disclosure: RemoteDisclosure;
+  review_disclosure?: RemoteDisclosure;
 }
 
 export interface SetupApplicationOption {
@@ -296,6 +323,15 @@ export const NOTE_SOURCE_LABELS: Record<EvaluationNote["source"], string> = {
   model: "Remote AI",
 };
 
+export const INTERVIEWER_SOURCE_LABELS: Record<InterviewerSource, string> = {
+  bank: "Question bank",
+  plan: "Prep plan",
+  resume: "Résumé",
+  project: "Project",
+  model: "Remote AI",
+  posting: "From the posting",
+};
+
 export const VOLUME_LABELS: Record<VolumeLabel, string> = {
   ok: "OK",
   too_quiet: "Too quiet",
@@ -303,6 +339,50 @@ export const VOLUME_LABELS: Record<VolumeLabel, string> = {
   clipping: "Clipping",
   inaudible: "Inaudible",
 };
+
+function isPostingDisclosureLine(line: string): boolean {
+  const lower = line.toLowerCase();
+  return lower.includes("posting") && lower.includes("title") && lower.includes("description");
+}
+
+/**
+ * Returns the Setup disclosure's `sends` lines for the current selection.
+ * Shows the posting title/description line when an application is selected,
+ * without duplicating it if the backend already included it.
+ */
+export function disclosureSendsForSetup(
+  disclosure: RemoteDisclosure,
+  options: { applicationSelected: boolean; remoteAi?: boolean },
+): string[] {
+  const withoutPosting = disclosure.sends.filter((line) => !isPostingDisclosureLine(line));
+  if (!options.applicationSelected) {
+    return withoutPosting;
+  }
+  const serverPostingLine = disclosure.sends.find((line) => isPostingDisclosureLine(line));
+  return [...withoutPosting, serverPostingLine ?? POSTING_DISCLOSURE_LINE];
+}
+
+export function hasModelReviewNotes(report: SessionReport): boolean {
+  return report.questions.some((question) =>
+    question.notes.some((note) => note.source === "model"),
+  );
+}
+
+export function partitionQuestionNotes(notes: readonly EvaluationNote[]): {
+  regularNotes: EvaluationNote[];
+  outlines: EvaluationNote[];
+} {
+  const regularNotes: EvaluationNote[] = [];
+  const outlines: EvaluationNote[] = [];
+  for (const note of notes) {
+    if (note.category === "outline") {
+      outlines.push(note);
+    } else {
+      regularNotes.push(note);
+    }
+  }
+  return { regularNotes, outlines };
+}
 
 export function isInterviewerTurn(turn: SessionTurn): turn is InterviewerTurn {
   return "kind" in turn;
@@ -580,6 +660,26 @@ export function correctTurn(
 
 export function fetchSessionReport(sessionId: string): Promise<SessionReport> {
   return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/report`);
+}
+
+export function requestSessionReview(
+  sessionId: string,
+  payload: ReviewRequest = { consent: true },
+): Promise<SessionReport> {
+  if (payload.consent !== true) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "Explicit consent is required before requesting a Kaggle review.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
+  return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ consent: true }),
+  });
 }
 
 export function deleteSession(sessionId: string): Promise<void> {
