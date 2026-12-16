@@ -6,7 +6,7 @@
  * local API and are never persisted or logged.
  */
 
-import type { ReviewPreview, ReviewRequest } from "@/lib/interview-live-review";
+import type { ReviewPreview, ReviewRequest, ReviewResult } from "@/lib/interview-live-review";
 
 export type InterviewType =
   | "recruiter_screen"
@@ -603,7 +603,7 @@ export function fetchReviewPreview(sessionId: string): Promise<ReviewPreview> {
 export function requestSessionReview(
   sessionId: string,
   payload: ReviewRequest,
-): Promise<SessionReport> {
+): Promise<ReviewResult> {
   if (payload.consent !== true) {
     return Promise.reject(
       new InterviewLiveApiError(
@@ -613,7 +613,7 @@ export function requestSessionReview(
       ),
     );
   }
-  if (!Array.isArray(payload.answer_ids) || payload.answer_ids.length === 0) {
+  if (!Array.isArray(payload.answers) || payload.answers.length === 0) {
     return Promise.reject(
       new InterviewLiveApiError(
         "Select at least one answer before sending to Kaggle.",
@@ -622,7 +622,7 @@ export function requestSessionReview(
       ),
     );
   }
-  if (payload.answer_ids.length > 100) {
+  if (payload.answers.length > 100) {
     return Promise.reject(
       new InterviewLiveApiError(
         "At most 100 answers can be sent in a single review request.",
@@ -631,12 +631,32 @@ export function requestSessionReview(
       ),
     );
   }
-  return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
+  const seen = new Set<string>();
+  const sanitized: { answer_id: string; revision: string }[] = [];
+  for (const item of payload.answers) {
+    if (!item?.answer_id || typeof item.revision !== "string" || item.revision.length === 0) {
+      return Promise.reject(
+        new InterviewLiveApiError(
+          "Each approved answer must include an answer_id and revision.",
+          400,
+          "invalid_request",
+        ),
+      );
+    }
+    if (seen.has(item.answer_id)) {
+      return Promise.reject(
+        new InterviewLiveApiError("Each answer may be approved once.", 400, "invalid_request"),
+      );
+    }
+    seen.add(item.answer_id);
+    sanitized.push({ answer_id: item.answer_id, revision: item.revision });
+  }
+  return liveFetch<ReviewResult>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       consent: true,
-      answer_ids: payload.answer_ids,
+      answers: sanitized,
     }),
   });
 }
