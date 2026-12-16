@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +29,7 @@ from packages.core.schemas_jobs import (
     PostingVersionOut,
     VersionChangeOut,
 )
+from packages.matching import dice
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
 from packages.matching.stats_schema import PostingStats, StatsRequest
@@ -36,6 +37,15 @@ from packages.tailor import ats as ats_scorer
 from packages.tailor.parse import ParsedResume
 
 router = APIRouter(prefix="/postings", tags=["postings"])
+
+
+@router.post("/dice/search", response_model=dice.DiceResults)
+async def search_dice(body: dice.DiceSearch) -> dice.DiceResults:
+    """Search Dice on request without importing its jobs into the local feed."""
+    try:
+        return await dice.search(body)
+    except dice.DiceUnavailable:
+        raise HTTPException(502, "Dice search is unavailable. Try again in a moment.") from None
 
 
 @router.get("", response_model=PostingSearchOut)
