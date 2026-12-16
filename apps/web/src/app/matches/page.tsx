@@ -13,6 +13,7 @@ import { RefreshButton } from "@/components/refresh-button";
 import { FilterBar } from "./filter-bar";
 import { MatchControls } from "./match-controls";
 import { AtsPanel } from "./ats-panel";
+import { DiceSearch } from "./dice-search";
 import { DiscoveryStrip } from "./discovery-strip";
 import { EligibilityNote } from "@/components/eligibility-note";
 import { RequirementsPanel } from "./requirements-panel";
@@ -148,6 +149,8 @@ export default async function MatchesPage({
       <Suspense fallback={null}>
         <DiscoveryStrip />
       </Suspense>
+
+      <DiceSearch />
 
       <Suspense fallback={null}>
         <FilterBar resultCount={matches.length} savedFilters={savedFilters} />
