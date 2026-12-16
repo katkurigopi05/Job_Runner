@@ -468,3 +468,18 @@ Three rounds of adversarial probes showed that a filter cannot reliably keep ans
 - **Routing:** `interview_live_review.router` is included before `interview_live.router`, whose
   `POST /sessions/{id}/{action}` otherwise matches `/review`: with the old order the review's Postgres
   tests got the action route's 400.
+
+### Review 53 changes (lead, 2026-12-16)
+
+Answers to codex-2's BLOCK review (`reports/review-peranswer-by-codex-2.md`):
+
+- **Approval is bound to the text the owner saw (P1).**
+  - `ReviewPreviewItem.revision` is a server-issued fingerprint of the exact outbound question and answer text.
+  - `ReviewRequest.answers` is a list of `ApprovedAnswer{answer_id, revision}`, replacing `answer_ids`. Under the session lock, the POST recomputes each revision from the text it is about to send. On any mismatch (an edit since the preview) it returns `invalid_state` with nothing sent, and the screen reloads the preview.
+- **The preview shows redacted text (P2).** It shows the locally redacted text the outbound call will carry, with contact details masked. The revision is computed over that text.
+- **Repeated ids are refused (P3),** at the model level, before any provider exists.
+- **The POST returns `ReviewResult{report, reviewed, skipped}` (P2).** The screen marks an answer done only when it is listed in `reviewed`. An answer skipped with `no_admissible_notes` stays selectable, and its reason is shown.
+- **Posting questions get their own validator (P1).** A question about the role must not reference the candidate's past: no "you" or "your" followed by a past-tense or perfect verb, and no "you've". It must also not touch §2.2 under the wider filter families: pay, work authorization (including permission, employment, expire and status) and employment history.
+  - Allowed shapes: "How would you …?", "What would you …?", "How do you approach …?", "Describe how you would …".
+  - Any doubt drops the question. The local bank fills the gap.
+- **No protected sentence is stored as evidence (P2).** An evidence sentence that the filter flags is dropped. The fixed feedback stays.

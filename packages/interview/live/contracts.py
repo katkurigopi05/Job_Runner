@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from packages.interview.coach_schema import VolumeLabel
 
@@ -296,8 +296,14 @@ class ReviewPreviewItem(_Model):
     #: The question text that would be sent, or None when it stays local
     #: (a question built from a plan, a résumé or a project name).
     question: str | None
-    #: The answer text that would be sent, verbatim.
+    #: The answer text that would be sent, verbatim: after the same local
+    #: redaction (contact details masked) that the outbound call applies, so
+    #: what the owner reads is exactly what leaves.
     answer: str
+    #: Server-issued fingerprint of the exact outbound question and answer
+    #: text. The owner's approval names it; a POST whose revision no longer
+    #: matches (the answer was edited since the preview) is refused.
+    revision: str
     #: True when the filter thinks the answer is about pay, work authorization
     #: or employment history: the screen shows it unticked, with the reason.
     flagged: bool
@@ -309,15 +315,51 @@ class ReviewPreview(_Model):
     disclosure: RemoteDisclosure = REVIEW_DISCLOSURE
 
 
+class ApprovedAnswer(_Model):
+    """One ticked answer, bound to the exact text the owner previewed."""
+
+    answer_id: uuid.UUID
+    revision: str = Field(min_length=1, max_length=128)
+
+
 class ReviewRequest(_Model):
     """Asks the owner's Kaggle notebook to review the answers the owner ticked.
 
-    `consent` must be sent as true, and `answer_ids` names exactly the answers
-    the owner ticked on the preview: nothing else in the session is sent.
+    `consent` must be sent as true, and `answers` names exactly the answers
+    the owner ticked on the preview, each with the revision it was shown at:
+    nothing else in the session is sent. Repeated ids are refused.
     """
 
     consent: Literal[True]
-    answer_ids: tuple[uuid.UUID, ...] = Field(min_length=1, max_length=100)
+    answers: tuple[ApprovedAnswer, ...] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _ids_are_unique(self) -> ReviewRequest:
+        ids = [a.answer_id for a in self.answers]
+        if len(ids) != len(set(ids)):
+            raise ValueError("each answer may be approved once")
+        return self
+
+
+#: Why a ticked answer came back without model notes.
+ReviewSkipReason = Literal["already_reviewed", "no_admissible_notes"]
+
+
+class ReviewSkipped(_Model):
+    answer_id: uuid.UUID
+    reason: ReviewSkipReason
+
+
+class ReviewResult(_Model):
+    """What POST .../review returns: the report, and per answer what happened.
+
+    The screen marks an answer done only when it is in `reviewed`; a skipped
+    answer stays selectable (unless already_reviewed) with its reason shown.
+    """
+
+    report: SessionReport
+    reviewed: tuple[uuid.UUID, ...]
+    skipped: tuple[ReviewSkipped, ...] = ()
 
 
 class Readiness(_Model):
