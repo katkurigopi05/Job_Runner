@@ -162,7 +162,10 @@ class InterviewerTurn(_Model):
     topic: str
     difficulty: Literal["easy", "medium", "hard"]
     #: Where the question came from: bank, plan, resume, project, model.
-    source: Literal["bank", "plan", "resume", "project", "model"]
+    #: "posting": written by the owner's Kaggle notebook from the application's
+    #: posting (title and description), only for a session with `remote_ai`.
+    #: "model": a follow-up worded by the notebook.
+    source: Literal["bank", "plan", "resume", "project", "model", "posting"]
     created_at: datetime
 
 
@@ -257,6 +260,35 @@ class RemoteDisclosure(_Model):
     never_sends: tuple[str, ...]
 
 
+#: The categories a model-written note may carry. "outline" describes the
+#: structure of a stronger answer and never adds a fact the answer lacks.
+MODEL_NOTE_CATEGORIES: tuple[str, ...] = ("depth", "relevance", "answered", "outline")
+
+#: Shown on the finished report before the owner asks Kaggle to review it.
+REVIEW_DISCLOSURE = RemoteDisclosure(
+    sends=(
+        "each answer's transcript, as text",
+        "the question it answered, when it is a question from the question bank",
+    ),
+    never_sends=(
+        "audio or video",
+        "answers about work authorization, sponsorship, salary or employment history",
+        "questions built from your plans, résumé or project names",
+        "résumé text, recruiter mail, profile answers or contact details",
+    ),
+)
+
+
+class ReviewRequest(_Model):
+    """Asks the owner's Kaggle notebook to review a completed session, once.
+
+    `consent` must be sent as true: the request itself is the owner's
+    agreement to REVIEW_DISCLOSURE for this session.
+    """
+
+    consent: Literal[True]
+
+
 class Readiness(_Model):
     whisper_model: str
     whisper_loaded: bool
@@ -264,6 +296,7 @@ class Readiness(_Model):
     kaggle_state: str
     remote_available: bool
     disclosure: RemoteDisclosure
+    review_disclosure: RemoteDisclosure = REVIEW_DISCLOSURE
 
 
 class AnswerClosed(Exception):

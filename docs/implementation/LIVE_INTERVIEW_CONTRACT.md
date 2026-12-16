@@ -236,3 +236,58 @@ process-wide instance.
 | `tests/test_interview_live_*.py` | `_engine`, `_api` | `_speech` | |
 | `apps/web/**` for the interview and the NAV entry | | | ✔ |
 | `contracts.py`, `interview_live_guard.py`, this file, `MASTER_PROGRESS.md`; registering the audio router at integration | lead | lead | lead |
+
+## Kaggle additions (owner, 2026-12-15)
+
+The owner asked for three uses of their Kaggle notebook. Each sends text only, and only with consent. Each reuses the engine's §2.2 gate (`stays_local`) and its reply validator. If the notebook is unreachable or a reply fails validation, nothing is invented: the session simply goes without that note or question.
+
+### 1. A content review of a finished session: `POST /interview/live/sessions/{id}/review`
+
+**Request:** body `ReviewRequest`, with `consent: true` required.
+- The report screen shows `Readiness.review_disclosure` (`REVIEW_DISCLOSURE`) before the button can be pressed.
+- The request is the consent, for this session only.
+
+**Response:** `SessionReport`.
+- Model notes (`EvaluationNote.source = "model"`) are added to each `QuestionReport.notes`.
+- `used_remote_ai` becomes true.
+
+**Refusals:**
+- `invalid_state`: the session is not completed.
+- `not_found`: no such session.
+- `internal_error`, with "nothing was saved": the notebook is unreachable or not ready.
+
+**Idempotent:** if the stored report already holds model notes, they are returned without calling the notebook again.
+
+**What is sent:** each answer's transcript, and its question only when `engine.shareable_question` allows it. A pair that `engine.stays_local` flags is skipped entirely.
+- The provider is `protect_provider(KaggleProvider(audit_task="interview_live"))`.
+- The readiness check runs here, inside the consented request.
+
+**The notes:**
+- each carries a category from `MODEL_NOTE_CATEGORIES` and a status of `pass`, `warn` or `flag`;
+- the text is bounded and names no protected topic;
+- it makes no claim about the candidate beyond the transcript;
+- a note that fails these checks is dropped.
+
+**Ownership:** owned by codex-2, in new files (`packages/interview/live/review.py`, `apps/api/routers/interview_live_review.py`). The guard for this route is session-exists plus completed.
+
+### 2. Questions from the posting
+
+When the session was started from an application (`application_id`) **and** has `remote_ai`, the engine asks the notebook once, at start, for up to 3 questions written from the posting.
+- **What is sent:** only `postings.title` and `postings.description_raw`. That is the employer's text, not the owner's.
+- **Checks:** each question is validated like a follow-up (one plain interviewer question, no protected topic, no claim about the candidate) and served with `InterviewerTurn.source = "posting"`. Posting questions are deduplicated with the rest.
+- **On failure:** the bank is used, as now.
+- **Disclosure:** the session's `RemoteDisclosure.sends` gains "the job posting's title and description, when the interview is started from an application".
+- **Ownership:** owned by claude-3, in `engine.py`.
+
+### 3. Outlines of a stronger answer
+
+These come from the same review call as use 1, as notes with category `outline`, for answers whose content notes are `warn` or `flag`.
+- An outline describes structure ("state the result, with a figure if you have one").
+- It is refused if it names an employer, a date, a number or a tool that the answer does not contain.
+- **Ownership:** owned by codex-2, with use 1.
+
+### Frontend (agy-2)
+
+- **Report view:** a "Review with Kaggle" action showing `review_disclosure` first. Model notes are labelled "Remote AI", and outlines are shown as "How to structure it".
+- **Setup screen:** when an application is chosen and remote AI is ticked, the disclosure lists the posting line.
+- **Questions:** a posting question is labelled "From the posting".
