@@ -269,6 +269,23 @@ checked in code before any provider is built, in
     status, "legally", "a … national".
   - Employment history: two year ranges in one answer, and questions about dates, where
     the candidate worked, titles or previous employers.
+- **Words and context (brief 47, decided 2026-12-15).** It replaces the eligibility and pay
+  families above, and keeps their patterns as a floor.
+  - Eligibility by word: any of visa, passport, citizen, national, PR, green or blue card,
+    work permit, EAD, OPT, CPT, H-1B (any spelling), L-1, O-1, TN, sponsor, immigration,
+    asylum, refugee, settled status, "right to work" or "eligible to work" keeps an answer
+    local. "legally" counts only beside work, employ, reside, status, a job or a hire.
+    Accepted over-blocks include "opened a PR", "L1 cache", "opt out" and "executive
+    sponsor".
+  - Pay by context: a money word within six words of an amount.
+    - Strong words (salary, pay, comp, offer, bonus, equity, CTC, take-home) count with any
+      amount.
+    - Weak words (on, at, make, get, earn, rate, base, package) count with money ("8k", "six
+      figures", "95 an hour") or with a figure that counts nothing ("I'm on 150").
+    - Not an amount: a figure that counts a noun ("on 3 services"), a year, a percentage or
+      a multiplier.
+  - Employment history: two dated spans, month names included ("Jan 2019 to Mar 2022"), or
+    two years in sentences about where the candidate worked. One dated sentence is a story.
 
 **The follow-up validator** (`protected.allowed_followup`). Kaggle's reply is spoken only
 if it is one sentence that:
@@ -288,6 +305,12 @@ Tightened after a third review (brief 46, decided 2026-12-15):
   hired you", "you joined").
 - **Allowed:** a plain past action that refers back to the answer ("How did the team you
   led react?").
+- **Brief 47:**
+  - Praise: "such a success", "so strong" and "a strong result" count as praise.
+  - Premise: a relative clause ("the outage that you caused") is a premise.
+  - Allowed: one aside of up to four words straight after "walk me through" or "tell me"
+    ("Walk me through, step by step, how you built it?"), if it does not mention the
+    candidate.
 
 Anything else is replaced by the local template.
 
