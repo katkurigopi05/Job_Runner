@@ -108,6 +108,8 @@ and the remote reader's screens, `rust/pattern-search-rs` (`make rust`); without
 it `re` gives the same answers, slower.
 
 No paid service is permitted in `requirements.txt` or `package.json` without asking the owner first.
+A paid service's free tier may be used once the owner has approved it by name, and only
+inside its free allowance (§11).
 
 Postgres runs on **5433** on the owner's machine, not the compose default 5432:
 another project holds 5432. The remap lives in an uncommitted
@@ -249,7 +251,9 @@ Do not build these. If a task seems to need one, stop and ask.
   boards in discovery are in scope (owner approved 2026-10-20 after the
   Phase 6 gate). Workday application URLs remain unsupported:
   `manual_completion_required` / `unsupported_site`.
-- Any paid API
+- Any paid API, except a free tier the owner has approved by name. Its calls are counted
+  and stop at the free allowance, so nothing is ever billed. Approved 2026-12-15: Brave
+  Search and Tavily, 1,000 requests a month each (2,000 in all), for web search.
 
 ---
 
