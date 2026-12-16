@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
+from math import ceil
 from pathlib import Path
 from threading import Lock, Timer
 from time import monotonic, perf_counter
@@ -42,6 +43,11 @@ _MAX_CLOSED_ANSWERS = 4096
 _IDLE_SECONDS = 15 * 60
 _STABLE_LAG_S = 10
 _TAIL_OVERLAP_S = 0.25
+# A small score penalty breaks repetitive partials without forbidding any word sequence.
+_PARTIAL_REPETITION_PENALTY = 1.08
+_WHISPER_WINDOW_S = 30
+_PARTIAL_TOKENS_PER_SECOND = 12
+_PARTIAL_MIN_TOKENS = 48
 _INFERENCE_LOCK = Lock()
 _AnswerKey = tuple[UUID, UUID]
 
@@ -88,8 +94,11 @@ class _Answer:
 def _decode(
     samples: NDArray[np.float32], *, final: bool, offset: float = 0
 ) -> tuple[str, tuple[Word, ...]]:
-    # One deterministic pass keeps a low-confidence fragment from triggering
-    # repeated decoding. Final transcription has a wider beam than partials.
+    # Keep partials deterministic for prefix agreement. Finals get one fallback
+    # per window when Whisper detects repetitive or low-confidence output.
+    # Bound runaway partial decoding by the audio in one Whisper window.
+    window_s = min(len(samples) / SAMPLE_RATE, _WHISPER_WINDOW_S)
+    partial_budget = max(_PARTIAL_MIN_TOKENS, ceil(window_s * _PARTIAL_TOKENS_PER_SECOND))
     # Whisper's transcribe returns a lazy iterator. Hold the lock while consuming it.
     with _INFERENCE_LOCK:
         model = _whisper_model()
@@ -100,7 +109,12 @@ def _decode(
                 vad_filter=True,
                 word_timestamps=True,
                 beam_size=2 if final else 1,
-                temperature=0.0,
+                temperature=(0.0, 0.2) if final else 0.0,
+                condition_on_previous_text=False,
+                compression_ratio_threshold=2.4,
+                log_prob_threshold=-1.0,
+                repetition_penalty=1.0 if final else _PARTIAL_REPETITION_PENALTY,
+                max_new_tokens=None if final else partial_budget,
                 initial_prompt=coach_media.WHISPER_DISFLUENCY_PROMPT if final else None,
             )
             parts: list[str] = []

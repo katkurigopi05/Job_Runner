@@ -373,6 +373,8 @@ The paths below come after `http://localhost:3001`.
 | `/resumes` | Upload résumés, inspect what the parser extracted, and edit it in place |
 | `/tracker` | View outcomes, recruiter replies, and follow-up activity |
 | `/chat` | Ask an assistant about your stored application data — local by default |
+| `/interview/live` | Practise a timed, spoken mock interview — see below |
+| `/interview/history` | Past mock interviews: reports, resume, delete |
 | `/profile` | Edit the answer set copied onto application forms |
 
 ### What the review screen shows
@@ -541,6 +543,122 @@ What happened with my application to Example Company?
 ```
 
 The assistant refuses to invent or choose work-authorization, sponsorship, employment-history, and salary answers. Those values must come from your profile or from you.
+
+### Live mock interview — `/interview/live`
+
+A timed interview you answer aloud. The interviewer speaks each question with
+your Mac's own voices, you answer, and it asks a follow-up or the next
+question. Open **Interview** in the sidebar.
+
+**Before you start**, choose:
+
+- **Interview type:** recruiter screen, HR screen, behavioral, technical,
+  hiring manager, system design, project deep dive, leadership, final round, or
+  salary negotiation. Salary negotiation practises the conversation only; it
+  never reads or states your salary details.
+- **Difficulty:** adaptive, easy, medium or hard. Adaptive steps up after two
+  strong answers in a row and down after two weak ones.
+- **Interviewer:** friendly, neutral or challenging. This changes the wording,
+  never the scoring.
+- **Duration:** 15, 30, 45 or 60 minutes, or a custom length.
+- **Mode:** mock gives the report at the end, and guided shows coaching notes
+  after each answer. **Feedback level** goes from "off during session" to
+  "detailed".
+- **Optional:** an application, and the résumé whose projects the questions
+  may name.
+- **Microphone and voice:** the microphone, with a level meter, and a local
+  voice. With no local voice, the questions are shown as text.
+- **Camera preview:** off by default. It stays inside the page: never uploaded,
+  stored or analysed.
+
+The readiness panel shows local Whisper, ffmpeg, and whether a Kaggle notebook
+is configured. It reports Kaggle as "unchecked" and contacts nothing.
+
+**Where the questions come from:**
+
+- a question bank written for this feature;
+- the saved prep plan;
+- your résumé's section headings and GitHub project names. These are names
+  only, never invented facts;
+- with remote AI ticked and an application chosen, up to three questions your
+  Kaggle notebook writes from the job posting, labelled "From the posting".
+
+A question you were asked in your last five sessions of the same type is
+skipped. When the bank runs out, the one asked longest ago is reused, and the
+report marks it as a repeat. Each question gets at most one follow-up, chosen
+by rules: the answer was short, it named no result, or a story left out the
+situation or your own part. With under 90 seconds left, the interviewer asks a
+closing question.
+
+**During the interview:**
+
+- About 1.2 seconds of silence ends an answer. With **Push-to-talk** on, hold
+  Space and release to send. **Type instead** switches to a typed answer.
+- A live transcript appears while you speak. The final transcript is made on
+  this Mac when the answer ends. You can correct it later: the delivery
+  numbers are kept, and the turn is marked corrected.
+- **Pause** (or Esc) stops the clock and mutes the microphone. **Resume
+  interview** carries on. Time counts only while the interview is active.
+- **End interview** finishes it and shows the report. When the timer reaches
+  zero the interview ends by itself. Audio sent after that is refused, but an
+  answer being finalized at that moment is kept.
+- Refreshing the page recovers the interview where it stopped.
+
+**The report** has:
+
+- measured delivery: speaking pace, fillers, long pauses and volume, and
+  repeated phrases;
+- a breakdown for each question, with your answer and its notes. Each note
+  says where it came from (measured, rules or remote AI) and how it went
+  (pass, watch, needs work, not measured);
+- what to practise next.
+
+**History** (`/interview/history`) lists past interviews, newest first. From
+there you can open a report, resume a paused interview, or delete one. Deleting
+removes the interview and its transcript. Opening the list also ends any
+interview whose time has run out.
+
+**Privacy, in plain words:**
+
+- **Audio stays on this Mac and is never stored.** It is transcribed in memory
+  by faster-whisper and dropped. It is never written to the database or to
+  disk, and never logged.
+- **Transcripts are kept as text history** in the local database until you
+  delete the interview: the questions, your answers, word timings, delivery
+  numbers and notes (owner's decision, 2026-12-15).
+- **Remote AI is off unless you tick it for that interview**, after opening
+  its disclosure. Even then, your Kaggle notebook is asked only to word the
+  follow-up question and, for an interview started from an application, to
+  write up to three questions from the job posting. Only what the disclosure
+  lists is sent:
+  - the job posting's title and description, once at the start, when the
+    interview is started from an application. That is the employer's text;
+  - the answer's transcript;
+  - the question's text, when it is a built-in question or names a résumé
+    section heading;
+  - the interviewer style, and why a follow-up is asked.
+- **Never sent:** audio or video, résumé text, profile or project details,
+  recruiter mail.
+- **Salary, work authorization, sponsorship and employment history are never
+  sent.** The check runs in code before anything leaves this Mac, and when it
+  matches, the follow-up is asked locally and nothing is sent:
+  - an answer that uses a word about citizenship, residency, visas,
+    sponsorship or the right to work, or puts a pay word near an amount ("I'm
+    on 150 base"), whatever the question;
+  - a question that asks for your employment history (a résumé walk-through,
+    why you left, gaps, dates), or an answer that gives two dated spans or two
+    dated jobs.
+
+  A story that only mentions a past employer, or one year ("I worked at Acme in
+  2021 on the billing migration"), can be sent. Salary negotiation practice
+  never uses Kaggle. A question from the posting about pay, sponsorship or work
+  authorization is dropped, even when the posting mentions them.
+- **Kaggle's reply is checked before it is spoken.** It must be one plain
+  interviewer question: no comment on you, no praise, no protected topic,
+  at most 30 words. Otherwise the local follow-up is asked instead.
+- **Contact details are masked** before sending, and each call is listed in the
+  audit trail as `interview_live`. If Kaggle does not answer, the local
+  follow-up is asked, and the rest of that interview stays local.
 
 ## 6. Use Job Runner from Claude Code or another MCP client
 

@@ -12,9 +12,12 @@ refuses such a session as not active, and the history list settles every due
 session with one UPDATE, both from `EXPIRED` below. `engine.expire` is the
 same rule in Python; the tests hold the two to the same second.
 
-Finalize alone looks at the stored state: the answer being given when time
-runs out is kept, and the session finishes in that same request (contract
-question 3, confirmed by the lead). A new chunk of audio is refused.
+Finalize and `next` look at the stored state instead. The answer being given
+when time runs out is kept, and the session finishes in that same request
+(contract question 3, confirmed by the lead). `next` settles a due session
+under its row lock and then refuses it, so the row is written down as
+completed, not left active (re-review finding 4, brief 43). A new chunk of
+audio is refused.
 """
 
 from __future__ import annotations
@@ -75,6 +78,19 @@ async def require_active_session(session_id: uuid.UUID, session: SessionDep, now
     """
     state, expired = await _state(session, session_id, now)
     if state != "active" or expired:
+        raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
+
+
+async def require_stored_active_session(
+    session_id: uuid.UUID, session: SessionDep, now: NowDep
+) -> None:
+    """`next`'s check: refuse an unknown session, and one not stored as active.
+
+    A due session passes, so that the route settles it under its row lock
+    before refusing it: refused here, it would stay active with no report.
+    """
+    state, _expired = await _state(session, session_id, now)
+    if state != "active":
         raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
 
 

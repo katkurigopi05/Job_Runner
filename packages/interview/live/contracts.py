@@ -95,9 +95,11 @@ class SessionCreate(_Model):
     application_id: uuid.UUID | None = None
     plan_id: uuid.UUID | None = None
     resume_id: uuid.UUID | None = None
-    #: The owner's consent, for this session only, to send question and answer
-    #: text to their Kaggle notebook for follow-ups and evaluation. Off means
-    #: every question, follow-up and score is made on this machine.
+    #: The owner's consent, for this session only, to send the job posting's
+    #: title and description (employer text) to their Kaggle notebook, which
+    #: writes questions from it. No answer text is sent during the interview:
+    #: follow-ups are worded on this machine (owner, 2026-12-15). Reviewing
+    #: answers afterwards is a separate, per-answer choice (ReviewRequest).
     remote_ai: bool = False
 
 
@@ -265,28 +267,57 @@ class RemoteDisclosure(_Model):
 MODEL_NOTE_CATEGORIES: tuple[str, ...] = ("depth", "relevance", "answered", "outline")
 
 #: Shown on the finished report before the owner asks Kaggle to review it.
+#: Shown on the finished report before the owner asks Kaggle to review it.
+#: Owner's decision (2026-12-15): the owner approves each answer. A filter
+#: cannot reliably keep pay, visa or job-history answers local, so it only
+#: pre-unticks them; the owner sees the exact text and ticks what may go.
 REVIEW_DISCLOSURE = RemoteDisclosure(
     sends=(
-        "each answer's transcript, as text",
-        "the question it answered, when it is a question from the question bank",
+        "only the answers you tick, exactly as shown",
+        "the question each ticked answer replied to, when it is from the question bank",
     ),
     never_sends=(
+        "answers you leave unticked",
         "audio or video",
-        "answers about work authorization, sponsorship, salary or employment history",
         "questions built from your plans, résumé or project names",
         "résumé text, recruiter mail, profile answers or contact details",
     ),
 )
 
+#: Why the filter pre-unticked an answer.
+FlagReason = Literal["pay", "work_authorization", "employment_history"]
+
+
+class ReviewPreviewItem(_Model):
+    """One answer, exactly as it would be sent if ticked. Built locally."""
+
+    answer_id: uuid.UUID
+    question_seq: int | None = None
+    #: The question text that would be sent, or None when it stays local
+    #: (a question built from a plan, a résumé or a project name).
+    question: str | None
+    #: The answer text that would be sent, verbatim.
+    answer: str
+    #: True when the filter thinks the answer is about pay, work authorization
+    #: or employment history: the screen shows it unticked, with the reason.
+    flagged: bool
+    flag_reason: FlagReason | None = None
+
+
+class ReviewPreview(_Model):
+    items: tuple[ReviewPreviewItem, ...]
+    disclosure: RemoteDisclosure = REVIEW_DISCLOSURE
+
 
 class ReviewRequest(_Model):
-    """Asks the owner's Kaggle notebook to review a completed session, once.
+    """Asks the owner's Kaggle notebook to review the answers the owner ticked.
 
-    `consent` must be sent as true: the request itself is the owner's
-    agreement to REVIEW_DISCLOSURE for this session.
+    `consent` must be sent as true, and `answer_ids` names exactly the answers
+    the owner ticked on the preview: nothing else in the session is sent.
     """
 
     consent: Literal[True]
+    answer_ids: tuple[uuid.UUID, ...] = Field(min_length=1, max_length=100)
 
 
 class Readiness(_Model):

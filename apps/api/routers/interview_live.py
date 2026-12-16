@@ -1,10 +1,11 @@
 """The live mock interview's session routes (docs/implementation/LIVE_INTERVIEW_CONTRACT.md).
 
-Everything here runs on this machine except one optional call: a follow-up
-worded by the owner's Kaggle notebook, made only when the owner ticked remote
-AI for the session, and sending only the question and the answer's transcript
-(`engine.remote_followup`). Logs carry ids, lengths and timings, never what
-was said.
+Everything here runs on this machine except two optional calls to the owner's
+Kaggle notebook, made only when the owner ticked remote AI for the session: a
+follow-up's wording, sending only the question and the answer's transcript
+(`engine.remote_followup`), and, for a session started from an application,
+questions from the posting, sending only its title and description, once
+(`posting.prepare`). Logs carry ids, lengths and timings, never what was said.
 
 `next` and `finalize` for one session are serialized in this process by a
 per-session lock, so a retried request waits and then finds what the first
@@ -34,14 +35,14 @@ from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.routers.interview_live_guard import (
     NowDep,
-    require_active_session,
     require_finalizable_session,
+    require_stored_active_session,
     settle_expired_sessions,
 )
 from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, notes, store
+from packages.interview.live import engine, notes, posting, store
 from packages.interview.live.contracts import (
     AnswerFinalize,
     CandidateTurn,
@@ -75,7 +76,6 @@ log = structlog.get_logger(__name__)
 
 
 TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
-ACTIVE = [Depends(require_active_session)]
 
 _LOCKS: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 
@@ -184,6 +184,7 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
     row = store.new_session(body, engine.initial_level(body.difficulty), now)
     db.add(row)
     await db.commit()
+    await posting.prepare(db, row.id)  # one Kaggle call, only with remote_ai and an application
     log.info(
         "interview_live_created",
         session_id=str(row.id),
@@ -281,7 +282,8 @@ async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list
         if "project" in sources:
             candidate = resume.candidate_id if resume is not None else None
             found["project"] = project_questions(await store.project_names(db, candidate))
-    return [q for source in sources for q in found.get(source, [])]
+    personal = [q for source in sources for q in found.get(source, [])]
+    return posting.merged(row.memory or {}, config.interview_type, personal)
 
 
 def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:
@@ -441,7 +443,11 @@ async def _locked_open(
     return row
 
 
-@router.post("/sessions/{session_id}/next", response_model=InterviewerTurn, dependencies=ACTIVE)
+@router.post(
+    "/sessions/{session_id}/next",
+    response_model=InterviewerTurn,
+    dependencies=[Depends(require_stored_active_session)],
+)
 async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> InterviewerTurn:
     async with _session_lock(session_id):
         row = await _load(db, session_id)
@@ -642,8 +648,9 @@ async def _save_answer(
 ) -> tuple[CandidateTurn, bool]:
     """Insert the answer under the session's row lock. True when it is new.
 
-    Finish and expiry take the same lock, so either they wait and the report
-    holds this answer, or they came first and the answer is refused unsaved.
+    Finish, pause and expiry take the same lock, so either they wait and the
+    report holds this answer, or they came first and the answer is refused
+    unsaved.
     A session still active in the database keeps an answer whose time ran out
     while it was transcribed, then finishes in the same transaction.
     """
@@ -652,10 +659,10 @@ async def _save_answer(
     if stored is not None:
         await db.commit()
         return _same_answer(stored, body), False
-    if row.state == "completed":
+    if row.state != "active":  # paused or finished while it was transcribed
         await db.commit()
         raise ApiError(
-            ErrorCode.INVALID_STATE, "The session finished before this answer was saved."
+            ErrorCode.INVALID_STATE, f"The session was {row.state} before this answer was saved."
         )
     turns = await store.turns_of(db, row.id)
     question = _answerable(turns, body.question_seq)

@@ -381,7 +381,7 @@ def build_report(
             )
         )
     answered = list(answers.values())
-    used_model = any(t.source == "model" for t, _ in asked) or any(
+    used_model = any(t.source in ("model", "posting") for t, _ in asked) or any(
         n.source == "model" for n in every_note
     )
     return SessionReport.model_validate(

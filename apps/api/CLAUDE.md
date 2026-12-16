@@ -749,3 +749,26 @@ warm query model. Both paths use `chunk_search.release_embedder`: failure logs
 the provider's established `ollama serve` remedy, not a release ApiError.
 Remote answers retain the configured keep-alive. Tests use fake embeddings,
 a fake down provider and a fake release; no Ollama or network is contacted.
+
+## The live interview (2026-12-15)
+
+`/interview/live` is `routers/interview_live.py` and `interview_live_audio.py`.
+The engine is `packages/interview/live/`. Three rules a later change could
+quietly undo, each held by a test:
+
+- **§2.2 is checked before a provider is built.** A remote follow-up goes
+  through `protected.stays_local` first. Its reply is spoken only if
+  `protected.allowed_followup` passes it. Moving either check after
+  `kaggle_provider()`, or loosening it to fit a model's replies, sends the
+  owner's eligibility, pay or history to Kaggle
+  (`tests/test_interview_live_protected.py`, `_remote.py`).
+- **Readiness never contacts Kaggle.** `GET /interview/live/readiness` reads
+  the local connection file and says `unchecked`. A `health()` call there
+  reaches the notebook every time the screen opens, before any consent
+  (`test_readiness_with_kaggle_configured_never_builds_a_provider`).
+- **Expiry is one predicate, read in the guard.**
+  `interview_live_guard.EXPIRED` decides when a session is over, and the audio
+  guard refuses an expired session even before a request has settled it. Each
+  route needs its own guard: audio refuses on expiry, finalize keeps the
+  deadline answer, and `next` settles before refusing. Sharing one guard
+  across them broke one of these each time (`tests/test_interview_live_races.py`).
