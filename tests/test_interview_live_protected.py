@@ -324,3 +324,171 @@ def test_every_probe_question_a_genuine_interviewer_asks_is_spoken(reply: str) -
 @pytest.mark.parametrize("reply", PROBE_REFUSED_REPLIES)
 def test_every_probe_reply_with_a_clause_premise_praise_or_topic_is_refused(reply: str) -> None:
     assert not engine.allowed_followup(reply)
+
+
+# --------------------------------------------------------------------------
+# The second probe (brief 47): eligibility by word, pay by context
+# --------------------------------------------------------------------------
+
+PROBE2_LOCAL_ANSWERS = [
+    # Pay: a money word near an amount.
+    "my package is 200 thousand",
+    "I'm on 150 base plus bonus",
+    "rate of $95/hr",
+    "I'm making six figures",
+    "I earn six figures",
+    "my ctc is 30 lakhs",
+    "I take home 8k a month",
+    "I'm on 150 base",
+    "they pay me 120 grand",
+    "my total package is two hundred thousand",
+    # Eligibility: by word.
+    "I'm on a work permit",
+    "I have a valid EAD",
+    "I'm a dual citizen",
+    "I hold indefinite leave to remain",
+    "I was naturalized in 2015",
+    "I have a Skilled Worker visa",
+    "I'm a British passport holder",
+    "I have settled status",
+    "I'm a Canadian PR",
+    "I hold an H1B transfer",
+    # Employment history: two dated spans.
+    "2019–2022 Acme; 2022–now Globex",
+    "Acme, Jan 2019 to Mar 2022; Globex, Apr 2022 to present",
+    "Acme (March 2019 – June 2022). Globex (July 2022 – Dec 2024).",
+    # The same rules, worded otherwise.
+    "I make 150",
+    "I'm on 150 now",
+    "my base is 150",
+    "they offered 160",
+    "I make one fifty before tax",
+    "I make 150 after taxes",
+    "I'm on 150 plus options",
+    "I'm an asylum seeker",
+    "I came here as a refugee",
+    "I have the right to work here",
+    "I am eligible to work in Canada",
+    "I'm not legally allowed to work for an employer without one",
+    "I need my employer to sponsor me",
+    "my sponsored status ends next year",
+    "I'm an immigrant",
+    "I hold an H one B",
+    "I'm on an L-1",
+    "Acme from June 2018 until May 2020, then Globex from June 2020 through now",
+    "I was at Acme in 2019 and joined Globex in 2022.",
+    # One rule each, so no rule is covered only by another.
+    "I make 150 most years",
+    "I take home about 150.",
+    "My package came with 400 shares.",
+]
+
+PROBE2_SENT_ANSWERS = [
+    "I earned a promotion",
+    "we got 3x throughput",
+    "I made the dashboard",
+    "the team was legally required to log access",
+    "I made 3 changes to the pipeline",
+    "I earned the team's trust over 2 quarters",
+    "In 2021 I led a migration at my last company",
+    "I got 90 percent test coverage",
+    "I worked at Acme in 2021 on the billing migration.",
+    "I was at a startup in 2019 and we shipped weekly",
+    # Ordinary stories with figures beside a weak money word.
+    "I worked on 3 services that shared one queue.",
+    "I was on call for 6 months and cut the pages in half.",
+    "We were making 12 releases a quarter before the change.",
+    "The error rate fell from 4 percent to under 1 percent.",
+    "I was on 40 incident reviews that year.",
+    "The new offer page lifted sign-ups by 40 percent.",
+    "We were legally obliged to keep audit logs, so the work slowed down.",
+]
+
+
+@pytest.mark.parametrize("answer", PROBE2_LOCAL_ANSWERS)
+def test_every_second_probe_answer_stating_pay_eligibility_or_history_stays_local(
+    answer: str,
+) -> None:
+    assert _local(answer, PROBE_QUESTION)
+
+
+@pytest.mark.parametrize("answer", PROBE2_SENT_ANSWERS)
+def test_a_second_probe_story_may_still_be_sent(answer: str) -> None:
+    assert not _local(answer, PROBE_QUESTION)
+
+
+PROBE2_SPOKEN_REPLIES = [
+    "Walk me through, step by step, how you built it?",
+    "Why did you choose it over the alternatives?",
+    "Can you walk me through the design?",
+    "What did the team learn?",
+    "How would you change the approach?",
+    # The probe marks this one refused, but no rule in brief 47 refuses it, and
+    # "Can you walk me through the design?" is marked spoken. Kept spoken, and
+    # flagged to the lead in the report.
+    "Could you explain the trade-offs?",
+    "Tell me, briefly, what broke first?",
+    "How did the team you led react?",
+]
+
+PROBE2_REFUSED_REPLIES = [
+    "Love that — what did you do next?",
+    "Since that worked, how did you scale it?",
+    "Wow, how did you pull that off?",
+    "Interesting, what happened next?",
+    "What made it such a success?",
+    "How did you get such a strong result?",
+    "Because it worked, how did you roll it out?",
+    "How did you, after that success, proceed?",
+    "Great, so how did you measure it?",
+    "How did you measure it, impressively?",
+    "What, in your impressive launch, was hardest?",
+    "How did you handle the outage that you caused?",
+    # The same rules, worded otherwise.
+    "What drove such a great result?",
+    "Why was it so impressive?",
+    "How did you get a strong result so fast?",
+    "What did the migration that you led change?",
+    "Which tool that you built mattered most?",
+    "Who was the engineer who you hired first?",
+    "Walk me through, as the lead, how you built it?",
+    "Tell me, in your role, how you decided?",
+    "Walk me through, step by step and with every detail you remember, how you built it?",
+]
+
+
+@pytest.mark.parametrize("reply", PROBE2_SPOKEN_REPLIES)
+def test_every_second_probe_question_a_genuine_interviewer_asks_is_spoken(reply: str) -> None:
+    assert engine.allowed_followup(reply)
+
+
+@pytest.mark.parametrize("reply", PROBE2_REFUSED_REPLIES)
+def test_every_second_probe_reply_with_praise_a_premise_or_a_clause_is_refused(
+    reply: str,
+) -> None:
+    assert not engine.allowed_followup(reply)
+
+
+def test_an_f1_score_is_a_story_and_an_f1_is_a_visa() -> None:
+    assert not _local("Our F1 score went from 0.71 to 0.83.", PROBE_QUESTION)
+    assert not _local("We tracked the F1-score on every run.", PROBE_QUESTION)
+    assert _local("I'm on an F1.", PROBE_QUESTION)
+    assert _local("I'm on an F-1, scoring well in class.", PROBE_QUESTION)
+
+
+#: Eligibility is blocked by word (brief 47), so these ordinary stories are local
+#: on purpose: a false "local" costs a template follow-up, a false "sent" breaks
+#: §2.2. Kept as a test so the cost stays visible and is not undone by accident.
+WORDS_THAT_OVER_BLOCK = [
+    "I opened a PR that cut the build time in half.",
+    "We moved the hot path into the L1 cache.",
+    "Users could opt out of the emails, so I added a setting.",
+    "Our executive sponsor wanted it by March.",
+    "I was able to work in Rust for the first time.",
+    "We built it for a national bank.",
+]
+
+
+@pytest.mark.parametrize("answer", WORDS_THAT_OVER_BLOCK)
+def test_a_story_using_an_eligibility_word_stays_local_on_purpose(answer: str) -> None:
+    assert _local(answer, PROBE_QUESTION)
