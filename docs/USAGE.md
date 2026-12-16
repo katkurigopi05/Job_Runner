@@ -760,6 +760,13 @@ queued -> running -> needs_review -> running -> submitted
 
 ## 8. Discovery, matching, and maintenance commands
 
+Open **Matches → Search Dice** to look for tech jobs by keyword. Location,
+workplace, employment type, posting age, and sponsorship are optional filters.
+Job Runner sends the entered search terms and filters to Dice when you search
+or change pages. Open a result to review the listing or application in a new tab.
+Dice results stay in the search panel, outside the scored Matches feed.
+[Dice MCP](https://www.dice.com/about/mcp)
+
 ```bash
 make validate-seeds
 ```
