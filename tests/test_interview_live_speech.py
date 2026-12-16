@@ -556,6 +556,37 @@ async def test_rejects_invalid_audio_body(audio_app, nbytes):
     assert reply.json()["error"]["code"] == "invalid_request"
 
 
+async def test_oversized_stream_is_rejected_without_reading_remaining_chunks(audio_app):
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+
+    async def chunks():
+        yield bytes(MAX_CHUNK_BYTES)
+        yield b"\x00\x00"
+        pytest.fail("The audio router read beyond the rejected chunk")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.put(path, params={"seq": 0}, content=chunks())
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+async def test_pcm_samples_can_span_transport_chunks(audio_app, local_model):
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+    pcm = _tone(1)
+
+    async def chunks():
+        yield pcm[:1]
+        yield pcm[1:]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.put(path, params={"seq": 0}, content=chunks())
+    assert response.status_code == 200
+    assert response.json()["audio_s"] == 1
+    assert len(local_model) == 1
+
+
 async def test_audio_routes_use_active_session_guard(audio_app, local_model):
     app, session_id = audio_app
     answer_id = uuid4()
@@ -643,6 +674,23 @@ async def test_decoder_failure_uses_safe_envelope_and_logs(audio_app, monkeypatc
             raise RuntimeError(PRIVATE_TEXT)
 
     monkeypatch.setattr(speech, "_whisper_model", Decoder)
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+    with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.put(path, params={"seq": 0}, content=_tone(1))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert PRIVATE_TEXT not in response.text + caplog.text + str(events)
+
+
+async def test_unexpected_append_failure_is_kept_out_of_server_logs(
+    audio_app, transcriber, monkeypatch, caplog
+):
+    def fail(*args):
+        raise RuntimeError(PRIVATE_TEXT)
+
+    monkeypatch.setattr(transcriber, "append", fail)
     app, session_id = audio_app
     path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
     with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
