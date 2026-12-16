@@ -1528,3 +1528,44 @@ the table is rewritten. What a later change could quietly undo:
   keeps the Redis helpers `qwen_redis` and interview evidence use. `QWEN_VECTOR_BACKEND` stays.
 - Tests that searched by meaning use `tests/fake_qwen.py`: the lexical embedder padded to 2,560,
   for chunks and question alike.
+
+## Corrective RAG, off as shipped (2026-12-15)
+
+`CHAT_CRAG` (`matching/crag.py`, called from `chat.prepare` through `chat.corrective`).
+Before Kaggle answers a posting search, one Kaggle call grades the postings it is about to be
+shown: correct, ambiguous or incorrect. Correct puts the postings it names first. Ambiguous
+searches again with the grade's rewrite, runs BM25 over open postings for its terms, and fuses
+both with the original by reciprocal rank. Incorrect does the same without the original, and a
+second call checks the new list. If that finds no match, the reply is main's reply for a search
+that found nothing, with nothing cited. Ported from agy-1's prototype (a3f85e0).
+
+Measured 2026-12-15 on the 500 (`scripts/run_assistant_benchmark.py`, Kaggle Qwen4, 4 slots,
+same day and postings as main): **424 against main's 412**, 18 questions won and 6 lost (exact
+McNemar p = 0.023). Medium +5, tough +6, not in the data +2, easy -1. It cost 1.08 extra calls
+and about 1,660 extra tokens a question, and the median answer took 18.5 s against 16.5 s. It
+ran on 176 questions, declined on 108, and never fell back. Four losses named a posting where
+none was open; two showed the right posting without citing it. That run was c22189c, before the
+review fixes; fix B changes which rows the wide BM25 scan reads, so the shipped code's own
+score is the next run's.
+
+What a later change could quietly undo:
+
+- **Off is today's behaviour, call for call.** No provider is built and the search is returned
+  as it came.
+- **Chat only, Kaggle only.** `retrieve()` is untouched, so MCP `search_postings`, counts and
+  the feed are too. It runs only when Kaggle answers, and its calls go to the provider object
+  `provider_for` returned, which the answer then reuses (§14: local unless the owner chose
+  Kaggle, and no fallback). With Ollama or any other provider selected it does not run.
+- **The posting search only.** §2.2 refusals, commands, greetings, counts, totals and other
+  answers rendered in code return or are rendered first. A follow-up question is left to main.
+- **It grades what Kaggle is shown**, all fifteen (`KAGGLE_PASSAGES`), not the prototype's
+  five. An "incorrect" grade over the top five would drop or decline over postings ranked 6 to
+  15, the ones #421 widened the list to reach.
+- **The model sees the question and each posting's title, company, location and excerpt**,
+  never résumé text, recruiter mail, profile answers or the owner's application status.
+- **At most two extra calls, each bounded** (`GRADE_TOKENS`, `VERIFY_TOKENS`). A failed or
+  malformed reply (an LLMError, bad JSON, an unknown grade or label) keeps the search as it
+  was and logs `crag.fell_back`. Logs and the `RAG_TRACE_LOG` trace (calls, tokens and
+  timings per question, written only when the variable names a file) hold no posting text.
+
+`tests/test_crag.py`.

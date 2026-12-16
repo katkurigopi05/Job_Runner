@@ -44,6 +44,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
+import structlog
 from fastapi import APIRouter
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -117,7 +118,7 @@ from packages.llm.provider import (
     ModelUnreachable,
     PromptTooLong,
 )
-from packages.matching import chunk_search
+from packages.matching import chunk_search, crag
 from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, target_gaps
 from packages.matching.graph_questions import TopicUnavailable
 from packages.matching.graph_rag import GraphResult, graph_intent, retrieve_graph
@@ -134,6 +135,7 @@ from packages.matching.sponsored import SponsorshipCount
 from packages.matching.tiers import RELATED_PREFIX
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+log = structlog.get_logger(__name__)
 
 #: How many kinds of title the model is told about by name. A word in 222
 #: titles has dozens of kinds; the largest few say what the list is made of.
@@ -1188,11 +1190,10 @@ async def prepare(
         limit = passages_for(selected)
         search = retrieve if limit == DEFAULT_LIMIT else partial(retrieve, limit=limit)
         if lexical_only:
-            found = await search(session, question, lexical_only=True)
+            search = partial(search, lexical_only=True)
         elif chunk_search.qwen_enabled(settings):
-            found = await search(session, question, free_embedder=selected == LOCAL_PROVIDER)
-        else:
-            found = await search(session, question)
+            search = partial(search, free_embedder=selected == LOCAL_PROVIDER)
+        found = await search(session, question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
     # A rate of the owner's applications is computed here and handed over. If
@@ -1286,6 +1287,7 @@ async def prepare(
                 )
     selection_evidence = None
     selection_summary = ""
+    selection_provider, selection_model = None, None
     if (
         factual_answer is None
         and found.attempted
@@ -1294,6 +1296,16 @@ async def prepare(
         and not asks_about_own_applications(question)
         and body.application_id is None
     ):
+        # Only the posting search reaches here: refusals, commands, counts and
+        # code-routed answers have returned or been rendered above. A follow-up
+        # is left to main, because graded alone "which of those?" means nothing.
+        if not remembered.turns and not earlier:
+            searched = found
+            found, selection_provider, selection_model = await corrective(
+                session, question, found, selected, partial(search, session)
+            )
+            if named_skills and found is not searched:
+                requirements = await _requirements_of(session, found)
         selection_evidence = tuple(
             EvidenceItem(id=p.label, text=p.excerpt or p.title, source_label=p.label)
             for p in (*found.passages, *earlier)
@@ -1398,9 +1410,43 @@ async def prepare(
         factual_answer=factual_answer,
         selection_evidence=selection_evidence,
         selection_summary=selection_summary,
+        selection_provider=selection_provider,
+        selection_model=selection_model,
         prose_budget=context_budget,
         question=question,
     )
+
+
+async def corrective(
+    session: AsyncSession,
+    question: str,
+    found: Retrieval,
+    selected: str,
+    search: crag.Search,
+) -> tuple[Retrieval, Any | None, str | None]:
+    """Corrective RAG over a posting search (`CHAT_CRAG`), and the provider it asked.
+
+    Kaggle only, and only the provider object `provider_for` returns, which the
+    answer then reuses: local unless the owner chose Kaggle, and no fallback
+    in either direction (CLAUDE.md §14). With the switch off, another provider
+    selected, or nothing to grade, no provider is built and `found` comes back
+    as it went in. The provider is returned only when it was asked something,
+    so a reply rendered without a model still says the question went to Kaggle.
+    """
+    if not get_settings().chat_crag or selected != "kaggle" or not crag.applies(found):
+        return found, None, None
+    try:
+        provider, model = provider_for(selected)
+    except LLMError as exc:
+        # The answer will build it again and say what went wrong, as on main.
+        log.warning("crag.provider_unavailable", error=type(exc).__name__)
+        return found, None, None
+    outcome = await crag.correct(
+        session, question, found, provider=provider, search=search, limit=passages_for(selected)
+    )
+    if outcome.trace is None:
+        return found, None, None
+    return outcome.found, provider, model
 
 
 def provider_for(selected: str) -> tuple[Any, str | None]:
