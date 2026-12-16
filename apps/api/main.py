@@ -25,6 +25,7 @@ from apps.api.routers import (
     interview_coach,
     interview_live,
     interview_live_audio,
+    interview_live_review,
     judgments,
     kaggle,
     labels,
@@ -75,6 +76,7 @@ app.include_router(interview.router)
 app.include_router(interview_coach.router)
 app.include_router(interview_live.router)
 app.include_router(interview_live_audio.router)
+app.include_router(interview_live_review.router)
 app.include_router(chat.router)
 app.include_router(chat_gaps.router)
 app.include_router(chat_stream.router)
