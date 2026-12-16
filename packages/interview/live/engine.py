@@ -1,0 +1,546 @@
+"""The live interview's state machine, clock, choice of next turn and difficulty.
+
+Pure apart from `remote_followup` and `kaggle_state`, the only two functions
+that can leave the machine, and only `remote_followup` sends interview text:
+the question and the transcript, never résumé text, and only when the owner
+ticked remote AI for the session (`SessionCreate.remote_ai`).
+
+The clock counts active time only. `elapsed_s` is the time banked by earlier
+pauses; while the session is active, now minus `active_since` is added. A
+session whose time has run out is finished by the next request that looks
+at it (`expire`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from packages.interview.live.contracts import (
+    Difficulty,
+    Interviewer,
+    InterviewType,
+    RemoteDisclosure,
+    SessionAction,
+    SessionState,
+)
+from packages.interview.live.notes import (
+    SHORT_ANSWER_WORDS,
+    Verdict,
+    star_parts,
+    word_count,
+)
+from packages.interview.live.questions import (
+    BANK,
+    CLOSING_KEY,
+    LEVELS,
+    PERSONAL_FIRST,
+    Level,
+    Question,
+    Source,
+    Style,
+    closing_text,
+    phrase_followup,
+    phrase_question,
+)
+from packages.llm.audit import AuditUnavailable
+from packages.llm.kaggle import KaggleProvider, connection_path, read_connection
+from packages.llm.privacy import protect_provider
+from packages.llm.provider import LLMError, LLMProvider
+from packages.llm.quota import QuotaExceeded
+from packages.llm.structured import complete_structured
+
+#: Under this many seconds left, `next` asks the closing question.
+CLOSING_WINDOW_S = 90.0
+#: Questions asked in this many earlier sessions of the same type are kept out.
+RECENT_SESSIONS = 5
+#: Where adaptive difficulty starts.
+ADAPTIVE_START: Level = "medium"
+#: Consecutive strong (or weak) answers before the difficulty steps.
+STEP_AFTER = 2
+#: The audit trail's name for this feature's remote calls.
+AUDIT_TASK = "interview_live"
+#: How long a remote follow-up may take before the local template asks instead.
+REMOTE_TIMEOUT_S = 20.0
+#: The most of a transcript a remote follow-up sends.
+MAX_REMOTE_ANSWER_CHARS = 4000
+MAX_REMOTE_QUESTION_CHARS = 600
+REMOTE_MAX_TOKENS = 200
+
+#: What leaves the machine when the owner ticks remote AI, shown before they can.
+REMOTE_DISCLOSURE = RemoteDisclosure(
+    sends=(
+        "The text of the question the interviewer just asked.",
+        "The transcript of your answer to it.",
+    ),
+    never_sends=(
+        "Audio or video.",
+        "Your résumé text, profile or projects.",
+        "Salary, work-authorization or employment-history answers.",
+        "Recruiter mail.",
+    ),
+)
+
+#: Remote failures that fall back to the local template.
+REMOTE_FAILURES = (LLMError, AuditUnavailable, QuotaExceeded, TimeoutError)
+
+
+class InvalidEdge(Exception):
+    """An action the session's state does not allow."""
+
+
+# --------------------------------------------------------------------------
+# The state machine and the clock
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Clock:
+    """The parts of a session that actions and time change."""
+
+    state: SessionState
+    elapsed_s: float
+    active_since: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+#: action -> (states it may start from, the state it leads to).
+EDGES: Mapping[SessionAction, tuple[frozenset[SessionState], SessionState]] = {
+    "start": (frozenset({"created"}), "active"),
+    "pause": (frozenset({"active"}), "paused"),
+    "resume": (frozenset({"paused"}), "active"),
+    "finish": (frozenset({"active", "paused"}), "completed"),
+}
+
+
+def elapsed(clock: Clock, now: datetime) -> float:
+    running = (now - clock.active_since).total_seconds() if clock.active_since else 0.0
+    return clock.elapsed_s + max(0.0, running)
+
+
+def remaining(clock: Clock, duration_minutes: int, now: datetime) -> float:
+    return max(0.0, duration_minutes * 60.0 - elapsed(clock, now))
+
+
+def act(clock: Clock, action: SessionAction, now: datetime) -> Clock:
+    """The clock after `action`; the same clock when it is already in the target state."""
+    sources, target = EDGES[action]
+    if clock.state == target:
+        return clock
+    if clock.state not in sources:
+        raise InvalidEdge(f"Cannot {action} a session that is {clock.state}.")
+    if target == "active":
+        return replace(clock, state="active", active_since=now, started_at=clock.started_at or now)
+    return replace(
+        clock,
+        state=target,
+        elapsed_s=elapsed(clock, now),
+        active_since=None,
+        finished_at=now if target == "completed" else clock.finished_at,
+    )
+
+
+def expire(clock: Clock, duration_minutes: int, now: datetime) -> Clock:
+    """Finish an active session with no time left, its elapsed time capped at the length."""
+    if clock.state != "active" or remaining(clock, duration_minutes, now) > 0:
+        return clock
+    return replace(
+        clock,
+        state="completed",
+        elapsed_s=duration_minutes * 60.0,
+        active_since=None,
+        finished_at=now,
+    )
+
+
+def initial_level(difficulty: Difficulty) -> Level:
+    return ADAPTIVE_START if difficulty == "adaptive" else difficulty
+
+
+# --------------------------------------------------------------------------
+# Adaptive difficulty
+# --------------------------------------------------------------------------
+
+#: The verdict of the last answers in a row, and how many.
+Streak = tuple[Verdict, int]
+
+
+def step_level(level: Level, streak: Streak, latest: Verdict) -> tuple[Level, Streak]:
+    """Up a level after STEP_AFTER strong answers in a row, down after as many weak ones."""
+    if latest == "neutral":
+        return level, ("neutral", 0)
+    count = streak[1] + 1 if streak[0] == latest else 1
+    if count < STEP_AFTER:
+        return level, (latest, count)
+    index = LEVELS.index(level) + (1 if latest == "strong" else -1)
+    return LEVELS[max(0, min(len(LEVELS) - 1, index))], ("neutral", 0)
+
+
+# --------------------------------------------------------------------------
+# Follow-ups
+# --------------------------------------------------------------------------
+
+FollowupReason = Literal["short", "star", "result"]
+
+_SHORT_TEMPLATES: Mapping[Style, str] = {
+    "story": (
+        "Can you take that further? Pick one concrete example and walk me through "
+        "what you did, step by step."
+    ),
+    "design": (
+        "Pick one decision in that design. What alternative did you consider, "
+        "and what would make you switch?"
+    ),
+    "concept": "Can you make that concrete? Give me an example from your own work.",
+    "conversation": "Say a little more: how would you put that to the person across the table?",
+    "intro": "Could you expand on that? What's the one thing you'd want me to remember?",
+}
+_STAR_TEMPLATES: Mapping[str, str] = {
+    "setting": (
+        "Set the scene for me first: what was the situation, and what were you responsible for?"
+    ),
+    "action": "What did you do yourself? Walk me through the steps you took.",
+    "both": "Set the scene for me, then tell me what you did yourself, step by step.",
+}
+_RESULT_TEMPLATE = (
+    "How did it turn out? What changed because of what you did, and how did you know?"
+)
+
+
+@dataclass(frozen=True)
+class Followup:
+    reason: FollowupReason
+    text: str
+
+
+def followup_for(style: Style, answer: str) -> Followup | None:
+    """The rule-chosen follow-up an answer earns, or None.
+
+    Short answers (under SHORT_ANSWER_WORDS) of any style; for a story, one
+    whose situation, task or action is not heard, then one with no result.
+    """
+    if word_count(answer) < SHORT_ANSWER_WORDS:
+        return Followup("short", _SHORT_TEMPLATES[style])
+    if style != "story":
+        return None
+    found = star_parts(answer)
+    missing_setting = not found["situation"] and not found["task"]
+    if missing_setting and not found["action"]:
+        return Followup("star", _STAR_TEMPLATES["both"])
+    if not found["action"]:
+        return Followup("star", _STAR_TEMPLATES["action"])
+    if missing_setting:
+        return Followup("star", _STAR_TEMPLATES["setting"])
+    if not found["result"]:
+        return Followup("result", _RESULT_TEMPLATE)
+    return None
+
+
+# --------------------------------------------------------------------------
+# Choosing the next question
+# --------------------------------------------------------------------------
+
+
+def _distance(question: Question, level: Level) -> int:
+    return abs(LEVELS.index(question.difficulty) - LEVELS.index(level))
+
+
+def _closest(group: Sequence[Question], level: Level) -> Question:
+    """Nearest the level, openers last, then in listed order."""
+    ranked = sorted(
+        enumerate(group),
+        key=lambda item: (item[1].style == "intro", _distance(item[1], level), item[0]),
+    )
+    return ranked[0][1]
+
+
+def _pick(
+    personal: Sequence[Question],
+    bank: Sequence[Question],
+    excluded: frozenset[str],
+    level: Level,
+    index: int,
+    personal_first: bool,
+) -> Question | None:
+    fresh_personal = [q for q in personal if q.key not in excluded]
+    fresh_bank = [q for q in bank if q.key not in excluded]
+    if index == 0 and not personal_first:
+        opener = next((q for q in fresh_bank if q.style == "intro"), None)
+        if opener is not None:
+            return opener
+    personal_turn = personal_first or index % 2 == 1
+    for group in (fresh_personal, fresh_bank) if personal_turn else (fresh_bank, fresh_personal):
+        if group:
+            return _closest(group, level)
+    return None
+
+
+def choose_question(
+    *,
+    personal: Sequence[Question],
+    bank: Sequence[Question],
+    asked: frozenset[str],
+    recent: frozenset[str],
+    level: Level,
+    index: int,
+    personal_first: bool,
+) -> Question | None:
+    """The next fresh question: never one asked this session; one from the last
+    RECENT_SESSIONS sessions only when nothing else is left."""
+    for excluded in (asked | recent, asked):
+        question = _pick(personal, bank, excluded, level, index, personal_first)
+        if question is not None:
+            return question
+    return None
+
+
+# --------------------------------------------------------------------------
+# Planning the next interviewer turn
+# --------------------------------------------------------------------------
+
+TurnKind = Literal["question", "followup", "closing"]
+
+
+@dataclass(frozen=True)
+class AskedTurn:
+    """A past interviewer turn as the planner sees it, with the answer's text if any."""
+
+    seq: int
+    kind: TurnKind
+    question_key: str
+    topic: str
+    difficulty: Level
+    answer: str | None
+
+
+@dataclass(frozen=True)
+class Planned:
+    """The next interviewer turn, before it is worded for the interviewer."""
+
+    kind: TurnKind
+    question_key: str
+    #: The question without the interviewer's opener or transition.
+    plain: str
+    topic: str
+    difficulty: Level
+    source: Source
+    style: Style
+    #: How many main questions came before this one.
+    index: int
+    question: Question | None = None
+    followup: Followup | None = None
+    #: For a follow-up: the question it follows and the answer it is about.
+    parent_question: str = ""
+    parent_answer: str = ""
+
+
+def _closing(interviewer: Interviewer, level: Level, index: int) -> Planned:
+    return Planned(
+        kind="closing",
+        question_key=CLOSING_KEY,
+        plain=closing_text(interviewer),
+        topic="closing",
+        difficulty=level,
+        source="bank",
+        style="conversation",
+        index=index,
+    )
+
+
+def plan_next(
+    *,
+    interview_type: InterviewType,
+    interviewer: Interviewer,
+    history: Sequence[AskedTurn],
+    memory: Mapping[str, Any],
+    remaining_s: float,
+    level: Level,
+    personal: Sequence[Question],
+    recent: frozenset[str],
+) -> Planned | None:
+    """The closing under CLOSING_WINDOW_S, else a follow-up the rules call for, else a
+    fresh question, else the closing. None once the closing has been asked."""
+    if any(turn.kind == "closing" for turn in history):
+        return None
+    index = sum(1 for turn in history if turn.kind == "question")
+    if remaining_s < CLOSING_WINDOW_S:
+        return _closing(interviewer, level, index)
+    last = history[-1] if history else None
+    if last is not None and last.kind == "question" and last.answer is not None:
+        style, plain = turn_meta(memory, last.seq) or ("concept", "")
+        followup = followup_for(style, last.answer)
+        if followup is not None:
+            return Planned(
+                kind="followup",
+                question_key=f"{last.question_key}:followup",
+                plain=followup.text,
+                topic=last.topic,
+                difficulty=last.difficulty,
+                source="bank",
+                style=style,
+                index=index,
+                followup=followup,
+                parent_question=plain,
+                parent_answer=last.answer,
+            )
+    question = choose_question(
+        personal=personal,
+        bank=BANK[interview_type],
+        asked=frozenset(memory.get("asked", [])),
+        recent=recent,
+        level=level,
+        index=index,
+        personal_first=interview_type in PERSONAL_FIRST,
+    )
+    if question is None:
+        return _closing(interviewer, level, index)
+    return Planned(
+        kind="question",
+        question_key=question.key,
+        plain=question.text,
+        topic=question.topic,
+        difficulty=question.difficulty,
+        source=question.source,
+        style=question.style,
+        index=index,
+        question=question,
+    )
+
+
+def spoken(planned: Planned, interviewer: Interviewer, text: str | None = None) -> str:
+    """What the interviewer says: the planned question, or `text` in its place, worded."""
+    body = text or planned.plain
+    if planned.kind == "question":
+        return phrase_question(interviewer, body, planned.index)
+    if planned.kind == "followup":
+        return phrase_followup(interviewer, body)
+    return body
+
+
+# --------------------------------------------------------------------------
+# Session memory: what was asked, as plain JSON
+# --------------------------------------------------------------------------
+
+
+def remember_question(
+    memory: Mapping[str, Any], seq: int, question: Question, style: Style
+) -> dict[str, Any]:
+    """A new memory with `question` recorded as asked at `seq`."""
+    asked = [*memory.get("asked", []), question.key]
+    topics = {**memory.get("topics", {})}
+    topics[question.topic] = int(topics.get(question.topic, 0)) + 1
+    turns = {**memory.get("turns", {}), str(seq): {"style": style, "question": question.text}}
+    return {
+        **memory,
+        "asked": asked,
+        "topics": topics,
+        "turns": turns,
+        "summary": summarize(topics, len(asked)),
+    }
+
+
+def remember_turn(
+    memory: Mapping[str, Any], seq: int, style: Style, question_text: str
+) -> dict[str, Any]:
+    """A new memory with a follow-up or closing turn's style and plain question at `seq`."""
+    turns = {**memory.get("turns", {}), str(seq): {"style": style, "question": question_text}}
+    return {**memory, "turns": turns}
+
+
+def remember_streak(memory: Mapping[str, Any], streak: Streak) -> dict[str, Any]:
+    return {**memory, "streak": [streak[0], streak[1]]}
+
+
+def streak_of(memory: Mapping[str, Any]) -> Streak:
+    raw = memory.get("streak")
+    if isinstance(raw, list) and len(raw) == 2 and raw[0] in {"strong", "weak", "neutral"}:
+        return raw[0], int(raw[1])
+    return "neutral", 0
+
+
+def turn_meta(memory: Mapping[str, Any], seq: int) -> tuple[Style, str] | None:
+    raw = memory.get("turns", {}).get(str(seq))
+    if not isinstance(raw, Mapping):
+        return None
+    return raw.get("style", "concept"), str(raw.get("question", ""))
+
+
+def summarize(topics: Mapping[str, int], asked: int) -> str:
+    """A short running summary: counts and topics, never what was said."""
+    covered = ", ".join(sorted(topics)[:8])
+    return f"{asked} questions asked. Topics: {covered or 'none yet'}."
+
+
+# --------------------------------------------------------------------------
+# Remote AI: only with the owner's consent for the session
+# --------------------------------------------------------------------------
+
+_REMOTE_SYSTEM = (
+    "You are the interviewer in a mock job interview. Ask exactly one short follow-up "
+    "question about the candidate's answer. Refer only to what the candidate said. "
+    "Do not give feedback, do not answer for them, and do not ask about salary figures, "
+    "work authorization or immigration status."
+)
+
+
+class RemoteFollowup(BaseModel):
+    question: str = Field(min_length=5, max_length=300)
+
+
+def kaggle_provider() -> LLMProvider:
+    """The owner's Kaggle notebook, audited as this feature. Raises LLMError when unset."""
+    return KaggleProvider(audit_task=AUDIT_TASK)
+
+
+async def remote_followup(
+    question: str, answer: str, reason: FollowupReason, interviewer: Interviewer
+) -> str:
+    """One follow-up from Kaggle. Sends the question and the transcript, nothing else.
+
+    Raises one of REMOTE_FAILURES; the caller falls back to the local template.
+    """
+    provider = protect_provider(kaggle_provider())
+    focus = {
+        "short": "the answer was brief",
+        "star": "the situation or the candidate's own actions were unclear",
+        "result": "the outcome was not stated",
+    }[reason]
+    prompt = json.dumps(
+        {
+            "interviewer_style": interviewer,
+            "focus": focus,
+            "question": question[:MAX_REMOTE_QUESTION_CHARS],
+            "answer": answer[:MAX_REMOTE_ANSWER_CHARS],
+        },
+        ensure_ascii=False,
+    )
+    async with asyncio.timeout(REMOTE_TIMEOUT_S):
+        result = await complete_structured(
+            provider,
+            prompt,
+            RemoteFollowup,
+            system=_REMOTE_SYSTEM,
+            max_retries=0,
+            max_tokens=REMOTE_MAX_TOKENS,
+        )
+    return " ".join(result.question.split())
+
+
+async def kaggle_state() -> str:
+    """The notebook's readiness, as the Kaggle panel names it. Loads no weights."""
+    try:
+        saved = read_connection(connection_path())
+    except LLMError:
+        return "unconfigured"
+    try:
+        status = await KaggleProvider(connection=saved, audit_task=AUDIT_TASK).health()
+    except LLMError:
+        return "unreachable"
+    return status.state

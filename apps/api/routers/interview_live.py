@@ -1,0 +1,625 @@
+"""The live mock interview's session routes (docs/implementation/LIVE_INTERVIEW_CONTRACT.md).
+
+Everything here runs on this machine except one optional call: a follow-up
+worded by the owner's Kaggle notebook, made only when the owner ticked remote
+AI for the session, and sending only the question and the answer's transcript
+(`engine.remote_followup`). Logs carry ids, lengths and timings, never what
+was said.
+
+`next` and `finalize` for one session are serialized in this process by a
+per-session lock, so a retried request waits and then finds what the first
+one wrote. The unique constraints on (session, seq) and (session, answer_id)
+hold the same line across processes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import uuid
+from datetime import UTC, datetime
+from time import perf_counter
+from typing import Annotated
+from weakref import WeakValueDictionary
+
+import structlog
+from fastapi import APIRouter, Depends, Path, Query, Response
+from sqlalchemy.exc import IntegrityError
+
+from apps.api.deps import SessionDep
+from apps.api.errors import ApiError
+from apps.api.routers.interview_live_guard import require_active_session
+from packages.core.enums import ErrorCode
+from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
+from packages.interview.live import engine, notes, store
+from packages.interview.live.contracts import (
+    AnswerFinalize,
+    CandidateTurn,
+    Checkpoint,
+    DeliveryMetrics,
+    EvaluationNote,
+    FinalTranscript,
+    InterviewerTurn,
+    Readiness,
+    SessionAction,
+    SessionCreate,
+    SessionPage,
+    SessionReport,
+    SessionView,
+    StreamingTranscriber,
+    TurnCorrection,
+    Word,
+    get_transcriber,
+)
+from packages.interview.live.questions import (
+    PERSONAL_SOURCES,
+    Question,
+    Style,
+    plan_questions,
+    project_questions,
+    resume_questions,
+)
+
+router = APIRouter(prefix="/interview/live", tags=["interview-live"])
+log = structlog.get_logger(__name__)
+
+
+def current_time() -> datetime:
+    """The clock every route reads: a dependency, so tests can move it."""
+    return datetime.now(UTC)
+
+
+NowDep = Annotated[datetime, Depends(current_time)]
+TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
+ACTIVE = [Depends(require_active_session)]
+
+_LOCKS: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
+
+
+def _session_lock(session_id: uuid.UUID) -> asyncio.Lock:
+    lock = _LOCKS.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOCKS[session_id] = lock
+    return lock
+
+
+# --------------------------------------------------------------------------
+# Loading, settling and finishing a session
+# --------------------------------------------------------------------------
+
+
+async def _load(
+    db: SessionDep, session_id: uuid.UUID, *, lock: bool = False
+) -> InterviewLiveSession:
+    row = await store.get_session(db, session_id, lock=lock)
+    if row is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "No such interview session.")
+    return row
+
+
+def _report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> SessionReport:
+    asked = [
+        (store.interviewer_turn(t), store.notes_of(t.notes))
+        for t in turns
+        if t.role == store.INTERVIEWER
+    ]
+    answers = {
+        t.question_seq: store.candidate_turn(t)
+        for t in turns
+        if t.role == store.CANDIDATE and t.question_seq is not None
+    }
+    return notes.build_report(row.id, asked, answers)
+
+
+async def _finish(db: SessionDep, row: InterviewLiveSession, clock: engine.Clock) -> None:
+    """Complete the session and store its report."""
+    store.apply_clock(row, clock)
+    row.report = _report(row, await store.turns_of(db, row.id)).model_dump(mode="json")
+    log.info("interview_live_finished", session_id=str(row.id), elapsed_s=round(clock.elapsed_s, 1))
+
+
+async def _settle(db: SessionDep, row: InterviewLiveSession, now: datetime) -> bool:
+    """Finish a session whose time has run out. True when it changed."""
+    clock = engine.expire(store.clock_of(row), store.config_of(row).duration_minutes, now)
+    if clock.state == row.state:
+        return False
+    await _finish(db, row, clock)
+    return True
+
+
+def _require_active(row: InterviewLiveSession) -> None:
+    if row.state != "active":
+        raise ApiError(ErrorCode.INVALID_STATE, f"The interview session is {row.state}.")
+
+
+async def _view(db: SessionDep, row: InterviewLiveSession, now: datetime) -> SessionView:
+    return store.session_view(row, await store.turns_of(db, row.id), now)
+
+
+# --------------------------------------------------------------------------
+# Readiness and sessions
+# --------------------------------------------------------------------------
+
+
+@router.get("/readiness", response_model=Readiness)
+async def readiness(transcriber: TranscriberDep) -> Readiness:
+    name, loaded = transcriber.ready()
+    state = await engine.kaggle_state()
+    return Readiness(
+        whisper_model=name,
+        whisper_loaded=loaded,
+        ffmpeg=shutil.which("ffmpeg") is not None,
+        kaggle_state=state,
+        remote_available=state == "ready",
+        disclosure=engine.REMOTE_DISCLOSURE,
+    )
+
+
+@router.post("/sessions", response_model=SessionView, status_code=201)
+async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> SessionView:
+    missing = await store.missing_reference(db, body)
+    if missing is not None:
+        raise ApiError(ErrorCode.INVALID_REQUEST, f"No such {missing}.")
+    row = store.new_session(body, engine.initial_level(body.difficulty), now)
+    db.add(row)
+    await db.commit()
+    log.info(
+        "interview_live_created",
+        session_id=str(row.id),
+        interview_type=body.interview_type,
+        duration_minutes=body.duration_minutes,
+        remote_ai=body.remote_ai,
+    )
+    return store.session_view(row, [], now)
+
+
+@router.get("/sessions", response_model=SessionPage)
+async def list_sessions(
+    db: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+) -> SessionPage:
+    try:
+        position = store.decode_cursor(cursor) if cursor else None
+    except store.BadCursor as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from None
+    items, next_cursor = await store.page_sessions(db, limit, position)
+    return SessionPage(items=tuple(items), next_cursor=next_cursor)
+
+
+@router.get("/sessions/{session_id}", response_model=SessionView)
+async def get_session(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> SessionView:
+    row = await _load(db, session_id)
+    if await _settle(db, row, now):
+        await db.commit()
+    return await _view(db, row, now)
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def delete_session(
+    session_id: uuid.UUID, db: SessionDep, transcriber: TranscriberDep
+) -> Response:
+    row = await _load(db, session_id)
+    open_answer = store.checkpoint_of(row).open_answer_id
+    await store.delete_session(db, row.id)
+    await db.commit()
+    if open_answer is not None:
+        # Audio still buffered for an answer that can no longer be finalized.
+        await asyncio.to_thread(transcriber.discard, session_id, open_answer)
+    log.info("interview_live_deleted", session_id=str(session_id))
+    return Response(status_code=204)
+
+
+@router.put("/sessions/{session_id}/checkpoint", response_model=SessionView)
+async def save_checkpoint(
+    session_id: uuid.UUID, body: Checkpoint, db: SessionDep, now: NowDep
+) -> SessionView:
+    row = await _load(db, session_id, lock=True)
+    await _settle(db, row, now)
+    row.checkpoint = body.model_dump(mode="json")
+    await db.commit()
+    return await _view(db, row, now)
+
+
+@router.get("/sessions/{session_id}/report", response_model=SessionReport)
+async def get_report(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> SessionReport:
+    row = await _load(db, session_id)
+    changed = await _settle(db, row, now)
+    if row.state != "completed":
+        raise ApiError(ErrorCode.INVALID_STATE, "The report is built when the session finishes.")
+    if row.report is None:
+        row.report = _report(row, await store.turns_of(db, row.id)).model_dump(mode="json")
+        changed = True
+    if changed:
+        await db.commit()
+    return SessionReport.model_validate(row.report)
+
+
+# --------------------------------------------------------------------------
+# The next interviewer turn
+# --------------------------------------------------------------------------
+
+
+async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list[Question]:
+    """Plan, résumé and project questions for the types that draw on them."""
+    config = store.config_of(row)
+    sources = PERSONAL_SOURCES[config.interview_type]
+    found: dict[str, list[Question]] = {}
+    if "plan" in sources:
+        found["plan"] = plan_questions(await store.plan_progress(db, config))
+    if "resume" in sources or "project" in sources:
+        resume = await store.chosen_resume(db, config)
+        found["resume"] = resume_questions(store.section_names(resume))
+        if "project" in sources:
+            candidate = resume.candidate_id if resume is not None else None
+            found["project"] = project_questions(await store.project_names(db, candidate))
+    return [q for source in sources for q in found.get(source, [])]
+
+
+def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:
+    answers = {t.question_seq: t.text for t in turns if t.role == store.CANDIDATE}
+    return [
+        engine.AskedTurn(
+            seq=t.seq,
+            kind=t.kind,  # type: ignore[arg-type]
+            question_key=t.question_key or "",
+            topic=t.topic or "",
+            difficulty=store.level_of(t.difficulty),
+            answer=answers.get(t.seq),
+        )
+        for t in turns
+        if t.role == store.INTERVIEWER
+    ]
+
+
+async def _remote_wording(
+    row: InterviewLiveSession, planned: engine.Planned
+) -> tuple[str | None, tuple[EvaluationNote, ...]]:
+    """Kaggle's wording of a rule-chosen follow-up, with the owner's consent only.
+
+    Returns the model's question, or None and a note saying the local template
+    asked instead.
+    """
+    config = store.config_of(row)
+    if planned.followup is None or not config.remote_ai:
+        return None, ()
+    started = perf_counter()
+    try:
+        text = await engine.remote_followup(
+            planned.parent_question,
+            planned.parent_answer,
+            planned.followup.reason,
+            config.interviewer,
+        )
+    except engine.REMOTE_FAILURES as exc:
+        error = type(exc).__name__
+        log.warning("interview_live_remote_fallback", session_id=str(row.id), error=error)
+        note = EvaluationNote(
+            source="rules",
+            category="remote_followup",
+            status="warn",
+            detail=f"Kaggle did not answer ({error}); the local template asked this follow-up.",
+        )
+        return None, (note,)
+    log.info(
+        "interview_live_remote_followup",
+        session_id=str(row.id),
+        chars=len(text),
+        model_ms=round((perf_counter() - started) * 1000),
+    )
+    return text, ()
+
+
+def _interviewer_row(
+    row: InterviewLiveSession,
+    seq: int,
+    planned: engine.Planned,
+    model_text: str | None,
+    own_notes: tuple[EvaluationNote, ...],
+    now: datetime,
+) -> InterviewLiveTurn:
+    interviewer = store.config_of(row).interviewer
+    return InterviewLiveTurn(
+        session_id=row.id,
+        seq=seq,
+        role=store.INTERVIEWER,
+        kind=planned.kind,
+        question_key=planned.question_key,
+        text=engine.spoken(planned, interviewer, model_text),
+        corrected=False,
+        words=[],
+        metrics={},
+        notes=[n.model_dump(mode="json") for n in own_notes],
+        topic=planned.topic,
+        difficulty=planned.difficulty,
+        source="model" if model_text else planned.source,
+        created_at=now,
+    )
+
+
+def _remember(row: InterviewLiveSession, seq: int, planned: engine.Planned, plain: str) -> None:
+    if planned.question is not None:
+        row.memory = engine.remember_question(
+            row.memory or {}, seq, planned.question, planned.style
+        )
+    else:
+        row.memory = engine.remember_turn(row.memory or {}, seq, planned.style, plain)
+
+
+async def _plan(
+    db: SessionDep, row: InterviewLiveSession, turns: list[InterviewLiveTurn], now: datetime
+) -> engine.Planned:
+    config = store.config_of(row)
+    planned = engine.plan_next(
+        interview_type=config.interview_type,
+        interviewer=config.interviewer,
+        history=_history(turns),
+        memory=row.memory or {},
+        remaining_s=engine.remaining(store.clock_of(row), config.duration_minutes, now),
+        level=store.level_of(row.current_difficulty),
+        personal=await _personal_questions(db, row),
+        recent=await store.recent_asked(db, row),
+    )
+    if planned is None:
+        raise ApiError(ErrorCode.INVALID_STATE, "The closing question has been answered.")
+    return planned
+
+
+@router.post("/sessions/{session_id}/next", response_model=InterviewerTurn, dependencies=ACTIVE)
+async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> InterviewerTurn:
+    async with _session_lock(session_id):
+        row = await _load(db, session_id)
+        if await _settle(db, row, now):
+            await db.commit()
+        _require_active(row)
+        turns = await store.turns_of(db, row.id)
+        pending = store.pending_question(turns)
+        if pending is not None:
+            return store.interviewer_turn(pending)
+        planned = await _plan(db, row, turns, now)
+        await db.commit()  # no transaction stays open across a remote call
+        model_text, own_notes = await _remote_wording(row, planned)
+        await db.refresh(row)
+        if row.state == "completed":
+            # Paused meanwhile is fine: the turn waits as the pending question.
+            raise ApiError(ErrorCode.INVALID_STATE, "The interview session is completed.")
+        seq = store.next_seq(turns)
+        turn = _interviewer_row(row, seq, planned, model_text, own_notes, now)
+        db.add(turn)
+        _remember(row, seq, planned, model_text or planned.plain)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            pending = store.pending_question(await store.turns_of(db, session_id))
+            if pending is None:
+                raise
+            return store.interviewer_turn(pending)
+        log.info(
+            "interview_live_next",
+            session_id=str(row.id),
+            seq=seq,
+            kind=planned.kind,
+            source=turn.source,
+            difficulty=planned.difficulty,
+        )
+        return store.interviewer_turn(turn)
+
+
+@router.post("/sessions/{session_id}/{action}", response_model=SessionView)
+async def act(
+    session_id: uuid.UUID, action: SessionAction, db: SessionDep, now: NowDep
+) -> SessionView:
+    row = await _load(db, session_id, lock=True)
+    await _settle(db, row, now)
+    clock = store.clock_of(row)
+    try:
+        after = engine.act(clock, action, now)
+    except engine.InvalidEdge as exc:
+        await db.commit()
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    if after is not clock:
+        if after.state == "completed":
+            await _finish(db, row, after)
+        else:
+            store.apply_clock(row, after)
+        log.info("interview_live_action", session_id=str(row.id), action=action, state=after.state)
+    await db.commit()
+    return await _view(db, row, now)
+
+
+# --------------------------------------------------------------------------
+# Answers
+# --------------------------------------------------------------------------
+
+
+def _same_answer(stored: InterviewLiveTurn, body: AnswerFinalize) -> CandidateTurn:
+    if stored.question_seq != body.question_seq:
+        raise ApiError(
+            ErrorCode.INVALID_STATE,
+            f"This answer id already answered question {stored.question_seq}.",
+        )
+    return store.candidate_turn(stored)
+
+
+def _answerable(turns: list[InterviewLiveTurn], question_seq: int) -> InterviewLiveTurn:
+    question = next(
+        (t for t in turns if t.seq == question_seq and t.role == store.INTERVIEWER), None
+    )
+    if question is None:
+        raise ApiError(ErrorCode.INVALID_REQUEST, f"No question {question_seq} in this session.")
+    if any(t.role == store.CANDIDATE and t.question_seq == question_seq for t in turns):
+        raise ApiError(ErrorCode.INVALID_STATE, f"Question {question_seq} already has an answer.")
+    return question
+
+
+async def _transcribe(
+    transcriber: StreamingTranscriber, session_id: uuid.UUID, answer_id: uuid.UUID
+) -> FinalTranscript | None:
+    """The transcriber's final pass. A failure keeps the audio for a retry and saves no turn."""
+    try:
+        return await asyncio.to_thread(transcriber.finalize, session_id, answer_id)
+    except Exception as exc:  # the contract: any finalize failure is internal_error
+        log.error(
+            "interview_live_transcribe_failed",
+            session_id=str(session_id),
+            answer_id=str(answer_id),
+            error_type=type(exc).__name__,
+        )
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            "Transcribing this answer failed. Its audio is kept: try finalizing it again.",
+        ) from None
+
+
+def _answer_parts(
+    heard: FinalTranscript | None, typed: str | None
+) -> tuple[str, tuple[Word, ...], DeliveryMetrics, bool]:
+    """The answer's text, word timings, metrics and whether typed text replaced what was heard."""
+    text = typed.strip() if typed and typed.strip() else None
+    if heard is None:
+        if text is None:
+            raise ApiError(
+                ErrorCode.INVALID_REQUEST, "No audio arrived for this answer and no text was typed."
+            )
+        return text, (), DeliveryMetrics(duration_s=0, words=notes.word_count(text)), False
+    if text is not None:
+        return text, heard.words, heard.metrics, True
+    if not heard.text.strip():
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST, "Nothing was heard in this answer. Type it, or answer again."
+        )
+    return heard.text.strip(), heard.words, heard.metrics, False
+
+
+def _question_meta(
+    row: InterviewLiveSession, turns: list[InterviewLiveTurn], question_seq: int
+) -> tuple[Style, str]:
+    meta = engine.turn_meta(row.memory or {}, question_seq)
+    if meta is not None and meta[1]:
+        return meta
+    spoken = next((t.text for t in turns if t.seq == question_seq), "")
+    return (meta[0] if meta else "concept"), spoken
+
+
+def _step_difficulty(row: InterviewLiveSession, style: Style, question: str, answer: str) -> None:
+    """Adaptive sessions step on two strong or two weak answers in a row."""
+    if store.config_of(row).difficulty != "adaptive":
+        return
+    level, streak = engine.step_level(
+        store.level_of(row.current_difficulty),
+        engine.streak_of(row.memory or {}),
+        notes.verdict(style, question, answer),
+    )
+    row.current_difficulty = level
+    row.memory = engine.remember_streak(row.memory or {}, streak)
+
+
+@router.post(
+    "/sessions/{session_id}/answers/{answer_id}/finalize",
+    response_model=CandidateTurn,
+    dependencies=ACTIVE,
+)
+async def finalize_answer(
+    session_id: uuid.UUID,
+    answer_id: uuid.UUID,
+    body: AnswerFinalize,
+    db: SessionDep,
+    now: NowDep,
+    transcriber: TranscriberDep,
+) -> CandidateTurn:
+    async with _session_lock(session_id):
+        row = await _load(db, session_id)
+        stored = await store.answer_turn(db, row.id, answer_id)
+        if stored is not None:
+            return _same_answer(stored, body)
+        _require_active(row)
+        turns = await store.turns_of(db, row.id)
+        question = _answerable(turns, body.question_seq)
+        await db.commit()  # no transaction stays open while whisper runs
+        started = perf_counter()
+        heard = await _transcribe(transcriber, session_id, answer_id)
+        transcribe_ms = round((perf_counter() - started) * 1000)
+        text, words, metrics, corrected = _answer_parts(heard, body.text)
+        await db.refresh(row)
+        style, plain = _question_meta(row, turns, question.seq)
+        own_notes = (*notes.rule_notes(style, plain, text), *notes.measured_notes(metrics, style))
+        turn = InterviewLiveTurn(
+            session_id=row.id,
+            seq=store.next_seq(turns),
+            role=store.CANDIDATE,
+            kind=store.ANSWER_KIND,
+            question_seq=question.seq,
+            answer_id=answer_id,
+            text=text,
+            corrected=corrected,
+            words=[w.model_dump(mode="json") for w in words],
+            metrics=metrics.model_dump(mode="json"),
+            notes=[n.model_dump(mode="json") for n in own_notes],
+            created_at=now,
+        )
+        db.add(turn)
+        if question.kind != "closing":
+            _step_difficulty(row, style, plain, text)
+        await db.flush()
+        if question.kind == "closing":
+            await _finish(db, row, engine.act(store.clock_of(row), "finish", now))
+        else:
+            await _settle(db, row, now)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            stored = await store.answer_turn(db, session_id, answer_id)
+            if stored is None:
+                raise
+            return _same_answer(stored, body)
+        log.info(
+            "interview_live_answer",
+            session_id=str(row.id),
+            seq=turn.seq,
+            question_seq=question.seq,
+            chars=len(text),
+            words=metrics.words,
+            audio_s=metrics.duration_s,
+            typed=heard is None,
+            corrected=corrected,
+            transcribe_ms=transcribe_ms,
+        )
+        return store.candidate_turn(turn)
+
+
+@router.patch("/sessions/{session_id}/turns/{seq}", response_model=CandidateTurn)
+async def correct_turn(
+    session_id: uuid.UUID,
+    seq: Annotated[int, Path(ge=0)],
+    body: TurnCorrection,
+    db: SessionDep,
+    now: NowDep,
+) -> CandidateTurn:
+    """Replace an answer's transcript. Measured notes stay; rule notes are read again."""
+    async with _session_lock(session_id):
+        row = await _load(db, session_id)
+        await _settle(db, row, now)
+        turns = await store.turns_of(db, row.id)
+        target = next((t for t in turns if t.seq == seq), None)
+        if target is None:
+            raise ApiError(ErrorCode.NOT_FOUND, f"No turn {seq} in this session.")
+        if target.role != store.CANDIDATE or target.question_seq is None:
+            raise ApiError(ErrorCode.INVALID_REQUEST, "Only an answer can be corrected.")
+        text = body.text.strip()
+        if not text:
+            raise ApiError(ErrorCode.INVALID_REQUEST, "The corrected text is empty.")
+        style, plain = _question_meta(row, turns, target.question_seq)
+        kept = [n for n in store.notes_of(target.notes) if n.source != "rules"]
+        target.text = text
+        target.corrected = True
+        target.notes = [
+            n.model_dump(mode="json") for n in (*notes.rule_notes(style, plain, text), *kept)
+        ]
+        if row.state == "completed":
+            row.report = _report(row, turns).model_dump(mode="json")
+        await db.commit()
+        log.info("interview_live_corrected", session_id=str(row.id), seq=seq, chars=len(text))
+        return store.candidate_turn(target)
