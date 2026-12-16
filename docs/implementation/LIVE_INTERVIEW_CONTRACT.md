@@ -428,3 +428,23 @@ These come from the same review call as use 1, as notes with category `outline`,
 - **Report view:** a "Review with Kaggle" action showing `review_disclosure` first. Model notes are labelled "Remote AI", and outlines are shown as "How to structure it".
 - **Setup screen:** when an application is chosen and remote AI is ticked, the disclosure lists the posting line.
 - **Questions:** a posting question is labelled "From the posting".
+
+### The owner approves each answer (owner, 2026-12-15; supersedes the "What is sent" lines above)
+
+Three rounds of adversarial probes showed that a filter cannot reliably keep answers about pay, work authorization or employment history from reaching the notebook. In the last round, 32 of 60 fresh wordings got through. The owner chose to approve each answer instead:
+
+- **Nothing reaches Kaggle during the interview.** Follow-ups are worded on this machine, from the local templates. The remote follow-up path is removed, and no new turn has source `model`. The value stays in the `Literal` so that stored rows still load.
+- **`SessionCreate.remote_ai` now covers only the questions from the posting.** Only the posting's title and description are sent (use 2, unchanged). The session's `RemoteDisclosure` says so.
+
+**The review takes two steps:**
+1. `GET /interview/live/sessions/{id}/review/preview` returns a `ReviewPreview`, built locally with no network call.
+   - Each completed answer is a `ReviewPreviewItem`: the exact answer text and the exact question text that would be sent. The question is None when it stays local.
+   - `flagged` and `flag_reason` come from the filter (`protected.py`, formerly the gate) and only decide what is pre-unticked.
+   - Refusals: `invalid_state` when the session is not completed; `not_found`.
+2. `POST /interview/live/sessions/{id}/review` takes a `ReviewRequest` with `consent: true` and the ticked `answer_ids`, between 1 and 100.
+   - **Only those answers are sent,** each with its shareable question. An id that is not a candidate answer of this session gets `invalid_request`, and nothing is sent.
+   - The owner has seen the exact text, so a ticked answer is sent even if it was flagged.
+   - Answers that already hold model notes are not sent again.
+   - The returned `SessionReport` carries model notes only for the ticked answers.
+
+**What does not change:** the reply checks. Every model note and outline, and every posting question, is still validated: fixed categories, no protected topic, no claim about the candidate, and no fact absent from the answer. A §2.2 claim is never generated or kept.
