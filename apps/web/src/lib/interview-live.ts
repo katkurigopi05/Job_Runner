@@ -6,6 +6,8 @@
  * local API and are never persisted or logged.
  */
 
+import type { ReviewPreview, ReviewRequest } from "@/lib/interview-live-review";
+
 export type InterviewType =
   | "recruiter_screen"
   | "hr"
@@ -101,6 +103,8 @@ export interface EvaluationNote {
   detail: string;
 }
 
+export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting";
+
 export interface InterviewerTurn {
   seq: number;
   kind: "question" | "followup" | "closing";
@@ -108,7 +112,7 @@ export interface InterviewerTurn {
   text: string;
   topic: string;
   difficulty: ActiveDifficulty;
-  source: "bank" | "plan" | "resume" | "project" | "model";
+  source: InterviewerSource;
   created_at: string;
 }
 
@@ -200,6 +204,7 @@ export interface Readiness {
   kaggle_state: string;
   remote_available: boolean;
   disclosure: RemoteDisclosure;
+  review_disclosure?: RemoteDisclosure;
 }
 
 export interface SetupApplicationOption {
@@ -294,6 +299,15 @@ export const NOTE_SOURCE_LABELS: Record<EvaluationNote["source"], string> = {
   measured: "Measured",
   rules: "Rules",
   model: "Remote AI",
+};
+
+export const INTERVIEWER_SOURCE_LABELS: Record<InterviewerSource, string> = {
+  bank: "Question bank",
+  plan: "Prep plan",
+  resume: "Résumé",
+  project: "Project",
+  model: "Remote AI",
+  posting: "From the posting",
 };
 
 export const VOLUME_LABELS: Record<VolumeLabel, string> = {
@@ -580,6 +594,51 @@ export function correctTurn(
 
 export function fetchSessionReport(sessionId: string): Promise<SessionReport> {
   return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/report`);
+}
+
+export function fetchReviewPreview(sessionId: string): Promise<ReviewPreview> {
+  return liveFetch<ReviewPreview>(`/sessions/${encodeURIComponent(sessionId)}/review/preview`);
+}
+
+export function requestSessionReview(
+  sessionId: string,
+  payload: ReviewRequest,
+): Promise<SessionReport> {
+  if (payload.consent !== true) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "Explicit consent is required before requesting a Kaggle review.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
+  if (!Array.isArray(payload.answer_ids) || payload.answer_ids.length === 0) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "Select at least one answer before sending to Kaggle.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
+  if (payload.answer_ids.length > 100) {
+    return Promise.reject(
+      new InterviewLiveApiError(
+        "At most 100 answers can be sent in a single review request.",
+        400,
+        "invalid_request",
+      ),
+    );
+  }
+  return liveFetch<SessionReport>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      consent: true,
+      answer_ids: payload.answer_ids,
+    }),
+  });
 }
 
 export function deleteSession(sessionId: string): Promise<void> {

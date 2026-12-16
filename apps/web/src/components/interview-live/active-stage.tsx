@@ -5,6 +5,7 @@ import { TranscriptPanel } from "@/components/interview-live/transcript-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  INTERVIEWER_SOURCE_LABELS,
   INTERVIEW_TYPE_LABELS,
   PHASE_LABELS,
   estimatedQuestionCount,
@@ -210,8 +211,8 @@ export function ActiveStage({
               {INTERVIEW_TYPE_LABELS[session.config.interview_type]} ·{" "}
               <span className="font-mono text-ink">{questionProgress}</span>
             </span>
-            {session.config.remote_ai ? (
-              <Badge variant="attn">Remote AI (Kaggle) enabled</Badge>
+            {session.config.remote_ai && session.config.application_id ? (
+              <Badge variant="default">Posting questions · answers stay local</Badge>
             ) : (
               <Badge variant="default">Local only</Badge>
             )}
@@ -274,8 +275,14 @@ export function ActiveStage({
                         ? "Closing"
                         : "Question"}
                   </Badge>
+                  {currentQuestion.source === "posting" ? (
+                    <Badge variant="attn">{INTERVIEWER_SOURCE_LABELS.posting}</Badge>
+                  ) : null}
                   <span className="font-mono">
-                    {currentQuestion.topic} · {currentQuestion.difficulty} · {currentQuestion.source}
+                    {currentQuestion.topic} · {currentQuestion.difficulty}
+                    {currentQuestion.source !== "posting"
+                      ? ` · ${INTERVIEWER_SOURCE_LABELS[currentQuestion.source] ?? currentQuestion.source}`
+                      : ""}
                   </span>
                 </>
               ) : null}

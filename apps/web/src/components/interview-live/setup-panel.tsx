@@ -484,8 +484,8 @@ export function SetupPanel({
           <div>
             <h2 className="text-base font-medium text-ink">Local readiness & remote AI consent</h2>
             <p className="mt-1 text-sm text-ink-soft">
-              Transcription and rule-based notes run locally by default. Remote AI is opt-in per
-              session.
+              Transcription, follow-ups, and rule-based notes always run locally. Remote AI is
+              opt-in per session for posting questions only.
             </p>
           </div>
           {readinessLoading ? (
@@ -590,7 +590,11 @@ export function SetupPanel({
               className="mt-0.5 h-4 w-4 rounded border-rule accent-brand disabled:opacity-50"
             />
             <span>
-              Enable remote AI (Kaggle) for follow-ups and evaluation notes in this session
+              Enable remote AI (Kaggle): write questions from the job posting (title and
+              description) only
+              <span className="block text-xs text-ink-faint">
+                Answers are never sent during the interview; follow-ups stay on this machine.
+              </span>
               {!remoteAvailable && readiness ? (
                 <span className="block text-xs text-ink-faint">
                   Kaggle is currently {readiness.kaggle_state}; session will run locally.
