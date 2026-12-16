@@ -212,6 +212,10 @@ async def test_a_remote_failure_falls_back_and_the_session_stays_local(
         "My salary at my last job was fine, I think.",
         "I would want about $145,000 for this.",
         "Somewhere near 160k base, honestly.",
+        # The re-review's three, which named no topic word.
+        "I have a green card.",
+        "I am a U.S. citizen.",
+        "I worked at Cedar Labs from 2018 to 2021.",
     ],
 )
 async def test_a_protected_answer_is_followed_up_locally_and_sent_nowhere(
@@ -229,6 +233,22 @@ async def test_a_protected_answer_is_followed_up_locally_and_sent_nowhere(
     assert [n["category"] for n in notes] == ["remote_followup"]
     assert "stayed on this machine" in notes[0]["detail"]
     assert answer not in json.dumps(notes)
+
+
+async def test_an_ordinary_story_about_a_last_company_still_gets_a_remote_followup(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Blocking every mention of a past employer would turn off remote follow-ups."""
+    provider = ScriptedProvider(GOOD_REPLY)
+    recorder = Recorder(provider)
+    monkeypatch.setattr(engine, "kaggle_provider", recorder)
+
+    _, followup = await _answer_then_next(
+        live, "At my last company we argued about the release plan.", remote_ai=True
+    )
+
+    assert followup["source"] == "model"
+    assert recorder.built == 1 and len(provider.prompts) == 1
 
 
 async def test_salary_practice_is_followed_up_locally(
@@ -254,6 +274,10 @@ async def test_salary_practice_is_followed_up_locally(
         "What did you build? And who used it?",
         "Tell me more about the puzzles you enjoy.",
         "Which puzzle " + "and which tool " * 14 + "did you use?",
+        # The re-review's three: a claim, feedback, a protected question.
+        "You led the migration, what changed afterward?",
+        "Nice work, what would you do next?",
+        "Which state issued your green card?",
     ],
 )
 async def test_a_reply_that_is_not_one_plain_question_is_never_spoken(

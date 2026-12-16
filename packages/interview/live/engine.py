@@ -6,8 +6,9 @@ It runs only when the owner ticked remote AI for the session
 §2.2 topic (`stays_local`), and sends what `REMOTE_DISCLOSURE` lists: the
 answer's transcript, and the question only when it is the bank's wording or a
 résumé section heading (`shareable_question`). What comes back is spoken only
-if it is one plain interview question (`allowed_followup`). Readiness reads
-the local configuration and contacts nothing (`kaggle_configuration`).
+if it is one genuine interviewer question (`allowed_followup`). Those three
+checks live in `protected.py` and are re-exported here. Readiness reads the
+local configuration and contacts nothing (`kaggle_configuration`).
 
 The clock counts active time only. `elapsed_s` is the time banked by earlier
 pauses; while the session is active, now minus `active_since` is added. A
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -27,7 +27,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from apps.api.protected_questions import touches_a_protected_topic
 from packages.interview.live.contracts import (
     Difficulty,
     Interviewer,
@@ -43,6 +42,9 @@ from packages.interview.live.notes import (
     star_parts,
     word_count,
 )
+from packages.interview.live.protected import allowed_followup as allowed_followup
+from packages.interview.live.protected import shareable_question as shareable_question
+from packages.interview.live.protected import stays_local as stays_local
 from packages.interview.live.questions import (
     BANK,
     CLOSING_KEY,
@@ -79,8 +81,6 @@ REMOTE_TIMEOUT_S = 20.0
 MAX_REMOTE_ANSWER_CHARS = 4000
 MAX_REMOTE_QUESTION_CHARS = 600
 REMOTE_MAX_TOKENS = 200
-#: The longest follow-up from Kaggle that is spoken.
-MAX_FOLLOWUP_CHARS = 200
 #: Interview types whose every question asks what came of the work.
 OUTCOME_TYPES: frozenset[InterviewType] = frozenset(
     {"behavioral", "project_deep_dive", "leadership"}
@@ -567,74 +567,14 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 
 _REMOTE_SYSTEM = (
     "You are the interviewer in a mock job interview. Ask exactly one short follow-up "
-    "question about the candidate's answer. Refer only to what the candidate said. "
-    "Do not give feedback, do not answer for them, do not state anything about them, "
-    "and do not ask about pay, work authorization, sponsorship or past employers."
+    "question about the candidate's answer, in at most 25 words. Begin it with What, How, "
+    "Why, When, Which, Who, Tell me, Walk me through, or Can, Could or Would you. Do not "
+    "praise or give feedback, do not restate or assume anything about the candidate, and "
+    "do not ask about pay, work authorization, sponsorship or past employers."
 )
 
-#: An amount of money, which `touches_a_protected_topic` reads only by its words:
-#: "$145,000" and "160k" say salary without saying it.
-_MONEY = re.compile(
-    r"[$€£₹]\s?\d|\b\d+(?:[.,]\d+)?\s?k\b|\b(?:usd|dollars?|euros?|pounds|rupees|lakhs?)\b",
-    re.I,
-)
-#: A claim about the candidate: "you are", "you have" as a statement. Preceded by an
-#: auxiliary ("would you have", "do you need") it is a question, and allowed.
-_CLAIM = re.compile(
-    r"\b(\w+\s+)?you(?:'re| are| have|'ve| were| had| hold| need| qualify| own)\b", re.I
-)
-_PREMISE = re.compile(r"\b(?:since|as|because|given(?: that)?|now that) you\b", re.I)
-_AUXILIARY_WORDS = (
-    "would could should did do does can will might may must have has had were are was is shall"
-)
-_AUXILIARIES = frozenset(_AUXILIARY_WORDS.split())
-_SENTENCE_BREAK = re.compile(r"[.!;:]\s")
-#: Question keys whose text holds the owner's own material: a project's name, a saved plan.
-_PRIVATE_SOURCES = ("plan:", "project:")
 #: Session memory key: Kaggle failed once, so the rest of the session asks locally.
 _REMOTE_DOWN = "remote_down"
-
-
-def stays_local(interview_type: InterviewType, question: str, answer: str) -> bool:
-    """Whether §2.2 keeps this follow-up off the network: salary practice, or a
-    question or answer touching pay, work authorization, sponsorship or
-    employment history (`apps/api/protected_questions.py`, as chat reads it)."""
-    if interview_type == "salary_negotiation":
-        return True
-    return any(_protected(text) for text in (question, answer))
-
-
-def _protected(text: str) -> bool:
-    return touches_a_protected_topic(text) or _MONEY.search(text) is not None
-
-
-def shareable_question(question_key: str) -> bool:
-    """A question the disclosure covers: the bank's wording or a résumé section heading."""
-    return not question_key.startswith(_PRIVATE_SOURCES)
-
-
-def _claims_about_the_candidate(text: str) -> bool:
-    if _PREMISE.search(text):
-        return True
-    for match in _CLAIM.finditer(text):
-        before = (match.group(1) or "").strip().lower()
-        if before not in _AUXILIARIES:
-            return True
-    return False
-
-
-def allowed_followup(text: str) -> bool:
-    """One plain interview question: a single sentence ending in its only question
-    mark, at most MAX_FOLLOWUP_CHARS, stating nothing about the candidate and
-    touching no §2.2 topic."""
-    line = " ".join(text.split())
-    if not 0 < len(line) <= MAX_FOLLOWUP_CHARS:
-        return False
-    if not line.endswith("?") or line.count("?") != 1 or _SENTENCE_BREAK.search(line):
-        return False
-    if _claims_about_the_candidate(line):
-        return False
-    return not _protected(line)
 
 
 def remote_down(memory: Mapping[str, Any]) -> bool:
