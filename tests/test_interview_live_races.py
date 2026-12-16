@@ -18,7 +18,7 @@ from httpx import AsyncClient
 
 from apps.api.errors import ApiError
 from apps.api.routers import interview_live
-from packages.core.models_interview_live import InterviewLiveTurn
+from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview.live import store
 from packages.interview.live.contracts import AnswerFinalize
 from tests.interview_live_support import (
@@ -93,6 +93,26 @@ async def test_an_answer_still_transcribing_when_time_runs_out_is_refused(live: 
     assert late.status_code == 409 and error_code(late) == "invalid_state"
     assert await count_turns(live, session_id) == 1
     assert (await _report(live, session_id))["questions"][0]["answer"] is None
+
+
+async def test_an_answer_still_transcribing_when_the_session_is_paused_is_refused(
+    live: Live,
+) -> None:
+    """Re-review finding 3: the state read before transcription is stale by the
+    time the answer is saved, so it is read again under the row lock."""
+    session_id = await started(live)
+    question = await next_turn(live, session_id)
+
+    held = await _held_answer(live, session_id, question["seq"])
+    paused = await live.client.post(f"{BASE}/sessions/{session_id}/pause")
+    assert live.transcriber.gate is not None
+    live.transcriber.gate.release.set()
+    late = await held
+
+    assert paused.status_code == 200 and paused.json()["state"] == "paused"
+    assert late.status_code == 409 and error_code(late) == "invalid_state"
+    assert await count_turns(live, session_id) == 1
+    assert (await session_view(live, session_id))["state"] == "paused"
 
 
 @pytest.mark.parametrize("ending", ["finish", "expiry"])
@@ -291,3 +311,20 @@ async def test_audio_for_an_expired_session_is_refused_before_it_is_settled(live
     )
 
     assert response.status_code == 409 and error_code(response) == "invalid_state"
+
+
+async def test_next_as_the_first_request_after_expiry_settles_the_session(live: Live) -> None:
+    """Re-review finding 4: `next` is refused, and the row it read is finished too."""
+    session_id = await started(live, duration_minutes=5)
+    await next_turn(live, session_id)
+
+    live.clock.advance(301)
+    response = await live.client.post(f"{BASE}/sessions/{session_id}/next")
+
+    assert response.status_code == 409 and error_code(response) == "invalid_state"
+    async with live.maker() as db:
+        row = await db.get(InterviewLiveSession, uuid.UUID(session_id))
+    assert row is not None
+    assert row.state == "completed"
+    assert row.elapsed_s == 300 and row.finished_at is not None
+    assert row.report is not None
