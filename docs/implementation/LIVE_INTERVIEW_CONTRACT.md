@@ -411,9 +411,10 @@ When the session was started from an application (`application_id`) **and** has 
     description.
   - **Where the questions go:** they are kept in the session's memory. They come first
     among the personal questions, except in a project deep dive, where they come last.
-  - **Never sent on:** a follow-up does not send a posting question
+  - **Never sent on:** a review does not send a posting question
     (`shareable_question`).
-  - **On failure:** an unreachable notebook also keeps the rest of the session local.
+  - **On failure:** the session uses the bank. Since brief 51 nothing else in the
+    session is remote, so there is nothing more to keep local.
     Tests: `tests/test_interview_live_posting.py`.
 
 ### 3. Outlines of a stronger answer
@@ -448,3 +449,22 @@ Three rounds of adversarial probes showed that a filter cannot reliably keep ans
    - The returned `SessionReport` carries model notes only for the ticked answers.
 
 **What does not change:** the reply checks. Every model note and outline, and every posting question, is still validated: fixed categories, no protected topic, no claim about the candidate, and no fact absent from the answer. A §2.2 claim is never generated or kept.
+
+**As built (brief 51; claude-3 took over codex-2's review route):**
+- **Names:** the gate `protected.stays_local` is now the filter `protected.flag_reason(type, question, answer)`,
+  which returns `pay`, `work_authorization`, `employment_history` or None. `protected_reason(text)` checks a
+  review note. `engine.remote_followup` and its constants are removed.
+- **What a candidate is:** every candidate turn with an `answer_id` and a non-empty transcript, in answer
+  order. The preview and the send use the same cut: 4,000 characters of the answer and 600 of the question
+  (`review.MAX_ANSWER_CHARS`, `MAX_QUESTION_CHARS`). A question is shared only when its turn is a bank
+  question (`source == "bank"`, `kind == "question"`) and `shareable_question` allows its key.
+- **Where the notes go:** on the answer's own turn (`InterviewLiveTurn.notes`), then `report` is rebuilt
+  from the turns. So "already reviewed" is per answer, and correcting a transcript drops only that
+  answer's model notes. Model notes are left out of `next_steps`.
+- **The POST:** ids are checked under the row lock, before any provider is built. A repeated id is sent
+  once. When every ticked answer is already reviewed, the current report is returned with no call. If a
+  sent answer is corrected during the call, `invalid_state` and nothing is saved. If Kaggle answered but
+  no note passed the checks, nothing is saved, so a later review of that answer sends it again.
+- **Routing:** `interview_live_review.router` is included before `interview_live.router`, whose
+  `POST /sessions/{id}/{action}` otherwise matches `/review`: with the old order the review's Postgres
+  tests got the action route's 400.

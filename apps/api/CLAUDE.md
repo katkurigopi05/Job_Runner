@@ -752,16 +752,27 @@ a fake down provider and a fake release; no Ollama or network is contacted.
 
 ## The live interview (2026-12-15)
 
-`/interview/live` is `routers/interview_live.py` and `interview_live_audio.py`.
-The engine is `packages/interview/live/`. Three rules a later change could
-quietly undo, each held by a test:
+`/interview/live` is `routers/interview_live.py`, `interview_live_audio.py`
+and `interview_live_review.py`. The engine is `packages/interview/live/`.
+Rules a later change could quietly undo, each held by a test:
 
-- **§2.2 is checked before a provider is built.** A remote follow-up goes
-  through `protected.stays_local` first. Its reply is spoken only if
-  `protected.allowed_followup` passes it. Moving either check after
-  `kaggle_provider()`, or loosening it to fit a model's replies, sends the
-  owner's eligibility, pay or history to Kaggle
-  (`tests/test_interview_live_protected.py`, `_remote.py`).
+- **No answer reaches Kaggle during an interview** (owner, 2026-12-15).
+  Follow-ups come from the local templates. With `remote_ai`, the posting's
+  questions at start are the one call (`test_interview_live_remote.py`).
+- **A review sends only the answers the owner ticked.** `GET …/review/preview`
+  builds each answer as it would be sent and never builds a provider;
+  `POST …/review` refuses any id that is not an answer of the session before
+  sending anything. `protected.flag_reason` only pre-unticks: it is a filter,
+  not a gate, so a ticked flagged answer is sent. Making it a gate again, or
+  sending the preview's candidates instead of the ticked ids, breaks the
+  owner's decision (`test_interview_live_review.py`). Every reply check
+  (`review._validated_note`) stays, including `protected_reason` on the note.
+- **The review router is included before `interview_live`.** Its
+  `POST /sessions/{id}/{action}` matches `/review` too and refuses it as an
+  action (`test_the_review_route_is_reached_before_the_session_actions`).
+- **A review's notes live on the answer's turn**, so the rebuilt report keeps
+  them and a correction drops only that answer's (`correct_turn` keeps
+  measured notes only).
 - **Readiness never contacts Kaggle.** `GET /interview/live/readiness` reads
   the local connection file and says `unchecked`. A `health()` call there
   reaches the notebook every time the screen opens, before any consent

@@ -626,39 +626,44 @@ interview whose time has run out.
 - **Transcripts are kept as text history** in the local database until you
   delete the interview: the questions, your answers, word timings, delivery
   numbers and notes (owner's decision, 2026-12-15).
+- **Nothing you say reaches Kaggle during the interview.** Follow-ups are
+  worded on this Mac, from the rules above (owner's decision, 2026-12-15).
 - **Remote AI is off unless you tick it for that interview**, after opening
-  its disclosure. Even then, your Kaggle notebook is asked only to word the
-  follow-up question and, for an interview started from an application, to
-  write up to three questions from the job posting. Only what the disclosure
-  lists is sent:
-  - the job posting's title and description, once at the start, when the
-    interview is started from an application. That is the employer's text;
-  - the answer's transcript;
-  - the question's text, when it is a built-in question or names a résumé
-    section heading;
-  - the interviewer style, and why a follow-up is asked.
-- **Never sent:** audio or video, résumé text, profile or project details,
-  recruiter mail.
-- **Salary, work authorization, sponsorship and employment history are never
-  sent.** The check runs in code before anything leaves this Mac, and when it
-  matches, the follow-up is asked locally and nothing is sent:
+  its disclosure. Ticking it does one thing: for an interview started from an
+  application, your Kaggle notebook writes up to three questions from the job
+  posting, once at the start. Only the posting's title and description are
+  sent, which is the employer's text. A question it writes about pay,
+  sponsorship or work authorization is dropped, even when the posting mentions
+  them. Salary negotiation practice never uses Kaggle.
+- **Review with Kaggle, after the interview, answer by answer.** A finished
+  interview's report offers **Review with Kaggle**. It first shows every
+  answer exactly as it would be sent, with its question when that is a
+  built-in one, and nothing has left this Mac yet. You tick the answers to
+  send, and only those are sent. Each is sent once: an answer already reviewed
+  is not sent again, and correcting its transcript drops its review.
+- **Some answers start unticked**, with the reason shown, because they look
+  like salary, work authorization or employment history:
   - an answer that uses a word about citizenship, residency, visas,
-    sponsorship or the right to work, or puts a pay word near an amount ("I'm
-    on 150 base"), whatever the question;
+    sponsorship, permits or the right to work, or puts a pay word near an
+    amount ("I'm on 150 base");
   - a question that asks for your employment history (a résumé walk-through,
-    why you left, gaps, dates), or an answer that gives two dated spans or two
-    dated jobs.
+    why you left, gaps, dates), or an answer that gives two dated spans, two
+    dated jobs, or "three years at one company, then another";
+  - every answer in salary negotiation practice.
 
-  A story that only mentions a past employer, or one year ("I worked at Acme in
-  2021 on the billing migration"), can be sent. Salary negotiation practice
-  never uses Kaggle. A question from the posting about pay, sponsorship or work
-  authorization is dropped, even when the posting mentions them.
-- **Kaggle's reply is checked before it is spoken.** It must be one plain
-  interviewer question: no comment on you, no praise, no protected topic,
-  at most 30 words. Otherwise the local follow-up is asked instead.
+  This is a convenience, not a promise: no rule catches every wording, so read
+  each answer before you tick it. An answer you tick is sent even if it
+  started unticked.
+- **Never sent:** audio or video, answers you leave unticked, questions built
+  from your plans, résumé or project names, résumé text, recruiter mail,
+  profile answers or contact details.
+- **Kaggle's notes are checked before they are kept.** Each must use a fixed
+  category and wording, quote only a sentence you said, and say nothing about
+  pay, work authorization or employment history. An outline describes the
+  answer's structure, never facts. If Kaggle does not answer every ticked
+  answer, nothing is saved.
 - **Contact details are masked** before sending, and each call is listed in the
-  audit trail as `interview_live`. If Kaggle does not answer, the local
-  follow-up is asked, and the rest of that interview stays local.
+  audit trail as `interview_live`.
 
 ## 6. Use Job Runner from Claude Code or another MCP client
 
