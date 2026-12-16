@@ -1537,8 +1537,18 @@ shown: correct, ambiguous or incorrect. Correct puts the postings it names first
 searches again with the grade's rewrite, runs BM25 over open postings for its terms, and fuses
 both with the original by reciprocal rank. Incorrect does the same without the original, and a
 second call checks the new list. If that finds no match, the reply is main's reply for a search
-that found nothing, with nothing cited. Ported from agy-1's prototype (a3f85e0); the lead's
-500-question run has the numbers. What a later change could quietly undo:
+that found nothing, with nothing cited. Ported from agy-1's prototype (a3f85e0).
+
+Measured 2026-12-15 on the 500 (`scripts/run_assistant_benchmark.py`, Kaggle Qwen4, 4 slots,
+same day and postings as main): **424 against main's 412**, 18 questions won and 6 lost (exact
+McNemar p = 0.023). Medium +5, tough +6, not in the data +2, easy -1. It cost 1.08 extra calls
+and about 1,660 extra tokens a question, and the median answer took 18.5 s against 16.5 s. It
+ran on 176 questions, declined on 108, and never fell back. Four losses named a posting where
+none was open; two showed the right posting without citing it. That run was c22189c, before the
+review fixes; fix B changes which rows the wide BM25 scan reads, so the shipped code's own
+score is the next run's.
+
+What a later change could quietly undo:
 
 - **Off is today's behaviour, call for call.** No provider is built and the search is returned
   as it came.
