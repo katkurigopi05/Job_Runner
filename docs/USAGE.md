@@ -579,7 +579,9 @@ is configured. It reports Kaggle as "unchecked" and contacts nothing.
 - a question bank written for this feature;
 - the saved prep plan;
 - your résumé's section headings and GitHub project names. These are names
-  only, never invented facts.
+  only, never invented facts;
+- with remote AI ticked and an application chosen, up to three questions your
+  Kaggle notebook writes from the job posting, labelled "From the posting".
 
 A question you were asked in your last five sessions of the same type is
 skipped. When the bank runs out, the one asked longest ago is reused, and the
@@ -626,7 +628,11 @@ interview whose time has run out.
   numbers and notes (owner's decision, 2026-12-15).
 - **Remote AI is off unless you tick it for that interview**, after opening
   its disclosure. Even then, your Kaggle notebook is asked only to word the
-  follow-up question. Only what the disclosure lists is sent:
+  follow-up question and, for an interview started from an application, to
+  write up to three questions from the job posting. Only what the disclosure
+  lists is sent:
+  - the job posting's title and description, once at the start, when the
+    interview is started from an application. That is the employer's text;
   - the answer's transcript;
   - the question's text, when it is a built-in question or names a résumé
     section heading;
@@ -636,14 +642,17 @@ interview whose time has run out.
 - **Salary, work authorization, sponsorship and employment history are never
   sent.** The check runs in code before anything leaves this Mac, and when it
   matches, the follow-up is asked locally and nothing is sent:
-  - an answer that states your citizenship, residency, visa, sponsorship or
-    right to work, or your pay or an amount, whatever the question;
+  - an answer that uses a word about citizenship, residency, visas,
+    sponsorship or the right to work, or puts a pay word near an amount ("I'm
+    on 150 base"), whatever the question;
   - a question that asks for your employment history (a résumé walk-through,
-    why you left, gaps, dates), or an answer that is mainly a list of where you
-    worked and when.
+    why you left, gaps, dates), or an answer that gives two dated spans or two
+    dated jobs.
 
-  A story that only mentions a past employer ("at my last company we…") can
-  be sent. Salary negotiation practice never uses Kaggle.
+  A story that only mentions a past employer, or one year ("I worked at Acme in
+  2021 on the billing migration"), can be sent. Salary negotiation practice
+  never uses Kaggle. A question from the posting about pay, sponsorship or work
+  authorization is dropped, even when the posting mentions them.
 - **Kaggle's reply is checked before it is spoken.** It must be one plain
   interviewer question: no comment on you, no praise, no protected topic,
   at most 30 words. Otherwise the local follow-up is asked instead.

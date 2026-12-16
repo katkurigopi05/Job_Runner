@@ -353,10 +353,10 @@ sent. The interviewer style and the reason for the follow-up are sent too.
 | Area | Engine | Speech | Frontend |
 |---|---|---|---|
 | `migrations/versions/*live_interview*` and `packages/core/models_interview_live.py` | ✔ | | |
-| `packages/interview/live/{engine,questions,store,notes,protected}.py` | ✔ | | |
+| `packages/interview/live/{engine,questions,store,notes,protected,posting}.py` | ✔ | | |
 | `apps/api/routers/interview_live.py`, registering it in `apps/api/main.py`, and the one import line for the new models module | ✔ | | |
 | `packages/interview/live/speech.py`, `apps/api/routers/interview_live_audio.py` | | ✔ | |
-| `tests/test_interview_live_*.py` and `tests/interview_live_support.py` | `_engine`, `_api`, `_tables`, `_races`, `_remote`, `_protected`, the support module | `_speech` | |
+| `tests/test_interview_live_*.py` and `tests/interview_live_support.py` | `_engine`, `_api`, `_tables`, `_races`, `_remote`, `_protected`, `_posting`, the support module | `_speech` | |
 | `apps/web/**` for the interview and the NAV entry | | | ✔ |
 | `contracts.py`, `interview_live_guard.py`, this file, `MASTER_PROGRESS.md`; registering the audio router at integration | lead | lead | lead |
 
@@ -405,6 +405,16 @@ When the session was started from an application (`application_id`) **and** has 
 - **On failure:** the bank is used, as now.
 - **Disclosure:** the session's `RemoteDisclosure.sends` gains "the job posting's title and description, when the interview is started from an application".
 - **Ownership:** owned by claude-3, in `engine.py`.
+- **As built (brief 50):**
+  - **The call:** `engine.posting_questions` runs from `posting.prepare` at `POST /sessions`,
+    once per session. It sends nothing for salary practice or a posting without a
+    description.
+  - **Where the questions go:** they are kept in the session's memory. They come first
+    among the personal questions, except in a project deep dive, where they come last.
+  - **Never sent on:** a follow-up does not send a posting question
+    (`shareable_question`).
+  - **On failure:** an unreachable notebook also keeps the rest of the session local.
+    Tests: `tests/test_interview_live_posting.py`.
 
 ### 3. Outlines of a stronger answer
 
