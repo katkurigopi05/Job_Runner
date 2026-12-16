@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+import structlog
 from httpx import AsyncClient
 
 from packages.interview.live import engine
@@ -290,3 +291,77 @@ async def test_a_project_question_is_not_copied_into_the_prompt(
     assert "question" not in sent
     assert sent["answer"] == "It reads ledgers and flags odd rows."
     assert "ledger-lens" not in provider.prompts[0][0] + provider.prompts[0][1]
+
+
+# --------------------------------------------------------------------------
+# What the remote call goes through, and what it leaves in the logs
+# --------------------------------------------------------------------------
+
+
+def test_kaggle_is_built_for_this_feature_s_audit_trail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The audit trail lists these calls as the live interview's, not as unnamed ones."""
+    built: list[dict[str, Any]] = []
+
+    class FakeKaggle:
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(kwargs)
+
+    monkeypatch.setattr(engine, "KaggleProvider", FakeKaggle)
+
+    engine.kaggle_provider()
+
+    assert built == [{"audit_task": "interview_live"}]
+
+
+async def test_the_remote_followup_goes_through_the_privacy_guard(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`protect_provider` masks an address in the answer before Kaggle sees it."""
+    provider = ScriptedProvider(GOOD_REPLY)
+    monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
+
+    _, followup = await _answer_then_next(
+        live, "Write to me at jordan.sample@example.com about it.", remote_ai=True
+    )
+
+    assert followup["source"] == "model"
+    sent = provider.prompts[0][1]
+    assert "Write to me at" in sent
+    assert "jordan.sample@example.com" not in sent
+
+
+#: One case per remote path: (the answer, Kaggle's reply, the event it logs).
+_LOGGED = {
+    "spoken": (SHORT, GOOD_REPLY, "interview_live_remote_followup"),
+    "refused": (
+        SHORT,
+        '{"question": "You are authorized to work here, so when can you start?"}',
+        "interview_live_remote_refused",
+    ),
+    "failed": (
+        SHORT,
+        LLMError("the notebook echoed: I enjoy puzzles"),
+        "interview_live_remote_fallback",
+    ),
+    "withheld": (
+        "My visa needs sponsorship before I can start.",
+        GOOD_REPLY,
+        "interview_live_remote_withheld",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_LOGGED))
+async def test_every_remote_path_logs_lengths_and_never_text(
+    live: Live, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    answer, reply, event = _LOGGED[case]
+    monkeypatch.setattr(engine, "kaggle_provider", lambda: ScriptedProvider(reply))
+
+    with structlog.testing.capture_logs() as logged:
+        await _answer_then_next(live, answer, remote_ai=True)
+
+    assert event in [entry["event"] for entry in logged]
+    written = json.dumps(logged, default=str).lower()
+    for fragment in ("puzzle", "sponsorship", "authorized", "echoed", answer.lower()):
+        assert fragment not in written, f"{case}: {fragment!r} reached the logs"
