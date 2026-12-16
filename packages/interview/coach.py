@@ -31,7 +31,9 @@ from packages.interview.coach_schema import (
     GuardCheckSummary,
     OverallDimension,
     OverallEvaluation,
+    PreviousAttemptInput,
     TranscriptIssue,
+    WordTiming,
 )
 from packages.llm.audit import AuditUnavailable
 from packages.llm.kaggle import (
@@ -57,6 +59,22 @@ CoachMode = Literal["kaggle_qwen4_35b", "offline_metrics", "stub"]
 
 _CONFIRM_SPAN_RE = re.compile(r"\[CONFIRM:\s*[^\]]{1,120}\]", re.I)
 _NORM_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_WHOLE_TOKEN_RE = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
+_SUB_TOKEN_RE = re.compile(r"[^\W_]+")
+_PREVIOUS_NUMERIC_KEYS = frozenset(
+    {
+        "duration_sec",
+        "word_count",
+        "wpm",
+        "um_per_100",
+        "filler_per_100",
+        "fk_grade",
+        "eye_contact_pct",
+    }
+)
+_PREVIOUS_COUNT_KEYS = frozenset({"power_words", "negative_words"})
+_VOLUME_VALUES = frozenset({"ok", "too_quiet", "too_loud", "clipping", "inaudible"})
+_LIGHTING_VALUES = frozenset({"ok", "too_dark", "backlit", "overexposed"})
 
 
 class _OptimizedRepair(BaseModel):
@@ -102,12 +120,90 @@ def kaggle_35b_configuration() -> dict[str, Any]:
     }
 
 
+def _norm_token(tok: str) -> str:
+    return tok.casefold().replace("’", "'")
+
+
+def _transcript_index(transcript: str) -> tuple[str, set[str], set[str]]:
+    lower = transcript.casefold().replace("’", "'")
+    whole = {_norm_token(t) for t in _WHOLE_TOKEN_RE.findall(lower)}
+    sub = set(_SUB_TOKEN_RE.findall(lower))
+    return lower, whole, sub
+
+
+def _text_in_transcript(
+    text: str, transcript_lower: str, whole_tokens: set[str], sub_tokens: set[str]
+) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    norm = stripped.casefold().replace("’", "'")
+    tokens = [_norm_token(t) for t in _WHOLE_TOKEN_RE.findall(norm)]
+    if not tokens:
+        return norm in transcript_lower
+    if all(tok in whole_tokens for tok in tokens):
+        return True
+    parts = _SUB_TOKEN_RE.findall(norm)
+    return bool(parts) and all(part in sub_tokens for part in parts) and norm in transcript_lower
+
+
+def _words_in_transcript(words: list[WordTiming], transcript: str) -> list[WordTiming]:
+    """Keep only word timings whose words appear in the transcript being reviewed."""
+    lower, whole, sub = _transcript_index(transcript)
+    return [w for w in words if _text_in_transcript(w.w, lower, whole, sub)]
+
+
+def _prompt_metrics(sig: ComputedSignals) -> dict[str, Any]:
+    """Ensure prompt metrics never carry word strings absent from the reviewed transcript."""
+    metrics = sig.to_prompt_metrics()
+    lower, whole, sub = _transcript_index(sig.transcript)
+    for key in ("power_words", "negative_words"):
+        raw = metrics.get(key)
+        if isinstance(raw, list):
+            metrics[key] = [
+                word
+                for word in raw
+                if isinstance(word, str) and _text_in_transcript(word, lower, whole, sub)
+            ]
+    return metrics
+
+
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _sanitize_previous_attempt(previous: PreviousAttemptInput) -> dict[str, Any]:
+    """Pass numeric/label retake metrics without forwarding words from prior attempts."""
+    clean_metrics: dict[str, Any] = {}
+    for key, val in (previous.metrics or {}).items():
+        if key in _PREVIOUS_NUMERIC_KEYS and _is_number(val):
+            clean_metrics[key] = val
+        elif key in _PREVIOUS_COUNT_KEYS:
+            if isinstance(val, list):
+                clean_metrics[key] = len(val)
+            elif _is_number(val):
+                clean_metrics[key] = int(val)
+        elif key == "pauses" and isinstance(val, dict):
+            clean_pauses = {
+                pk: pv
+                for pk, pv in val.items()
+                if pk in {"count_gt_3s", "longest_sec", "count_gt_0_5s"} and _is_number(pv)
+            }
+            if clean_pauses:
+                clean_metrics["pauses"] = clean_pauses
+        elif key == "volume" and isinstance(val, str) and val in _VOLUME_VALUES:
+            clean_metrics["volume"] = val
+        elif key == "lighting" and isinstance(val, str) and val in _LIGHTING_VALUES:
+            clean_metrics["lighting"] = val
+    return {"grade": previous.grade, "metrics": clean_metrics}
+
+
 def build_prompt_payload(body: CoachInput, sig: ComputedSignals) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "question": body.question.strip(),
         "question_type": body.question_type,
         "transcript": sig.transcript,
-        "metrics": sig.to_prompt_metrics(),
+        "metrics": _prompt_metrics(sig),
     }
     if body.target_role:
         payload["target_role"] = body.target_role.strip()
@@ -116,9 +212,11 @@ def build_prompt_payload(body: CoachInput, sig: ComputedSignals) -> dict[str, An
     if body.candidate_profile:
         payload["candidate_profile"] = body.candidate_profile.strip()[:6000]
     if body.words:
-        payload["words"] = [w.model_dump() for w in body.words[:900]]
+        matched_words = _words_in_transcript(body.words, sig.transcript)[:900]
+        if matched_words:
+            payload["words"] = [w.model_dump() for w in matched_words]
     if body.previous_attempt is not None:
-        payload["previous_attempt"] = body.previous_attempt.model_dump()
+        payload["previous_attempt"] = _sanitize_previous_attempt(body.previous_attempt)
     return payload
 
 

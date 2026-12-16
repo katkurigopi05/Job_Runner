@@ -90,6 +90,7 @@ export function InterviewCoachWorkspace({
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const sampledLightingsRef = useRef<LightingLabel[]>([]);
+  const mediaCapturedRef = useRef<boolean>(false);
   const reportAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const loadData = useCallback(async () => {
@@ -219,6 +220,32 @@ export function InterviewCoachWorkspace({
     setRecording(false);
   }
 
+  function setFieldResetConsent<T>(setter: (value: T) => void, value: T) {
+    setter(value);
+    setUseKaggle(false);
+  }
+
+  function clearMediaSignals() {
+    mediaCapturedRef.current = false;
+    setWords([]);
+    setMediaMetrics({});
+    setMediaNotes([]);
+    setManualDuration("");
+    setManualEyeContact("");
+    setManualVolume("");
+    setManualLighting("");
+  }
+
+  function handleTranscriptChange(next: string) {
+    setTranscript(next);
+    setUseKaggle(false);
+    if (mediaCapturedRef.current) {
+      clearMediaSignals();
+    } else {
+      setWords([]);
+    }
+  }
+
   async function processRecordedBlob(blob: Blob, filename: string) {
     if (blob.size === 0) return;
     setUseKaggle(false);
@@ -233,26 +260,19 @@ export function InterviewCoachWorkspace({
         ...analysis.metrics,
         lighting: analysis.metrics.lighting ?? browserLighting ?? null,
       };
+      mediaCapturedRef.current = true;
       setMediaMetrics(mergedMetrics);
-      if (analysis.transcript.trim()) {
-        setTranscript(analysis.transcript);
-      }
-      if (analysis.words.length > 0) {
-        setWords(analysis.words);
-      }
+      setTranscript(analysis.transcript);
+      setWords(analysis.words);
       setMediaNotes(analysis.notes);
-      if (mergedMetrics.duration_sec) {
-        setManualDuration(String(mergedMetrics.duration_sec));
-      }
-      if (mergedMetrics.volume) {
-        setManualVolume(mergedMetrics.volume);
-      }
-      if (mergedMetrics.lighting) {
-        setManualLighting(mergedMetrics.lighting);
-      }
-      if (mergedMetrics.eye_contact_pct !== undefined && mergedMetrics.eye_contact_pct !== null) {
-        setManualEyeContact(String(mergedMetrics.eye_contact_pct));
-      }
+      setManualDuration(mergedMetrics.duration_sec ? String(mergedMetrics.duration_sec) : "");
+      setManualVolume(mergedMetrics.volume ?? "");
+      setManualLighting(mergedMetrics.lighting ?? "");
+      setManualEyeContact(
+        mergedMetrics.eye_contact_pct !== undefined && mergedMetrics.eye_contact_pct !== null
+          ? String(mergedMetrics.eye_contact_pct)
+          : "",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -264,6 +284,7 @@ export function InterviewCoachWorkspace({
     const file = ev.target.files?.[0];
     if (!file) return;
     setError("");
+    sampledLightingsRef.current = [];
     await processRecordedBlob(file, file.name);
     ev.target.value = "";
   }
@@ -329,12 +350,7 @@ export function InterviewCoachWorkspace({
   function handleRetake() {
     setUseKaggle(false);
     setTranscript("");
-    setWords([]);
-    setMediaMetrics({});
-    setManualDuration("");
-    setManualEyeContact("");
-    setManualVolume("");
-    setManualLighting("");
+    clearMediaSignals();
     setCurrentAttempt(null);
   }
 
@@ -403,10 +419,7 @@ export function InterviewCoachWorkspace({
               <select
                 className={field}
                 value={selectedResumeId}
-                onChange={(e) => {
-                  setSelectedResumeId(e.target.value);
-                  setUseKaggle(false);
-                }}
+                onChange={(e) => setFieldResetConsent(setSelectedResumeId, e.target.value)}
               >
                 <option value="">Default candidate résumé</option>
                 {context.resumes.map((res) => (
@@ -437,10 +450,7 @@ export function InterviewCoachWorkspace({
             <select
               className={field}
               value={questionType}
-              onChange={(e) => {
-                setQuestionType(e.target.value as QuestionType);
-                setUseKaggle(false);
-              }}
+              onChange={(e) => setFieldResetConsent(setQuestionType, e.target.value as QuestionType)}
             >
               <option value="intro">Intro</option>
               <option value="behavioral">Behavioral (STAR · up to 140 s)</option>
@@ -488,10 +498,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   value={targetRole}
                   maxLength={200}
-                  onChange={(e) => {
-                    setTargetRole(e.target.value);
-                    setUseKaggle(false);
-                  }}
+                  onChange={(e) => setFieldResetConsent(setTargetRole, e.target.value)}
                   placeholder="e.g. Senior Backend Engineer"
                 />
               </label>
@@ -501,10 +508,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   rows={3}
                   value={jobDescription}
-                  onChange={(e) => {
-                    setJobDescription(e.target.value);
-                    setUseKaggle(false);
-                  }}
+                  onChange={(e) => setFieldResetConsent(setJobDescription, e.target.value)}
                   placeholder="Paste job requirements to score Alignment with Role..."
                 />
               </label>
@@ -514,10 +518,7 @@ export function InterviewCoachWorkspace({
                   className={field}
                   rows={3}
                   value={candidateProfile}
-                  onChange={(e) => {
-                    setCandidateProfile(e.target.value);
-                    setUseKaggle(false);
-                  }}
+                  onChange={(e) => setFieldResetConsent(setCandidateProfile, e.target.value)}
                   placeholder="Optional résumé facts the optimized answer is allowed to cite..."
                 />
               </label>
@@ -635,10 +636,7 @@ export function InterviewCoachWorkspace({
               className={field}
               rows={5}
               value={transcript}
-              onChange={(e) => {
-                setTranscript(e.target.value);
-                setUseKaggle(false);
-              }}
+              onChange={(e) => handleTranscriptChange(e.target.value)}
               placeholder="Speak with the recorder above or type/paste your verbatim interview answer (including any ums or filler phrases)..."
             />
           </label>
