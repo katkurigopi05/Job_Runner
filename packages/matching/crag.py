@@ -69,10 +69,11 @@ VERIFY_TOKENS = 160
 GRADE_EXCERPT_CHARS = 340
 #: The wide keyword scan: postings scored, terms used, postings kept for fusing.
 BM25_POOL = 400
-#: Rows the scan may read to fill its pool, newest first, when rows outside the
-#: search area are skipped: three pools' worth, so the pool fills unless most
-#: matches are out of the area, and the scan never reads the whole corpus.
-BM25_ROWS = 3 * BM25_POOL
+#: Pools' worth of rows the scan may read to fill its pool, newest first, when
+#: rows outside the search area are skipped: the pool fills unless most matches
+#: are out of the area, and the scan never reads the whole corpus. The row cap
+#: is computed from `BM25_POOL` when the scan runs, so it follows the pool.
+BM25_ROW_POOLS = 3
 BM25_TERMS = 6
 BM25_KEPT = 40
 #: Characters of a description BM25 scores, after the title twice.
@@ -443,7 +444,7 @@ async def _bm25_candidates(
     (id breaks a tie) in the area, so a common term gets the same pool every
     time. The area rule (`locality.area_exclusion`) reads the location, title
     and description in Python, so it cannot go in the SQL; rows outside it
-    are skipped before they take a slot, from up to `BM25_ROWS` read.
+    are skipped before they take a slot, from up to `BM25_ROW_POOLS` pools read.
     """
     clean = [term for term in terms if _TERM.fullmatch(term)][:BM25_TERMS]
     if not clean:
@@ -464,7 +465,7 @@ async def _bm25_candidates(
             ),
         )
         .order_by(Posting.first_seen_at.desc().nulls_last(), Posting.id)
-        .limit(BM25_ROWS)
+        .limit(BM25_ROW_POOLS * BM25_POOL)
     )
     if companies:
         stmt = stmt.where(func.lower(Company.name).in_([name.lower() for name in companies]))

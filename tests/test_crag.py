@@ -661,6 +661,37 @@ async def test_the_wide_keyword_scan_fills_its_pool_in_area_newest_first(db_sess
     assert oldest.id not in ids
 
 
+async def test_the_wide_keyword_scan_stops_at_its_row_cap(db_session, monkeypatch):
+    """B's cap: rows outside the area past `BM25_ROW_POOLS` pools are never read."""
+    monkeypatch.setattr(crag, "BM25_POOL", 2)  # so the cap is 3 pools: 6 rows
+    monkeypatch.setattr(retrieve, "_outside_area", lambda hit: "Abroad" in (hit.title or ""))
+    real_hits_for = retrieve._hits_for
+    read: list[uuid.UUID] = []
+
+    async def hits_for(session, ids):
+        read.extend(ids)
+        return await real_hits_for(session, ids)
+
+    monkeypatch.setattr(retrieve, "_hits_for", hits_for)
+    acme = await _company(db_session, "Acme")
+    in_area = await _posting(
+        db_session, acme, "Orchestration Engineer", "orchestration", days_ago=9
+    )
+    abroad = [
+        await _posting(db_session, acme, "Abroad Orchestration", "orchestration", days_ago=days)
+        for days in range(7)  # one more than the cap, all newer than the in-area posting
+    ]
+
+    ids = await crag._bm25_candidates(
+        db_session, ("orchestration",), companies=(), area_waived=False
+    )
+
+    assert ids == []  # the one in-area match is past the cap
+    assert len(read) == crag.BM25_ROW_POOLS * 2 == 6
+    assert set(read) == {posting.id for posting in abroad[:6]}  # the six newest
+    assert in_area.id not in read and abroad[6].id not in read
+
+
 async def test_a_listed_posting_shown_after_a_rebuild_keeps_what_the_list_knew(monkeypatch):
     """C: kind, listing count, locations and tier survive a promotion from the list."""
     listed = Listed(
