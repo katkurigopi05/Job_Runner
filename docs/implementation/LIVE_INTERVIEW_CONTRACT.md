@@ -261,6 +261,14 @@ checked in code before any provider is built, in
     pairing an employment verb with a year.
 - **An ordinary story that mentions one employer** ("at my last company we…") may be sent.
   Blocking it would turn off every remote follow-up.
+- **Families, not phrases (brief 46, decided 2026-12-15).** A false "local" costs a
+  template follow-up; a false "sent" breaks §2.2.
+  - Pay: "comp", earn or paid with a figure, make or get with a figure and a unit, figures
+    in words.
+  - Eligibility: visa types written any way (`h-?1-?b`), residence cards, work or legal
+    status, "legally", "a … national".
+  - Employment history: two year ranges in one answer, and questions about dates, where
+    the candidate worked, titles or previous employers.
 
 **The follow-up validator** (`protected.allowed_followup`). Kaggle's reply is spoken only
 if it is one sentence that:
@@ -270,6 +278,16 @@ if it is one sentence that:
 - has no clause before the question, no premise about the candidate ("you said you
   led…", "since you…"), no feedback or praise, and no protected topic;
 - is at most 30 words.
+
+Tightened after a third review (brief 46, decided 2026-12-15):
+- **Clauses:** no clause set off by a dash or brackets. No comma clause unless it joins a
+  second question ("…, and why?").
+- **Context about the candidate:** none ("given", "considering", "as a / the …", "with
+  your experience").
+- **Dates and employment:** no year, and no employment fact about the candidate ("who
+  hired you", "you joined").
+- **Allowed:** a plain past action that refers back to the answer ("How did the team you
+  led react?").
 
 Anything else is replaced by the local template.
 
