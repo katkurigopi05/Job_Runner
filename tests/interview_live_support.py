@@ -8,6 +8,8 @@ stands in for Kaggle, so no test reaches a model.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -39,6 +41,33 @@ class FakeClock:
         self.now = self.now + timedelta(seconds=seconds)
 
 
+class Gate:
+    """Holds the transcriber's final pass until the test releases it.
+
+    `finalize` runs in a worker thread (`asyncio.to_thread`), so the gate is a
+    pair of thread events: `all_in` once `waiting` calls have arrived, and
+    `release`, which lets them all go on.
+    """
+
+    def __init__(self, waiting: int = 1) -> None:
+        self.waiting = waiting
+        self.arrived = 0
+        self._count = threading.Lock()
+        self.all_in = threading.Event()
+        self.release = threading.Event()
+
+    def pass_through(self) -> None:
+        with self._count:
+            self.arrived += 1
+            if self.arrived >= self.waiting:
+                self.all_in.set()
+        if not self.release.wait(10):
+            raise TimeoutError("the test never released the transcriber")
+
+    async def wait_for_all(self) -> None:
+        assert await asyncio.to_thread(self.all_in.wait, 10), "finalize never reached the gate"
+
+
 @dataclass
 class FakeTranscriber:
     finals: dict[uuid.UUID, FinalTranscript] = field(default_factory=dict)
@@ -46,12 +75,16 @@ class FakeTranscriber:
     discarded: list[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=list)
     #: Finalize raises this many times first, keeping the audio, as a decoder error would.
     failures: int = 0
+    #: When set, finalize waits here, so a test can act while an answer is transcribed.
+    gate: Gate | None = None
 
     def append(self, session_id: uuid.UUID, answer_id: uuid.UUID, seq: int, pcm: bytes) -> Any:
         raise AssertionError("the engine never appends audio")
 
     def finalize(self, session_id: uuid.UUID, answer_id: uuid.UUID) -> FinalTranscript | None:
         self.finalized.append((session_id, answer_id))
+        if self.gate is not None:
+            self.gate.pass_through()
         if self.failures:
             self.failures -= 1
             raise RuntimeError("decoder failed on zebracornflakes")

@@ -68,9 +68,14 @@ def new_session(config: SessionCreate, level: Level, now: datetime) -> Interview
 async def get_session(
     db: AsyncSession, session_id: uuid.UUID, *, lock: bool = False
 ) -> InterviewLiveSession | None:
+    """The session; with `lock`, under its row lock and read again from the database.
+
+    Finish, expiry and the insert of a turn all take the lock, so a report is
+    built from every turn saved before it, and nothing is saved after it.
+    """
     query = select(InterviewLiveSession).where(InterviewLiveSession.id == session_id)
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update().execution_options(populate_existing=True)
     return (await db.execute(query)).scalar_one_or_none()
 
 
@@ -78,8 +83,9 @@ async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> None:
     await db.execute(delete(InterviewLiveSession).where(InterviewLiveSession.id == session_id))
 
 
-async def recent_asked(db: AsyncSession, row: InterviewLiveSession) -> frozenset[str]:
-    """Question keys asked in the last RECENT_SESSIONS sessions of the same type."""
+async def recent_asked(db: AsyncSession, row: InterviewLiveSession) -> tuple[str, ...]:
+    """Question keys asked in the last RECENT_SESSIONS sessions of the same type,
+    the most recently asked first."""
     query = (
         select(InterviewLiveSession.memory)
         .where(
@@ -91,7 +97,8 @@ async def recent_asked(db: AsyncSession, row: InterviewLiveSession) -> frozenset
         .limit(engine.RECENT_SESSIONS)
     )
     memories = (await db.execute(query)).scalars().all()
-    return frozenset(key for memory in memories for key in (memory or {}).get("asked", []))
+    newest_first = (key for memory in memories for key in reversed((memory or {}).get("asked", [])))
+    return tuple(dict.fromkeys(newest_first))
 
 
 def encode_cursor(created_at: datetime, session_id: uuid.UUID) -> str:

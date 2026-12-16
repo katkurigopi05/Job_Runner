@@ -322,6 +322,12 @@ def totals(answers: Sequence[CandidateTurn]) -> DeliveryMetrics | None:
     )
 
 
+#: Notes about the session rather than an answer: a follow-up the local template
+#: asked instead of Kaggle, a question repeated from a recent session. Shown beside
+#: their question, never turned into something to practise.
+SESSION_CATEGORIES = frozenset({"remote_followup", "repeat"})
+
+
 def next_steps(notes: Iterable[EvaluationNote], answered: int) -> tuple[EvaluationNote, ...]:
     """The categories most often marked warn or flag, each with one line on what to practise."""
     if answered == 0:
@@ -329,6 +335,8 @@ def next_steps(notes: Iterable[EvaluationNote], answered: int) -> tuple[Evaluati
     marked: Counter[tuple[str, str]] = Counter()
     flagged: set[tuple[str, str]] = set()
     for note in notes:
+        if note.category in SESSION_CATEGORIES:
+            continue
         if note.status in {"warn", "flag"}:
             marked[(note.source, note.category)] += 1
             if note.status == "flag":

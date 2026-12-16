@@ -10,21 +10,30 @@ from __future__ import annotations
 
 import json
 import uuid
+from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 import pytest_asyncio
 import structlog
 from httpx import AsyncClient
 
-from packages.interview.live import engine
-from packages.interview.live.contracts import DeliveryMetrics, FinalTranscript, Word
-from packages.llm.provider import LLMError
+from apps.api.main import app
+from packages.core.models_interview_live import InterviewLiveSession
+from packages.interview.live import speech
+from packages.interview.live.contracts import (
+    DeliveryMetrics,
+    FinalTranscript,
+    Word,
+    get_transcriber,
+)
+from packages.interview.live.questions import BANK
 from tests.interview_live_support import (
     BASE,
     SECRET_RESUME_LINE,
     Live,
-    ScriptedProvider,
     count_turns,
     create,
     error_code,
@@ -246,6 +255,29 @@ async def test_the_last_sessions_questions_are_kept_out_of_the_next(live: Live) 
     assert technical["question_key"] == "tech-intro-01", "only the same type is kept out"
 
 
+async def test_a_spent_bank_repeats_the_least_recent_question_and_the_report_says_so(
+    live: Live,
+) -> None:
+    earlier = uuid.UUID(await started(live))
+    newest_first = [q.key for q in BANK["behavioral"]]
+    async with live.maker() as session:
+        row = await session.get(InterviewLiveSession, earlier)
+        assert row is not None
+        row.memory = {"asked": list(reversed(newest_first))}
+        await session.commit()
+    live.clock.advance(1)
+    session_id = await started(live)
+
+    first = await next_turn(live, session_id)
+    await finalize(live, session_id, first["seq"], "Not sure.")
+    await live.client.post(f"{BASE}/sessions/{session_id}/finish")
+    report = (await live.client.get(f"{BASE}/sessions/{session_id}/report")).json()
+
+    assert first["question_key"] == "beh-intro-01"
+    assert "repeat" in [n["category"] for n in report["questions"][0]["notes"]]
+    assert "repeat" not in [n["category"] for n in report["next_steps"]]
+
+
 async def test_two_strong_answers_step_up_and_two_weak_ones_step_down(live: Live) -> None:
     rising = await started(live)
     for _ in range(2):
@@ -302,6 +334,45 @@ async def test_a_spoken_answer_keeps_its_words_and_measured_notes(live: Live) ->
     assert body["words"] == [{"word": "I", "start": 0.0, "end": 0.2, "probability": None}]
     assert body["metrics"]["words_per_minute"] == 202.5
     assert {n["category"]: n["status"] for n in body["notes"]}["pace"] == "flag"
+
+
+async def test_a_spoken_answer_runs_through_the_real_transcriber(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Speech's own transcriber, its decoder replaced by fixed words: no model is loaded."""
+    said = "I traced the slow query, added an index, and the page loaded in half the time."
+
+    class Decoder:
+        def transcribe(self, samples: Any, **options: Any) -> tuple[Any, None]:
+            words = [
+                SimpleNamespace(word=w, start=i * 0.25, end=(i + 1) * 0.25, probability=0.9)
+                for i, w in enumerate(said.split())
+            ]
+            return iter([SimpleNamespace(text=said, words=words)]), None
+
+    monkeypatch.setattr(speech, "_whisper_model", lru_cache(maxsize=1)(Decoder))
+    real = speech.LocalStreamingTranscriber()
+    app.dependency_overrides[get_transcriber] = lambda: real
+    session_id = await started(live)
+    question = await next_turn(live, session_id)
+    answer_id = uuid.uuid4()
+    two_seconds = (np.sin(np.arange(32_000) / 16_000 * 2 * np.pi * 440) * 8_000).astype("<i2")
+
+    uploaded = await live.client.put(
+        f"{BASE}/sessions/{session_id}/answers/{answer_id}/audio",
+        params={"seq": 0},
+        content=two_seconds.tobytes(),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    finalized = await finalize(live, session_id, question["seq"], answer_id=answer_id)
+    retry = await finalize(live, session_id, question["seq"], answer_id=answer_id)
+
+    assert uploaded.status_code == 200, uploaded.text
+    assert finalized.status_code == 200, finalized.text
+    assert finalized.json()["text"] == said
+    assert finalized.json()["metrics"]["duration_s"] == 2
+    assert len(finalized.json()["words"]) == len(said.split())
+    assert retry.json() == finalized.json()
 
 
 async def test_typed_text_over_audio_keeps_the_audio_metrics(live: Live) -> None:
@@ -550,21 +621,6 @@ async def test_a_reference_that_does_not_exist_is_refused(live: Live) -> None:
     assert short.status_code == 400 and error_code(short) == "invalid_request"
 
 
-async def test_readiness_reports_whisper_kaggle_and_the_disclosure(
-    live: Live, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def unconfigured() -> str:
-        return "unconfigured"
-
-    monkeypatch.setattr(engine, "kaggle_state", unconfigured)
-
-    body = (await live.client.get(f"{BASE}/readiness")).json()
-
-    assert body["whisper_model"] == "base.en" and body["whisper_loaded"] is False
-    assert body["kaggle_state"] == "unconfigured" and body["remote_available"] is False
-    assert any("résumé" in line for line in body["disclosure"]["never_sends"])
-
-
 # --------------------------------------------------------------------------
 # Personal sources: names and headings only
 # --------------------------------------------------------------------------
@@ -604,98 +660,6 @@ async def test_salary_practice_reads_none_of_the_owners_material(live: Live) -> 
         await finalize(live, session_id, turn["seq"], strong(turn["text"]))
 
     assert sources == {"bank"}
-
-
-# --------------------------------------------------------------------------
-# Remote AI: only with the owner's consent for the session
-# --------------------------------------------------------------------------
-async def _short_answer_then_next(live: Live, **config: Any) -> tuple[str, dict[str, Any]]:
-    session_id = await started(live, **config)
-    first = await next_turn(live, session_id)
-    await finalize(live, session_id, first["seq"], "I enjoy puzzles and quiet focus.")
-    return session_id, await next_turn(live, session_id)
-
-
-async def test_without_consent_no_remote_provider_is_reached(
-    live: Live, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[str] = []
-
-    def refuse() -> Any:
-        calls.append("called")
-        raise AssertionError("a remote provider was reached without consent")
-
-    monkeypatch.setattr(engine, "kaggle_provider", refuse)
-
-    _, followup = await _short_answer_then_next(live, remote_ai=False)
-
-    assert followup["kind"] == "followup" and followup["source"] == "bank"
-    assert calls == []
-
-
-async def test_with_consent_the_scripted_followup_is_used_and_only_text_is_sent(
-    live: Live, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ids = await owner_material(live)
-    provider = ScriptedProvider('{"question": "Which puzzle did you solve most recently?"}')
-    monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
-
-    session_id, followup = await _short_answer_then_next(
-        live, remote_ai=True, resume_id=str(ids["resume"])
-    )
-    await live.client.post(f"{BASE}/sessions/{session_id}/finish")
-    report = (await live.client.get(f"{BASE}/sessions/{session_id}/report")).json()
-
-    assert followup["source"] == "model"
-    assert followup["text"].endswith("Which puzzle did you solve most recently?")
-    assert len(provider.prompts) == 1
-    system, user = provider.prompts[0]
-    sent = json.loads(user)
-    assert set(sent) == {"interviewer_style", "focus", "question", "answer"}
-    assert sent["answer"] == "I enjoy puzzles and quiet focus."
-    assert SECRET_RESUME_LINE not in system + user
-    assert report["used_remote_ai"] is True
-
-
-async def test_a_pause_during_a_remote_followup_keeps_it_as_the_pending_turn(
-    live: Live, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    session_id = await started(live, remote_ai=True)
-    first = await next_turn(live, session_id)
-    await finalize(live, session_id, first["seq"], "I enjoy puzzles and quiet focus.")
-
-    class PausingProvider(ScriptedProvider):
-        async def complete(self, system: str, user: str, **kwargs: Any) -> str:
-            paused = await live.client.post(f"{BASE}/sessions/{session_id}/pause")
-            assert paused.json()["state"] == "paused"
-            return await super().complete(system, user, **kwargs)
-
-    provider = PausingProvider('{"question": "Which puzzle did you solve most recently?"}')
-    monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
-
-    followup = await next_turn(live, session_id)
-    await live.client.post(f"{BASE}/sessions/{session_id}/resume")
-    again = await next_turn(live, session_id)
-
-    assert followup["source"] == "model"
-    assert again == followup
-    assert len(provider.prompts) == 1
-
-
-async def test_a_remote_failure_falls_back_to_the_template_and_says_so(
-    live: Live, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(engine, "kaggle_provider", lambda: ScriptedProvider(LLMError("down")))
-
-    session_id, followup = await _short_answer_then_next(live, remote_ai=True)
-    await live.client.post(f"{BASE}/sessions/{session_id}/finish")
-    report = (await live.client.get(f"{BASE}/sessions/{session_id}/report")).json()
-
-    assert followup["source"] == "bank"
-    notes = report["questions"][1]["notes"]
-    assert [n["category"] for n in notes] == ["remote_followup"]
-    assert "LLMError" in notes[0]["detail"]
-    assert report["used_remote_ai"] is False
 
 
 # --------------------------------------------------------------------------

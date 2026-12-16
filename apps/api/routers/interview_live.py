@@ -8,8 +8,11 @@ was said.
 
 `next` and `finalize` for one session are serialized in this process by a
 per-session lock, so a retried request waits and then finds what the first
-one wrote. The unique constraints on (session, seq) and (session, answer_id)
-hold the same line across processes.
+one wrote. Across processes the session's row lock does it: a turn is
+inserted, and a session finished or expired, only under `SELECT … FOR
+UPDATE`, so a report holds every answer saved before it and none is saved
+after it. The unique constraints on (session, seq) and (session, answer_id)
+are the last line, and a violation of either returns the stored turn.
 """
 
 from __future__ import annotations
@@ -17,7 +20,8 @@ from __future__ import annotations
 import asyncio
 import shutil
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from time import perf_counter
 from typing import Annotated
 from weakref import WeakValueDictionary
@@ -28,7 +32,13 @@ from sqlalchemy.exc import IntegrityError
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
-from apps.api.routers.interview_live_guard import require_active_session
+from apps.api.routers.interview_live_guard import (
+    NowDep,
+    require_active_session,
+    require_finalizable_session,
+    settle_expired_sessions,
+)
+from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview.live import engine, notes, store
@@ -64,12 +74,6 @@ router = APIRouter(prefix="/interview/live", tags=["interview-live"])
 log = structlog.get_logger(__name__)
 
 
-def current_time() -> datetime:
-    """The clock every route reads: a dependency, so tests can move it."""
-    return datetime.now(UTC)
-
-
-NowDep = Annotated[datetime, Depends(current_time)]
 TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
 ACTIVE = [Depends(require_active_session)]
 
@@ -119,10 +123,25 @@ async def _finish(db: SessionDep, row: InterviewLiveSession, clock: engine.Clock
     log.info("interview_live_finished", session_id=str(row.id), elapsed_s=round(clock.elapsed_s, 1))
 
 
-async def _settle(db: SessionDep, row: InterviewLiveSession, now: datetime) -> bool:
-    """Finish a session whose time has run out. True when it changed."""
+def _expired(row: InterviewLiveSession, now: datetime) -> engine.Clock | None:
     clock = engine.expire(store.clock_of(row), store.config_of(row).duration_minutes, now)
-    if clock.state == row.state:
+    return None if clock.state == row.state else clock
+
+
+async def _settle(
+    db: SessionDep, row: InterviewLiveSession, now: datetime, *, locked: bool = False
+) -> bool:
+    """Finish a session whose time has run out, under its row lock. True when it changed.
+
+    `locked` says the caller already holds the lock; otherwise it is taken
+    (and the row read again) only when the session looks due.
+    """
+    if _expired(row, now) is None:
+        return False
+    if not locked:
+        await store.get_session(db, row.id, lock=True)
+    clock = _expired(row, now)
+    if clock is None:
         return False
     await _finish(db, row, clock)
     return True
@@ -144,14 +163,15 @@ async def _view(db: SessionDep, row: InterviewLiveSession, now: datetime) -> Ses
 
 @router.get("/readiness", response_model=Readiness)
 async def readiness(transcriber: TranscriberDep) -> Readiness:
+    """Local checks only. Kaggle is `unconfigured` or `unchecked`: nothing is contacted."""
     name, loaded = transcriber.ready()
-    state = await engine.kaggle_state()
+    state = engine.kaggle_configuration()
     return Readiness(
         whisper_model=name,
         whisper_loaded=loaded,
         ffmpeg=shutil.which("ffmpeg") is not None,
         kaggle_state=state,
-        remote_available=state == "ready",
+        remote_available=state != "unconfigured",
         disclosure=engine.REMOTE_DISCLOSURE,
     )
 
@@ -177,6 +197,7 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
 @router.get("/sessions", response_model=SessionPage)
 async def list_sessions(
     db: SessionDep,
+    now: NowDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> SessionPage:
@@ -184,6 +205,10 @@ async def list_sessions(
         position = store.decode_cursor(cursor) if cursor else None
     except store.BadCursor as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from None
+    settled = await settle_expired_sessions(db, now)
+    if settled:
+        await db.commit()
+        log.info("interview_live_expired", sessions=settled)
     items, next_cursor = await store.page_sessions(db, limit, position)
     return SessionPage(items=tuple(items), next_cursor=next_cursor)
 
@@ -216,7 +241,7 @@ async def save_checkpoint(
     session_id: uuid.UUID, body: Checkpoint, db: SessionDep, now: NowDep
 ) -> SessionView:
     row = await _load(db, session_id, lock=True)
-    await _settle(db, row, now)
+    await _settle(db, row, now, locked=True)
     row.checkpoint = body.model_dump(mode="json")
     await db.commit()
     return await _view(db, row, now)
@@ -228,9 +253,11 @@ async def get_report(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Sess
     changed = await _settle(db, row, now)
     if row.state != "completed":
         raise ApiError(ErrorCode.INVALID_STATE, "The report is built when the session finishes.")
-    if row.report is None:
-        row.report = _report(row, await store.turns_of(db, row.id)).model_dump(mode="json")
-        changed = True
+    if row.report is None:  # settled by the history list, which writes no report
+        await store.get_session(db, row.id, lock=True)
+        if row.report is None:
+            row.report = _report(row, await store.turns_of(db, row.id)).model_dump(mode="json")
+            changed = True
     if changed:
         await db.commit()
     return SessionReport.model_validate(row.report)
@@ -273,42 +300,77 @@ def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:
     ]
 
 
+def _local_note(detail: str) -> EvaluationNote:
+    return EvaluationNote(source="rules", category="remote_followup", status="warn", detail=detail)
+
+
+_WITHHELD = (
+    "This follow-up stayed on this machine: the question or the answer touched pay, "
+    "work authorization, sponsorship or employment history, which never go to a model."
+)
+_UNUSABLE = (
+    "Kaggle's reply was not one plain interview question, so the local template asked this "
+    "follow-up."
+)
+
+
 async def _remote_wording(
     row: InterviewLiveSession, planned: engine.Planned
-) -> tuple[str | None, tuple[EvaluationNote, ...]]:
+) -> tuple[str | None, tuple[EvaluationNote, ...], bool]:
     """Kaggle's wording of a rule-chosen follow-up, with the owner's consent only.
 
-    Returns the model's question, or None and a note saying the local template
-    asked instead.
+    Returns the model's question (or None, when the local template asks), a
+    note saying why it is local, and whether Kaggle failed, which keeps the
+    rest of the session local. A §2.2 topic is caught before any provider is
+    built; a plan or project question is not sent, only the answer.
     """
     config = store.config_of(row)
     if planned.followup is None or not config.remote_ai:
-        return None, ()
+        return None, (), False
+    if engine.stays_local(config.interview_type, planned.parent_question, planned.parent_answer):
+        log.info("interview_live_remote_withheld", session_id=str(row.id))
+        return None, (_local_note(_WITHHELD),), False
+    if engine.remote_down(row.memory or {}):
+        return None, (_local_note("Kaggle did not answer earlier in this session."),), False
+    shared = engine.shareable_question(planned.parent_key)
     started = perf_counter()
     try:
         text = await engine.remote_followup(
-            planned.parent_question,
+            planned.parent_question if shared else None,
             planned.parent_answer,
             planned.followup.reason,
             config.interviewer,
         )
+    except engine.UnusableReply:
+        log.warning("interview_live_remote_refused", session_id=str(row.id))
+        return None, (_local_note(_UNUSABLE),), False
     except engine.REMOTE_FAILURES as exc:
         error = type(exc).__name__
         log.warning("interview_live_remote_fallback", session_id=str(row.id), error=error)
-        note = EvaluationNote(
-            source="rules",
-            category="remote_followup",
-            status="warn",
-            detail=f"Kaggle did not answer ({error}); the local template asked this follow-up.",
+        detail = (
+            f"Kaggle did not answer ({error}); the local template asked this follow-up, "
+            "and the rest of this session stays local."
         )
-        return None, (note,)
+        return None, (_local_note(detail),), True
     log.info(
         "interview_live_remote_followup",
         session_id=str(row.id),
         chars=len(text),
+        question_sent=shared,
         model_ms=round((perf_counter() - started) * 1000),
     )
-    return text, ()
+    return text, (), False
+
+
+_REPEAT = EvaluationNote(
+    source="rules",
+    category="repeat",
+    status="warn",
+    detail=(
+        f"Asked in one of your last {engine.RECENT_SESSIONS} sessions of this type: "
+        "it had no fresh questions left."
+    ),
+)
 
 
 def _interviewer_row(
@@ -320,6 +382,7 @@ def _interviewer_row(
     now: datetime,
 ) -> InterviewLiveTurn:
     interviewer = store.config_of(row).interviewer
+    every_note = (*own_notes, _REPEAT) if planned.repeat else own_notes
     return InterviewLiveTurn(
         session_id=row.id,
         seq=seq,
@@ -330,7 +393,7 @@ def _interviewer_row(
         corrected=False,
         words=[],
         metrics={},
-        notes=[n.model_dump(mode="json") for n in own_notes],
+        notes=[n.model_dump(mode="json") for n in every_note],
         topic=planned.topic,
         difficulty=planned.difficulty,
         source="model" if model_text else planned.source,
@@ -366,6 +429,18 @@ async def _plan(
     return planned
 
 
+async def _locked_open(
+    db: SessionDep, session_id: uuid.UUID, now: datetime
+) -> InterviewLiveSession:
+    """The session under its row lock, settled; refused when it has finished."""
+    row = await _load(db, session_id, lock=True)
+    await _settle(db, row, now, locked=True)
+    if row.state == "completed":
+        await db.commit()  # keep the settling; release the lock
+        raise ApiError(ErrorCode.INVALID_STATE, "The interview session is completed.")
+    return row
+
+
 @router.post("/sessions/{session_id}/next", response_model=InterviewerTurn, dependencies=ACTIVE)
 async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> InterviewerTurn:
     async with _session_lock(session_id):
@@ -379,22 +454,30 @@ async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Inter
             return store.interviewer_turn(pending)
         planned = await _plan(db, row, turns, now)
         await db.commit()  # no transaction stays open across a remote call
-        model_text, own_notes = await _remote_wording(row, planned)
-        await db.refresh(row)
-        if row.state == "completed":
-            # Paused meanwhile is fine: the turn waits as the pending question.
-            raise ApiError(ErrorCode.INVALID_STATE, "The interview session is completed.")
+        model_text, own_notes, kaggle_failed = await _remote_wording(row, planned)
+        # Paused meanwhile is fine: the turn waits as the pending question.
+        row = await _locked_open(db, session_id, now)
+        turns = await store.turns_of(db, row.id)
+        pending = store.pending_question(turns)
+        if pending is not None:  # another worker asked first
+            await db.commit()
+            return store.interviewer_turn(pending)
         seq = store.next_seq(turns)
         turn = _interviewer_row(row, seq, planned, model_text, own_notes, now)
         db.add(turn)
         _remember(row, seq, planned, model_text or planned.plain)
+        if kaggle_failed:
+            row.memory = engine.remember_remote_down(row.memory or {})
         try:
+            await db.flush()
             await db.commit()
         except IntegrityError:
             await db.rollback()
             pending = store.pending_question(await store.turns_of(db, session_id))
             if pending is None:
-                raise
+                raise ApiError(
+                    ErrorCode.INVALID_STATE, "The session changed meanwhile. Ask again."
+                ) from None
             return store.interviewer_turn(pending)
         log.info(
             "interview_live_next",
@@ -412,7 +495,7 @@ async def act(
     session_id: uuid.UUID, action: SessionAction, db: SessionDep, now: NowDep
 ) -> SessionView:
     row = await _load(db, session_id, lock=True)
-    await _settle(db, row, now)
+    await _settle(db, row, now, locked=True)
     clock = store.clock_of(row)
     try:
         after = engine.act(clock, action, now)
@@ -516,10 +599,95 @@ def _step_difficulty(row: InterviewLiveSession, style: Style, question: str, ans
     row.memory = engine.remember_streak(row.memory or {}, streak)
 
 
+#: What a final transcription gives a turn: text, word timings, metrics, whether typed over audio.
+_Parts = tuple[str, tuple[Word, ...], DeliveryMetrics, bool]
+
+
+async def _commit_answer(
+    db: SessionDep,
+    turn: InterviewLiveTurn,
+    body: AnswerFinalize,
+    then: Callable[[], Awaitable[object]] | None = None,
+) -> CandidateTurn:
+    """Flush the answer, run `then` (finishing or settling the session), commit.
+
+    One recovery boundary: a unique violation raised at flush, in `then`'s
+    queries or at commit is rolled back, and the turn already stored for this
+    answer id is returned if it answers the same question.
+    """
+    session_id, answer_id = turn.session_id, turn.answer_id
+    try:
+        await db.flush()
+        if then is not None:
+            await then()
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        stored = await store.answer_turn(db, session_id, answer_id) if answer_id else None
+        if stored is None:
+            raise ApiError(
+                ErrorCode.INVALID_STATE, "The session changed while this answer was saved."
+            ) from None
+        return _same_answer(stored, body)
+    return store.candidate_turn(turn)
+
+
+async def _save_answer(
+    db: SessionDep,
+    session_id: uuid.UUID,
+    answer_id: uuid.UUID,
+    body: AnswerFinalize,
+    parts: _Parts,
+    now: datetime,
+) -> tuple[CandidateTurn, bool]:
+    """Insert the answer under the session's row lock. True when it is new.
+
+    Finish and expiry take the same lock, so either they wait and the report
+    holds this answer, or they came first and the answer is refused unsaved.
+    A session still active in the database keeps an answer whose time ran out
+    while it was transcribed, then finishes in the same transaction.
+    """
+    row = await _load(db, session_id, lock=True)
+    stored = await store.answer_turn(db, row.id, answer_id)
+    if stored is not None:
+        await db.commit()
+        return _same_answer(stored, body), False
+    if row.state == "completed":
+        await db.commit()
+        raise ApiError(
+            ErrorCode.INVALID_STATE, "The session finished before this answer was saved."
+        )
+    turns = await store.turns_of(db, row.id)
+    question = _answerable(turns, body.question_seq)
+    text, words, metrics, corrected = parts
+    style, plain = _question_meta(row, turns, question.seq)
+    own_notes = (*notes.rule_notes(style, plain, text), *notes.measured_notes(metrics, style))
+    turn = InterviewLiveTurn(
+        session_id=row.id,
+        seq=store.next_seq(turns),
+        role=store.CANDIDATE,
+        kind=store.ANSWER_KIND,
+        question_seq=question.seq,
+        answer_id=answer_id,
+        text=text,
+        corrected=corrected,
+        words=[w.model_dump(mode="json") for w in words],
+        metrics=metrics.model_dump(mode="json"),
+        notes=[n.model_dump(mode="json") for n in own_notes],
+        created_at=now,
+    )
+    db.add(turn)
+    if question.kind == "closing":
+        clock = engine.act(store.clock_of(row), "finish", now)
+        return await _commit_answer(db, turn, body, lambda: _finish(db, row, clock)), True
+    _step_difficulty(row, style, plain, text)
+    return await _commit_answer(db, turn, body, lambda: _settle(db, row, now, locked=True)), True
+
+
 @router.post(
     "/sessions/{session_id}/answers/{answer_id}/finalize",
     response_model=CandidateTurn,
-    dependencies=ACTIVE,
+    dependencies=[Depends(require_finalizable_session)],
 )
 async def finalize_answer(
     session_id: uuid.UUID,
@@ -529,65 +697,34 @@ async def finalize_answer(
     now: NowDep,
     transcriber: TranscriberDep,
 ) -> CandidateTurn:
+    """Save an answer. An exact retry gets the stored turn, even once the session stopped."""
     async with _session_lock(session_id):
         row = await _load(db, session_id)
         stored = await store.answer_turn(db, row.id, answer_id)
         if stored is not None:
             return _same_answer(stored, body)
         _require_active(row)
-        turns = await store.turns_of(db, row.id)
-        question = _answerable(turns, body.question_seq)
-        await db.commit()  # no transaction stays open while whisper runs
+        _answerable(await store.turns_of(db, row.id), body.question_seq)
+        await db.commit()  # no transaction or lock is held while whisper runs
         started = perf_counter()
         heard = await _transcribe(transcriber, session_id, answer_id)
         transcribe_ms = round((perf_counter() - started) * 1000)
-        text, words, metrics, corrected = _answer_parts(heard, body.text)
-        await db.refresh(row)
-        style, plain = _question_meta(row, turns, question.seq)
-        own_notes = (*notes.rule_notes(style, plain, text), *notes.measured_notes(metrics, style))
-        turn = InterviewLiveTurn(
-            session_id=row.id,
-            seq=store.next_seq(turns),
-            role=store.CANDIDATE,
-            kind=store.ANSWER_KIND,
-            question_seq=question.seq,
-            answer_id=answer_id,
-            text=text,
-            corrected=corrected,
-            words=[w.model_dump(mode="json") for w in words],
-            metrics=metrics.model_dump(mode="json"),
-            notes=[n.model_dump(mode="json") for n in own_notes],
-            created_at=now,
-        )
-        db.add(turn)
-        if question.kind != "closing":
-            _step_difficulty(row, style, plain, text)
-        await db.flush()
-        if question.kind == "closing":
-            await _finish(db, row, engine.act(store.clock_of(row), "finish", now))
-        else:
-            await _settle(db, row, now)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            stored = await store.answer_turn(db, session_id, answer_id)
-            if stored is None:
-                raise
-            return _same_answer(stored, body)
-        log.info(
-            "interview_live_answer",
-            session_id=str(row.id),
-            seq=turn.seq,
-            question_seq=question.seq,
-            chars=len(text),
-            words=metrics.words,
-            audio_s=metrics.duration_s,
-            typed=heard is None,
-            corrected=corrected,
-            transcribe_ms=transcribe_ms,
-        )
-        return store.candidate_turn(turn)
+        parts = _answer_parts(heard, body.text)
+        saved, is_new = await _save_answer(db, session_id, answer_id, body, parts, now)
+        if is_new:
+            log.info(
+                "interview_live_answer",
+                session_id=str(session_id),
+                seq=saved.seq,
+                question_seq=saved.question_seq,
+                chars=len(saved.text),
+                words=saved.metrics.words,
+                audio_s=saved.metrics.duration_s,
+                typed=heard is None,
+                corrected=saved.corrected,
+                transcribe_ms=transcribe_ms,
+            )
+        return saved
 
 
 @router.patch("/sessions/{session_id}/turns/{seq}", response_model=CandidateTurn)
@@ -600,8 +737,8 @@ async def correct_turn(
 ) -> CandidateTurn:
     """Replace an answer's transcript. Measured notes stay; rule notes are read again."""
     async with _session_lock(session_id):
-        row = await _load(db, session_id)
-        await _settle(db, row, now)
+        row = await _load(db, session_id, lock=True)
+        await _settle(db, row, now, locked=True)
         turns = await store.turns_of(db, row.id)
         target = next((t for t in turns if t.seq == seq), None)
         if target is None:

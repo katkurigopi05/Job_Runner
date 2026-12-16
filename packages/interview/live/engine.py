@@ -1,9 +1,13 @@
 """The live interview's state machine, clock, choice of next turn and difficulty.
 
-Pure apart from `remote_followup` and `kaggle_state`, the only two functions
-that can leave the machine, and only `remote_followup` sends interview text:
-the question and the transcript, never résumé text, and only when the owner
-ticked remote AI for the session (`SessionCreate.remote_ai`).
+Pure apart from `remote_followup`, the only function that leaves the machine.
+It runs only when the owner ticked remote AI for the session
+(`SessionCreate.remote_ai`), never for an answer or question that touches a
+§2.2 topic (`stays_local`), and sends what `REMOTE_DISCLOSURE` lists: the
+answer's transcript, and the question only when it is the bank's wording or a
+résumé section heading (`shareable_question`). What comes back is spoken only
+if it is one plain interview question (`allowed_followup`). Readiness reads
+the local configuration and contacts nothing (`kaggle_configuration`).
 
 The clock counts active time only. `elapsed_s` is the time banked by earlier
 pauses; while the session is active, now minus `active_since` is added. A
@@ -15,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -22,6 +27,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from apps.api.protected_questions import touches_a_protected_topic
 from packages.interview.live.contracts import (
     Difficulty,
     Interviewer,
@@ -32,6 +38,7 @@ from packages.interview.live.contracts import (
 )
 from packages.interview.live.notes import (
     SHORT_ANSWER_WORDS,
+    StarPart,
     Verdict,
     star_parts,
     word_count,
@@ -54,7 +61,7 @@ from packages.llm.kaggle import KaggleProvider, connection_path, read_connection
 from packages.llm.privacy import protect_provider
 from packages.llm.provider import LLMError, LLMProvider
 from packages.llm.quota import QuotaExceeded
-from packages.llm.structured import complete_structured
+from packages.llm.structured import StructuredOutputError, complete_structured
 
 #: Under this many seconds left, `next` asks the closing question.
 CLOSING_WINDOW_S = 90.0
@@ -72,23 +79,39 @@ REMOTE_TIMEOUT_S = 20.0
 MAX_REMOTE_ANSWER_CHARS = 4000
 MAX_REMOTE_QUESTION_CHARS = 600
 REMOTE_MAX_TOKENS = 200
+#: The longest follow-up from Kaggle that is spoken.
+MAX_FOLLOWUP_CHARS = 200
+#: Interview types whose every question asks what came of the work.
+OUTCOME_TYPES: frozenset[InterviewType] = frozenset(
+    {"behavioral", "project_deep_dive", "leadership"}
+)
 
 #: What leaves the machine when the owner ticks remote AI, shown before they can.
 REMOTE_DISCLOSURE = RemoteDisclosure(
     sends=(
-        "The text of the question the interviewer just asked.",
-        "The transcript of your answer to it.",
+        "The transcript of your answer to the question just asked.",
+        "That question's text, when it is one of the built-in questions or names a "
+        "résumé section heading. A question built from your projects or a saved plan "
+        "is not sent.",
+        "The interviewer style you picked, and why a follow-up is asked "
+        "(for example, that the answer was brief).",
     ),
     never_sends=(
         "Audio or video.",
         "Your résumé text, profile or projects.",
-        "Salary, work-authorization or employment-history answers.",
+        "Anything from salary practice, and any answer or question that touches salary, "
+        "work authorization, sponsorship or employment history: those follow-ups are "
+        "asked by the local template.",
         "Recruiter mail.",
     ),
 )
 
-#: Remote failures that fall back to the local template.
+#: Remote failures that fall back to the local template, and keep the rest of the session local.
 REMOTE_FAILURES = (LLMError, AuditUnavailable, QuotaExceeded, TimeoutError)
+
+
+class UnusableReply(Exception):
+    """Kaggle answered, but not with one plain interview question."""
 
 
 class InvalidEdge(Exception):
@@ -220,17 +243,20 @@ class Followup:
     text: str
 
 
-def followup_for(style: Style, answer: str) -> Followup | None:
-    """The rule-chosen follow-up an answer earns, or None.
+def asks_for_an_outcome(style: Style, interview_type: InterviewType) -> bool:
+    """Whether a question wants to hear what came of the work.
 
-    Short answers (under SHORT_ANSWER_WORDS) of any style; for a story, one
-    whose situation, task or action is not heard, then one with no result.
+    Every story does (a situational question in the bank is a story: "tell me
+    about a time"), and so does every question of a type built on outcomes,
+    except its opener and plain conversation.
     """
-    if word_count(answer) < SHORT_ANSWER_WORDS:
-        return Followup("short", _SHORT_TEMPLATES[style])
-    if style != "story":
-        return None
-    found = star_parts(answer)
+    if style == "story":
+        return True
+    return interview_type in OUTCOME_TYPES and style not in {"intro", "conversation"}
+
+
+def _star_followup(found: Mapping[StarPart, bool]) -> Followup | None:
+    """For a story: one whose setting or the candidate's own action is not heard."""
     missing_setting = not found["situation"] and not found["task"]
     if missing_setting and not found["action"]:
         return Followup("star", _STAR_TEMPLATES["both"])
@@ -238,7 +264,26 @@ def followup_for(style: Style, answer: str) -> Followup | None:
         return Followup("star", _STAR_TEMPLATES["action"])
     if missing_setting:
         return Followup("star", _STAR_TEMPLATES["setting"])
-    if not found["result"]:
+    return None
+
+
+def followup_for(style: Style, answer: str, *, asks_outcome: bool | None = None) -> Followup | None:
+    """The rule-chosen follow-up an answer earns, or None.
+
+    Short answers (under SHORT_ANSWER_WORDS) of any style; for a story, one
+    whose situation, task or action is not heard; then, for a question that
+    asks for an outcome (`asks_for_an_outcome`; a story unless told
+    otherwise), one with no result.
+    """
+    if word_count(answer) < SHORT_ANSWER_WORDS:
+        return Followup("short", _SHORT_TEMPLATES[style])
+    found = star_parts(answer)
+    if style == "story":
+        star = _star_followup(found)
+        if star is not None:
+            return star
+    wants_outcome = style == "story" if asks_outcome is None else asks_outcome
+    if wants_outcome and not found["result"]:
         return Followup("result", _RESULT_TEMPLATE)
     return None
 
@@ -282,23 +327,54 @@ def _pick(
     return None
 
 
+@dataclass(frozen=True)
+class Choice:
+    """The next question, and whether a recent session asked it (the bank ran out)."""
+
+    question: Question
+    repeat: bool = False
+
+
+def _least_recent(
+    candidates: Sequence[Question], recent: Sequence[str], level: Level, index: int
+) -> Question | None:
+    """The question asked longest ago: an opener first only at the start, then by level."""
+    if not candidates:
+        return None
+    age = {key: rank for rank, key in enumerate(recent)}
+    if index == 0 and any(q.style == "intro" for q in candidates):
+        candidates = [q for q in candidates if q.style == "intro"]
+    ranked = sorted(
+        enumerate(candidates),
+        key=lambda item: (
+            item[1].style == "intro",
+            -age.get(item[1].key, len(recent)),
+            _distance(item[1], level),
+            item[0],
+        ),
+    )
+    return ranked[0][1]
+
+
 def choose_question(
     *,
     personal: Sequence[Question],
     bank: Sequence[Question],
     asked: frozenset[str],
-    recent: frozenset[str],
+    recent: Sequence[str],
     level: Level,
     index: int,
     personal_first: bool,
-) -> Question | None:
-    """The next fresh question: never one asked this session; one from the last
-    RECENT_SESSIONS sessions only when nothing else is left."""
-    for excluded in (asked | recent, asked):
-        question = _pick(personal, bank, excluded, level, index, personal_first)
-        if question is not None:
-            return question
-    return None
+) -> Choice | None:
+    """A fresh question: never one asked this session, nor one the last
+    RECENT_SESSIONS sessions asked. When those are spent, the least recently
+    asked of the rest, marked a repeat. `recent` lists keys newest first."""
+    fresh = _pick(personal, bank, asked | frozenset(recent), level, index, personal_first)
+    if fresh is not None:
+        return Choice(fresh)
+    unasked = [q for q in (*personal, *bank) if q.key not in asked]
+    repeat = _least_recent(unasked, recent, level, index)
+    return Choice(repeat, repeat=True) if repeat is not None else None
 
 
 # --------------------------------------------------------------------------
@@ -335,8 +411,11 @@ class Planned:
     #: How many main questions came before this one.
     index: int
     question: Question | None = None
+    #: The question was asked in a recent session: the bank had nothing fresh left.
+    repeat: bool = False
     followup: Followup | None = None
-    #: For a follow-up: the question it follows and the answer it is about.
+    #: For a follow-up: the question it follows (its key and plain text) and the answer.
+    parent_key: str = ""
     parent_question: str = ""
     parent_answer: str = ""
 
@@ -363,7 +442,7 @@ def plan_next(
     remaining_s: float,
     level: Level,
     personal: Sequence[Question],
-    recent: frozenset[str],
+    recent: Sequence[str],
 ) -> Planned | None:
     """The closing under CLOSING_WINDOW_S, else a follow-up the rules call for, else a
     fresh question, else the closing. None once the closing has been asked."""
@@ -375,7 +454,8 @@ def plan_next(
     last = history[-1] if history else None
     if last is not None and last.kind == "question" and last.answer is not None:
         style, plain = turn_meta(memory, last.seq) or ("concept", "")
-        followup = followup_for(style, last.answer)
+        outcome = asks_for_an_outcome(style, interview_type)
+        followup = followup_for(style, last.answer, asks_outcome=outcome)
         if followup is not None:
             return Planned(
                 kind="followup",
@@ -387,10 +467,11 @@ def plan_next(
                 style=style,
                 index=index,
                 followup=followup,
+                parent_key=last.question_key,
                 parent_question=plain,
                 parent_answer=last.answer,
             )
-    question = choose_question(
+    choice = choose_question(
         personal=personal,
         bank=BANK[interview_type],
         asked=frozenset(memory.get("asked", [])),
@@ -399,8 +480,9 @@ def plan_next(
         index=index,
         personal_first=interview_type in PERSONAL_FIRST,
     )
-    if question is None:
+    if choice is None:
         return _closing(interviewer, level, index)
+    question = choice.question
     return Planned(
         kind="question",
         question_key=question.key,
@@ -411,6 +493,7 @@ def plan_next(
         style=question.style,
         index=index,
         question=question,
+        repeat=choice.repeat,
     )
 
 
@@ -479,19 +562,92 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 
 
 # --------------------------------------------------------------------------
-# Remote AI: only with the owner's consent for the session
+# Remote AI: only with the owner's consent, and never for a §2.2 topic
 # --------------------------------------------------------------------------
 
 _REMOTE_SYSTEM = (
     "You are the interviewer in a mock job interview. Ask exactly one short follow-up "
     "question about the candidate's answer. Refer only to what the candidate said. "
-    "Do not give feedback, do not answer for them, and do not ask about salary figures, "
-    "work authorization or immigration status."
+    "Do not give feedback, do not answer for them, do not state anything about them, "
+    "and do not ask about pay, work authorization, sponsorship or past employers."
 )
+
+#: An amount of money, which `touches_a_protected_topic` reads only by its words:
+#: "$145,000" and "160k" say salary without saying it.
+_MONEY = re.compile(
+    r"[$€£₹]\s?\d|\b\d+(?:[.,]\d+)?\s?k\b|\b(?:usd|dollars?|euros?|pounds|rupees|lakhs?)\b",
+    re.I,
+)
+#: A claim about the candidate: "you are", "you have" as a statement. Preceded by an
+#: auxiliary ("would you have", "do you need") it is a question, and allowed.
+_CLAIM = re.compile(
+    r"\b(\w+\s+)?you(?:'re| are| have|'ve| were| had| hold| need| qualify| own)\b", re.I
+)
+_PREMISE = re.compile(r"\b(?:since|as|because|given(?: that)?|now that) you\b", re.I)
+_AUXILIARY_WORDS = (
+    "would could should did do does can will might may must have has had were are was is shall"
+)
+_AUXILIARIES = frozenset(_AUXILIARY_WORDS.split())
+_SENTENCE_BREAK = re.compile(r"[.!;:]\s")
+#: Question keys whose text holds the owner's own material: a project's name, a saved plan.
+_PRIVATE_SOURCES = ("plan:", "project:")
+#: Session memory key: Kaggle failed once, so the rest of the session asks locally.
+_REMOTE_DOWN = "remote_down"
+
+
+def stays_local(interview_type: InterviewType, question: str, answer: str) -> bool:
+    """Whether §2.2 keeps this follow-up off the network: salary practice, or a
+    question or answer touching pay, work authorization, sponsorship or
+    employment history (`apps/api/protected_questions.py`, as chat reads it)."""
+    if interview_type == "salary_negotiation":
+        return True
+    return any(_protected(text) for text in (question, answer))
+
+
+def _protected(text: str) -> bool:
+    return touches_a_protected_topic(text) or _MONEY.search(text) is not None
+
+
+def shareable_question(question_key: str) -> bool:
+    """A question the disclosure covers: the bank's wording or a résumé section heading."""
+    return not question_key.startswith(_PRIVATE_SOURCES)
+
+
+def _claims_about_the_candidate(text: str) -> bool:
+    if _PREMISE.search(text):
+        return True
+    for match in _CLAIM.finditer(text):
+        before = (match.group(1) or "").strip().lower()
+        if before not in _AUXILIARIES:
+            return True
+    return False
+
+
+def allowed_followup(text: str) -> bool:
+    """One plain interview question: a single sentence ending in its only question
+    mark, at most MAX_FOLLOWUP_CHARS, stating nothing about the candidate and
+    touching no §2.2 topic."""
+    line = " ".join(text.split())
+    if not 0 < len(line) <= MAX_FOLLOWUP_CHARS:
+        return False
+    if not line.endswith("?") or line.count("?") != 1 or _SENTENCE_BREAK.search(line):
+        return False
+    if _claims_about_the_candidate(line):
+        return False
+    return not _protected(line)
+
+
+def remote_down(memory: Mapping[str, Any]) -> bool:
+    return bool(memory.get(_REMOTE_DOWN))
+
+
+def remember_remote_down(memory: Mapping[str, Any]) -> dict[str, Any]:
+    return {**memory, _REMOTE_DOWN: True}
 
 
 class RemoteFollowup(BaseModel):
-    question: str = Field(min_length=5, max_length=300)
+    #: Bounded loosely here; `allowed_followup` decides what may be spoken.
+    question: str = Field(max_length=2000)
 
 
 def kaggle_provider() -> LLMProvider:
@@ -500,11 +656,14 @@ def kaggle_provider() -> LLMProvider:
 
 
 async def remote_followup(
-    question: str, answer: str, reason: FollowupReason, interviewer: Interviewer
+    question: str | None, answer: str, reason: FollowupReason, interviewer: Interviewer
 ) -> str:
-    """One follow-up from Kaggle. Sends the question and the transcript, nothing else.
+    """One follow-up from Kaggle, sending the answer and, when given, the question.
 
-    Raises one of REMOTE_FAILURES; the caller falls back to the local template.
+    The caller has already checked `stays_local` and `shareable_question`, so
+    nothing here decides what may leave. Raises one of REMOTE_FAILURES when
+    Kaggle does not answer, and UnusableReply when its answer is not one plain
+    question; the caller falls back to the local template either way.
     """
     provider = protect_provider(kaggle_provider())
     focus = {
@@ -512,35 +671,36 @@ async def remote_followup(
         "star": "the situation or the candidate's own actions were unclear",
         "result": "the outcome was not stated",
     }[reason]
-    prompt = json.dumps(
-        {
-            "interviewer_style": interviewer,
-            "focus": focus,
-            "question": question[:MAX_REMOTE_QUESTION_CHARS],
-            "answer": answer[:MAX_REMOTE_ANSWER_CHARS],
-        },
-        ensure_ascii=False,
-    )
-    async with asyncio.timeout(REMOTE_TIMEOUT_S):
-        result = await complete_structured(
-            provider,
-            prompt,
-            RemoteFollowup,
-            system=_REMOTE_SYSTEM,
-            max_retries=0,
-            max_tokens=REMOTE_MAX_TOKENS,
-        )
-    return " ".join(result.question.split())
-
-
-async def kaggle_state() -> str:
-    """The notebook's readiness, as the Kaggle panel names it. Loads no weights."""
+    sent: dict[str, str] = {"interviewer_style": interviewer, "focus": focus}
+    if question is not None:
+        sent["question"] = question[:MAX_REMOTE_QUESTION_CHARS]
+    sent["answer"] = answer[:MAX_REMOTE_ANSWER_CHARS]
     try:
-        saved = read_connection(connection_path())
+        async with asyncio.timeout(REMOTE_TIMEOUT_S):
+            result = await complete_structured(
+                provider,
+                json.dumps(sent, ensure_ascii=False),
+                RemoteFollowup,
+                system=_REMOTE_SYSTEM,
+                max_retries=0,
+                max_tokens=REMOTE_MAX_TOKENS,
+            )
+    except StructuredOutputError:
+        raise UnusableReply("not one question") from None
+    reply = " ".join(result.question.split())
+    if not allowed_followup(reply):
+        raise UnusableReply("not one plain question")
+    return reply
+
+
+def kaggle_configuration() -> str:
+    """`unconfigured`, or `unchecked`: read from the local connection file only.
+
+    Reachability is learned by the first remote follow-up of a session that
+    opted in, never by readiness: opening a screen contacts nothing.
+    """
+    try:
+        read_connection(connection_path())
     except LLMError:
         return "unconfigured"
-    try:
-        status = await KaggleProvider(connection=saved, audit_task=AUDIT_TASK).health()
-    except LLMError:
-        return "unreachable"
-    return status.state
+    return "unchecked"

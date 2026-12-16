@@ -231,6 +231,32 @@ def test_a_story_without_actions_gets_the_star_followup() -> None:
     assert followup is not None and followup.reason == "star"
 
 
+#: A design answer long enough not to be short, with no outcome in it.
+NO_OUTCOME_DESIGN = (
+    "I split the reader from the writer so each could scale alone, kept the schema in one "
+    "place, put a queue between them and chose Postgres because the team already ran it "
+    "and the load was modest for the first year."
+)
+
+
+def test_an_outcome_kind_outside_star_gets_the_result_followup() -> None:
+    deep_dive = engine.asks_for_an_outcome("design", "project_deep_dive")
+    system_design = engine.asks_for_an_outcome("design", "system_design")
+
+    followup = engine.followup_for("design", NO_OUTCOME_DESIGN, asks_outcome=deep_dive)
+
+    assert deep_dive and not system_design
+    assert followup is not None and followup.reason == "result"
+    assert engine.followup_for("design", NO_OUTCOME_DESIGN, asks_outcome=system_design) is None
+
+
+@pytest.mark.parametrize("interview_type", ["behavioral", "project_deep_dive", "leadership"])
+def test_every_outcome_kind_asks_for_one_but_not_of_an_opener(interview_type: str) -> None:
+    assert engine.asks_for_an_outcome("concept", interview_type)  # type: ignore[arg-type]
+    assert not engine.asks_for_an_outcome("intro", interview_type)  # type: ignore[arg-type]
+    assert engine.asks_for_an_outcome("story", "technical")
+
+
 def test_a_full_story_and_a_long_concept_answer_get_no_followup() -> None:
     concept = "I test behaviour at the boundaries first, " * 10
 
@@ -250,9 +276,24 @@ def _choose(**kwargs: object) -> Question | None:
         "personal": [],
         "bank": BEHAVIORAL,
         "asked": frozenset(),
-        "recent": frozenset(),
+        "recent": (),
         "level": "medium",
         "index": 0,
+        "personal_first": False,
+    }
+    values.update(kwargs)
+    choice = engine.choose_question(**values)  # type: ignore[arg-type]
+    return choice.question if choice is not None else None
+
+
+def _choice(**kwargs: object) -> engine.Choice | None:
+    values: dict[str, object] = {
+        "personal": [],
+        "bank": BEHAVIORAL,
+        "asked": frozenset(),
+        "recent": (),
+        "level": "medium",
+        "index": 1,
         "personal_first": False,
     }
     values.update(kwargs)
@@ -277,13 +318,42 @@ def test_questions_are_never_repeated_within_a_session() -> None:
 
 
 def test_questions_from_recent_sessions_are_kept_out_until_nothing_else_is_left() -> None:
-    recent = frozenset(q.key for q in BEHAVIORAL[:-1])
+    recent = tuple(q.key for q in BEHAVIORAL[:-1])
 
-    first = _choose(recent=recent)
-    assert first is not None and first.key == BEHAVIORAL[-1].key
+    first = _choice(recent=recent, index=0)
+    assert first is not None and first.question.key == BEHAVIORAL[-1].key
+    assert first.repeat is False
 
-    second = _choose(recent=recent, asked=frozenset({first.key}), index=1)
-    assert second is not None and second.key in recent, "falls back to repeats across sessions"
+    second = _choice(recent=recent, asked=frozenset({first.question.key}))
+    assert second is not None and second.repeat is True, "falls back to repeats across sessions"
+    assert second.question.key == BEHAVIORAL[-2].key, "the least recently asked comes first"
+
+
+def test_a_spent_bank_reuses_the_least_recently_asked_question_first() -> None:
+    newest_first = tuple(q.key for q in BEHAVIORAL)
+
+    first = _choice(recent=newest_first)
+    second = _choice(recent=newest_first, asked=frozenset({BEHAVIORAL[-1].key}))
+    opener = _choice(recent=newest_first, index=0)
+
+    assert first is not None and first.repeat and first.question.key == BEHAVIORAL[-1].key
+    assert second is not None and second.repeat and second.question.key == BEHAVIORAL[-2].key
+    assert opener is not None and opener.repeat and opener.question.style == "intro"
+
+
+def test_a_spent_bank_is_marked_a_repeat_in_the_plan() -> None:
+    planned = engine.plan_next(
+        interview_type="behavioral",
+        interviewer="neutral",
+        history=[],
+        memory={},
+        remaining_s=900.0,
+        level="medium",
+        personal=[],
+        recent=tuple(q.key for q in BEHAVIORAL),
+    )
+
+    assert planned is not None and planned.kind == "question" and planned.repeat is True
 
 
 def test_questions_follow_the_level_and_leave_openers_for_last() -> None:
@@ -339,7 +409,7 @@ def _plan(history: list[engine.AskedTurn], memory: dict, remaining_s: float = 90
         remaining_s=remaining_s,
         level="medium",
         personal=[],
-        recent=frozenset(),
+        recent=(),
     )
 
 
@@ -585,3 +655,64 @@ def test_a_report_without_answers_says_so_and_a_model_turn_is_declared() -> None
     assert empty.totals is None
     assert empty.next_steps[0].status == "not_measured"
     assert remote.used_remote_ai is True
+
+
+# --------------------------------------------------------------------------
+# What a remote follow-up may send and say (§2.2)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "I would need visa sponsorship.",
+        "My compensation expectations are flexible.",
+        "I'd want $140,000 or so.",
+        "Around 150k, give or take.",
+        "At my last job I wrote the parser.",
+    ],
+)
+def test_a_protected_answer_stays_local(answer: str) -> None:
+    assert engine.stays_local("behavioral", "Tell me about a hard bug.", answer)
+
+
+def test_a_protected_question_or_salary_practice_stays_local() -> None:
+    assert engine.stays_local("hr", "Are you authorized to work in this country?", "Yes.")
+    assert engine.stays_local("salary_negotiation", "How would you open?", "Politely.")
+    assert not engine.stays_local("behavioral", "Tell me about a hard bug.", "I fixed a race.")
+
+
+def test_only_bank_and_resume_heading_questions_are_shared() -> None:
+    assert engine.shareable_question("beh-conflict-01")
+    assert engine.shareable_question("resume:experience")
+    assert not engine.shareable_question("project:7:walk")
+    assert not engine.shareable_question("plan:0123456789abcdef")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Which puzzle did you solve most recently?",
+        "What would you change about that design, and why?",
+    ],
+)
+def test_one_plain_question_is_allowed(reply: str) -> None:
+    assert engine.allowed_followup(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Tell me more about that.",
+        "Nice. What did you learn?",
+        "What did you build? Who used it?",
+        "You have five years of Python, so which library is your favourite?",
+        "Since you're a citizen, which team appeals to you?",
+        "Do you need sponsorship to start?",
+        "What salary are you hoping for?",
+        "Which " + "part " * 60 + "mattered?",
+        "",
+    ],
+)
+def test_anything_but_one_plain_question_is_refused(reply: str) -> None:
+    assert not engine.allowed_followup(reply)
