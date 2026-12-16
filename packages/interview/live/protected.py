@@ -40,31 +40,64 @@ _MONEY = re.compile(
     re.I,
 )
 #: Eligibility as a candidate states it, beyond the shared topic words ("visa",
-#: "sponsor", "authorized to work"): citizenship, residency, a visa by its type.
+#: "sponsor", "authorized to work"). Read as families, not phrases (brief 46): a
+#: false "local" costs a template follow-up, a false "sent" breaks §2.2. So "a …
+#: national" also keeps "a national bank" local.
 _ELIGIBILITY = re.compile(
-    r"\bcitizen(?:ship)?\b|\bgreen card\b|\bpermanent resid\w*|\bresidency\b"
-    r"|\bnaturali[sz]ed\b|\bimmigration\b|\bwork permit\b"
-    r"|\b(?:h-?1b|h-?4|f-?1|j-?1|l-?1|o-?1|e-?3|tn|ead|cpt|(?:stem )?opt)\b"
-    r"|\b(?:eligible|allowed|permitted|cleared) to work\b",
+    r"\bcitizen(?:ship|s)?\b|\bnationality\b|\bnational of\b|\b(?:a|an) (?:[a-z.]+ )?nationals?\b"
+    r"|\b(?:green|blue|pr) card\b|\bpermanent resid\w*|\bresiden(?:cy|ce permit)\b"
+    r"|\bsettled status\b|\bleave to remain\b|\bilr\b|\bnaturali[sz]\w*|\bimmigra\w*"
+    r"|\bwork (?:permit|visa|status)\b|\b(?:immigration|visa|legal|residency|employment) status\b"
+    r"|\b(?:h-?1-?b|h-?4|f-?1|j-?1|l-?1|o-?1|e-?3|tn|ead|cpt|(?:stem[\s-])?opt)\b"
+    r"|\blegally\b|\b(?:allowed|permitted|eligible|authori[sz]ed|entitled|cleared) to work\b"
+    r"|\bable to work (?:in|legally|without|here|anywhere|for any)\b",
     re.I,
 )
-#: Pay as a candidate states it, beyond "salary", "compensation" and "paid".
+_NUMBER_WORD = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
+    r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy"
+    r"|eighty|ninety|hundred|thousand|million|lakhs?|crores?)"
+)
+#: A figure or a figure in words: "180,000", "one hundred eighty", "one-eighty".
+_AMOUNT = rf"(?:\$\s?)?(?:\d[\d,.]*|{_NUMBER_WORD}(?:[\s-]+(?:and[\s-]+)?{_NUMBER_WORD})*)"
+_HEDGE = r"(?:(?:about|around|roughly|over|under|nearly|almost|close to|like|just|maybe)\s+)?"
+_PAY_UNIT = (
+    r"(?:k\b|grand\b|thousand\b|lakhs?\b|crores?\b"
+    r"|(?:a|an|per)\s+(?:year|yr|hour|hr|month|week|day|annum)\b"
+    r"|annually\b|hourly\b|yearly\b|monthly\b)"
+)
+#: Pay as a candidate states it, beyond "salary", "compensation" and "paid". Earn
+#: or paid with a figure is pay; make or get with a figure is pay when a unit
+#: follows ("a year", "grand", "k") or the figure is that large, so "I made 3
+#: changes" stays a story.
 _PAY = re.compile(
-    r"\b(?:hourly|daily|day|my|bill(?:ing)?|contract) rate\b"
+    r"\bcomp\b|\b(?:hourly|daily|day|my|bill(?:ing)?|contract) rate\b"
     r"|\b(?:base|current|expected|my|take-home|annual|hourly) pay\b"
-    r"|\bpay (?:range|band|expectations?|rise|raise|cut|grade)\b"
+    r"|\bpay (?:range|band|expectations?|rise|raise|cut|grade|is|was)\b"
     r"|\b(?:wages?|stipend|bonus(?:es)?|rsus?|stock options|ctc|per annum|lpa)\b"
-    r"|\b(?:earn|earning|making) (?:about |around |roughly |over |under )?(?:\$|\d)",
+    rf"|\b(?:earn(?:s|ed|ing)?|paid|pays? me)\s+{_HEDGE}{_AMOUNT}"
+    r"|\b(?:make|makes|making|made|get|gets|getting|got|bring in|take home|clear)\s+"
+    rf"{_HEDGE}{_AMOUNT}\s*{_PAY_UNIT}"
+    r"|\b(?:make|makes|making|get|gets|getting|bring in|take home)\s+"
+    rf"{_HEDGE}(?:\$\s?)?(?:\d{{1,3}}(?:,\d{{3}})+|\d{{5,}})"
+    rf"|{_AMOUNT}\s*grand\b|\b\d[\d,.]*\s+(?:a|an|per)\s+(?:year|hour|annum|month)\b",
     re.I,
 )
-#: A question asking for employment history: the résumé walk-through, leaving, gaps, dates.
+#: A question asking for employment history: the résumé walk-through, leaving,
+#: gaps, dates, titles, where and how long the candidate worked.
 _ASKS_FOR_HISTORY = re.compile(
-    r"\bwalk me through your (?:r[eé]sum[eé]|cv|career|background|work history|employment)\b"
+    r"\bwalk me through your (?:r[eé]sum[eé]|cv|career|background|work history|employment"
+    r"|(?:work )?experience|jobs|roles)\b"
     r"|\bwhy (?:did|would) you (?:leave|quit)\b|\bwhy are you (?:leaving|looking)\b"
     r"|\bgaps? (?:in|between) (?:your )?(?:r[eé]sum[eé]|cv|employment|career|work|jobs|roles)\b"
-    r"|\bdates? of (?:your )?employment\b"
-    r"|\bhow long (?:were|have) you (?:been )?(?:at|with|employed)\b"
-    r"|\bwhen did you (?:leave|join|start at)\b",
+    r"|\bdates? of (?:your )?employment\b|\bwhat dates?\b|\bdates? (?:did|were) you\b"
+    r"|\bhow long (?:were|have|did) you (?:been )?(?:at|with|employed|work|stay|spend)\b"
+    r"|\bwhen did you (?:leave|join|start at|work)\b"
+    r"|\bwhere (?:have|did|else have) you (?:worked|work|been employed)\b"
+    r"|\b(?:list|name) (?:all )?your (?:previous |past |prior |former |last |old )?"
+    r"(?:employers|jobs|roles|companies|positions)\b"
+    r"|\b(?:previous|past|prior|former) employers?\b|\byour (?:job )?titles?\b|\btitle at\b"
+    r"|\byour time at\b",
     re.I,
 )
 #: An answer's sentence about holding a job, read with a year beside it.
@@ -75,6 +108,12 @@ _EMPLOYED = re.compile(
     re.I,
 )
 _YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+#: "2019-2022", "2019 to 2022", "2024-present": two of them make an employment history.
+_YEAR_RANGE = re.compile(
+    r"\b(?:19|20)\d{2}\s*(?:-|–|—|to|until|till|through)\s*"
+    r"(?:(?:19|20)\d{2}|present|now|today|current)\b",
+    re.I,
+)
 _SENTENCES = re.compile(r"(?<=[.!?;])\s+")
 
 
@@ -113,7 +152,10 @@ def _protected_answer(text: str) -> bool:
 
 
 def _mainly_employers_with_dates(text: str) -> bool:
-    """Two sentences, or at least half of them, say where the candidate worked and when."""
+    """Two year ranges, or two sentences (or at least half of them) saying where
+    the candidate worked and when."""
+    if len(_YEAR_RANGE.findall(text)) >= 2:
+        return True
     sentences = [part for part in _SENTENCES.split(text) if part.strip()]
     dated = sum(1 for part in sentences if _YEAR.search(part) and _EMPLOYED.search(part))
     return dated >= 2 or (dated > 0 and 2 * dated >= len(sentences))
@@ -139,28 +181,50 @@ _OPENER = re.compile(
     r"|(?:can|could|would) you)\b",
     re.I,
 )
-#: "you" followed by a statement verb: a premise about the candidate. Preceded
-#: by an auxiliary ("would you have", "did you build") it is the question itself.
+#: A clause set off by a dash or brackets. A comma clause is refused unless it
+#: joins a second question: "…, and why?", "…, and how did you resolve them?".
+_CLAUSE_MARK = re.compile(r"\s[-–—]+\s|[–—()\[\]]")
+_COORDINATED = re.compile(r"(?:and|or)\s+(?:what|how|why|when|where|which|who|whose)\b", re.I)
+#: "you" followed by a state or a report of what was said: a premise about the
+#: candidate ("you're senior", "you said you led"). Preceded by an auxiliary
+#: ("would you have") it is the question itself. A plain past action ("the team
+#: you led") refers back to the answer and is allowed (brief 46).
 _CLAIM = re.compile(
-    r"\b(\w+\s+)?you(?:'re|'ve| are| have| were| had| hold| need| qualify| own| said"
-    r"| told| led| built| made| ran| wrote| took| did| \w+ed)\b",
+    r"\b(\w+\s+)?you(?:'re|'ve| are| have| were| had| hold| need| qualify| own"
+    r"| said| told| mentioned| described| explained| noted| claimed| stated)\b",
     re.I,
 )
 _PREMISE = re.compile(r"\b(?:since|as|because|given(?: that)?|now that) you\b", re.I)
+#: Context the model adds about the candidate: "given your experience", "as the lead".
+_CONTEXT = re.compile(
+    r"\b(?:given|considering)\b|\bas (?:a|an|the|your)\b"
+    r"|\bwith (?:all )?your (?:experience|role|background|seniority|title|position|level"
+    r"|status|history|years|tenure|career|skills?|expertise|record)\b",
+    re.I,
+)
+#: A generated fact about the candidate's employment: "who hired you", "you joined".
+_EMPLOYMENT_PREMISE = re.compile(
+    r"\b(?:hired|employed|promoted|recruited|fired) you\b"
+    r"|\byou (?:joined|left|worked (?:at|for)|were (?:hired|employed|promoted|at|with))\b",
+    re.I,
+)
 _AUXILIARY_WORDS = (
     "would could should did do does can will might may must have has had were are was is shall"
 )
 _AUXILIARIES = frozenset(_AUXILIARY_WORDS.split())
+#: Praise as a family. "great" alone is a fair word in a question ("Why was that
+#: great?"); "a great", "such a great", "your great" is the model's verdict.
 _PRAISE = re.compile(
-    r"\b(?:great|nice|good job|well done|impressive|excellent|awesome|amazing|fantastic"
-    r"|brilliant|wonderful|thanks|thank you|glad|congrat\w*)\b",
+    r"\b(?:nice|good job|well done|impress\w*|excellent|awesome|amazing|fantastic|brilliant"
+    r"|wonderful|outstanding|thanks|thank you|glad|congrat\w*|kudos)\b"
+    r"|\b(?:a|such a|your|so|really|very|truly) great\b",
     re.I,
 )
 _SENTENCE_BREAK = re.compile(r"[.!;:]\s")
 
 
 def _claims_about_the_candidate(text: str) -> bool:
-    if _PREMISE.search(text):
+    if _PREMISE.search(text) or _CONTEXT.search(text) or _EMPLOYMENT_PREMISE.search(text):
         return True
     for match in _CLAIM.finditer(text):
         before = (match.group(1) or "").strip().lower()
@@ -169,21 +233,29 @@ def _claims_about_the_candidate(text: str) -> bool:
     return False
 
 
+def _one_plain_clause(line: str) -> bool:
+    """No dash or bracket clause, and no comma clause but one joining a second question."""
+    if _CLAUSE_MARK.search(line):
+        return False
+    _question, *tails = line.split(",")
+    return all(_COORDINATED.match(tail.strip()) for tail in tails)
+
+
 def allowed_followup(text: str) -> bool:
     """One genuine interviewer question, validated positively.
 
-    A single sentence that opens with an interrogative and ends with its only
-    question mark, at most MAX_FOLLOWUP_WORDS words, with no premise about the
-    candidate, no praise and no §2.2 topic. Anything else is refused, and the
-    local template asks.
+    A single sentence that opens with an interrogative, carries no added
+    clause, and ends with its only question mark; at most MAX_FOLLOWUP_WORDS
+    words; no premise about the candidate, no year, no praise and no §2.2
+    topic. Anything else is refused, and the local template asks.
     """
     line = " ".join(text.split())
     if not 0 < len(line) <= MAX_FOLLOWUP_CHARS or len(line.split()) > MAX_FOLLOWUP_WORDS:
         return False
-    if not _OPENER.match(line):
+    if not _OPENER.match(line) or not _one_plain_clause(line):
         return False
     if not line.endswith("?") or line.count("?") != 1 or _SENTENCE_BREAK.search(line):
         return False
-    if _claims_about_the_candidate(line) or _PRAISE.search(line):
+    if _claims_about_the_candidate(line) or _PRAISE.search(line) or _YEAR.search(line):
         return False
     return not _protected_question(line)

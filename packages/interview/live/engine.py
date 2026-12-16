@@ -568,9 +568,10 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 _REMOTE_SYSTEM = (
     "You are the interviewer in a mock job interview. Ask exactly one short follow-up "
     "question about the candidate's answer, in at most 25 words. Begin it with What, How, "
-    "Why, When, Which, Who, Tell me, Walk me through, or Can, Could or Would you. Do not "
-    "praise or give feedback, do not restate or assume anything about the candidate, and "
-    "do not ask about pay, work authorization, sponsorship or past employers."
+    "Why, When, Which, Who, Tell me, Walk me through, or Can, Could or Would you. Write "
+    "one plain clause, with no commas, dashes or dates. Do not praise or give feedback, do "
+    "not restate or assume anything about the candidate (their role, experience or "
+    "employer), and do not ask about pay, work authorization, sponsorship or past employers."
 )
 
 #: Session memory key: Kaggle failed once, so the rest of the session asks locally.
