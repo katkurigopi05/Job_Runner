@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import builtins
 import logging
+import os
+import re
 import shutil
 import subprocess
+import wave
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -157,6 +162,10 @@ def test_repeated_seq_and_gap(local_model, transcriber):
     assert transcriber.append(SESSION_ID, key, 3, pcm) == after_gap
     assert len(local_model) == 2
     assert all(options["beam_size"] == 1 for _, options in local_model)
+    assert all(options["condition_on_previous_text"] is False for _, options in local_model)
+    assert all(options["repetition_penalty"] > 1 for _, options in local_model)
+    assert all(options["temperature"] == 0.0 for _, options in local_model)
+    assert all(options["max_new_tokens"] == 48 for _, options in local_model)
 
 
 def test_final_metrics_and_release(local_model, transcriber):
@@ -175,6 +184,11 @@ def test_final_metrics_and_release(local_model, transcriber):
     assert local_model[-1][0] == 8 * SAMPLE_RATE
     assert local_model[-1][1]["vad_filter"] is True
     assert local_model[-1][1]["word_timestamps"] is True
+    assert local_model[-1][1]["condition_on_previous_text"] is False
+    assert local_model[-1][1]["temperature"] == (0.0, 0.2)
+    assert local_model[-1][1]["compression_ratio_threshold"] == 2.4
+    assert local_model[-1][1]["log_prob_threshold"] == -1.0
+    assert local_model[-1][1]["max_new_tokens"] is None
 
     metrics = final.metrics
     assert metrics.duration_s == 8
@@ -530,6 +544,30 @@ def test_cached_whisper_transcribes_local_synthetic_speech(
     assert list(audio_dir.iterdir()) == []
 
 
+def test_e2e_cut_off_answer_finalizes_without_a_repetition_loop(transcriber):
+    audio_dir = os.environ.get("INTERVIEW_LIVE_E2E_AUDIO_DIR")
+    if not audio_dir:
+        pytest.skip("set INTERVIEW_LIVE_E2E_AUDIO_DIR to the synthetic E2E clips")
+    with wave.open(str(Path(audio_dir) / "answer3.wav"), "rb") as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (SAMPLE_RATE, 1, 2)
+        frames_per_chunk = SAMPLE_RATE * 6 // 10
+        key = uuid4()
+        for seq in range(4):
+            pcm = wav.readframes(frames_per_chunk)
+            assert len(pcm) == 2 * frames_per_chunk
+            transcriber.append(SESSION_ID, key, seq, pcm)
+
+    started = perf_counter()
+    final = transcriber.finalize(SESSION_ID, key)
+    elapsed = perf_counter() - started
+    assert final is not None and final.metrics.duration_s == 2.4
+    words = re.findall(r"[a-z]+", final.text.lower())
+    assert "scheduling" in words
+    assert max(Counter(words).values()) <= 2
+    assert max(Counter(zip(words, words[1:], strict=False)).values(), default=0) <= 2
+    assert elapsed < 2, f"the cut-off finalization took {elapsed:.3f} s"
+
+
 @pytest.fixture
 def audio_app(transcriber):
     app = FastAPI()
@@ -554,6 +592,37 @@ async def test_rejects_invalid_audio_body(audio_app, nbytes):
         reply = await client.put(path, params={"seq": 0}, content=bytes(nbytes))
     assert reply.status_code == 400
     assert reply.json()["error"]["code"] == "invalid_request"
+
+
+async def test_oversized_stream_is_rejected_without_reading_remaining_chunks(audio_app):
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+
+    async def chunks():
+        yield bytes(MAX_CHUNK_BYTES)
+        yield b"\x00\x00"
+        pytest.fail("The audio router read beyond the rejected chunk")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.put(path, params={"seq": 0}, content=chunks())
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+async def test_pcm_samples_can_span_transport_chunks(audio_app, local_model):
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+    pcm = _tone(1)
+
+    async def chunks():
+        yield pcm[:1]
+        yield pcm[1:]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.put(path, params={"seq": 0}, content=chunks())
+    assert response.status_code == 200
+    assert response.json()["audio_s"] == 1
+    assert len(local_model) == 1
 
 
 async def test_audio_routes_use_active_session_guard(audio_app, local_model):
@@ -643,6 +712,23 @@ async def test_decoder_failure_uses_safe_envelope_and_logs(audio_app, monkeypatc
             raise RuntimeError(PRIVATE_TEXT)
 
     monkeypatch.setattr(speech, "_whisper_model", Decoder)
+    app, session_id = audio_app
+    path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
+    with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.put(path, params={"seq": 0}, content=_tone(1))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert PRIVATE_TEXT not in response.text + caplog.text + str(events)
+
+
+async def test_unexpected_append_failure_is_kept_out_of_server_logs(
+    audio_app, transcriber, monkeypatch, caplog
+):
+    def fail(*args):
+        raise RuntimeError(PRIVATE_TEXT)
+
+    monkeypatch.setattr(transcriber, "append", fail)
     app, session_id = audio_app
     path = f"/interview/live/sessions/{session_id}/answers/{uuid4()}/audio"
     with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
