@@ -13,11 +13,12 @@ from apps.api.routers.interview_live_guard import require_active_session
 from packages.core.enums import ErrorCode
 from packages.interview.live.contracts import (
     MAX_CHUNK_BYTES,
+    AnswerClosed,
     PartialTranscript,
     StreamingTranscriber,
     get_transcriber,
 )
-from packages.interview.live.speech import AudioBufferError
+from packages.interview.live.speech import AudioBufferError, SpeechDecodeError
 
 router = APIRouter(prefix="/interview/live", dependencies=[Depends(require_active_session)])
 _AUDIO_PATH = "/sessions/{session_id}/answers/{answer_id}/audio"
@@ -37,6 +38,7 @@ TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
 )
 async def append_audio(
     request: Request,
+    session_id: UUID,
     answer_id: UUID,
     seq: Annotated[int, Query(ge=0)],
     transcriber: TranscriberDep,
@@ -47,12 +49,18 @@ async def append_audio(
             ErrorCode.INVALID_REQUEST, "Audio must be 16-bit PCM within the chunk size limit."
         )
     try:
-        return await asyncio.to_thread(transcriber.append, answer_id, seq, pcm)
+        return await asyncio.to_thread(transcriber.append, session_id, answer_id, seq, pcm)
     except AudioBufferError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    except AnswerClosed:
+        raise ApiError(
+            ErrorCode.INVALID_STATE, "This interview answer is already closed."
+        ) from None
+    except SpeechDecodeError as exc:
+        raise ApiError(ErrorCode.INTERNAL_ERROR, str(exc)) from None
 
 
 @router.delete(_AUDIO_PATH, status_code=204)
-async def discard_audio(answer_id: UUID, transcriber: TranscriberDep) -> Response:
-    await asyncio.to_thread(transcriber.discard, answer_id)
+async def discard_audio(session_id: UUID, answer_id: UUID, transcriber: TranscriberDep) -> Response:
+    await asyncio.to_thread(transcriber.discard, session_id, answer_id)
     return Response(status_code=204)

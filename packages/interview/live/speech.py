@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from threading import Lock, Timer
 from time import monotonic, perf_counter
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import numpy as np
@@ -19,6 +22,7 @@ from packages.interview.live.contracts import (
     MAX_ANSWER_SECONDS,
     MAX_CHUNK_BYTES,
     SAMPLE_RATE,
+    AnswerClosed,
     DeliveryMetrics,
     FinalTranscript,
     PartialTranscript,
@@ -26,19 +30,45 @@ from packages.interview.live.contracts import (
     Word,
 )
 
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
+
 log = structlog.get_logger(__name__)
 
 _BYTES_PER_SECOND = 2 * SAMPLE_RATE
 MAX_BUFFERED_BYTES = 64 * 1024 * 1024
 _MAX_TRACKED_ANSWERS = 128
+_MAX_CLOSED_ANSWERS = 4096
 _IDLE_SECONDS = 15 * 60
 _STABLE_LAG_S = 10
 _TAIL_OVERLAP_S = 0.25
 _INFERENCE_LOCK = Lock()
+_AnswerKey = tuple[UUID, UUID]
 
 
 class AudioBufferError(ValueError):
     """The incoming PCM or its sequence exceeds the buffer's limits."""
+
+
+class SpeechDecodeError(RuntimeError):
+    """A speech failure that can be reported without exposing decoder details."""
+
+
+@lru_cache(maxsize=1)
+def _whisper_model() -> WhisperModel:
+    try:
+        from faster_whisper import WhisperModel
+        from faster_whisper.utils import download_model
+
+        snapshot = Path(download_model(coach_media.WHISPER_MODEL, local_files_only=True))
+        # WhisperModel can otherwise fetch a fallback tokenizer, even in local-only mode.
+        if not (snapshot / "tokenizer.json").is_file():
+            raise FileNotFoundError
+        return WhisperModel(str(snapshot), device="cpu", compute_type="int8", local_files_only=True)
+    except Exception:
+        raise SpeechDecodeError(
+            "The local base.en speech model is unavailable. Install a complete local model."
+        ) from None
 
 
 @dataclass
@@ -47,10 +77,12 @@ class _Answer:
     lock: Lock = field(default_factory=Lock)
     partial: PartialTranscript | None = None
     tentative: tuple[Word, ...] = ()
+    committed_words: tuple[Word, ...] = ()
     # Audio before this boundary was agreed on by two consecutive predictions.
     committed_through: float = 0
     last_used: float = 0
     users: int = 0
+    closed: bool = False
 
 
 def _decode(
@@ -60,45 +92,55 @@ def _decode(
     # repeated decoding. Final transcription has a wider beam than partials.
     # Whisper's transcribe returns a lazy iterator. Hold the lock while consuming it.
     with _INFERENCE_LOCK:
-        segments, _ = coach_media._whisper_model().transcribe(
-            samples,
-            language="en",
-            vad_filter=True,
-            word_timestamps=True,
-            beam_size=2 if final else 1,
-            temperature=0.0,
-            initial_prompt=coach_media.WHISPER_DISFLUENCY_PROMPT if final else None,
-        )
-        parts: list[str] = []
-        words: list[Word] = []
-        for segment in segments:
-            parts.append(segment.text.strip())
-            for word in segment.words or ():
-                token = word.word.strip()
-                if token:
-                    start = offset + max(0.0, word.start)
-                    words.append(
-                        Word(
-                            word=token,
-                            start=start,
-                            end=max(start, offset + word.end),
-                            probability=word.probability,
+        model = _whisper_model()
+        try:
+            segments, _ = model.transcribe(
+                samples,
+                language="en",
+                vad_filter=True,
+                word_timestamps=True,
+                beam_size=2 if final else 1,
+                temperature=0.0,
+                initial_prompt=coach_media.WHISPER_DISFLUENCY_PROMPT if final else None,
+            )
+            parts: list[str] = []
+            words: list[Word] = []
+            for segment in segments:
+                parts.append(segment.text.strip())
+                for word in segment.words or ():
+                    token = word.word.strip()
+                    if token:
+                        start = offset + max(0.0, word.start)
+                        words.append(
+                            Word(
+                                word=token,
+                                start=start,
+                                end=max(start, offset + word.end),
+                                probability=word.probability,
+                            )
                         )
-                    )
+        except Exception:
+            raise SpeechDecodeError("Local speech transcription failed. Try again.") from None
     return " ".join(filter(None, parts)), tuple(words)
+
+
+def _tail_start(boundary: float) -> int:
+    return max(0, round((boundary - _TAIL_OVERLAP_S) * SAMPLE_RATE))
+
+
+def _words_after(words: tuple[Word, ...], boundary: float) -> tuple[Word, ...]:
+    # Use the midpoint to place a boundary word whose timestamps shifted slightly.
+    return tuple(word for word in words if (word.start + word.end) / 2 >= boundary)
 
 
 def _partials(
     answer: _Answer, answer_id: UUID, seq: int
-) -> tuple[PartialTranscript, tuple[Word, ...], float]:
+) -> tuple[PartialTranscript, tuple[Word, ...], tuple[Word, ...], float]:
     duration = len(answer.pcm) / _BYTES_PER_SECOND
-    start = max(0, round((answer.committed_through - _TAIL_OVERLAP_S) * SAMPLE_RATE))
+    start = _tail_start(answer.committed_through)
     pcm = np.frombuffer(answer.pcm, dtype="<i2", offset=2 * start)
     _, words = _decode(pcm.astype(np.float32) / 32768.0, final=False, offset=start / SAMPLE_RATE)
-    # Use the midpoint to place a boundary word whose timestamps shifted slightly.
-    current = tuple(
-        word for word in words if (word.start + word.end) / 2 >= answer.committed_through
-    )
+    current = _words_after(words, answer.committed_through)
 
     cutoff = max(answer.committed_through, duration - _STABLE_LAG_S)
     agreed = 0
@@ -132,7 +174,27 @@ def _partials(
         stable_text=stable,
         audio_s=duration,
     )
-    return partial, tentative, boundary
+    return partial, current[:agreed], tentative, boundary
+
+
+def _final_transcript(answer: _Answer) -> FinalTranscript:
+    samples = np.frombuffer(answer.pcm, dtype="<i2")
+    start = _tail_start(answer.committed_through) if answer.committed_words else 0
+    text, words = _decode(
+        samples[start:].astype(np.float32) / 32768.0, final=True, offset=start / SAMPLE_RATE
+    )
+    if start:
+        if text and not words:
+            # Untimed text cannot safely be stitched across the overlap.
+            text, words = _decode(samples.astype(np.float32) / 32768.0, final=True)
+        else:
+            tail = _words_after(words, answer.committed_through)
+            last_end = answer.committed_words[-1].end
+            if tail and tail[0].start < last_end:
+                tail = (tail[0].model_copy(update={"start": last_end}), *tail[1:])
+            words = answer.committed_words + tail
+            text = " ".join(word.word for word in words)
+    return FinalTranscript(text=text, words=words, metrics=_metrics(samples, text))
 
 
 def _metrics(samples: NDArray[np.int16], text: str) -> DeliveryMetrics:
@@ -158,20 +220,29 @@ def _metrics(samples: NDArray[np.int16], text: str) -> DeliveryMetrics:
 
 class LocalStreamingTranscriber:
     def __init__(self) -> None:
-        self._answers: dict[UUID, _Answer] = {}
+        self._answers: dict[_AnswerKey, _Answer] = {}
+        self._closed_answers: OrderedDict[_AnswerKey, None] = OrderedDict()
         self._registry_lock = Lock()
         self._buffered_bytes = 0
         self._expiry_timer: Timer | None = None
 
     @contextmanager
-    def _locked_answer(self, answer_id: UUID, *, create: bool = False) -> Iterator[_Answer | None]:
+    def _locked_answer(self, key: _AnswerKey, *, create: bool = False) -> Iterator[_Answer | None]:
         with self._registry_lock:
             self._expire_idle()
-            answer = self._answers.get(answer_id)
-            if answer is None and create:
-                if len(self._answers) >= _MAX_TRACKED_ANSWERS:
-                    raise AudioBufferError("Too many live interview audio buffers are open.")
-                answer = self._answers[answer_id] = _Answer()
+            answer = self._answers.get(key)
+            if key in self._closed_answers:
+                if create:
+                    raise AnswerClosed
+                answer = None
+            elif answer is None:
+                if create:
+                    if len(self._answers) >= _MAX_TRACKED_ANSWERS:
+                        raise AudioBufferError("Too many live interview audio buffers are open.")
+                    answer = self._answers[key] = _Answer()
+                else:
+                    # Close an empty answer atomically with the lookup (typed answer or retake).
+                    self._remember_closed(key)
             if answer is not None:
                 # Pin waiters as well as the holder so eviction cannot orphan an upload.
                 answer.users += 1
@@ -180,21 +251,28 @@ class LocalStreamingTranscriber:
             return
         try:
             with answer.lock:
-                yield answer
+                if answer.closed and create:
+                    raise AnswerClosed
+                yield None if answer.closed else answer
         finally:
             with self._registry_lock:
                 answer.users -= 1
                 answer.last_used = monotonic()
                 if not answer.users and answer.partial is None:
-                    del self._answers[answer_id]
+                    del self._answers[key]
                 self._schedule_expiry()
+
+    def _remember_closed(self, key: _AnswerKey) -> None:
+        self._closed_answers[key] = None
+        if len(self._closed_answers) > _MAX_CLOSED_ANSWERS:
+            self._closed_answers.popitem(last=False)
 
     def _expire_idle(self) -> None:
         cutoff = monotonic() - _IDLE_SECONDS
-        for answer_id, answer in list(self._answers.items()):
+        for key, answer in list(self._answers.items()):
             if not answer.users and answer.last_used <= cutoff:
                 self._buffered_bytes -= len(answer.pcm)
-                del self._answers[answer_id]
+                del self._answers[key]
 
     def _schedule_expiry(self) -> None:
         idle = [answer.last_used for answer in self._answers.values() if not answer.users]
@@ -231,22 +309,25 @@ class LocalStreamingTranscriber:
         with self._registry_lock:
             self._buffered_bytes -= nbytes
 
-    def _clear(self, answer: _Answer) -> None:
+    def _close(self, key: _AnswerKey, answer: _Answer) -> None:
         nbytes = len(answer.pcm)
         answer.pcm = bytearray()
         answer.partial = None
         answer.tentative = ()
-        answer.committed_through = 0
-        self._release(nbytes)
+        answer.committed_words = ()
+        answer.closed = True
+        with self._registry_lock:
+            self._buffered_bytes -= nbytes
+            self._remember_closed(key)
 
-    def append(self, answer_id: UUID, seq: int, pcm: bytes) -> PartialTranscript:
+    def append(self, session_id: UUID, answer_id: UUID, seq: int, pcm: bytes) -> PartialTranscript:
         started = perf_counter()
         if seq < 0:
             raise AudioBufferError("Audio sequence numbers must be nonnegative.")
         if len(pcm) > MAX_CHUNK_BYTES or len(pcm) % 2:
             raise AudioBufferError("Audio must be 16-bit PCM within the chunk size limit.")
 
-        with self._locked_answer(answer_id, create=True) as answer:
+        with self._locked_answer((session_id, answer_id), create=True) as answer:
             assert answer is not None
             previous = answer.partial
             if previous is not None and seq <= previous.seq:
@@ -265,7 +346,7 @@ class LocalStreamingTranscriber:
             original_size = len(answer.pcm)
             try:
                 answer.pcm.extend(pcm)
-                partial, tentative, boundary = _partials(answer, answer_id, seq)
+                partial, committed, tentative, boundary = _partials(answer, answer_id, seq)
             except BaseException:
                 # A decoder exception can retain the NumPy view in a traceback.
                 # Replace the bytearray rather than resizing the exported buffer.
@@ -274,6 +355,7 @@ class LocalStreamingTranscriber:
                 raise
             answer.partial = partial
             answer.tentative = tentative
+            answer.committed_words += committed
             answer.committed_through = boundary
 
         log.debug(
@@ -286,23 +368,17 @@ class LocalStreamingTranscriber:
         )
         return partial
 
-    def finalize(self, answer_id: UUID) -> FinalTranscript | None:
+    def finalize(self, session_id: UUID, answer_id: UUID) -> FinalTranscript | None:
         started = perf_counter()
-        with self._locked_answer(answer_id) as answer:
+        key = (session_id, answer_id)
+        with self._locked_answer(key) as answer:
             if answer is None:
                 return None
             if not answer.pcm:
-                self._clear(answer)
+                self._close(key, answer)
                 return None
-            # Decode while holding the per-answer lock so discard/finalize cannot
-            # race the same audio. The int16 view is local to this call.
-            samples = np.frombuffer(answer.pcm, dtype="<i2")
-            try:
-                text, words = _decode(samples.astype(np.float32) / 32768.0, final=True)
-                result = FinalTranscript(text=text, words=words, metrics=_metrics(samples, text))
-            finally:
-                del samples
-                self._clear(answer)
+            result = _final_transcript(answer)
+            self._close(key, answer)
 
         log.debug(
             "live_audio_finalize",
@@ -312,13 +388,14 @@ class LocalStreamingTranscriber:
         )
         return result
 
-    def discard(self, answer_id: UUID) -> None:
-        with self._locked_answer(answer_id) as answer:
+    def discard(self, session_id: UUID, answer_id: UUID) -> None:
+        key = (session_id, answer_id)
+        with self._locked_answer(key) as answer:
             if answer is not None:
-                self._clear(answer)
+                self._close(key, answer)
 
     def ready(self) -> tuple[str, bool]:
-        return coach_media.WHISPER_MODEL, bool(coach_media._whisper_model.cache_info().currsize)
+        return coach_media.WHISPER_MODEL, bool(_whisper_model.cache_info().currsize)
 
 
 _TRANSCRIBER = LocalStreamingTranscriber()
