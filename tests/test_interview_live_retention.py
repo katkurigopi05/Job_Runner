@@ -26,10 +26,12 @@ import sqlalchemy as sa
 import structlog
 
 from apps.api.main import app
+from apps.api.routers import interview_live_buffers as buffers
 from apps.api.routers.interview_live_failures import NOT_SAVED
 from packages.interview.live import engine, speech
 from packages.interview.live.contracts import get_transcriber
-from tests.interview_live_support import BASE, next_turn, open_live, started
+from tests.interview_live_review_support import DEPTH, model_reply, ticked, use_contacts
+from tests.interview_live_support import BASE, ScriptedProvider, next_turn, open_live, started
 
 SPOKEN = "AubergineWalrus60SpokenCanary"
 CORRECTED = "MarzipanOtter60CorrectedCanary"
@@ -320,6 +322,38 @@ async def _uvicorn_boundary(scope, receive, send) -> None:
 
 
 @asynccontextmanager
+async def through_uvicorn() -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=_uvicorn_boundary)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        yield client
+
+
+def sanitized(response, caplog, events, path: str, *markers: str) -> tuple[dict, str]:
+    """The envelope says nothing was saved; no marker, driver message or bound value is
+    in it or in any log; the one failure event carries only classes and ids."""
+    error(response, "internal_error", 500)
+    assert response.json()["error"]["message"] == NOT_SAVED
+    logged = caplog.text + repr(events)
+    for marker in (*markers, "synthetic database write failure", "[parameters:"):
+        assert marker not in response.text and marker not in logged
+    assert "Exception in ASGI application" not in caplog.text
+    failure = next(e for e in events if e["event"] == "interview_live_database_failed")
+    assert set(failure) <= {
+        "event",
+        "log_level",
+        "route",
+        "error_type",
+        "driver_error_type",
+        "rollback_error_type",
+        "session_id",
+        "answer_id",
+        "seq",
+    }
+    assert failure["session_id"] == path.rsplit("/", 1)[1]
+    return failure, logged
+
+
+@asynccontextmanager
 async def failing(maker, event: str, table: str, condition: str) -> AsyncIterator[None]:
     """A test-only trigger that refuses matching writes, dropped afterwards."""
     async with maker() as db:
@@ -366,6 +400,12 @@ WRITES = {
     "expire_checkpoint": SESSION_REPORT,
     "expire_report": SESSION_REPORT,
     "expire_get": SESSION_REPORT,
+    "next": (  # brief 64: the question after the saved answer, not the setup's first
+        "INSERT",
+        "interview_live_turns",
+        "NEW.role = 'interviewer' AND EXISTS (SELECT 1 FROM interview_live_turns t "
+        "WHERE t.session_id = NEW.session_id AND t.role = 'candidate')",
+    ),
 }
 
 
@@ -381,6 +421,8 @@ async def _failing_request(live, write: str, client: httpx.AsyncClient):
         return path, await client.patch(f"{path}/turns/{turn['seq']}", json={"text": CORRECTED})
     if write == "finish":
         return path, await client.post(f"{path}/finish")
+    if write == "next":
+        return path, await client.post(f"{path}/next")
     live.clock.advance(7200)
     if write == "expire_checkpoint":
         return path, await client.put(f"{path}/checkpoint", json={"phase": "THINKING"})
@@ -390,35 +432,16 @@ async def _failing_request(live, write: str, client: httpx.AsyncClient):
 @pytest.mark.parametrize("write", list(WRITES))
 async def test_a_database_failure_logs_no_transcript(recording, caplog, write):
     live, instance = recording
-    event, table, condition = WRITES[write]
-    transport = httpx.ASGITransport(app=_uvicorn_boundary)
-    async with (
-        failing(live.maker, event, table, condition),
-        httpx.AsyncClient(transport=transport, base_url="http://localhost") as through_uvicorn,
-    ):
+    async with failing(live.maker, *WRITES[write]), through_uvicorn() as client:
         with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
-            path, response = await _failing_request(live, write, through_uvicorn)
+            path, response = await _failing_request(live, write, client)
 
-    error(response, "internal_error", 500)
-    assert response.json()["error"]["message"] == NOT_SAVED
-    logged = caplog.text + repr(events)
-    for marker in (SPOKEN, CORRECTED, "synthetic database write failure", "[parameters:"):
-        assert marker not in response.text and marker not in logged
-    assert "Exception in ASGI application" not in caplog.text
-    failure = next(e for e in events if e["event"] == "interview_live_database_failed")
-    assert set(failure) <= {
-        "event",
-        "log_level",
-        "route",
-        "error_type",
-        "driver_error_type",
-        "rollback_error_type",
-        "session_id",
-        "answer_id",
-        "seq",
-    }
-    assert failure["session_id"] == path.rsplit("/", 1)[1]
+    _, logged = sanitized(response, caplog, events, path, SPOKEN, CORRECTED)
     await _nothing_was_saved(live, path, write)
+    if write == "next":  # the question the failed INSERT carried, asked now it can be saved
+        asked = await live.client.post(f"{path}/next")
+        assert asked.status_code == 200, asked.text
+        assert asked.json()["text"] not in logged and asked.json()["text"] not in response.text
 
 
 async def _nothing_was_saved(live, path: str, write: str) -> None:
@@ -440,5 +463,122 @@ async def _nothing_was_saved(live, path: str, write: str) -> None:
                 {"id": session_id},
             )
         ).all()
+        asked = await db.scalar(
+            sa.text(
+                "SELECT count(*) FROM interview_live_turns "
+                "WHERE session_id = :id AND role = 'interviewer'"
+            ),
+            {"id": session_id},
+        )
     assert (state, report) == ("active", None)  # not finished, not settled
     assert answers == ([] if write == "finalize" else [SPOKEN])
+    assert asked == 1  # a failed `next` asked nothing
+
+
+# --------------------------------------------------------------------------
+# Brief 64: the session checks are wrapped too, and a review save fails clean
+# --------------------------------------------------------------------------
+
+BROKEN_LENGTH = "QuinceBadger64LengthCanary"
+_AUDIO = "/answers/{answer_id}/audio"
+CHECKS = {
+    "next": ("/next", lambda c, path, key, q: c.post(f"{path}/next")),
+    "finalize": (
+        "/answers/{answer_id}/finalize",
+        lambda c, path, key, q: c.post(
+            f"{path}/answers/{key[1]}/finalize", json={"question_seq": q["seq"]}
+        ),
+    ),
+    "upload": (_AUDIO, lambda c, path, key, q: append(c, path, key[1])),
+    "discard": (_AUDIO, lambda c, path, key, q: c.delete(f"{path}/answers/{key[1]}/audio")),
+}
+
+
+async def _break_the_session_check(live, session_id: UUID) -> None:
+    """A real failure in the checks' own SELECT: a length Postgres cannot cast."""
+    async with live.maker() as db:
+        await db.execute(
+            sa.text(
+                "UPDATE interview_live_sessions SET config = jsonb_set(config, "
+                "'{duration_minutes}', to_jsonb(CAST(:value AS text))) WHERE id = :id"
+            ),
+            {"value": BROKEN_LENGTH, "id": session_id},
+        )
+        await db.commit()
+
+
+@pytest.mark.parametrize("check", list(CHECKS))
+async def test_a_database_failure_in_a_session_check_is_sanitized(recording, caplog, check):
+    live, _ = recording
+    path, key, question = await open_answer(live)
+    await _break_the_session_check(live, key[0])
+    route, request = CHECKS[check]
+
+    async with through_uvicorn() as client:
+        with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
+            response = await request(client, path, key, question)
+
+    failure, _ = sanitized(response, caplog, events, path, BROKEN_LENGTH)
+    assert failure["route"] == f"{BASE}/sessions/{{session_id}}{route}"
+
+
+async def test_uploads_to_unknown_sessions_do_not_push_a_live_one_out(recording, monkeypatch):
+    live, instance = recording
+    monkeypatch.setattr(buffers, "_SESSIONS", type(buffers._SESSIONS)())
+    monkeypatch.setattr(buffers, "MAX_SESSIONS", 2)
+    path, key, _ = await open_answer(live, checkpoint=False)  # only the registry knows it
+    assert (await append(live.client, path, key[1])).status_code == 200
+    unknown = [uuid4() for _ in range(3)]
+
+    for session_id in unknown:
+        refused = await append(live.client, f"{BASE}/sessions/{session_id}", uuid4())
+        error(refused, "not_found", 404)
+
+    assert key[0] in buffers._SESSIONS and not set(unknown) & set(buffers._SESSIONS)
+    assert (await live.client.post(f"{path}/pause")).status_code == 200
+    freed(instance, key)  # at once, not after the idle sweeper
+
+
+REVIEW_WRITES = {
+    "notes": ("UPDATE", "interview_live_turns", "NEW.notes::text <> OLD.notes::text"),
+    "report": ("UPDATE", "interview_live_sessions", "NEW.report::text <> OLD.report::text"),
+}
+
+
+async def _stored(live, path: str) -> tuple[str, list[str]]:
+    session_id = path.rsplit("/", 1)[1]
+    async with live.maker() as db:
+        report = await db.scalar(
+            sa.text("SELECT report::text FROM interview_live_sessions WHERE id = :id"),
+            {"id": session_id},
+        )
+        notes = await db.scalars(
+            sa.text(
+                "SELECT notes::text FROM interview_live_turns WHERE session_id = :id ORDER BY seq"
+            ),
+            {"id": session_id},
+        )
+        return report, list(notes)
+
+
+@pytest.mark.parametrize("write", list(REVIEW_WRITES))
+async def test_a_failed_review_save_logs_no_transcript(recording, caplog, monkeypatch, write):
+    live, _ = recording
+    path, key, _turn = await _answered(live)
+    assert (await live.client.post(f"{path}/finish")).status_code == 200
+    use_contacts(monkeypatch)
+    provider = ScriptedProvider(model_reply(DEPTH))
+    monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
+    [shown] = (await live.client.get(f"{path}/review/preview")).json()["items"]
+    before = await _stored(live, path)
+
+    async with failing(live.maker, *REVIEW_WRITES[write]), through_uvicorn() as client:
+        with structlog.testing.capture_logs() as events, caplog.at_level(logging.DEBUG):
+            response = await client.post(
+                f"{path}/review", json=ticked((str(key[1]), shown["revision"]))
+            )
+
+    failure, _ = sanitized(response, caplog, events, path, SPOKEN)
+    assert failure["route"] == f"{BASE}/sessions/{{session_id}}/review"
+    assert len(provider.prompts) == 1  # it failed at the save, after the call
+    assert await _stored(live, path) == before

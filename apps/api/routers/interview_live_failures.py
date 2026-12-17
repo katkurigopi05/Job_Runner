@@ -8,7 +8,9 @@ traceback with SQLAlchemy's `[parameters: ...]`: the spoken answer, in the
 terminal.
 
 `database_failures` is a dependency on every route that saves an answer, a
-checkpoint or a report. It turns any `SQLAlchemyError` but `IntegrityError`
+checkpoint or a report, and on the audio routes, whose active check reads the
+table. It is listed first, so it also wraps the session checks resolved after
+it (brief 64). It turns any `SQLAlchemyError` but `IntegrityError`
 into an `internal_error` envelope raised from nothing (`from None`), so the
 driver's message and the bound values stay out of every traceback, and it
 logs only the exception's class and the request's ids. An `IntegrityError`

@@ -540,6 +540,9 @@ Answers to codex-2's storage and privacy audit (`reports/review-retention-by-cod
 - **Guard changes** (`interview_live_guard.py`, lead's file):
   - `require_active_session` takes the transcriber as a dependency. An override with any signature still replaces it.
   - `settle_expired_sessions` returns the ids it settled instead of a count.
+- **Security review notes (brief 64):**
+  - `database_failures` is listed first on every route that has it, so a database error in a session check is mapped too. It is now also on `PUT` and `DELETE …/audio`, whose guard reads the table.
+  - The guard discards the audio of a session that is not active, but not of an unknown one: closing a made-up id would record it and push live sessions out of the 1,024-entry registry.
 
 ### Review 59 changes (lead, 2026-12-16): no model-written text reaches the owner or storage
 
@@ -562,6 +565,24 @@ Three rounds of probes found protected topics and invented premises slipping pas
 - The `evidence` field is removed. A note is its fixed category, its status and its vetted phrase from the fixed list, and nothing written by the model.
 - Outlines are unchanged: vetted phrases only.
 
+**As built (brief 63, claude-3), review payload and notes:**
+- **The payload:** `review.outbound(redactor, question, answer)` builds the exact strings.
+  - It masks with the wrapper's own `Redactor.mask`, using readable labels (`ShownRedactor`). The contacts are read with the wrapper's own `privacy.load_identifiers`.
+  - The cut ends at a word's end, so "Robin" of "Robinhood" is not left as a fragment. A cut can still land mid-word, but only when no word ends within 64 characters.
+  - It masks again, up to four passes, until masking the whole user prompt `{"answer", "question"}` changes nothing.
+  - `revision_of(question, answer)` is the sha256 of that prompt.
+  - A label that is itself one of the owner's contact words (an owner named "Link") shows as `[…]`.
+  - Masking that never settles returns `internal_error`, and nothing is shown or sent.
+- **The send:** `content_review` sends each candidate's prompt unchanged, through `protect_provider(kaggle, check=True)`.
+  - The wrapper reads the contacts once, and `verify()` checks every ticked prompt before the first is sent.
+  - A prompt it would mask raises `MaskingWouldChange`. The POST then returns `invalid_state` with "A contact detail changed since the preview, so the text to send no longer matches what you approved. Nothing was sent. Reload the preview."
+  - The system prompt is this application's text and is still masked as usual.
+  - Chat's default mode is unchanged.
+- **Notes:**
+  - `_NoteDraft` has no `evidence` field, and the prompt no longer offers one.
+  - A note that carries one, even `null`, is refused under the strict schema.
+  - A stored note is the category, the status and the vetted phrase. No vetted phrase is doubted by `doubtful_reason` (a test holds it).
+
 ### Review 66 decisions (lead, 2026-12-17)
 
 - **Contacts are read once per review request (finding 2).**
@@ -573,3 +594,21 @@ Three rounds of probes found protected topics and invented premises slipping pas
   - When a model note is read back (report, transcript or history), it is reduced to its category, status and vetted phrase. Anything else in it is dropped.
   - Live interview data has never reached the owner's database (it is still at `d4f6a8c0e2b1`), so no stored rows need migrating. The read-side check covers test, scratch and restored data.
 - **Review masking works on field values (finding 3).** It masks the answer and question values, not the serialized JSON, so a contact name that matches a key ("Answer", "Question") can't break the prompt. The approved string is still sent unchanged.
+
+**As built (brief 67, claude-3), review 66 fixes:**
+- **One contact snapshot per request.**
+  - The POST reads the contacts once (`privacy.load_identifiers`), under the session lock. That snapshot masks every candidate (`review.candidates(..., contacts)`), and the revisions are checked against it.
+  - `content_review(sent, contacts)` passes the same snapshot to `protect_provider(kaggle, snapshot=contacts)`. The wrapper reads no contacts of its own, checks every prompt before the first is sent, and sends each prompt unchanged.
+  - A contact added after the snapshot changes nothing in that request. The next preview masks it, so its revision differs and an old approval returns `invalid_state`.
+  - A refusal can only come from the preflight, so it means nothing was sent: `invalid_state`, "The text to send did not pass its privacy check, so nothing was sent. Reload the preview." If a refusal ever came after a call, it would return `internal_error` ("nothing was saved"), never "nothing was sent".
+  - The stale-revision message now reads "An answer, or a contact detail that masks it, changed since the preview, so nothing was sent. Reload the preview."
+- **Field values only.**
+  - `review.outbound` masks, cuts and settles the answer and the question separately.
+  - Check mode takes only `privacy.approved_prompt(fields)`, a JSON object of strings in its one serialization. It checks the values and not the keys, and refuses anything else (a duplicate key, other spacing, a non-string value) with `LLMError`.
+  - Contacts named "Jordan Answer" or "Jordan Question" get a clean preview and send.
+  - Chat's default mode is byte-for-byte unchanged.
+- **Read-side note check.**
+  - `packages/interview/live/vetted.py` holds the phrase lists, moved out of `review.py`. `phrase()` is the exact check for a reply. `read_back()` keeps a model note's vetted phrase and drops anything after it, or drops a note that starts with none.
+  - `store.notes_of` applies `read_back`, so the transcript, a report rebuilt from turns, the planner's history and a review's save all read clean notes.
+  - `_cached_report` serves a stored report only if reading its notes back changes nothing. Otherwise `GET …/report` rebuilds it and stores it, and the review's report is rebuilt too.
+  - Turn rows are not migrated, per the decision above.

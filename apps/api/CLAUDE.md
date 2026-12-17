@@ -760,20 +760,36 @@ Rules a later change could quietly undo, each held by a test:
   Follow-ups come from the local templates. With `remote_ai`, the posting's
   questions at start are the one call (`test_interview_live_remote.py`).
 - **A review sends only the answers the owner ticked, as the owner saw them.**
-  `GET …/review/preview` builds each answer as it would be sent and never
-  builds a provider: contacts masked with readable labels
-  (`review.ShownRedactor`), so the wrapper has nothing left to mask, and a
-  `revision` over that text. `POST …/review` refuses, before any provider
-  exists, an id that is not an answer of the session, a repeated id, and a
-  revision that is not what it would send now (review 53: an edit after the
-  preview was sent unseen). Computing the revision over anything but the
-  masked outbound text, or after the call, reopens that. `protected.flag_reason` only pre-unticks: it is a filter,
+  `GET …/review/preview` builds each answer's exact user prompt and never
+  builds a provider: `review.outbound` masks the answer and question values
+  (never the prompt's keys, review 66: a contact named "Jordan Answer") with
+  the wrapper's own function and readable labels (`review.ShownRedactor`),
+  cuts at a word's end, and masks again until masking each value changes
+  nothing. The `revision` fingerprints the serialized prompt. `POST …/review`
+  reads the contacts once, under the session lock: that snapshot masks every
+  answer, and it refuses, before any provider exists, an id that is not an
+  answer of the session, a repeated id, and a revision that is not what it
+  would send now (review 53: an edit after the preview was sent unseen;
+  review 59: a contact added since). It then sends each prompt unchanged
+  through the wrapper in check mode against the same snapshot
+  (`protect_provider(..., snapshot=contacts)`), which reads none, checks every
+  prompt's values before the first is sent, and refuses where it would mask.
+  A contact added while the calls run does not change them (the lead's
+  decision, review 66: the owner approved those strings); the next preview
+  masks it. Cutting before masking settles, a second contact read, or sending
+  without check mode, lets the notebook receive text the owner never saw. `protected.flag_reason` only pre-unticks: it is a filter,
   not a gate, so a ticked flagged answer is sent. Making it a gate again, or
   sending the preview's candidates instead of the ticked ids, breaks the
-  owner's decision (`test_interview_live_review.py`). Every reply check
-  (`review._validated_note`) stays, including `protected_reason` on the note;
-  an excerpt with any doubt (`doubtful_reason`) is dropped, the fixed feedback
-  kept. The answer is `reviewed` in `ReviewResult` only with a stored note.
+  owner's decision (`test_interview_live_review.py`). A note is a category, a
+  status and a vetted phrase: the reply has no `evidence` field, and a note
+  carrying one is refused (review 59: a quote of a pay sentence slipped past
+  every filter). It is checked again whenever it is read back
+  (`vetted.read_back` in `store.notes_of`, and `_cached_report`): an older
+  build stored an excerpt after the phrase, so a model note keeps its phrase
+  and nothing after it, and a cached report whose notes change is rebuilt
+  (review 66, `test_interview_live_review_read_back.py`). The answer is
+  `reviewed` in `ReviewResult` only with a stored note
+  (`test_interview_live_review_payload.py`).
 - **A posting question has its own validator** (`allowed_posting_question`):
   four fixed shapes, nothing about the candidate's past, no doubt about §2.2.
   The follow-up validator lets "the team you led" refer back to an answer;
@@ -798,8 +814,10 @@ Rules a later change could quietly undo, each held by a test:
   transcriber cannot list a session's answers, so
   `routers/interview_live_buffers.py` remembers every answer id the audio
   route admitted. Pause, finish, expiry (every settle, the history list's
-  included), delete, and an upload the guard refuses each discard all of them
-  through `discard`, after the commit. An upload reads the session's epoch
+  included), delete, and an upload the guard refuses as not active each
+  discard all of them through `discard`, after the commit. An unknown session
+  is refused without a close: closing a made-up id records it, and enough of
+  them push live sessions out of the registry (brief 64). An upload reads the session's epoch
   before the guard reads the table (`arrival` is listed first among the audio
   router's dependencies) and is admitted only after its body arrives, if no
   close moved the epoch meanwhile. Moving `arrival` after the guard, or
@@ -813,5 +831,7 @@ Rules a later change could quietly undo, each held by a test:
   `IntegrityError` into `internal_error` ("nothing was saved") raised `from
   None`, and logs the exception's class and the ids. Without it the generic
   handler re-raised, and uvicorn printed the INSERT's `[parameters: ...]`:
-  the spoken answer. A new route that writes a turn or a report joins the
-  list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.
+  the spoken answer. It is listed first among a route's dependencies, so a
+  session check that fails in the database is mapped too; the audio routes
+  carry it for their check (brief 64). A new route that writes a turn or a
+  report joins the list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.

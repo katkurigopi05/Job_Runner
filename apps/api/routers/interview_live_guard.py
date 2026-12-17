@@ -83,16 +83,16 @@ async def require_active_session(
     """Refuse an unknown session (`not_found`) and one that is not active (`invalid_state`).
 
     A session whose time has run out is not active, even before a request has
-    marked it completed. A refusal first discards the audio of every answer
-    the session still holds: a session that is not active keeps none.
+    marked it completed. Refusing one that is not active first discards the
+    audio of every answer the session still holds: it keeps none. An unknown
+    session is refused without that: closing it would record it in the
+    registry, and uploads to made-up ids would push live sessions out (brief
+    64). A deleted session's audio was discarded by the delete.
     """
-    try:
-        state, expired = await _state(session, session_id, now)
-        if state != "active" or expired:
-            raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
-    except ApiError:
+    state, expired = await _state(session, session_id, now)
+    if state != "active" or expired:
         await buffers.close(transcriber, session_id)
-        raise
+        raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
 
 
 async def require_stored_active_session(

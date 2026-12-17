@@ -18,6 +18,7 @@ from starlette.requests import ClientDisconnect
 
 from apps.api.errors import ApiError
 from apps.api.routers import interview_live_buffers as buffers
+from apps.api.routers.interview_live_failures import database_failures
 from apps.api.routers.interview_live_guard import require_active_session
 from packages.core.enums import ErrorCode
 from packages.interview.live.contracts import (
@@ -30,10 +31,15 @@ from packages.interview.live.contracts import (
 from packages.interview.live.speech import AudioBufferError, SpeechDecodeError
 
 log = structlog.get_logger(__name__)
-#: Order matters: the epoch is read before the active check reads the database.
+#: Order matters: the database-failure mapper first, so it wraps the active
+#: check, and the epoch read before the active check reads the database.
 router = APIRouter(
     prefix="/interview/live",
-    dependencies=[Depends(buffers.arrival), Depends(require_active_session)],
+    dependencies=[
+        Depends(database_failures),
+        Depends(buffers.arrival),
+        Depends(require_active_session),
+    ],
 )
 _AUDIO_PATH = "/sessions/{session_id}/answers/{answer_id}/audio"
 _INVALID_PCM = "Audio must be 16-bit PCM within the chunk size limit."

@@ -129,7 +129,8 @@ async def test_the_preview_shows_each_answer_exactly_with_its_flag_and_builds_no
     assert not items[plain].flagged and items[plain].flag_reason is None
     assert items[flagged].flagged and items[flagged].flag_reason == "pay"
     assert items[private].question is None
-    assert len(items[long_id].answer) == review.MAX_ANSWER_CHARS
+    assert len(items[long_id].answer) <= review.MAX_ANSWER_CHARS
+    assert items[long_id].answer.endswith(" word")  # cut at a word's end
     assert preview.disclosure == REVIEW_DISCLOSURE
     assert db.commits == 0
 
@@ -231,7 +232,7 @@ async def test_a_flagged_answer_the_owner_ticked_is_sent(review_client, monkeypa
     """The owner saw the exact text, so the filter does not overrule them."""
     client, db, path = review_client
     flagged = db.add_answer("I hold a Blue Card. I compared two queue designs.")
-    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": None}))
+    provider = ScriptedProvider(model_reply(DEPTH))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
     preview = (await client.get(f"{path}/preview")).json()
@@ -282,7 +283,7 @@ async def test_an_answer_already_reviewed_is_not_sent_again(review_client, monke
     client, db, path = review_client
     first = db.add_answer()
     second = db.add_answer("I measured both designs under load.")
-    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": None}))
+    provider = ScriptedProvider(model_reply(DEPTH))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
     await approve(client, path, first)
@@ -295,20 +296,18 @@ async def test_an_answer_already_reviewed_is_not_sent_again(review_client, monke
         assert [n["source"] for n in question["notes"]].count("model") == 1
 
 
-async def test_a_note_quoting_a_protected_sentence_is_dropped(review_client, monkeypatch):
-    """Sending a flagged answer is the owner's choice; echoing §2.2 back into a note is not."""
+async def test_a_note_quoting_the_answer_is_refused(review_client, monkeypatch):
+    """Sending a flagged answer is the owner's choice; echoing it back into a note is not."""
     client, db, path = review_client
     flagged = db.add_answer("I hold a Blue Card. I compared two queue designs.")
-    provider = ScriptedProvider(
-        model_reply({**DEPTH, "evidence": "I hold a Blue Card."}, {**DEPTH, "evidence": None})
-    )
+    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": "I hold a Blue Card."}, DEPTH))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
     response = await approve(client, path, flagged)
     assert response.status_code == 200
     [model_note] = [
         n for n in response.json()["report"]["questions"][0]["notes"] if n["source"] == "model"
     ]
-    assert "Blue Card" not in model_note["detail"]
+    assert model_note["detail"] == DEPTH["detail"]
 
 
 # --------------------------------------------------------------------------
@@ -362,7 +361,7 @@ async def test_a_review_logs_counts_and_never_text(review_client, monkeypatch):
     monkeypatch.setattr(
         engine,
         "kaggle_provider",
-        lambda: ScriptedProvider(model_reply({**DEPTH, "evidence": None})),
+        lambda: ScriptedProvider(model_reply(DEPTH)),
     )
     with structlog.testing.capture_logs() as events:
         response = await approve(client, path, answer_id)
@@ -379,6 +378,7 @@ async def test_review_drops_ungrounded_notes_and_keeps_valid_outline(review_clie
     provider = ScriptedProvider(
         model_reply(
             {**DEPTH, "evidence": "I managed seven engineers."},
+            {**DEPTH, "evidence": "I compared two queue designs."},  # a true quote, still refused
             {**DEPTH, "detail": "I have a green card."},
             {**OUTLINE, "detail": "Say you migrated Acme to Kubernetes in 2024 for 60 teams."},
             {**DEPTH, "status": "not_measured"},
@@ -406,7 +406,7 @@ async def test_review_drops_ungrounded_notes_and_keeps_valid_outline(review_clie
         ("model", "answered"),
         ("model", "outline"),
     ]
-    assert "I compared two queue designs." in notes[1].detail
+    assert notes[1].detail == DEPTH["detail"]  # the vetted phrase, nothing quoted
     assert notes[3].detail == OUTLINE["detail"]
     assert result.model_dump(mode="json") == db.row.report and db.commits == 1
     assert [n["source"] for n in db.turns[1].notes] == ["rules", "model", "model", "model"]
@@ -486,7 +486,7 @@ async def test_retry_returns_stored_notes_without_any_provider_call(review_clien
     client, db, path = review_client
     answer_id = db.add_answer("Robin Example compared a queue. My email is review@example.com.")
     db.save_local_report(used_remote_ai=True)
-    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": None}))
+    provider = ScriptedProvider(model_reply(DEPTH))
     built = []
 
     def factory():
@@ -573,7 +573,7 @@ async def test_postgres_a_correction_drops_only_that_answer_s_review(
     async with open_live(client, committing_sessionmaker) as live:
         second_answer = "I measured both designs under load."
         session_id, (first, second) = await finished(live, ANSWER, second_answer)
-        provider = ScriptedProvider(model_reply({**DEPTH, "evidence": None}))
+        provider = ScriptedProvider(model_reply(DEPTH))
         monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
         reviewed = await approve(client, f"{BASE}/sessions/{session_id}/review", first, second)
         assert reviewed.status_code == 200
