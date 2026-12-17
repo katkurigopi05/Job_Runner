@@ -17,7 +17,8 @@ when time runs out is kept, and the session finishes in that same request
 (contract question 3, confirmed by the lead). `next` settles a due session
 under its row lock and then refuses it, so the row is written down as
 completed, not left active (re-review finding 4, brief 43). A new chunk of
-audio is refused.
+audio is refused, and refusing it discards every answer buffer the session
+still holds (`interview_live_buffers`; retention audit, brief 60).
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.routers import interview_live_buffers as buffers
 from packages.core.enums import ErrorCode
+from packages.interview.live.contracts import StreamingTranscriber, get_transcriber
 
 
 def current_time() -> datetime:
@@ -58,7 +61,8 @@ _ANSWERED = text(
 _SETTLE = text(
     "UPDATE interview_live_sessions SET state = 'completed', "
     "elapsed_s = CAST(config->>'duration_minutes' AS double precision) * 60, "
-    f"active_since = NULL, finished_at = CAST(:now AS timestamptz) WHERE {EXPIRED}"
+    f"active_since = NULL, finished_at = CAST(:now AS timestamptz) WHERE {EXPIRED} "
+    "RETURNING id"
 )
 
 
@@ -70,15 +74,25 @@ async def _state(session: AsyncSession, session_id: uuid.UUID, now: datetime) ->
     return str(found.state), bool(found.expired)
 
 
-async def require_active_session(session_id: uuid.UUID, session: SessionDep, now: NowDep) -> None:
+async def require_active_session(
+    session_id: uuid.UUID,
+    session: SessionDep,
+    now: NowDep,
+    transcriber: Annotated[StreamingTranscriber, Depends(get_transcriber)],
+) -> None:
     """Refuse an unknown session (`not_found`) and one that is not active (`invalid_state`).
 
     A session whose time has run out is not active, even before a request has
-    marked it completed.
+    marked it completed. A refusal first discards the audio of every answer
+    the session still holds: a session that is not active keeps none.
     """
-    state, expired = await _state(session, session_id, now)
-    if state != "active" or expired:
-        raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
+    try:
+        state, expired = await _state(session, session_id, now)
+        if state != "active" or expired:
+            raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
+    except ApiError:
+        await buffers.close(transcriber, session_id)
+        raise
 
 
 async def require_stored_active_session(
@@ -111,7 +125,10 @@ async def require_finalizable_session(
         raise ApiError(ErrorCode.INVALID_STATE, "The interview session is not active.")
 
 
-async def settle_expired_sessions(session: AsyncSession, now: datetime) -> int:
-    """Mark every session whose time has run out completed, in one statement. Not committed."""
+async def settle_expired_sessions(session: AsyncSession, now: datetime) -> tuple[uuid.UUID, ...]:
+    """Mark every session whose time has run out completed, in one statement. Not committed.
+
+    Returns their ids, so the caller can discard their audio once it commits.
+    """
     result = await session.execute(_SETTLE, {"now": now})
-    return int(getattr(result, "rowcount", 0) or 0)
+    return tuple(result.scalars())

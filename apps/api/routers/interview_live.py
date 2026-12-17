@@ -15,6 +15,12 @@ inserted, and a session finished or expired, only under `SELECT … FOR
 UPDATE`, so a report holds every answer saved before it and none is saved
 after it. The unique constraints on (session, seq) and (session, answer_id)
 are the last line, and a violation of either returns the stored turn.
+
+A session that stops (paused, finished, expired or deleted) discards the
+audio of every answer it still holds once the change is committed
+(`interview_live_buffers`), and a database failure on a route that saves an
+answer, a checkpoint or a report answers `internal_error` without the bound
+values (`interview_live_failures`; retention audit, brief 60).
 """
 
 from __future__ import annotations
@@ -34,6 +40,8 @@ from sqlalchemy.exc import IntegrityError
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.routers import interview_live_buffers as buffers
+from apps.api.routers.interview_live_failures import database_failures
 from apps.api.routers.interview_live_guard import (
     NowDep,
     require_finalizable_session,
@@ -77,6 +85,8 @@ log = structlog.get_logger(__name__)
 
 
 TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
+#: On every route that saves an answer, a checkpoint or a report.
+_SAVES = Depends(database_failures)
 
 _LOCKS: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 
@@ -153,6 +163,12 @@ def _require_active(row: InterviewLiveSession) -> None:
         raise ApiError(ErrorCode.INVALID_STATE, f"The interview session is {row.state}.")
 
 
+async def _stop_audio(transcriber: StreamingTranscriber, row: InterviewLiveSession) -> None:
+    """Discard every answer buffer of a session that is no longer active. After the commit."""
+    if row.state != "active":
+        await buffers.close(transcriber, row.id, store.checkpoint_of(row).open_answer_id)
+
+
 async def _view(db: SessionDep, row: InterviewLiveSession, now: datetime) -> SessionView:
     return store.session_view(row, await store.turns_of(db, row.id), now)
 
@@ -196,10 +212,11 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
     return store.session_view(row, [], now)
 
 
-@router.get("/sessions", response_model=SessionPage)
+@router.get("/sessions", response_model=SessionPage, dependencies=[_SAVES])
 async def list_sessions(
     db: SessionDep,
     now: NowDep,
+    transcriber: TranscriberDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> SessionPage:
@@ -210,20 +227,25 @@ async def list_sessions(
     settled = await settle_expired_sessions(db, now)
     if settled:
         await db.commit()
-        log.info("interview_live_expired", sessions=settled)
+        log.info("interview_live_expired", sessions=len(settled))
+        for settled_id in settled:
+            await buffers.close(transcriber, settled_id)
     items, next_cursor = await store.page_sessions(db, limit, position)
     return SessionPage(items=tuple(items), next_cursor=next_cursor)
 
 
-@router.get("/sessions/{session_id}", response_model=SessionView)
-async def get_session(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> SessionView:
+@router.get("/sessions/{session_id}", response_model=SessionView, dependencies=[_SAVES])
+async def get_session(
+    session_id: uuid.UUID, db: SessionDep, now: NowDep, transcriber: TranscriberDep
+) -> SessionView:
     row = await _load(db, session_id)
     if await _settle(db, row, now):
         await db.commit()
+        await _stop_audio(transcriber, row)
     return await _view(db, row, now)
 
 
-@router.delete("/sessions/{session_id}", status_code=204)
+@router.delete("/sessions/{session_id}", status_code=204, dependencies=[_SAVES])
 async def delete_session(
     session_id: uuid.UUID, db: SessionDep, transcriber: TranscriberDep
 ) -> Response:
@@ -231,28 +253,35 @@ async def delete_session(
     open_answer = store.checkpoint_of(row).open_answer_id
     await store.delete_session(db, row.id)
     await db.commit()
-    if open_answer is not None:
-        # Audio still buffered for an answer that can no longer be finalized.
-        await asyncio.to_thread(transcriber.discard, session_id, open_answer)
+    # Audio still buffered for answers that can no longer be finalized.
+    await buffers.close(transcriber, session_id, open_answer)
     log.info("interview_live_deleted", session_id=str(session_id))
     return Response(status_code=204)
 
 
-@router.put("/sessions/{session_id}/checkpoint", response_model=SessionView)
+@router.put("/sessions/{session_id}/checkpoint", response_model=SessionView, dependencies=[_SAVES])
 async def save_checkpoint(
-    session_id: uuid.UUID, body: Checkpoint, db: SessionDep, now: NowDep
+    session_id: uuid.UUID,
+    body: Checkpoint,
+    db: SessionDep,
+    now: NowDep,
+    transcriber: TranscriberDep,
 ) -> SessionView:
     row = await _load(db, session_id, lock=True)
-    await _settle(db, row, now, locked=True)
+    settled = await _settle(db, row, now, locked=True)
     row.checkpoint = body.model_dump(mode="json")
     await db.commit()
+    if settled:
+        await _stop_audio(transcriber, row)
     return await _view(db, row, now)
 
 
-@router.get("/sessions/{session_id}/report", response_model=SessionReport)
-async def get_report(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> SessionReport:
+@router.get("/sessions/{session_id}/report", response_model=SessionReport, dependencies=[_SAVES])
+async def get_report(
+    session_id: uuid.UUID, db: SessionDep, now: NowDep, transcriber: TranscriberDep
+) -> SessionReport:
     row = await _load(db, session_id)
-    changed = await _settle(db, row, now)
+    settled = changed = await _settle(db, row, now)
     if row.state != "completed":
         raise ApiError(ErrorCode.INVALID_STATE, "The report is built when the session finishes.")
     if row.report is None:  # settled by the history list, which writes no report
@@ -262,6 +291,8 @@ async def get_report(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Sess
             changed = True
     if changed:
         await db.commit()
+    if settled:
+        await _stop_audio(transcriber, row)
     return SessionReport.model_validate(row.report)
 
 
@@ -366,13 +397,14 @@ async def _plan(
 
 
 async def _locked_open(
-    db: SessionDep, session_id: uuid.UUID, now: datetime
+    db: SessionDep, session_id: uuid.UUID, now: datetime, transcriber: StreamingTranscriber
 ) -> InterviewLiveSession:
     """The session under its row lock, settled; refused when it has finished."""
     row = await _load(db, session_id, lock=True)
     await _settle(db, row, now, locked=True)
     if row.state == "completed":
         await db.commit()  # keep the settling; release the lock
+        await _stop_audio(transcriber, row)
         raise ApiError(ErrorCode.INVALID_STATE, "The interview session is completed.")
     return row
 
@@ -380,13 +412,16 @@ async def _locked_open(
 @router.post(
     "/sessions/{session_id}/next",
     response_model=InterviewerTurn,
-    dependencies=[Depends(require_stored_active_session)],
+    dependencies=[Depends(require_stored_active_session), _SAVES],
 )
-async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> InterviewerTurn:
+async def next_turn(
+    session_id: uuid.UUID, db: SessionDep, now: NowDep, transcriber: TranscriberDep
+) -> InterviewerTurn:
     async with _session_lock(session_id):
         row = await _load(db, session_id)
         if await _settle(db, row, now):
             await db.commit()
+            await _stop_audio(transcriber, row)
         _require_active(row)
         turns = await store.turns_of(db, row.id)
         pending = store.pending_question(turns)
@@ -396,7 +431,7 @@ async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Inter
         await db.commit()
         # A turn is inserted only under the row lock. Paused meanwhile is fine:
         # the turn waits as the pending question.
-        row = await _locked_open(db, session_id, now)
+        row = await _locked_open(db, session_id, now, transcriber)
         turns = await store.turns_of(db, row.id)
         pending = store.pending_question(turns)
         if pending is not None:  # another worker asked first
@@ -428,9 +463,13 @@ async def next_turn(session_id: uuid.UUID, db: SessionDep, now: NowDep) -> Inter
         return store.interviewer_turn(turn)
 
 
-@router.post("/sessions/{session_id}/{action}", response_model=SessionView)
+@router.post("/sessions/{session_id}/{action}", response_model=SessionView, dependencies=[_SAVES])
 async def act(
-    session_id: uuid.UUID, action: SessionAction, db: SessionDep, now: NowDep
+    session_id: uuid.UUID,
+    action: SessionAction,
+    db: SessionDep,
+    now: NowDep,
+    transcriber: TranscriberDep,
 ) -> SessionView:
     row = await _load(db, session_id, lock=True)
     await _settle(db, row, now, locked=True)
@@ -439,6 +478,7 @@ async def act(
         after = engine.act(clock, action, now)
     except engine.InvalidEdge as exc:
         await db.commit()
+        await _stop_audio(transcriber, row)  # settled as expired, or already stopped
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     if after is not clock:
         if after.state == "completed":
@@ -447,6 +487,7 @@ async def act(
             store.apply_clock(row, after)
         log.info("interview_live_action", session_id=str(row.id), action=action, state=after.state)
     await db.commit()
+    await _stop_audio(transcriber, row)
     return await _view(db, row, now)
 
 
@@ -577,8 +618,9 @@ async def _save_answer(
     body: AnswerFinalize,
     parts: _Parts,
     now: datetime,
-) -> tuple[CandidateTurn, bool]:
-    """Insert the answer under the session's row lock. True when it is new.
+) -> tuple[CandidateTurn, bool, bool]:
+    """Insert the answer under the session's row lock: the turn, whether it is new,
+    and whether saving it stopped the session (the closing answer, or time ran out).
 
     Finish, pause and expiry take the same lock, so either they wait and the
     report holds this answer, or they came first and the answer is refused
@@ -590,7 +632,7 @@ async def _save_answer(
     stored = await store.answer_turn(db, row.id, answer_id)
     if stored is not None:
         await db.commit()
-        return _same_answer(stored, body), False
+        return _same_answer(stored, body), False, False
     if row.state != "active":  # paused or finished while it was transcribed
         await db.commit()
         raise ApiError(
@@ -618,15 +660,17 @@ async def _save_answer(
     db.add(turn)
     if question.kind == "closing":
         clock = engine.act(store.clock_of(row), "finish", now)
-        return await _commit_answer(db, turn, body, lambda: _finish(db, row, clock)), True
+        return await _commit_answer(db, turn, body, lambda: _finish(db, row, clock)), True, True
     _step_difficulty(row, style, plain, text)
-    return await _commit_answer(db, turn, body, lambda: _settle(db, row, now, locked=True)), True
+    expires = _expired(row, now) is not None  # read before the commit: a recovery expires `row`
+    saved = await _commit_answer(db, turn, body, lambda: _settle(db, row, now, locked=True))
+    return saved, True, expires
 
 
 @router.post(
     "/sessions/{session_id}/answers/{answer_id}/finalize",
     response_model=CandidateTurn,
-    dependencies=[Depends(require_finalizable_session)],
+    dependencies=[Depends(require_finalizable_session), _SAVES],
 )
 async def finalize_answer(
     session_id: uuid.UUID,
@@ -647,9 +691,12 @@ async def finalize_answer(
         await db.commit()  # no transaction or lock is held while whisper runs
         started = perf_counter()
         heard = await _transcribe(transcriber, session_id, answer_id)
+        buffers.forget(session_id, answer_id)  # the transcriber closed it
         transcribe_ms = round((perf_counter() - started) * 1000)
         parts = _answer_parts(heard, body.text)
-        saved, is_new = await _save_answer(db, session_id, answer_id, body, parts, now)
+        saved, is_new, stopped = await _save_answer(db, session_id, answer_id, body, parts, now)
+        if stopped:
+            await buffers.close(transcriber, session_id)
         if is_new:
             log.info(
                 "interview_live_answer",
@@ -666,13 +713,16 @@ async def finalize_answer(
         return saved
 
 
-@router.patch("/sessions/{session_id}/turns/{seq}", response_model=CandidateTurn)
+@router.patch(
+    "/sessions/{session_id}/turns/{seq}", response_model=CandidateTurn, dependencies=[_SAVES]
+)
 async def correct_turn(
     session_id: uuid.UUID,
     seq: Annotated[int, Path(ge=0)],
     body: TurnCorrection,
     db: SessionDep,
     now: NowDep,
+    transcriber: TranscriberDep,
 ) -> CandidateTurn:
     """Replace an answer's transcript. Measured notes stay; rule notes are read again.
 
@@ -680,7 +730,7 @@ async def correct_turn(
     reviewed again."""
     async with _session_lock(session_id):
         row = await _load(db, session_id, lock=True)
-        await _settle(db, row, now, locked=True)
+        settled = await _settle(db, row, now, locked=True)
         turns = await store.turns_of(db, row.id)
         target = next((t for t in turns if t.seq == seq), None)
         if target is None:
@@ -700,5 +750,7 @@ async def correct_turn(
         if row.state == "completed":
             row.report = _report(row, turns).model_dump(mode="json")
         await db.commit()
+        if settled:
+            await _stop_audio(transcriber, row)
         log.info("interview_live_corrected", session_id=str(row.id), seq=seq, chars=len(text))
         return store.candidate_turn(target)
