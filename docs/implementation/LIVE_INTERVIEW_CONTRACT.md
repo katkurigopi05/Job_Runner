@@ -627,7 +627,7 @@ The types are in `packages/interview/live/insight_contracts.py`, and `LiveDelive
   - It covers completed live sessions only.
   - `trend` is the last 30 sessions, oldest first.
   - `weakest` lists at most 3 categories, and appears only after `MIN_ANSWERS_FOR_WEAKNESS` answers.
-  - STAR coverage reuses the Coach's rules reading (`coach_categories`).
+  - STAR coverage reuses the live notes' rules reading (`live/notes.py`, `STAR_PARTS`).
 - `GET /interview/questions?type=&topic=&difficulty=&q=&limit=&offset=` → `BankPage`
   - It reads the fixed bank only, never plan, résumé or posting questions.
   - `times_answered` and `last_answered_at` come from the live turns' `question_key`.
