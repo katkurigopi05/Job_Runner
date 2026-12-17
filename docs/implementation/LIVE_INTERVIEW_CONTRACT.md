@@ -582,3 +582,15 @@ Three rounds of probes found protected topics and invented premises slipping pas
   - `_NoteDraft` has no `evidence` field, and the prompt no longer offers one.
   - A note that carries one, even `null`, is refused under the strict schema.
   - A stored note is the category, the status and the vetted phrase. No vetted phrase is doubted by `doubtful_reason` (a test holds it).
+
+### Review 66 decisions (lead, 2026-12-17)
+
+- **Contacts are read once per review request (finding 2).**
+  - The POST reads the contact list once, under the session lock. It builds every approved answer's transport string from that snapshot, checks each revision against it, and sends exactly those strings.
+  - A contact added while that request's calls are running does not change them. The owner approved those exact strings with that name visible.
+  - The next preview or POST uses the new list.
+  - This is the guarantee. It is not a per-call re-read.
+- **Notes are checked when read as well as when written (finding 1).**
+  - When a model note is read back (report, transcript or history), it is reduced to its category, status and vetted phrase. Anything else in it is dropped.
+  - Live interview data has never reached the owner's database (it is still at `d4f6a8c0e2b1`), so no stored rows need migrating. The read-side check covers test, scratch and restored data.
+- **Review masking works on field values (finding 3).** It masks the answer and question values, not the serialized JSON, so a contact name that matches a key ("Answer", "Question") can't break the prompt. The approved string is still sent unchanged.

@@ -1,15 +1,5 @@
 """The live interview's state machine, clock, choice of next turn and difficulty.
 
-Pure apart from `posting_questions`, the only function that leaves the machine
-during an interview. It runs once, at the start, only when the owner ticked
-remote AI and started from an application, and sends what `REMOTE_DISCLOSURE`
-lists: the posting's title and description. No answer leaves the machine
-during an interview: follow-ups are worded by the local templates (owner,
-2026-12-15). Reviewing answers afterwards is the owner's choice, answer by
-answer (`review.py`). A posting question is kept only in one of four fixed
-shapes with no doubt about §2.2 (`allowed_posting_question`, review 53);
-`allowed_followup`, `flag_reason`, `doubtful_reason` and `shareable_question`
-serve the review. They live in `protected.py` and are re-exported here.
 Readiness reads the local configuration and contacts nothing
 (`kaggle_configuration`).
 
@@ -21,14 +11,10 @@ at it (`expire`).
 
 from __future__ import annotations
 
-import asyncio
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal
-
-from pydantic import BaseModel, Field
 
 from packages.interview.live.contracts import (
     Difficulty,
@@ -46,7 +32,6 @@ from packages.interview.live.notes import (
     word_count,
 )
 from packages.interview.live.protected import allowed_followup as allowed_followup
-from packages.interview.live.protected import allowed_posting_question as allowed_posting_question
 from packages.interview.live.protected import doubtful_reason as doubtful_reason
 from packages.interview.live.protected import flag_reason as flag_reason
 from packages.interview.live.protected import shareable_question as shareable_question
@@ -63,12 +48,8 @@ from packages.interview.live.questions import (
     phrase_followup,
     phrase_question,
 )
-from packages.llm.audit import AuditUnavailable
 from packages.llm.kaggle import KaggleProvider, connection_path, read_connection
-from packages.llm.privacy import protect_provider
 from packages.llm.provider import LLMError, LLMProvider
-from packages.llm.quota import QuotaExceeded
-from packages.llm.structured import StructuredOutputError, complete_structured
 
 #: Under this many seconds left, `next` asks the closing question.
 CLOSING_WINDOW_S = 90.0
@@ -80,13 +61,6 @@ ADAPTIVE_START: Level = "medium"
 STEP_AFTER = 2
 #: The audit trail's name for this feature's remote calls.
 AUDIT_TASK = "interview_live"
-#: How long the posting call may take before the bank is used instead.
-REMOTE_TIMEOUT_S = 20.0
-#: Questions written from the posting: how many are kept, and how much is sent.
-MAX_POSTING_QUESTIONS = 3
-MAX_POSTING_TITLE_CHARS = 300
-MAX_POSTING_DESCRIPTION_CHARS = 8000
-POSTING_MAX_TOKENS = 400
 #: Interview types whose every question asks what came of the work.
 OUTCOME_TYPES: frozenset[InterviewType] = frozenset(
     {"behavioral", "project_deep_dive", "leadership"}
@@ -106,13 +80,6 @@ REMOTE_DISCLOSURE = RemoteDisclosure(
         "recruiter mail",
     ),
 )
-
-#: Remote failures after which the bank's questions are used.
-REMOTE_FAILURES = (LLMError, AuditUnavailable, QuotaExceeded, TimeoutError)
-
-
-class UnusableReply(Exception):
-    """Kaggle answered, but with no usable interview question."""
 
 
 class InvalidEdge(Exception):
@@ -563,61 +530,6 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 def kaggle_provider() -> LLMProvider:
     """The owner's Kaggle notebook, audited as this feature. Raises LLMError when unset."""
     return KaggleProvider(audit_task=AUDIT_TASK)
-
-
-_POSTING_SYSTEM = (
-    "You are preparing a mock job interview from a job posting. Write up to three "
-    "interview questions about the work this posting describes. Each must be one "
-    "sentence of at most 25 words that begins with exactly one of: How would you, What "
-    "would you, How do you approach, or Describe how you would. Use no commas, dashes or "
-    "dates. Ask what the candidate would do in this role; never refer to anything the "
-    "candidate did, has, holds or said. Never ask about pay, salary, benefits, work "
-    "authorization, permits, visas, sponsorship, employment status or past employers, "
-    "even when the posting mentions them."
-)
-
-
-class PostingQuestions(BaseModel):
-    #: Bounded loosely here; `allowed_posting_question` decides what may be asked.
-    questions: list[str] = Field(max_length=10)
-
-
-async def posting_questions(title: str, description: str) -> tuple[str, ...]:
-    """Up to MAX_POSTING_QUESTIONS questions from the posting's title and description.
-
-    Sends those two fields and nothing else: no résumé, plan, profile or
-    answer. Each question must pass `allowed_posting_question` (review 53):
-    one of four fixed shapes, nothing about the candidate's past, and no
-    doubt about pay, work authorization or employment history, even when the
-    posting mentions them. Raises one of REMOTE_FAILURES when Kaggle does not answer,
-    and UnusableReply when its answer is malformed or holds no usable
-    question; the caller falls back to the bank either way.
-    """
-    provider = protect_provider(kaggle_provider())
-    sent = {
-        "title": " ".join(title.split())[:MAX_POSTING_TITLE_CHARS],
-        "description": description[:MAX_POSTING_DESCRIPTION_CHARS],
-    }
-    try:
-        async with asyncio.timeout(REMOTE_TIMEOUT_S):
-            result = await complete_structured(
-                provider,
-                json.dumps(sent, ensure_ascii=False),
-                PostingQuestions,
-                system=_POSTING_SYSTEM,
-                max_retries=0,
-                max_tokens=POSTING_MAX_TOKENS,
-            )
-    except StructuredOutputError:
-        raise UnusableReply("not a list of questions") from None
-    kept = dict.fromkeys(
-        line
-        for line in (" ".join(q.split()) for q in result.questions)
-        if allowed_posting_question(line)
-    )
-    if not kept:
-        raise UnusableReply("no usable question")
-    return tuple(kept)[:MAX_POSTING_QUESTIONS]
 
 
 def kaggle_configuration() -> str:

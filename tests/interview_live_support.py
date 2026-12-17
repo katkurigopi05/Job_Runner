@@ -278,14 +278,12 @@ POSTING_DESCRIPTION = (
 
 
 async def owner_material_with_posting(
-    live: Live, description: str | None = POSTING_DESCRIPTION
+    live: Live, description: str | None = POSTING_DESCRIPTION, *, title: str = POSTING_TITLE
 ) -> dict[str, uuid.UUID]:
     """The owner's material, its application now pointing at a posting."""
     ids = await owner_material(live)
     async with live.maker() as session:
-        row = Posting(
-            url="https://example.com/job", title=POSTING_TITLE, description_raw=description
-        )
+        row = Posting(url="https://example.com/job", title=title, description_raw=description)
         session.add(row)
         await session.flush()
         application = await session.get(Application, ids["application"])

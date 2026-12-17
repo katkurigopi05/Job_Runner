@@ -327,19 +327,16 @@ async def missing_reference(db: AsyncSession, config: SessionCreate) -> str | No
 
 
 async def posting_text(db: AsyncSession, application_id: uuid.UUID) -> tuple[str, str] | None:
-    """The application's posting title and description, or None without a description.
-
-    These two columns are all the posting questions send (`engine.posting_questions`).
-    """
+    """The application's posting title and description, if it has a posting."""
     query = (
         select(Posting.title, Posting.description_raw)
         .join(Application, Application.posting_id == Posting.id)
         .where(Application.id == application_id)
     )
     found = (await db.execute(query)).one_or_none()
-    if found is None or not (found.description_raw or "").strip():
+    if found is None:
         return None
-    return found.title or "", found.description_raw
+    return found.title or "", found.description_raw or ""
 
 
 async def plan_progress(db: AsyncSession, config: SessionCreate) -> dict[str, Any] | None:
