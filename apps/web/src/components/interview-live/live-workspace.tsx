@@ -578,6 +578,14 @@ export function LiveInterviewWorkspace() {
       setSession(paused);
       setElapsedS(paused.elapsed_s);
       setRemainingS(paused.remaining_s);
+      const qSeq = current.currentQuestionSeq;
+      const saved =
+        qSeq !== null && paused.turns.some((t) => "answer_id" in t && t.question_seq === qSeq);
+      if (current.phase === "TRANSCRIBING" && !saved) {
+        setAudioGapNotice(
+          "Your answer in progress was discarded when you paused. You can answer again after resuming.",
+        );
+      }
     } catch (err) {
       if (runTokenRef.current !== token) return;
       dispatch({

@@ -265,7 +265,8 @@ describe("pause and resume from every phase", () => {
         type: "RESUME",
         openAnswerId: "ans-fallback",
       });
-      assert.equal(resumed.phase, scenario.name);
+      const expectedPhase = scenario.name === "TRANSCRIBING" ? "THINKING" : scenario.name;
+      assert.equal(resumed.phase, expectedPhase);
       assert.equal(resumed.pausedFrom, null);
       if (scenario.name === "LISTENING") {
         assert.equal(resumed.openAnswerId, "ans-fallback");
@@ -371,6 +372,44 @@ describe("pause and resume from every phase", () => {
       openAnswerId: "ans-barge-after-replay",
     });
     assert.equal(barged.openAnswerId, "ans-barge-after-replay");
+  });
+
+  test("TRANSCRIBING -> PAUSE -> late ANSWER_FINALIZED -> RESUME -> QUESTION_RECEIVED reaches LISTENING with a fresh id", () => {
+    const transcribing = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-1" },
+      { type: "END_OF_ANSWER" },
+    ]);
+    assert.equal(transcribing.phase, "TRANSCRIBING");
+
+    const paused = interviewMachineReducer(transcribing, { type: "PAUSE" });
+    assert.equal(paused.phase, "PAUSED");
+    assert.equal(paused.pausedFrom, "TRANSCRIBING");
+    assert.equal(paused.openAnswerId, null);
+
+    // Late ANSWER_FINALIZED while paused is ignored and does not overwrite pausedFrom.
+    const afterLate = interviewMachineReducer(paused, { type: "ANSWER_FINALIZED" });
+    assert.equal(afterLate.phase, "PAUSED");
+    assert.equal(afterLate.pausedFrom, "TRANSCRIBING");
+
+    const resumed = interviewMachineReducer(afterLate, {
+      type: "RESUME",
+      openAnswerId: "ans-2",
+    });
+    assert.equal(resumed.phase, "THINKING");
+    assert.equal(resumed.pausedFrom, null);
+    assert.equal(resumed.openAnswerId, null);
+
+    const listening = interviewMachineReducer(resumed, {
+      type: "QUESTION_RECEIVED",
+      questionSeq: 0,
+      speak: false,
+      openAnswerId: "ans-3",
+    });
+    assert.equal(listening.phase, "LISTENING");
+    assert.equal(listening.openAnswerId, "ans-3");
+    assert.equal(shouldCaptureAudio(listening), true);
   });
 
   test("PAUSE is ignored in IDLE, PREPARING, RECOVERING, and COMPLETED", () => {
