@@ -1,4 +1,5 @@
 // Stateful loopback mock routes for `/interview/live/*` used by Playwright E2E specs.
+import { createHash } from "node:crypto";
 
 const LIVE_READINESS = {
   whisper_model: "base.en",
@@ -149,6 +150,33 @@ function classifyLiveFlagReason(text) {
   return null;
 }
 
+function redactPreviewText(text) {
+  return text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[EMAIL]");
+}
+
+function computePreviewRevision(question, answer) {
+  const digest = createHash("sha256")
+    .update(JSON.stringify({ question, answer }))
+    .digest("hex");
+  return `rev-${digest.slice(0, 16)}`;
+}
+
+function buildPreviewItem(turn, qTurn) {
+  const rawQuestion = qTurn && qTurn.source === "bank" ? qTurn.text : null;
+  const question = rawQuestion === null ? null : redactPreviewText(rawQuestion);
+  const answer = redactPreviewText(turn.text);
+  const flagReason = classifyLiveFlagReason(turn.text);
+  return {
+    answer_id: turn.answer_id,
+    question_seq: turn.question_seq,
+    question,
+    answer,
+    revision: computePreviewRevision(question, answer),
+    flagged: flagReason !== null,
+    flag_reason: flagReason,
+  };
+}
+
 function liveBuildReviewPreview(session) {
   const questionsBySeq = new Map();
   for (const turn of session.turns) {
@@ -157,17 +185,7 @@ function liveBuildReviewPreview(session) {
   const items = [];
   for (const turn of session.turns) {
     if (!("answer_id" in turn)) continue;
-    const qTurn = questionsBySeq.get(turn.question_seq);
-    const shareableQuestion = qTurn && qTurn.source === "bank" ? qTurn.text : null;
-    const flagReason = classifyLiveFlagReason(turn.text);
-    items.push({
-      answer_id: turn.answer_id,
-      question_seq: turn.question_seq,
-      question: shareableQuestion,
-      answer: turn.text,
-      flagged: flagReason !== null,
-      flag_reason: flagReason,
-    });
+    items.push(buildPreviewItem(turn, questionsBySeq.get(turn.question_seq)));
   }
   return {
     items,
@@ -181,7 +199,12 @@ export function createLiveInterviewHandler(now) {
   let liveAudioBuffers = new Map();
   let liveClosedAnswers = new Set();
   let liveReports = new Map();
-  let liveReviewMode = { unreachable: false, delayMs: 0 };
+  let liveReviewMode = {
+    unreachable: false,
+    delayMs: 0,
+    noAdmissibleNotesAll: false,
+    noAdmissibleNotesIds: [],
+  };
 
   function reset() {
     liveSessionCounter = 0;
@@ -189,13 +212,22 @@ export function createLiveInterviewHandler(now) {
     liveAudioBuffers = new Map();
     liveClosedAnswers = new Set();
     liveReports = new Map();
-    liveReviewMode = { unreachable: false, delayMs: 0 };
+    liveReviewMode = {
+      unreachable: false,
+      delayMs: 0,
+      noAdmissibleNotesAll: false,
+      noAdmissibleNotesIds: [],
+    };
   }
 
   function setReviewMode(body) {
     liveReviewMode = {
       unreachable: Boolean(body?.unreachable),
       delayMs: Math.max(0, Number(body?.delayMs ?? 0)),
+      noAdmissibleNotesAll: Boolean(body?.noAdmissibleNotesAll),
+      noAdmissibleNotesIds: Array.isArray(body?.noAdmissibleNotesIds)
+        ? body.noAdmissibleNotesIds.map(String)
+        : [],
     };
     return liveReviewMode;
   }
@@ -474,23 +506,52 @@ export function createLiveInterviewHandler(now) {
           );
           return true;
         }
-        const rawIds = body?.answer_ids;
-        if (!Array.isArray(rawIds) || rawIds.length < 1 || rawIds.length > 100) {
-          liveError(json, "invalid_request", "Provide between 1 and 100 answer_ids to review.", 400);
+        const rawAnswers = body?.answers;
+        if (!Array.isArray(rawAnswers) || rawAnswers.length < 1 || rawAnswers.length > 100) {
+          liveError(json, "invalid_request", "Provide between 1 and 100 answers to review.", 400);
           return true;
         }
         const turnsByAnswerId = new Map();
+        const questionsBySeq = new Map();
         for (const turn of session.turns) {
+          if ("kind" in turn) questionsBySeq.set(turn.seq, turn);
           if ("answer_id" in turn) turnsByAnswerId.set(turn.answer_id, turn);
         }
-        const requestedSeqs = new Set();
-        for (const id of rawIds) {
+        const seenIds = new Set();
+        const approvedTurns = [];
+        for (const entry of rawAnswers) {
+          const id = entry?.answer_id;
+          const revision = entry?.revision;
+          if (!id || typeof revision !== "string" || revision.length === 0) {
+            liveError(
+              json,
+              "invalid_request",
+              "Each answer must include answer_id and revision.",
+              400,
+            );
+            return true;
+          }
+          if (seenIds.has(id)) {
+            liveError(json, "invalid_request", "each answer may be approved once", 400);
+            return true;
+          }
+          seenIds.add(id);
           const turn = turnsByAnswerId.get(id);
           if (!turn) {
             liveError(json, "invalid_request", `Unknown answer_id: ${id}`, 400);
             return true;
           }
-          requestedSeqs.add(turn.question_seq);
+          const current = buildPreviewItem(turn, questionsBySeq.get(turn.question_seq));
+          if (current.revision !== revision) {
+            liveError(
+              json,
+              "invalid_state",
+              "An answer changed since you previewed it; nothing was sent.",
+              409,
+            );
+            return true;
+          }
+          approvedTurns.push(turn);
         }
         if (liveReviewMode.delayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, liveReviewMode.delayMs));
@@ -505,9 +566,20 @@ export function createLiveInterviewHandler(now) {
           return true;
         }
         const report = liveReports.get(sessionId) ?? liveBuildReport(session);
-        for (const item of report.questions) {
-          if (!requestedSeqs.has(item.question_seq) || !item.answer) continue;
-          if (item.notes.some((note) => note.source === "model")) continue;
+        const noAdmissibleSet = new Set(liveReviewMode.noAdmissibleNotesIds);
+        const reviewed = [];
+        const skipped = [];
+        for (const turn of approvedTurns) {
+          const item = report.questions.find((q) => q.question_seq === turn.question_seq);
+          if (!item || !item.answer) continue;
+          if (item.notes.some((note) => note.source === "model")) {
+            skipped.push({ answer_id: turn.answer_id, reason: "already_reviewed" });
+            continue;
+          }
+          if (liveReviewMode.noAdmissibleNotesAll || noAdmissibleSet.has(turn.answer_id)) {
+            skipped.push({ answer_id: turn.answer_id, reason: "no_admissible_notes" });
+            continue;
+          }
           item.notes = [
             ...item.notes,
             {
@@ -530,10 +602,13 @@ export function createLiveInterviewHandler(now) {
                 "Open with the impact, explain how you isolated the cause, and end with the verified metric.",
             },
           ];
+          reviewed.push(turn.answer_id);
         }
-        report.used_remote_ai = true;
+        if (reviewed.length > 0) {
+          report.used_remote_ai = true;
+        }
         liveReports.set(sessionId, report);
-        json(report);
+        json({ report, reviewed, skipped });
         return true;
       }
 

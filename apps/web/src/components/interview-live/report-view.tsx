@@ -22,16 +22,20 @@ import {
 import {
   DEFAULT_REVIEW_DISCLOSURE,
   FLAG_REASON_LABELS,
+  REVIEW_SKIP_LABELS,
   allAnswersReviewed,
   formatSendAnswersLabel,
   hasModelReviewNotes,
   initialSelectedAnswerIds,
   isPreviewItemReviewed,
-  orderedSelectedAnswerIds,
+  orderedApprovedAnswers,
   partitionQuestionNotes,
+  submitApprovedReview,
   toggleAnswerSelection,
   type ReviewPreview,
   type ReviewRequest,
+  type ReviewResult,
+  type ReviewSkipReason,
 } from "@/lib/interview-live-review";
 
 const STATUS_VARIANT: Record<EvaluationNote["status"], "go" | "attn" | "stop" | "wait"> = {
@@ -117,15 +121,17 @@ export function ReportView({
   error: string | null;
   onReportUpdated?: (report: SessionReport) => void;
   onFetchPreview?: (sessionId: string) => Promise<ReviewPreview>;
-  onRequestReview?: (sessionId: string, payload: ReviewRequest) => Promise<SessionReport>;
+  onRequestReview?: (sessionId: string, payload: ReviewRequest) => Promise<ReviewResult>;
   onStartNew: () => void;
 }) {
   const [preview, setPreview] = useState<ReviewPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [locallyReviewedIds, setLocallyReviewedIds] = useState<Set<string>>(() => new Set());
+  const [doneAnswerIds, setDoneAnswerIds] = useState<Set<string>>(() => new Set());
+  const [skipReasons, setSkipReasons] = useState<Record<string, ReviewSkipReason>>({});
   const [reviewing, setReviewing] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
@@ -140,7 +146,9 @@ export function ReportView({
     setPreviewLoading(false);
     setPreviewError(null);
     setSelectedIds([]);
-    setLocallyReviewedIds(new Set());
+    setDoneAnswerIds(new Set());
+    setSkipReasons({});
+    setReviewNotice(null);
     setReviewError(null);
   }, [reportSessionId]);
 
@@ -186,13 +194,13 @@ export function ReportView({
     allAnswersReviewed(report) ||
     (preview !== null &&
       preview.items.length > 0 &&
-      preview.items.every((item) => isPreviewItemReviewed(item, report, locallyReviewedIds)));
+      preview.items.every((item) => isPreviewItemReviewed(item, report, doneAnswerIds)));
   const remoteAvailable = Boolean(readiness?.remote_available);
   const reviewDisclosure =
     preview?.disclosure ?? readiness?.review_disclosure ?? DEFAULT_REVIEW_DISCLOSURE;
 
-  const activeAnswerIds = preview
-    ? orderedSelectedAnswerIds(preview.items, selectedIds, report, locallyReviewedIds)
+  const approvedAnswers = preview
+    ? orderedApprovedAnswers(preview.items, selectedIds, report, doneAnswerIds)
     : [];
 
   async function handleOpenPreview() {
@@ -200,12 +208,14 @@ export function ReportView({
     const targetSessionId = report.session_id;
     setPreviewLoading(true);
     setPreviewError(null);
+    setReviewNotice(null);
     setReviewError(null);
     try {
       const loaded = await onFetchPreview(targetSessionId);
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
       setPreview(loaded);
-      setSelectedIds(initialSelectedAnswerIds(loaded.items, report, locallyReviewedIds));
+      setSkipReasons({});
+      setSelectedIds(initialSelectedAnswerIds(loaded.items, report, doneAnswerIds));
     } catch (err) {
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
       setPreviewError(
@@ -221,35 +231,52 @@ export function ReportView({
   }
 
   async function handleSendSelected() {
-    if (!report || !preview || activeAnswerIds.length === 0 || !remoteAvailable || inFlightRef.current) {
+    if (
+      !report ||
+      !preview ||
+      approvedAnswers.length === 0 ||
+      !remoteAvailable ||
+      inFlightRef.current
+    ) {
       return;
     }
     const targetSessionId = report.session_id;
-    const sendingIds = activeAnswerIds.slice();
     inFlightRef.current = true;
     setReviewing(true);
+    setReviewNotice(null);
     setReviewError(null);
     try {
-      const updated = await onRequestReview(targetSessionId, {
-        consent: true,
-        answer_ids: sendingIds,
+      const outcome = await submitApprovedReview({
+        sessionId: targetSessionId,
+        approvedAnswers,
+        previousItems: preview.items,
+        report,
+        doneIds: doneAnswerIds,
+        selectedIds,
+        skipReasons,
+        requestReview: onRequestReview,
+        fetchPreview: onFetchPreview,
       });
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
-      const sentSet = new Set(sendingIds);
-      setLocallyReviewedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of sendingIds) next.add(id);
-        return next;
-      });
-      setSelectedIds((prev) => prev.filter((id) => !sentSet.has(id)));
-      onReportUpdated?.(updated);
-    } catch (err) {
-      if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) return;
-      setReviewError(
-        err instanceof InterviewLiveApiError && err.message
-          ? err.message
-          : "Could not reach your Kaggle notebook. Nothing was saved.",
-      );
+      if (outcome.kind === "ok") {
+        setDoneAnswerIds(outcome.nextDoneIds);
+        setSelectedIds(outcome.nextSelectedIds);
+        setSkipReasons(outcome.nextSkipReasons);
+        setReviewNotice(outcome.notice);
+        onReportUpdated?.(outcome.result.report);
+      } else if (outcome.kind === "stale") {
+        setPreview(outcome.preview);
+        setSelectedIds(outcome.nextSelectedIds);
+        setSkipReasons({});
+        setReviewError(outcome.message);
+      } else if (outcome.kind === "stale_reload_failed") {
+        setPreview(null);
+        setSelectedIds([]);
+        setSkipReasons({});
+        setReviewError(outcome.message);
+      } else {
+        setReviewError(outcome.message);
+      }
     } finally {
       inFlightRef.current = false;
       if (mountedRef.current && activeSessionIdRef.current === targetSessionId) {
@@ -331,6 +358,12 @@ export function ReportView({
           </p>
         ) : null}
 
+        {!preview && reviewError ? (
+          <p role="alert" className="aside aside-stop py-1 text-sm text-stop">
+            {reviewError}
+          </p>
+        ) : null}
+
         {!preview ? (
           <div className="space-y-3">
             {everyAnswerDone ? (
@@ -402,14 +435,15 @@ export function ReportView({
             ) : (
               <div className="space-y-3" aria-label="Answers to approve for Kaggle review">
                 {preview.items.map((item, idx) => {
-                  const isDone = isPreviewItemReviewed(item, report, locallyReviewedIds);
+                  const isDone = isPreviewItemReviewed(item, report, doneAnswerIds);
                   const isChecked = !isDone && selectedIds.includes(item.answer_id);
+                  const skipReason = skipReasons[item.answer_id];
                   const flagLabel = item.flag_reason
                     ? FLAG_REASON_LABELS[item.flag_reason]
                     : "flagged for your review";
                   return (
                     <div
-                      key={item.answer_id}
+                      key={`${item.answer_id}:${item.revision}`}
                       data-testid={`review-preview-item-${item.answer_id}`}
                       className="rounded-xl border border-rule bg-paper p-3.5 space-y-2"
                     >
@@ -439,15 +473,23 @@ export function ReportView({
                         </span>
                       </label>
 
+                      {!isDone && skipReason === "no_admissible_notes" ? (
+                        <p className="pl-6 text-xs text-attn-text">
+                          {REVIEW_SKIP_LABELS.no_admissible_notes}
+                        </p>
+                      ) : null}
+
                       <div className="pl-6 space-y-2 text-xs">
                         <div>
                           <p className="text-ink-faint">Question</p>
-                          <p className={item.question ? "text-ink" : "italic text-ink-soft"}>
+                          <p className={item.question ? "whitespace-pre-wrap text-ink" : "italic text-ink-soft"}>
                             {item.question ?? "question stays on this Mac"}
                           </p>
                         </div>
                         <div>
-                          <p className="text-ink-faint">Exact answer text</p>
+                          <p className="text-ink-faint">
+                            Exact answer text (sent as shown, with contact details masked)
+                          </p>
                           <p className="whitespace-pre-wrap text-sm text-ink">{item.answer}</p>
                         </div>
                       </div>
@@ -460,6 +502,12 @@ export function ReportView({
             {reviewing ? (
               <p role="status" aria-live="polite" className="aside aside-attn py-1 text-sm text-ink">
                 Sending selected answers to your Kaggle notebook…
+              </p>
+            ) : null}
+
+            {reviewNotice ? (
+              <p role="status" aria-live="polite" className="aside py-1 text-sm text-ink-soft">
+                {reviewNotice}
               </p>
             ) : null}
 
@@ -479,13 +527,13 @@ export function ReportView({
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 variant="default"
-                disabled={activeAnswerIds.length === 0 || reviewing || !remoteAvailable}
+                disabled={approvedAnswers.length === 0 || reviewing || !remoteAvailable}
                 aria-describedby="kaggle-review-disclosure"
                 onClick={() => void handleSendSelected()}
               >
                 {reviewing
                   ? "Sending to Kaggle…"
-                  : formatSendAnswersLabel(activeAnswerIds.length)}
+                  : formatSendAnswersLabel(approvedAnswers.length)}
               </Button>
               <Button
                 variant="secondary"
