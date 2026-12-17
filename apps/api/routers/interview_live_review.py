@@ -40,7 +40,6 @@ from pydantic import BeforeValidator
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.routers.interview_live import (
-    _cached_report,
     _report,
     _session_lock,
     _stored_report,
@@ -120,11 +119,6 @@ async def _candidates(
             ErrorCode.INTERNAL_ERROR,
             "An answer could not be masked to one fixed text, so nothing was shown or sent.",
         ) from None
-
-
-def _current_report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> SessionReport:
-    """The stored report, or one rebuilt when its notes do not read back unchanged."""
-    return _cached_report(row) or _report(row, turns)
 
 
 @router.get("/sessions/{session_id}/review/preview", response_model=ReviewPreview)
