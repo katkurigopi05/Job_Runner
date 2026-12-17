@@ -5,6 +5,8 @@
  * executes it directly with type stripping.
  */
 
+import type { LiveDelivery } from "@/lib/interview-live-insights";
+
 export type Phase =
   | "IDLE"
   | "PREPARING"
@@ -26,6 +28,7 @@ export interface PartialState {
   text: string;
   stableText: string;
   audioS: number;
+  live?: LiveDelivery | null;
 }
 
 export interface RecoveryPlan {

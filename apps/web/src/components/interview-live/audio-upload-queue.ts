@@ -11,12 +11,15 @@
  * Kept free of runtime imports so Node's native test runner executes it directly.
  */
 
+import type { LiveDelivery } from "@/lib/interview-live-insights";
+
 export interface QueuedPartial {
   answer_id: string;
   seq: number;
   text: string;
   stable_text: string;
   audio_s: number;
+  live?: LiveDelivery | null;
 }
 
 export interface UploadChunkCallbacks {

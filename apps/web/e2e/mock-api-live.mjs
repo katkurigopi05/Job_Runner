@@ -199,6 +199,8 @@ export function createLiveInterviewHandler(now) {
   let liveAudioBuffers = new Map();
   let liveClosedAnswers = new Set();
   let liveReports = new Map();
+  let practiceQueues = new Map();
+  let liveDeliveryProvider = null;
   let liveReviewMode = {
     unreachable: false,
     delayMs: 0,
@@ -212,6 +214,7 @@ export function createLiveInterviewHandler(now) {
     liveAudioBuffers = new Map();
     liveClosedAnswers = new Set();
     liveReports = new Map();
+    practiceQueues = new Map();
     liveReviewMode = {
       unreachable: false,
       delayMs: 0,
@@ -230,6 +233,44 @@ export function createLiveInterviewHandler(now) {
         : [],
     };
     return liveReviewMode;
+  }
+
+  function setLiveDeliveryProvider(provider) {
+    liveDeliveryProvider = provider;
+  }
+
+  function createPracticeSession({ questions, difficulty = "adaptive", durationMinutes = 15 }) {
+    liveSessionCounter += 1;
+    const id = `00000000-0000-4000-8500-${String(liveSessionCounter).padStart(12, "0")}`;
+    const first = questions[0];
+    const createdAt = new Date(Date.parse(now) + liveSessionCounter * 1000).toISOString();
+    const session = {
+      id,
+      config: {
+        interview_type: first?.interview_type ?? "behavioral",
+        difficulty,
+        duration_minutes: durationMinutes,
+        interviewer: "neutral",
+        mode: "mock",
+        feedback: "minimal",
+        application_id: null,
+        plan_id: null,
+        resume_id: null,
+        remote_ai: false,
+      },
+      state: "active",
+      elapsed_s: 0,
+      remaining_s: durationMinutes * 60,
+      current_difficulty: difficulty === "adaptive" ? "medium" : difficulty,
+      turns: [],
+      checkpoint: { phase: "THINKING", open_answer_id: null },
+      created_at: createdAt,
+      started_at: createdAt,
+      finished_at: null,
+    };
+    liveSessions.set(id, session);
+    practiceQueues.set(id, questions);
+    return session;
   }
 
   async function handle(req, res, url, rawBuf, body, json) {
@@ -342,6 +383,7 @@ export function createLiveInterviewHandler(now) {
           text,
           stable_text: stableText,
           audio_s: audioS,
+          live: liveDeliveryProvider ? liveDeliveryProvider(entry.maxSeq) : null,
         });
         return true;
       }
@@ -626,6 +668,16 @@ export function createLiveInterviewHandler(now) {
           return true;
         }
         const askedCount = session.turns.filter((t) => "kind" in t).length;
+        const practiceQueue = practiceQueues.get(sessionId);
+        if (practiceQueue) {
+          const picked = practiceQueue[askedCount];
+          const nextTurn = picked
+            ? { seq: session.turns.length, kind: "question", question_key: picked.key, text: picked.text, topic: picked.topic, difficulty: picked.difficulty, source: "bank", created_at: now }
+            : { seq: session.turns.length, kind: "closing", question_key: "closing-wrap", text: "That wraps up your selected practice questions.", topic: "closing", difficulty: session.current_difficulty, source: "bank", created_at: now };
+          session.turns.push(nextTurn);
+          json(nextTurn);
+          return true;
+        }
         const isClosing = session.remaining_s < 90;
         const usePostingQuestion =
           !isClosing &&
@@ -726,5 +778,5 @@ export function createLiveInterviewHandler(now) {
     return false;
   }
 
-  return { reset, setReviewMode, handle };
+  return { reset, setReviewMode, setLiveDeliveryProvider, createPracticeSession, handle };
 }
