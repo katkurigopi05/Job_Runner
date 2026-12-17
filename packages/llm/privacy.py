@@ -4,6 +4,16 @@ Production callers use ``build_provider``; raw transports are for isolated
 transport tests. Mappings live only for one call and never enter a prompt,
 log or database. This is contact minimization, not general anonymization:
 unknown people's names and identifying employment history are not detected.
+
+Check mode (`protect_provider(..., snapshot=contacts)`) is for text the owner
+approved exactly as it will be sent (the live interview's review, briefs 63
+and 67). The caller read the contacts once and built the approved text from
+them; the wrapper reads none and checks against that same snapshot. The user
+prompt is `approved_prompt(fields)`: its keys are the application's words, its
+values the approved text. Where masking would change a value it raises
+`MaskingWouldChange` instead of rewriting, and the prompt goes out unchanged.
+The default, which chat uses, reads the contacts for each call and masks the
+whole prompt, as before.
 """
 
 from __future__ import annotations
@@ -359,26 +369,104 @@ def _guarded_schema[T: BaseModel](schema: type[T], redactor: Redactor) -> type[T
     )
 
 
+class MaskingWouldChange(Exception):
+    """Check mode: masking would change an approved prompt, so nothing was sent."""
+
+
+def approved_prompt(fields: dict[str, str]) -> str:
+    """The one serialization check mode sends: a JSON object of approved strings."""
+    return json.dumps(fields, ensure_ascii=False)
+
+
+def _approved_values(user: str) -> tuple[str, ...]:
+    """The values of a check-mode prompt, which must be exactly `approved_prompt(...)`.
+
+    Its keys are the application's own words, like the system prompt, so a
+    contact named "Answer" does not refuse every prompt. Anything else (a
+    duplicate key, other spacing, a value that is not text) is refused: those
+    would send words this check never looked at.
+    """
+    from packages.llm.provider import LLMError
+
+    try:
+        fields = json.loads(user)
+    except (ValueError, RecursionError):  # nested too deep to parse
+        fields = None
+    if (
+        not isinstance(fields, dict)
+        or not all(isinstance(value, str) for value in fields.values())
+        or approved_prompt(fields) != user
+    ):
+        raise LLMError("Cloud call refused: check mode sends only an approved prompt.")
+    return tuple(fields.values())
+
+
 class PrivacyProvider:
     """Wrap a cloud transport once; routing, auditing and budgets stay intact."""
 
-    def __init__(self, inner: LLMProvider) -> None:
+    def __init__(self, inner: LLMProvider, *, snapshot: Identifiers | None = None) -> None:
         self.inner = inner
         self.name = inner.name
+        #: Check mode when set: the contacts the approved prompts were built from.
+        self.snapshot = snapshot
+
+    @property
+    def check(self) -> bool:
+        return self.snapshot is not None
 
     def __getattr__(self, key: str) -> Any:
         return getattr(self.inner, key)
 
-    async def _prepare(self, system: str, user: str) -> tuple[Redactor, str, str]:
+    async def _redactor(self) -> Redactor:
+        """A fresh read for each call; in check mode, the caller's snapshot and no read."""
         from packages.llm.provider import LLMError
 
         try:
-            redactor = Redactor(await load_identifiers())
-            return redactor, redactor.mask(system), redactor.mask(user)
+            if self.snapshot is not None:
+                return Redactor(self.snapshot)
+            return Redactor(await load_identifiers())
         except Exception:
             raise LLMError(
                 "Cloud call refused: privacy guard could not read or mask contacts."
             ) from None
+
+    @staticmethod
+    def _check_approved(redactor: Redactor, user: str) -> None:
+        """Check mode: refuse, rather than rewrite, a prompt whose values masking would change."""
+        from packages.llm.provider import LLMError
+
+        values = _approved_values(user)
+        try:
+            changed = any(redactor.mask(value) != value for value in values)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+        if changed:
+            raise MaskingWouldChange("Masking would change an approved prompt.")
+
+    async def verify(self, *users: str) -> None:
+        """Check mode, before anything is sent: refuse if masking would change any prompt."""
+        redactor = await self._redactor()
+        for user in users:
+            self._check_approved(redactor, user)
+
+    async def _prepare(self, system: str, user: str) -> tuple[Redactor, str, str]:
+        from packages.llm.provider import LLMError
+
+        redactor = await self._redactor()
+        if self.check:
+            # The user prompt is what the owner approved: checked, sent unchanged.
+            self._check_approved(redactor, user)
+        try:
+            # The system prompt is this application's own text, masked as usual.
+            masked_system = redactor.mask(system)
+            masked_user = user if self.check else redactor.mask(user)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+        return redactor, masked_system, masked_user
 
     async def complete(
         self,
@@ -419,13 +507,22 @@ class PrivacyProvider:
             await pieces.aclose()
 
 
-def protect_provider(provider: LLMProvider) -> LLMProvider:
-    """Unknown providers are remote by default, including hosted notebooks."""
+def protect_provider(provider: LLMProvider, *, snapshot: Identifiers | None = None) -> LLMProvider:
+    """Unknown providers are remote by default, including hosted notebooks.
+
+    `snapshot` asks for check mode against those contacts (see the module
+    docstring); an already wrapped provider is re-wrapped with it rather than
+    left reading its own.
+    """
+    if isinstance(provider, PrivacyProvider):
+        if snapshot is not None and provider.snapshot is not snapshot:
+            return PrivacyProvider(provider.inner, snapshot=snapshot)
+        return provider
     local = is_local(provider.name, getattr(provider, "model", None))
     if local and provider.name == "ollama":
         # A non-cloud model on somebody else's Ollama host still leaves this
         # machine. Only a loopback daemon qualifies for the local exemption.
         local = is_loopback(getattr(provider, "base_url", ""))
-    if isinstance(provider, PrivacyProvider) or local:
+    if local:
         return provider
-    return PrivacyProvider(provider)
+    return PrivacyProvider(provider, snapshot=snapshot)

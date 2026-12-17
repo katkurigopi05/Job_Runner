@@ -749,3 +749,89 @@ warm query model. Both paths use `chunk_search.release_embedder`: failure logs
 the provider's established `ollama serve` remedy, not a release ApiError.
 Remote answers retain the configured keep-alive. Tests use fake embeddings,
 a fake down provider and a fake release; no Ollama or network is contacted.
+
+## The live interview (2026-12-15)
+
+`/interview/live` is `routers/interview_live.py`, `interview_live_audio.py`
+and `interview_live_review.py`. The engine is `packages/interview/live/`.
+Rules a later change could quietly undo, each held by a test:
+
+- **No answer reaches Kaggle during an interview** (owner, 2026-12-15).
+  Follow-ups come from the local templates. With `remote_ai`, the posting's
+  questions at start are the one call (`test_interview_live_remote.py`).
+- **A review sends only the answers the owner ticked, as the owner saw them.**
+  `GET …/review/preview` builds each answer's exact user prompt and never
+  builds a provider: `review.outbound` masks the answer and question values
+  (never the prompt's keys, review 66: a contact named "Jordan Answer") with
+  the wrapper's own function and readable labels (`review.ShownRedactor`),
+  cuts at a word's end, and masks again until masking each value changes
+  nothing. The `revision` fingerprints the serialized prompt. `POST …/review`
+  reads the contacts once, under the session lock: that snapshot masks every
+  answer, and it refuses, before any provider exists, an id that is not an
+  answer of the session, a repeated id, and a revision that is not what it
+  would send now (review 53: an edit after the preview was sent unseen;
+  review 59: a contact added since). It then sends each prompt unchanged
+  through the wrapper in check mode against the same snapshot
+  (`protect_provider(..., snapshot=contacts)`), which reads none, checks every
+  prompt's values before the first is sent, and refuses where it would mask.
+  A contact added while the calls run does not change them (the lead's
+  decision, review 66: the owner approved those strings); the next preview
+  masks it. Cutting before masking settles, a second contact read, or sending
+  without check mode, lets the notebook receive text the owner never saw. `protected.flag_reason` only pre-unticks: it is a filter,
+  not a gate, so a ticked flagged answer is sent. Making it a gate again, or
+  sending the preview's candidates instead of the ticked ids, breaks the
+  owner's decision (`test_interview_live_review.py`). A note is a category, a
+  status and a vetted phrase: the reply has no `evidence` field, and a note
+  carrying one is refused (review 59: a quote of a pay sentence slipped past
+  every filter). It is checked again whenever it is read back
+  (`vetted.read_back` in `store.notes_of`, and `_cached_report`): an older
+  build stored an excerpt after the phrase, so a model note keeps its phrase
+  and nothing after it, and a cached report whose notes change is rebuilt
+  (review 66, `test_interview_live_review_read_back.py`). The answer is
+  `reviewed` in `ReviewResult` only with a stored note
+  (`test_interview_live_review_payload.py`).
+- **A posting question has its own validator** (`allowed_posting_question`):
+  four fixed shapes, nothing about the candidate's past, no doubt about §2.2.
+  The follow-up validator lets "the team you led" refer back to an answer;
+  a posting question has no answer to refer to (review 53).
+- **The review router is included before `interview_live`.** Its
+  `POST /sessions/{id}/{action}` matches `/review` too and refuses it as an
+  action (`test_the_review_route_is_reached_before_the_session_actions`).
+- **A review's notes live on the answer's turn**, so the rebuilt report keeps
+  them and a correction drops only that answer's (`correct_turn` keeps
+  measured notes only).
+- **Readiness never contacts Kaggle.** `GET /interview/live/readiness` reads
+  the local connection file and says `unchecked`. A `health()` call there
+  reaches the notebook every time the screen opens, before any consent
+  (`test_readiness_with_kaggle_configured_never_builds_a_provider`).
+- **Expiry is one predicate, read in the guard.**
+  `interview_live_guard.EXPIRED` decides when a session is over, and the audio
+  guard refuses an expired session even before a request has settled it. Each
+  route needs its own guard: audio refuses on expiry, finalize keeps the
+  deadline answer, and `next` settles before refusing. Sharing one guard
+  across them broke one of these each time (`tests/test_interview_live_races.py`).
+- **A stopped session holds no audio** (retention audit, brief 60). The
+  transcriber cannot list a session's answers, so
+  `routers/interview_live_buffers.py` remembers every answer id the audio
+  route admitted. Pause, finish, expiry (every settle, the history list's
+  included), delete, and an upload the guard refuses as not active each
+  discard all of them through `discard`, after the commit. An unknown session
+  is refused without a close: closing a made-up id records it, and enough of
+  them push live sessions out of the registry (brief 64). An upload reads the session's epoch
+  before the guard reads the table (`arrival` is listed first among the audio
+  router's dependencies) and is admitted only after its body arrives, if no
+  close moved the epoch meanwhile. Moving `arrival` after the guard, or
+  admitting before the body is read, lets an upload that passed the guard
+  before a delete start a buffer after it. A decoder failure in finalize still
+  keeps the audio while the session is active (the contract's bounded retry);
+  the idle sweeper stays as the backstop (`test_interview_live_retention.py`).
+- **A database failure on a route that saves an answer, a checkpoint or a
+  report never reaches the server's traceback.** `database_failures`
+  (`routers/interview_live_failures.py`) turns any `SQLAlchemyError` but
+  `IntegrityError` into `internal_error` ("nothing was saved") raised `from
+  None`, and logs the exception's class and the ids. Without it the generic
+  handler re-raised, and uvicorn printed the INSERT's `[parameters: ...]`:
+  the spoken answer. It is listed first among a route's dependencies, so a
+  session check that fails in the database is mapped too; the audio routes
+  carry it for their check (brief 64). A new route that writes a turn or a
+  report joins the list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.

@@ -1,6 +1,7 @@
 // Deterministic loopback-only API for browser and Next Server Component requests.
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
+import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 
 const now = "2026-01-15T12:00:00Z";
 const candidateId = "00000000-0000-4000-8000-000000000001";
@@ -72,11 +73,19 @@ const gapReply = {
     ],
   }],
 };
+const liveInterview = createLiveInterviewHandler(now);
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
-  let raw = "";
-  for await (const chunk of req) raw += chunk;
-  const body = raw ? JSON.parse(raw) : null;
+  const chunks = [];
+  for await (const chunk of req) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  const rawBuf = Buffer.concat(chunks);
+  const isBinaryAudio =
+    req.headers["content-type"]?.includes("application/octet-stream") ||
+    url.pathname.endsWith("/audio");
+  const body = rawBuf.length
+    ? (isBinaryAudio ? { byteLength: rawBuf.length } : JSON.parse(rawBuf.toString("utf8")))
+    : null;
   const key = `${req.method} ${url.pathname}`;
   const json = (value, status = 200) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -86,6 +95,7 @@ const server = createServer(async (req, res) => {
     applications = []; evidence = emptyEvidence();
     rescorePending = false; crawlPending = false; crawlPaused = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
+    liveInterview.reset();
     calls = [];
     return json({ ok: true });
   }
@@ -96,6 +106,9 @@ const server = createServer(async (req, res) => {
       { id: "synthetic-second", candidate_id: candidateId, profile_id: profileId, url: "https://alpha.example/jobs/platform", ats: "lever", status: "submitted", outcome: "rejected", created_at: "2026-01-10T00:00:00Z", updated_at: "2026-01-15T00:00:00Z", failure_reason: null },
     ];
     return json({ ok: true });
+  }
+  if (key === "POST /__live-review-mode") {
+    return json(liveInterview.setReviewMode(body));
   }
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
@@ -184,6 +197,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
+  if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
   console.error(`Unexpected mock API request: ${key}`);
   json({ error: { code: "not_found", message: `No synthetic fixture for ${key}` } }, 404);
 });

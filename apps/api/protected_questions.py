@@ -163,8 +163,19 @@ def touches_a_protected_topic(text: str) -> bool:
     Wider than a refusal on purpose. "What salary does this posting list?" is
     answered, and it still touches the topic.
     """
+    return names_a_protected_topic(text) or _held_a_job(text.lower())
+
+
+def names_a_protected_topic(text: str) -> bool:
+    """The topic words alone, without `_held_a_job`.
+
+    The live interview reads a candidate's answer this way. There "at my last
+    company we…" opens an ordinary story rather than asking for employment
+    history, and flagging it would leave every story unticked in the review
+    (`packages/interview/live/protected.flag_reason`, briefs 43 and 51).
+    """
     lowered = text.lower()
-    return any(topic in lowered for topic in _PROTECTED_TOPICS) or _held_a_job(lowered)
+    return any(topic in lowered for topic in _PROTECTED_TOPICS)
 
 
 def is_refused(question: str) -> bool:
