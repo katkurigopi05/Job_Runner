@@ -28,7 +28,7 @@ export interface PartialState {
   text: string;
   stableText: string;
   audioS: number;
-  live?: LiveDelivery | null;
+  live: LiveDelivery | null;
 }
 
 export interface RecoveryPlan {

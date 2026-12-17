@@ -89,7 +89,7 @@ export interface PartialTranscript {
   text: string;
   stable_text: string;
   audio_s: number;
-  live?: LiveDelivery | null;
+  live: LiveDelivery | null;
 }
 
 export interface FinalTranscript {

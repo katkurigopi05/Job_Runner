@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,73 +15,76 @@ import {
   MAX_PRACTICE_QUESTIONS,
   createPracticeSession,
   fetchBankQuestions,
+  practiceErrorMessage,
   togglePracticeKey,
-  type BankQuestion,
+  type BankPage,
 } from "@/lib/interview-live-insights";
 import { deskDateTime } from "@/lib/text";
 
 const PAGE_SIZE = 20;
 const DIFFICULTIES: readonly ActiveDifficulty[] = ["easy", "medium", "hard"];
+interface BankQuery {
+  type: InterviewType | "";
+  topic: string;
+  difficulty: ActiveDifficulty | "";
+  q: string;
+  offset: number;
+}
+
+const FIRST_PAGE: BankQuery = { type: "", topic: "", difficulty: "", q: "", offset: 0 };
+
+type BankResult = { query: BankQuery } & (
+  | { page: BankPage; error?: never }
+  | { page?: never; error: string }
+);
+
+function lastPageOffset(total: number) {
+  return Math.max(0, Math.ceil(total / PAGE_SIZE) - 1) * PAGE_SIZE;
+}
 
 export function QuestionBankView() {
   const router = useRouter();
-  const [items, setItems] = useState<BankQuestion[]>([]);
-  const [total, setTotal] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState<BankQuery>(FIRST_PAGE);
+  const [result, setResult] = useState<BankResult | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
-
-  const [typeFilter, setTypeFilter] = useState<InterviewType | "">("");
-  const [difficultyFilter, setDifficultyFilter] = useState<ActiveDifficulty | "">("");
   const [topicInput, setTopicInput] = useState<string>("");
-  const [topicFilter, setTopicFilter] = useState<string>("");
   const [searchInput, setSearchInput] = useState<string>("");
-  const [searchFilter, setSearchFilter] = useState<string>("");
-  const [offset, setOffset] = useState<number>(0);
-
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const page = await fetchBankQuestions({
-        type: typeFilter,
-        topic: topicFilter,
-        difficulty: difficultyFilter,
-        q: searchFilter,
-        limit: PAGE_SIZE,
-        offset,
-      });
-      setItems(page.items);
-      setTotal(page.total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load question bank.");
-    } finally {
-      setLoading(false);
-    }
-  }, [typeFilter, topicFilter, difficultyFilter, searchFilter, offset]);
-
   useEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      try {
+        const page = await fetchBankQuestions({ ...query, limit: PAGE_SIZE }, controller.signal);
+        if (controller.signal.aborted) return;
+        const lastOffset = lastPageOffset(page.total);
+        if (query.offset > lastOffset) {
+          setQuery((current) => (current === query ? { ...current, offset: lastOffset } : current));
+          return;
+        }
+        setResult({ query, page });
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setResult({ query, error: err instanceof Error ? err.message : "Could not load question bank." });
+        }
+      }
+    }
+
     void load();
-  }, [load]);
+    return () => controller.abort();
+  }, [query]);
 
   function handleApplySearch(event: FormEvent) {
     event.preventDefault();
-    setTopicFilter(topicInput.trim());
-    setSearchFilter(searchInput.trim());
-    setOffset(0);
+    setQuery((current) => ({ ...current, topic: topicInput.trim(), q: searchInput.trim(), offset: 0 }));
   }
 
   function handleClearFilters() {
-    setTypeFilter("");
-    setDifficultyFilter("");
     setTopicInput("");
-    setTopicFilter("");
     setSearchInput("");
-    setSearchFilter("");
-    setOffset(0);
+    setQuery({ ...FIRST_PAGE });
   }
 
   function handleToggleKey(key: string) {
@@ -101,17 +104,24 @@ export function QuestionBankView() {
       });
       router.push(`/interview/live?session=${encodeURIComponent(session.id)}`);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Could not start practice session.");
+      setSubmitError(practiceErrorMessage(err));
       setSubmitting(false);
     }
   }
 
-  const hasFilters = Boolean(typeFilter || difficultyFilter || topicFilter || searchFilter);
+  const currentResult = result?.query === query ? result : null;
+  const loading = currentResult === null;
+  const error = currentResult?.error;
+  const items = currentResult?.page?.items ?? [];
+  const total = currentResult?.page?.total ?? 0;
+  const { offset } = query;
+  const lastOffset = lastPageOffset(total);
+  const hasFilters = Boolean(query.type || query.difficulty || query.topic || query.q);
   const atCap = selectedKeys.length >= MAX_PRACTICE_QUESTIONS;
   const startIndex = total === 0 ? 0 : offset + 1;
   const endIndex = Math.min(total, offset + items.length);
   const hasPrev = offset > 0;
-  const hasNext = offset + PAGE_SIZE < total;
+  const hasNext = offset < lastOffset;
 
   return (
     <div className="space-y-5">
@@ -134,10 +144,10 @@ export function QuestionBankView() {
         <label className="flex flex-col gap-1 text-xs text-ink-soft">
           Type
           <select
-            value={typeFilter}
+            value={query.type}
             onChange={(e) => {
-              setTypeFilter(e.target.value as InterviewType | "");
-              setOffset(0);
+              const type = e.target.value as InterviewType | "";
+              setQuery((current) => ({ ...current, type, offset: 0 }));
             }}
             className="rounded-lg border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink focus:border-brand focus:outline-none"
           >
@@ -164,10 +174,10 @@ export function QuestionBankView() {
         <label className="flex flex-col gap-1 text-xs text-ink-soft">
           Difficulty
           <select
-            value={difficultyFilter}
+            value={query.difficulty}
             onChange={(e) => {
-              setDifficultyFilter(e.target.value as ActiveDifficulty | "");
-              setOffset(0);
+              const difficulty = e.target.value as ActiveDifficulty | "";
+              setQuery((current) => ({ ...current, difficulty, offset: 0 }));
             }}
             className="rounded-lg border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink focus:border-brand focus:outline-none"
           >
@@ -238,7 +248,7 @@ export function QuestionBankView() {
           <p role="alert" className="aside aside-stop py-1 text-sm text-stop">
             {error}
           </p>
-          <Button variant="secondary" size="sm" onClick={() => void load()}>
+          <Button variant="secondary" size="sm" onClick={() => setQuery((current) => ({ ...current }))}>
             Retry
           </Button>
         </section>
@@ -337,7 +347,7 @@ export function QuestionBankView() {
               variant="secondary"
               size="sm"
               disabled={!hasPrev || loading}
-              onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+              onClick={() => setQuery((current) => ({ ...current, offset: Math.max(0, current.offset - PAGE_SIZE) }))}
             >
               Previous
             </Button>
@@ -346,7 +356,7 @@ export function QuestionBankView() {
               variant="secondary"
               size="sm"
               disabled={!hasNext || loading}
-              onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+              onClick={() => setQuery((current) => ({ ...current, offset: Math.min(lastOffset, current.offset + PAGE_SIZE) }))}
             >
               Next
             </Button>

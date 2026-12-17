@@ -9,6 +9,7 @@ import {
   createPracticeSession,
   initialThrottledLiveState,
   nextThrottledLiveDelivery,
+  practiceErrorMessage,
   togglePracticeKey,
 } from "../src/lib/interview-live-insights.ts";
 
@@ -57,7 +58,7 @@ describe("nextThrottledLiveDelivery", () => {
     assert.equal(state.updatedAtMs, 2000);
   });
 
-  test("clears immediately when incoming live reading is null", () => {
+  test("clears on null without resetting the deadline for the next reading", () => {
     const first = sampleLive();
     const second = sampleLive({ words_per_minute: 160 });
 
@@ -70,11 +71,15 @@ describe("nextThrottledLiveDelivery", () => {
     state = nextThrottledLiveDelivery(state, null, 1250, true);
     assert.equal(state.displayed, null);
     assert.equal(state.pending, null);
+    assert.equal(state.updatedAtMs, 1000);
 
-    // Subsequent non-null reading displays immediately again
     const resumed = sampleLive({ words_per_minute: 132 });
     state = nextThrottledLiveDelivery(state, resumed, 1300, true);
+    assert.equal(state.displayed, null);
+    assert.deepEqual(state.pending, resumed);
+    state = nextThrottledLiveDelivery(state, resumed, 2000, true);
     assert.deepEqual(state.displayed, resumed);
+    assert.equal(state.pending, null);
   });
 
   test("clears immediately and stays hidden when disabled", () => {
@@ -140,6 +145,31 @@ describe("createPracticeSession", () => {
         (err) => err && err.code === "invalid_request" && err.status === 400,
       );
       assert.equal(called, false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("preserves invalid-request feedback and gives a fixed message for network failures", async () => {
+    const originalFetch = globalThis.fetch;
+    const session = { question_keys: ["q-1"] };
+    try {
+      globalThis.fetch = async () => Response.json({
+        error: { code: "invalid_request", message: "That question is unavailable." },
+      }, { status: 400 });
+      await assert.rejects(() => createPracticeSession(session), (error) => {
+        assert.equal(practiceErrorMessage(error), "That question is unavailable.");
+        return true;
+      });
+
+      globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+      await assert.rejects(() => createPracticeSession(session), (error) => {
+        assert.equal(
+          practiceErrorMessage(error),
+          "Could not start practice. Check that Job Runner is running and try again.",
+        );
+        return true;
+      });
     } finally {
       globalThis.fetch = originalFetch;
     }

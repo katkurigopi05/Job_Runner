@@ -134,57 +134,36 @@ const POPULATED_ANALYTICS = {
   ],
 };
 
-const POPULATED_LEARNING = {
-  focus: [
-    {
-      weakness: POPULATED_ANALYTICS.weakest[0],
-      guidance:
-        "Pause silently for half a beat instead of bridging sentences with filler words. Aim to finish each thought before starting the next.",
-      practice: [BANK_BY_KEY.get("beh-collab-3"), BANK_BY_KEY.get("beh-failure-6")],
-    },
-    {
-      weakness: POPULATED_ANALYTICS.weakest[1],
-      guidance:
-        "Close behavioral answers with a concrete result sentence stating what changed and how you verified it.",
-      practice: [BANK_BY_KEY.get("beh-incident-1")],
-    },
-  ],
-  note: null,
+const FOCUS_BY_CATEGORY = {
+  fillers: {
+    guidance: "Pause silently for half a beat between thoughts.",
+    keys: ["beh-collab-3", "beh-failure-6"],
+  },
+  star: {
+    guidance: "Close behavioral answers with a concrete result sentence stating what changed and how you verified it.",
+    keys: ["beh-incident-1"],
+  },
+  pace: {
+    guidance: "Leave a short pause between each step of your explanation.",
+    keys: ["tech-testing-17"],
+  },
 };
 
-export const DEFAULT_LIVE_DELIVERY = {
-  words: 24,
-  words_per_minute: 148,
-  pace: "good",
-  filler_count: 1,
-  fillers_per_100_words: 4.2,
-  hint: "Steady pace — keep your sentences crisp.",
+const INITIAL_MODE = {
+  history: "populated",
+  emptyQuestions: false,
+  liveDelivery: null,
 };
 
 export function createInterviewInsightsHandler(liveInterview) {
-  let mode = {
-    emptyAnalytics: false,
-    emptyQuestions: false,
-    emptyLearning: false,
-    liveDelivery: null,
-  };
+  let mode = INITIAL_MODE;
 
   function reset() {
-    mode = {
-      emptyAnalytics: false,
-      emptyQuestions: false,
-      emptyLearning: false,
-      liveDelivery: null,
-    };
+    mode = INITIAL_MODE;
   }
 
   function setMode(body) {
-    mode = {
-      emptyAnalytics: Boolean(body?.emptyAnalytics),
-      emptyQuestions: Boolean(body?.emptyQuestions),
-      emptyLearning: Boolean(body?.emptyLearning),
-      liveDelivery: body?.liveDelivery === undefined ? mode.liveDelivery : body.liveDelivery,
-    };
+    mode = { ...mode, ...body };
     return mode;
   }
 
@@ -196,11 +175,11 @@ export function createInterviewInsightsHandler(liveInterview) {
     const pathname = url.pathname;
 
     if (req.method === "GET" && pathname === "/interview/analytics") {
-      if (mode.emptyAnalytics) {
+      if (mode.history === "insufficient") {
         json({ sessions: 0, answers: 0, trend: [], by_type: [], weakest: [] });
         return true;
       }
-      json(POPULATED_ANALYTICS);
+      json(mode.history === "clean" ? { ...POPULATED_ANALYTICS, weakest: [] } : POPULATED_ANALYTICS);
       return true;
     }
 
@@ -234,14 +213,17 @@ export function createInterviewInsightsHandler(liveInterview) {
     }
 
     if (req.method === "GET" && pathname === "/interview/learning") {
-      if (mode.emptyLearning) {
-        json({
-          focus: [],
-          note: "Complete at least 5 measured answers to generate a personalized learning plan.",
-        });
-        return true;
-      }
-      json(POPULATED_LEARNING);
+      json({
+        focus: mode.history === "populated"
+          ? POPULATED_ANALYTICS.weakest.map((weakness) => {
+              const { guidance, keys } = FOCUS_BY_CATEGORY[weakness.category];
+              return { weakness, guidance, practice: keys.map((key) => BANK_BY_KEY.get(key)) };
+            })
+          : [],
+        note: mode.history === "insufficient"
+          ? "Complete at least 5 measured answers to generate a personalized learning plan."
+          : null,
+      });
       return true;
     }
 

@@ -173,7 +173,8 @@ export function initialThrottledLiveState(): ThrottledLiveState {
 /**
  * Pure 1 Hz throttle for the live coaching strip.
  *
- * - Immediately hides/clears whenever `enabled` is false or `next` is null.
+ * - Immediately hides and clears pending readings when disabled or unmeasured.
+ *   The last display time still governs when a new reading may appear.
  * - Shows the first non-null reading immediately, then updates at most once
  *   every `intervalMs` (default 1000 ms), holding the latest reading in
  *   `pending` for a trailing flush.
@@ -187,10 +188,10 @@ export function nextThrottledLiveDelivery(
 ): ThrottledLiveState {
   if (!enabled || next === null) {
     if (prev.displayed === null && prev.pending === null) return prev;
-    return initialThrottledLiveState();
+    return { displayed: null, pending: null, updatedAtMs: prev.updatedAtMs };
   }
   const elapsed = nowMs - prev.updatedAtMs;
-  if (prev.displayed === null || elapsed >= intervalMs) {
+  if (elapsed >= intervalMs) {
     return {
       displayed: next,
       pending: null,
@@ -250,6 +251,13 @@ export class InterviewInsightsApiError extends Error {
   }
 }
 
+export function practiceErrorMessage(error: unknown): string {
+  if (error instanceof InterviewInsightsApiError && error.code === "invalid_request") {
+    return error.message;
+  }
+  return "Could not start practice. Check that Job Runner is running and try again.";
+}
+
 async function insightsFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/interview${path}`, {
     cache: "no-store",
@@ -279,8 +287,11 @@ export function fetchInterviewAnalytics(): Promise<InterviewAnalytics> {
   return insightsFetch<InterviewAnalytics>("/analytics");
 }
 
-export function fetchBankQuestions(filters: BankQuestionsFilter = {}): Promise<BankPage> {
-  return insightsFetch<BankPage>(`/questions${buildQuestionsQuery(filters)}`);
+export function fetchBankQuestions(
+  filters: BankQuestionsFilter = {},
+  signal?: AbortSignal,
+): Promise<BankPage> {
+  return insightsFetch<BankPage>(`/questions${buildQuestionsQuery(filters)}`, { signal });
 }
 
 export function fetchLearningPlan(): Promise<LearningPlan> {

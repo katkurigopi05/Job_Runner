@@ -11,6 +11,7 @@ import {
   createPracticeSession,
   fetchLearningPlan,
   formatWeaknessValue,
+  practiceErrorMessage,
   type LearningPlan,
 } from "@/lib/interview-live-insights";
 
@@ -51,7 +52,7 @@ export function LearningPlanView() {
       });
       router.push(`/interview/live?session=${encodeURIComponent(session.id)}`);
     } catch (err) {
-      setStartError(err instanceof Error ? err.message : "Could not start practice session.");
+      setStartError(practiceErrorMessage(err));
       setStartingKey(null);
     }
   }
@@ -80,13 +81,17 @@ export function LearningPlanView() {
   }
 
   if (!plan || plan.focus.length === 0) {
+    const note = plan?.note;
     return (
       <section className="desk-card space-y-3 py-6" data-testid="learning-empty">
-        <h2 className="text-base font-medium text-ink">Not enough history yet</h2>
-        <p className="max-w-xl text-sm text-ink-soft" data-testid="learning-note">
-          {plan?.note ??
-            "Complete a few mock interviews so we can pick targeted practice questions for your next session."}
-        </p>
+        <h2 className="text-base font-medium text-ink">
+          {note ? "Not enough history yet" : "No recurring weak spots"}
+        </h2>
+        {note ? (
+          <p className="max-w-xl text-sm text-ink-soft" data-testid="learning-note">
+            {note}
+          </p>
+        ) : null}
         <Link
           href="/interview/live"
           className="primary-action inline-flex items-center text-xs"

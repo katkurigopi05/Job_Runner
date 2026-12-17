@@ -199,7 +199,7 @@ export function LiveInterviewWorkspace() {
               text: partial.text,
               stableText: partial.stable_text,
               audioS: partial.audio_s,
-              live: partial.live ?? null,
+              live: partial.live,
             },
           });
         },

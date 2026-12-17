@@ -373,17 +373,21 @@ export function createLiveInterviewHandler(now) {
         }
         const audioS = Number((entry.totalBytes / 32000).toFixed(2));
         const stableText = entry.seqs.size > 1 ? "I led the database migration" : "";
-        const text =
-          entry.seqs.size > 1
-            ? "I led the database migration and reduced query latency by forty percent."
-            : "I led the database migration";
+        const reading = liveDeliveryProvider?.();
+        let text = "I led the database migration";
+        if (stableText) {
+          text = reading
+            ? `${stableText} and, um, reduced query latency by forty percent while keeping every customer online throughout the gradual production rollout.`
+            : `${stableText} and reduced query latency by forty percent.`;
+        }
+        const words = text.split(" ").length;
         json({
           answer_id: answerId,
           seq: entry.maxSeq,
           text,
           stable_text: stableText,
           audio_s: audioS,
-          live: liveDeliveryProvider ? liveDeliveryProvider(entry.maxSeq) : null,
+          live: reading && words >= 15 ? { ...reading, words } : null,
         });
         return true;
       }

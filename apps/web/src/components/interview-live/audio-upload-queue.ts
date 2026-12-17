@@ -11,16 +11,7 @@
  * Kept free of runtime imports so Node's native test runner executes it directly.
  */
 
-import type { LiveDelivery } from "@/lib/interview-live-insights";
-
-export interface QueuedPartial {
-  answer_id: string;
-  seq: number;
-  text: string;
-  stable_text: string;
-  audio_s: number;
-  live?: LiveDelivery | null;
-}
+import type { PartialTranscript } from "@/lib/interview-live";
 
 export interface UploadChunkCallbacks {
   onAttemptFailed: (attempt: number, error: unknown, exhausted: boolean) => void;
@@ -34,10 +25,10 @@ export interface AudioUploadQueueOptions {
     pcm: Uint8Array,
     signal: AbortSignal,
     callbacks: UploadChunkCallbacks,
-  ) => Promise<QueuedPartial>;
+  ) => Promise<PartialTranscript>;
   isConflictError: (error: unknown) => boolean;
   isRetryableError: (error: unknown) => boolean;
-  onPartial?: (partial: QueuedPartial) => void;
+  onPartial?: (partial: PartialTranscript) => void;
   onConnectionStatus?: (status: "online" | "retrying" | "offline") => void;
   onConflict?: () => void;
   onChunksLost?: (lostSeqs: number[]) => void;

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
+import type { PartialTranscript } from "../src/lib/interview-live";
 
 const WAV_FIXTURE = path.resolve(__dirname, "fixtures/answer-sample.wav");
 const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
@@ -170,7 +171,7 @@ test("analytics renders trends, by_type table, weakest cards, and empty state", 
   await expect(weakest.getByText("Filler words", { exact: true })).toBeVisible();
 
   // Empty state
-  await setInsightsMode(request, { emptyAnalytics: true });
+  await setInsightsMode(request, { history: "insufficient" });
   await page.reload();
   await expect(page.getByTestId("analytics-empty")).toBeVisible();
   await expect(page.getByText("No completed sessions yet")).toBeVisible();
@@ -212,6 +213,8 @@ test("question bank supports filters, paging, 10-question cap, Practise these, a
   await expect(page.getByText(/steady memory leak/i)).toBeVisible();
 
   await checkboxes.first().check();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("checkbox", { name: /production bug you diagnosed/i }).check();
   await page.getByRole("button", { name: "Practise these", exact: true }).click();
   await expect(page).toHaveURL(/\/interview\/live\?session=00000000-0000-4000-8500-000000000001/);
 
@@ -219,7 +222,7 @@ test("question bank supports filters, paging, 10-question cap, Practise these, a
   const practiceCall = calls.find(
     (c) => c.method === "POST" && c.path === "/interview/live/practice",
   );
-  expect(practiceCall?.body?.question_keys).toEqual(["tech-memory-16"]);
+  expect(practiceCall?.body?.question_keys).toEqual(["tech-memory-16", "beh-incident-1"]);
 
   // Chosen bank question is shown on the live screen
   await expect(page.getByText(/steady memory leak/i).first()).toBeVisible();
@@ -230,6 +233,57 @@ test("question bank supports filters, paging, 10-question cap, Practise these, a
   await expect(page.getByTestId("questions-empty")).toBeVisible();
 });
 
+test("bank ignores stale pages and clamps an offset when the bank shrinks", async ({ page }) => {
+  const oldPageHeld = Promise.withResolvers<void>();
+  const releaseOldPage = Promise.withResolvers<void>();
+  const oldPageReleased = Promise.withResolvers<void>();
+  let shrinkBank = false;
+
+  await page.route("**/api/interview/questions?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (shrinkBank) {
+      url.searchParams.set("type", "technical");
+      await route.fulfill({ response: await route.fetch({ url: url.href }) });
+    } else if (!url.searchParams.has("type") && url.searchParams.get("offset") === "20") {
+      const response = await route.fetch();
+      oldPageHeld.resolve();
+      await releaseOldPage.promise;
+      await route.fulfill({ response });
+      oldPageReleased.resolve();
+    } else {
+      await route.continue();
+    }
+  });
+
+  await page.goto("/interview/questions");
+  const summary = page.getByTestId("questions-pagination-summary");
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  const type = page.getByLabel("Type");
+  await expect(summary).toHaveText("Showing 1–20 of 25");
+  await next.click();
+  await oldPageHeld.promise;
+  try {
+    await type.selectOption("technical");
+    await expect(summary).toHaveText("Showing 1–8 of 8");
+  } finally {
+    releaseOldPage.resolve();
+  }
+  await oldPageReleased.promise;
+  await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+  await expect(summary).toHaveText("Showing 1–8 of 8");
+  await expect(next).toBeDisabled();
+
+  await type.selectOption("");
+  await expect(summary).toHaveText("Showing 1–20 of 25");
+  shrinkBank = true;
+  await next.click();
+  await expect(summary).toHaveText("Showing 1–8 of 8");
+  await expect(next).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Previous", exact: true })).toBeDisabled();
+});
+
 test("learning plan renders focus cards, launches Practise this, and shows empty-history note", async ({
   page,
   request,
@@ -237,7 +291,7 @@ test("learning plan renders focus cards, launches Practise this, and shows empty
   await installSpeechStub(page);
   await page.goto("/interview/learning");
   await expect(page.locator("main h1")).toHaveText("Learning Plan");
-  await expect(page.getByTestId("learning-focus-list").locator("section")).toHaveCount(2);
+  await expect(page.getByTestId("learning-focus-list").locator("section")).toHaveCount(3);
   await expect(page.getByText("Filler words", { exact: true })).toBeVisible();
   await expect(page.getByText("STAR structure", { exact: true })).toBeVisible();
 
@@ -251,49 +305,120 @@ test("learning plan renders focus cards, launches Practise this, and shows empty
   expect(practiceCall?.body?.question_keys).toEqual(["beh-collab-3"]);
 
   // Empty state shows note from server
-  await setInsightsMode(request, { emptyLearning: true });
+  await setInsightsMode(request, { history: "insufficient" });
   await page.goto("/interview/learning");
   await expect(page.getByTestId("learning-empty")).toBeVisible();
   await expect(page.getByTestId("learning-note")).toContainText("at least 5 measured answers");
+
+  await setInsightsMode(request, { history: "clean" });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "No recurring weak spots" })).toBeVisible();
+  await expect(page.getByTestId("learning-note")).toHaveCount(0);
 });
 
-test("live coaching strip hides when null, shows PartialTranscript.live, and persists toggle in localStorage", async ({
+test("live coaching throttles rapid acknowledgements, clears on null, and saves the toggle", async ({
   page,
   request,
 }) => {
   await installSpeechStub(page);
+  const delivery = {
+    words_per_minute: 148,
+    pace: "good",
+    filler_count: 1,
+    fillers_per_100_words: 4.2,
+    hint: "Steady pace — keep your sentences crisp.",
+  };
+  const readings = [
+    delivery,
+    delivery,
+    { ...delivery, words_per_minute: 156 },
+    null,
+    { ...delivery, words_per_minute: 152 },
+  ];
+  const ready = readings.map(() => Promise.withResolvers<void>());
+  const acknowledged = readings.map(() => Promise.withResolvers<PartialTranscript>());
+  let chunkIndex = 0;
 
-  // Start with live = null (default): strip stays hidden even while chunks upload
-  await page.goto("/interview/live");
-  await page.getByRole("button", { name: "Start interview", exact: true }).click();
-  await expect(page).toHaveURL(/\/interview\/live\?session=/);
-  await expect
-    .poll(
-      async () =>
-        (await getCalls(request)).filter((c) => c.method === "PUT" && c.path.endsWith("/audio"))
-          .length,
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(0);
-  await expect(page.getByTestId("live-coaching-strip")).toHaveCount(0);
-
-  // Now return a non-null LiveDelivery reading on subsequent audio chunks
-  await setInsightsMode(request, {
-    liveDelivery: {
-      words: 24,
-      words_per_minute: 148,
-      pace: "good",
-      filler_count: 1,
-      fillers_per_100_words: 4.2,
-      hint: "Steady pace — keep your sentences crisp.",
-    },
+  // Queue all chunks on entering listening mode, then let the test release each ACK.
+  await page.route("**/interview-live/pcm-worklet.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      class FixtureCapture extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.port.onmessage = ({ data }) => {
+            if (data.type !== "set_mode" || data.mode !== "listening" || this.sent) return;
+            this.sent = true;
+            for (let index = 0; index < ${readings.length}; index += 1) {
+              const pcm = new ArrayBuffer(19200);
+              this.port.postMessage({ type: "chunk", pcm }, [pcm]);
+            }
+          };
+        }
+        process() { return true; }
+      }
+      registerProcessor("pcm-capture-processor", FixtureCapture);
+    `,
+  }));
+  const audioPath = "**/api/interview/live/sessions/*/answers/*/audio?*";
+  await page.route(audioPath, async (route) => {
+    const index = chunkIndex++;
+    if (index >= readings.length) {
+      await route.continue();
+      return;
+    }
+    await ready[index].promise;
+    await setInsightsMode(request, { liveDelivery: readings[index] });
+    const response = await route.fetch();
+    const partial = (await response.json()) as PartialTranscript;
+    await route.fulfill({ response });
+    acknowledged[index].resolve(partial);
   });
 
-  await expect(page.getByTestId("live-coaching-strip")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("live-coaching-wpm")).toHaveText("148 WPM");
+  async function acknowledge(index: number) {
+    ready[index].resolve();
+    const partial = await acknowledged[index].promise;
+    await expect(page.getByText(new RegExp(`chunk #${partial.seq}$`))).toBeVisible();
+    await page.clock.runFor(50);
+    return partial;
+  }
+
+  await page.clock.install();
+  await page.goto("/interview/live");
+  const firstChunk = page.waitForRequest(audioPath);
+  await page.getByRole("button", { name: "Start interview", exact: true }).click();
+  await expect(page).toHaveURL(/\/interview\/live\?session=/);
+  await firstChunk;
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  const strip = page.getByTestId("live-coaching-strip");
+  const wpm = page.getByTestId("live-coaching-wpm");
+  const short = await acknowledge(0);
+  expect(short.text.split(/\s+/).length).toBeLessThan(15);
+  expect(short.live).toBeNull();
+  await expect(strip).toHaveCount(0);
+
+  const measured = await acknowledge(1);
+  expect(measured.live?.words).toBe(measured.text.split(/\s+/).length);
+  await expect(wpm).toHaveText("148 WPM");
   await expect(page.getByTestId("live-coaching-pace")).toHaveText("Steady");
   await expect(page.getByTestId("live-coaching-fillers")).toHaveText("1 filler (4.2 / 100w)");
   await expect(page.getByTestId("live-coaching-hint")).toContainText("Steady pace");
+
+  const pending = await acknowledge(2);
+  expect(pending.live?.words_per_minute).toBe(156);
+  expect(await wpm.allTextContents()).toEqual(["148 WPM"]);
+  const cleared = await acknowledge(3);
+  expect(cleared.answer_id).toBe(measured.answer_id);
+  expect(cleared.live).toBeNull();
+  expect(await strip.count()).toBe(0);
+  const resumed = await acknowledge(4);
+  expect(resumed.answer_id).toBe(measured.answer_id);
+  expect(resumed.live?.words_per_minute).toBe(152);
+  expect(await strip.count()).toBe(0);
+  await page.clock.runFor(1000);
+  await expect(wpm).toHaveText("152 WPM");
+  await page.clock.resume();
 
   // Toggle off hides it and persists across reload
   const toggle = page.getByRole("checkbox", { name: "Live coaching" });

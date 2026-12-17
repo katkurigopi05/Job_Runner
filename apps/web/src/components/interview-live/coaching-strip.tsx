@@ -12,7 +12,6 @@ import {
   nextThrottledLiveDelivery,
   type LiveDelivery,
   type Pace,
-  type ThrottledLiveState,
 } from "@/lib/interview-live-insights";
 
 const PACE_VARIANT: Record<Pace, "go" | "attn" | "default"> = {
@@ -36,9 +35,8 @@ export interface LiveCoachingStripProps {
  */
 export function LiveCoachingStrip({ live, active }: LiveCoachingStripProps) {
   const [enabled, setEnabled] = useState<boolean>(true);
-  const [throttled, setThrottled] = useState<ThrottledLiveState>(initialThrottledLiveState);
-  const stateRef = useRef<ThrottledLiveState>(throttled);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [displayed, setDisplayed] = useState<LiveDelivery | null>(null);
+  const stateRef = useRef(initialThrottledLiveState());
 
   useEffect(() => {
     try {
@@ -54,47 +52,24 @@ export function LiveCoachingStrip({ live, active }: LiveCoachingStripProps) {
   }, []);
 
   useEffect(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const incoming = active ? live : null;
-    const now = Date.now();
-    const next = nextThrottledLiveDelivery(
-      stateRef.current,
-      incoming,
-      now,
-      enabled,
-      COACHING_STRIP_INTERVAL_MS,
-    );
-    stateRef.current = next;
-    setThrottled(next);
+    function update(incoming: LiveDelivery | null) {
+      const previous = stateRef.current;
+      const now = performance.now();
+      const next = nextThrottledLiveDelivery(previous, incoming, now, enabled);
+      stateRef.current = next;
+      if (next.displayed !== previous.displayed) setDisplayed(next.displayed);
 
-    if (enabled && next.pending !== null) {
-      const remaining = Math.max(0, COACHING_STRIP_INTERVAL_MS - (now - next.updatedAtMs));
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        const current = stateRef.current;
-        if (current.pending === null) return;
-        const flushed = nextThrottledLiveDelivery(
-          current,
-          current.pending,
-          Date.now(),
-          true,
-          COACHING_STRIP_INTERVAL_MS,
-        );
-        stateRef.current = flushed;
-        setThrottled(flushed);
-      }, remaining);
-    }
-
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
+      const { pending, updatedAtMs } = next;
+      if (pending !== null) {
+        const remaining = Math.ceil(COACHING_STRIP_INTERVAL_MS - (now - updatedAtMs));
+        timer = setTimeout(() => update(pending), remaining);
       }
-    };
+    }
+
+    update(active ? live : null);
+    return () => clearTimeout(timer);
   }, [live, active, enabled]);
 
   function handleToggle() {
@@ -108,8 +83,6 @@ export function LiveCoachingStrip({ live, active }: LiveCoachingStripProps) {
       return next;
     });
   }
-
-  const displayed = enabled && active ? throttled.displayed : null;
 
   return (
     <div className="space-y-1.5" data-testid="live-coaching-controls">
@@ -125,7 +98,7 @@ export function LiveCoachingStrip({ live, active }: LiveCoachingStripProps) {
         </label>
       </div>
 
-      {displayed ? (
+      {enabled && active && live !== null && displayed ? (
         <div
           role="status"
           aria-live="polite"
