@@ -39,7 +39,12 @@ from pydantic import BeforeValidator
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
-from apps.api.routers.interview_live import _cached_report, _report, _session_lock
+from apps.api.routers.interview_live import (
+    _cached_report,
+    _report,
+    _session_lock,
+    _stored_report,
+)
 from apps.api.routers.interview_live_failures import database_failures
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
@@ -195,9 +200,13 @@ async def _save(
 
 
 async def _unchanged_report(db: SessionDep, session_id: UUID) -> SessionReport:
+    """The report when nothing was reviewed; a stale one rebuilt is stored (review 72)."""
     row = await _completed_session(db, session_id, lock=False)
-    report = _current_report(row, await store.turns_of(db, session_id))
-    await db.rollback()
+    report, rebuilt = await _stored_report(db, row)
+    if rebuilt:
+        await db.commit()
+    else:
+        await db.rollback()
     return report
 
 

@@ -144,6 +144,25 @@ def _cached_report(row: InterviewLiveSession) -> SessionReport | None:
     return cached if vetted.read_back_report(cached) == cached else None
 
 
+async def _stored_report(db: SessionDep, row: InterviewLiveSession) -> tuple[SessionReport, bool]:
+    """A completed session's report, and True when it was rebuilt onto the row: commit it.
+
+    Rebuilt when the stored one is missing (settled by the history list, which
+    writes no report) or its notes no longer read back unchanged; under the row
+    lock, so the build sees every turn.
+    """
+    report = _cached_report(row)
+    if report is not None:
+        return report, False
+    await store.get_session(db, row.id, lock=True)
+    report = _cached_report(row)
+    if report is not None:
+        return report, False
+    report = _report(row, await store.turns_of(db, row.id))
+    row.report = report.model_dump(mode="json")
+    return report, True
+
+
 async def _finish(db: SessionDep, row: InterviewLiveSession, clock: engine.Clock) -> None:
     """Complete the session and store its report."""
     store.apply_clock(row, clock)
@@ -301,17 +320,8 @@ async def get_report(
     settled = changed = await _settle(db, row, now)
     if row.state != "completed":
         raise ApiError(ErrorCode.INVALID_STATE, "The report is built when the session finishes.")
-    # None when settled by the history list, which writes no report, or when
-    # its notes no longer read back unchanged: built, stored and returned.
-    report = _cached_report(row)
-    if report is None:
-        await store.get_session(db, row.id, lock=True)
-        report = _cached_report(row)
-        if report is None:
-            report = _report(row, await store.turns_of(db, row.id))
-            row.report = report.model_dump(mode="json")
-            changed = True
-    if changed:
+    report, rebuilt = await _stored_report(db, row)
+    if changed or rebuilt:
         await db.commit()
     if settled:
         await _stop_audio(transcriber, row)

@@ -390,7 +390,7 @@ def _approved_values(user: str) -> tuple[str, ...]:
 
     try:
         fields = json.loads(user)
-    except ValueError:
+    except (ValueError, RecursionError):  # nested too deep to parse
         fields = None
     if (
         not isinstance(fields, dict)
