@@ -517,6 +517,7 @@ export function LiveInterviewWorkspace() {
     const current = machineRef.current;
     if (current.phase !== "LISTENING" || !current.sessionId || !current.openAnswerId) return;
     const oldAnswerId = current.openAnswerId;
+    setPttHolding(false);
     uploadQueueRef.current?.abort();
     clearAudioSentFlag(current.sessionId, oldAnswerId);
     audioRef.current?.setMode("idle");

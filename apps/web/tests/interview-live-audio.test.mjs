@@ -9,6 +9,7 @@ import {
   InterviewLiveApiError,
   isAudioChunkConflict,
   isRetryableAudioError,
+  uploadAudioChunk,
   uploadAudioChunkWithRetry,
 } from "../src/lib/interview-live.ts";
 
@@ -99,21 +100,19 @@ function makeAudioClasses(hooks = {}) {
       this.state = "closed";
     }
     createMediaStreamSource() {
-      const ctx = this;
       return {
         connect() {},
-        disconnect() {
-          ctx.sourceDisconnected = true;
+        disconnect: () => {
+          this.sourceDisconnected = true;
         },
       };
     }
     createGain() {
-      const ctx = this;
       return {
         gain: { value: 1 },
         connect() {},
-        disconnect() {
-          ctx.sinkDisconnected = true;
+        disconnect: () => {
+          this.sinkDisconnected = true;
         },
       };
     }
@@ -507,5 +506,253 @@ describe("Finding 3: exhausted-retry chunk resends with the same seq or notifies
     assert.equal(summary.deliveredCount, 32);
     assert.deepEqual(summary.lostSeqs, [1, 2]);
     assert.equal(summary.closedByConflict, false);
+  });
+});
+
+async function withMockFetch(impl, fn) {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("audio chunk upload abort and deadline", () => {
+  test("uploadAudioChunk passes AbortSignal to fetch and rejects unresolved fetch on abort", async () => {
+    const fetchStarted = deferred();
+    const fetchGate = deferred();
+    let seenSignal = null;
+    let signalAbortedEvent = 0;
+
+    await withMockFetch(
+      (_url, init) => {
+        seenSignal = init?.signal ?? null;
+        seenSignal?.addEventListener("abort", () => {
+          signalAbortedEvent += 1;
+        });
+        fetchStarted.resolve(undefined);
+        // Deliberately ignore init.signal to verify uploadAudioChunk still rejects promptly.
+        return fetchGate.promise;
+      },
+      async () => {
+        const controller = new AbortController();
+        const pending = uploadAudioChunk("sess-1", "ans-1", 0, new Uint8Array([1, 2]), {
+          signal: controller.signal,
+          timeoutMs: 5_000,
+        });
+        await fetchStarted.promise;
+        assert.ok(seenSignal instanceof AbortSignal, "fetch must receive an AbortSignal");
+        assert.equal(seenSignal.aborted, false);
+
+        controller.abort();
+        await assert.rejects(
+          pending,
+          (err) => err instanceof DOMException && err.name === "AbortError",
+        );
+        assert.equal(seenSignal.aborted, true);
+        assert.equal(signalAbortedEvent, 1);
+
+        // Resolving the abandoned fetch afterwards must not raise an unhandled rejection.
+        fetchGate.resolve(
+          jsonResponse({ answer_id: "ans-1", seq: 0, text: "late", stable_text: "", audio_s: 0.6 }),
+        );
+        await Promise.resolve();
+      },
+    );
+  });
+
+  test("queue abort cancels in-flight fetch with zero retries and zero callbacks", async () => {
+    const fetchStarted = deferred();
+    const fetchGate = deferred();
+    const signals = [];
+    const events = [];
+
+    await withMockFetch(
+      (_url, init) => {
+        signals.push(init?.signal ?? null);
+        fetchStarted.resolve(undefined);
+        return fetchGate.promise;
+      },
+      async () => {
+        const queue = new AnswerAudioUploadQueue({
+          uploadChunk: (seq, pcm, signal, callbacks) =>
+            uploadAudioChunkWithRetry("sess-1", "ans-1", seq, pcm, {
+              maxRetries: 3,
+              baseDelayMs: 5,
+              timeoutMs: 5_000,
+              signal,
+              onAttemptFailed: (...args) => {
+                events.push(["onAttemptFailed", args]);
+                callbacks.onAttemptFailed(...args);
+              },
+              onRecovered: () => {
+                events.push(["onRecovered"]);
+                callbacks.onRecovered();
+              },
+            }),
+          isConflictError: isAudioChunkConflict,
+          isRetryableError: isRetryableAudioError,
+          onPartial: (p) => events.push(["onPartial", p]),
+          onConnectionStatus: (s) => events.push(["onConnectionStatus", s]),
+          onConflict: () => events.push(["onConflict"]),
+          onChunksLost: (lost) => events.push(["onChunksLost", lost]),
+        });
+
+        queue.enqueue(new Uint8Array([1, 2]));
+        queue.enqueue(new Uint8Array([3, 4]));
+        await fetchStarted.promise;
+
+        queue.abort();
+        const summary = await queue.drainBeforeFinalize();
+
+        assert.equal(signals.length, 1, "must not retry or send queued chunks after abort");
+        assert.equal(signals[0]?.aborted, true, "in-flight fetch signal must be aborted");
+        assert.equal(summary.deliveredCount, 0);
+        assert.equal(summary.closedByConflict, false);
+
+        // Late resolution of the cancelled fetch must not trigger callbacks or retries.
+        fetchGate.resolve(
+          jsonResponse({ answer_id: "ans-1", seq: 0, text: "late", stable_text: "", audio_s: 0.6 }),
+        );
+        await new Promise((r) => setTimeout(r, 30));
+
+        assert.equal(signals.length, 1);
+        assert.deepEqual(events, []);
+      },
+    );
+  });
+
+  test("uploadAudioChunkWithRetry rejects on abort without callbacks or retries, even with TimeoutError reason", async () => {
+    const fetchStarted = deferred();
+    const fetchGate = deferred();
+    let calls = 0;
+    const events = [];
+
+    await withMockFetch(
+      () => {
+        calls += 1;
+        fetchStarted.resolve(undefined);
+        return fetchGate.promise;
+      },
+      async () => {
+        const controller = new AbortController();
+        const pending = uploadAudioChunkWithRetry("sess-1", "ans-1", 0, new Uint8Array([1]), {
+          maxRetries: 3,
+          baseDelayMs: 1,
+          timeoutMs: 5_000,
+          signal: controller.signal,
+          onAttemptFailed: () => events.push("failed"),
+          onRecovered: () => events.push("recovered"),
+        });
+        await fetchStarted.promise;
+        controller.abort(new DOMException("caller timed out", "TimeoutError"));
+
+        await assert.rejects(
+          pending,
+          (err) => err instanceof DOMException && err.name === "AbortError",
+        );
+        fetchGate.reject(new Error("late network error"));
+        await new Promise((r) => setTimeout(r, 20));
+
+        assert.equal(calls, 1);
+        assert.deepEqual(events, []);
+      },
+    );
+  });
+
+  test("per-request deadline aborts stalled attempt with retryable TimeoutError and retries", async () => {
+    const seenSignals = [];
+    const events = [];
+
+    await withMockFetch(
+      (_url, init) => {
+        const attemptIndex = seenSignals.length;
+        seenSignals.push(init?.signal ?? null);
+        if (attemptIndex === 0) {
+          return new Promise(() => {});
+        }
+        return Promise.resolve(
+          jsonResponse({ answer_id: "ans-1", seq: 0, text: "ok", stable_text: "", audio_s: 0.6 }),
+        );
+      },
+      async () => {
+        const result = await uploadAudioChunkWithRetry("sess-1", "ans-1", 0, new Uint8Array([1]), {
+          maxRetries: 2,
+          baseDelayMs: 1,
+          timeoutMs: 25,
+          onAttemptFailed: (attempt, err) => {
+            events.push([attempt, err instanceof DOMException ? err.name : typeof err]);
+          },
+          onRecovered: () => events.push(["recovered"]),
+        });
+
+        assert.equal(result.text, "ok");
+        assert.equal(seenSignals.length, 2);
+        assert.equal(seenSignals[0]?.aborted, true, "timed-out attempt signal must abort");
+        assert.equal(seenSignals[1]?.aborted, false, "successful retry signal stays active");
+        assert.deepEqual(events, [[1, "TimeoutError"], ["recovered"]]);
+      },
+    );
+  });
+
+  test("falls back cleanly when AbortSignal.any is unavailable", async () => {
+    const origAny = AbortSignal.any;
+    const fetchStarted = deferred();
+    const fetchGate = deferred();
+    let seenSignal = null;
+    let added = 0;
+    let removed = 0;
+
+    AbortSignal.any = undefined;
+    try {
+      await withMockFetch(
+        (_url, init) => {
+          seenSignal = init?.signal ?? null;
+          fetchStarted.resolve(undefined);
+          return fetchGate.promise;
+        },
+        async () => {
+          const controller = new AbortController();
+          const origAdd = controller.signal.addEventListener.bind(controller.signal);
+          const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+          controller.signal.addEventListener = (...args) => {
+            added += 1;
+            return origAdd(...args);
+          };
+          controller.signal.removeEventListener = (...args) => {
+            removed += 1;
+            return origRemove(...args);
+          };
+
+          const pending = uploadAudioChunk("sess-1", "ans-1", 0, new Uint8Array([1]), {
+            signal: controller.signal,
+            timeoutMs: 5_000,
+          });
+          await fetchStarted.promise;
+          controller.abort();
+
+          await assert.rejects(
+            pending,
+            (err) => err instanceof DOMException && err.name === "AbortError",
+          );
+          assert.equal(seenSignal?.aborted, true);
+          assert.equal(added, removed, "fallback abort listener must be removed on cleanup");
+        },
+      );
+    } finally {
+      AbortSignal.any = origAny;
+      fetchGate.resolve(
+        jsonResponse({ answer_id: "ans-1", seq: 0, text: "late", stable_text: "", audio_s: 0.6 }),
+      );
+    }
   });
 });

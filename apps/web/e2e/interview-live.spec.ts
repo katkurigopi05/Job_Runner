@@ -570,3 +570,133 @@ test("409 invalid_state on audio PUT stops sending chunks without retrying or sh
     }
   }
 });
+
+test("stopping mid-answer while a chunk upload is held aborts it with no further chunks or late UI update", async ({
+  page,
+  request,
+}) => {
+  await installSpeechStub(page, { speakDurationMs: 60 });
+
+  const canary = "LATE_ABORTED_PARTIAL_CANARY";
+  const seenAudioPuts: { url: string; answerId: string; seq: string | null }[] = [];
+  const abortedPutUrls: string[] = [];
+
+  let heldAnswerId = "";
+  let markSeq1Held!: () => void;
+  const seq1Held = new Promise<void>((resolve) => {
+    markSeq1Held = resolve;
+  });
+  let releaseSeq1!: () => void;
+  const seq1Gate = new Promise<void>((resolve) => {
+    releaseSeq1 = resolve;
+  });
+  let markDeleteStarted!: () => void;
+  const deleteStarted = new Promise<void>((resolve) => {
+    markDeleteStarted = resolve;
+  });
+  let releaseDelete!: () => void;
+  const deleteGate = new Promise<void>((resolve) => {
+    releaseDelete = resolve;
+  });
+
+  page.on("requestfailed", (req) => {
+    if (req.method() === "PUT" && req.url().includes("/audio") && req.failure()?.errorText === "net::ERR_ABORTED") {
+      abortedPutUrls.push(req.url());
+    }
+  });
+
+  await page.route("**/api/interview/live/sessions/*/answers/*/audio*", async (route) => {
+    const req = route.request();
+    const parsed = new URL(req.url());
+    const match = parsed.pathname.match(/\/answers\/([^/]+)\/audio$/);
+    const answerId = match?.[1] ?? "";
+    const seq = parsed.searchParams.get("seq");
+
+    if (req.method() === "PUT") {
+      seenAudioPuts.push({ url: req.url(), answerId, seq });
+      if (seq === "1" && !heldAnswerId) {
+        heldAnswerId = answerId;
+        markSeq1Held();
+        await seq1Gate;
+        await route
+          .fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              answer_id: answerId,
+              seq: 1,
+              text: canary,
+              stable_text: canary,
+              audio_s: 1.2,
+            }),
+          })
+          .catch(() => undefined);
+        return;
+      }
+    } else if (req.method() === "DELETE" && heldAnswerId && answerId === heldAnswerId) {
+      markDeleteStarted();
+      await deleteGate;
+    }
+
+    await route.continue().catch(() => undefined);
+  });
+
+  try {
+    await page.goto("/interview/live");
+    await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Start interview", exact: true }).click();
+    await expect(page).toHaveURL(/\/interview\/live\?session=/);
+
+    await page.getByRole("button", { name: /Push-to-talk:/i }).click();
+    const pttButton = page.getByRole("button", { name: /Hold to speak/i });
+    await expect(pttButton).toBeEnabled();
+    await pttButton.dispatchEvent("pointerdown", { pointerId: 1, button: 0 });
+
+    // Wait for seq=0 to finish (enabling Retake answer) and seq=1 to be actively held in flight.
+    const retakeButton = page.getByRole("button", { name: "Retake answer", exact: true });
+    await expect(retakeButton).toBeEnabled({ timeout: 15_000 });
+    await expect(seq1Held).resolves.toBeUndefined();
+    expect(seenAudioPuts.map((p) => p.seq)).toEqual(["0", "1"]);
+
+    // Stop mid-answer via Retake while seq=1 is held.
+    await retakeButton.click();
+
+    // Chromium must abort the in-flight seq=1 PUT immediately.
+    await expect.poll(() => abortedPutUrls.length, { timeout: 5_000 }).toBe(1);
+    expect(abortedPutUrls[0]).toContain("seq=1");
+
+    // Even while DELETE is still pending (before openAnswerId rotates), releasing seq=1
+    // must not paint the canary text or flip the connection badge offline.
+    await expect(deleteStarted).resolves.toBeUndefined();
+    releaseSeq1();
+    await page.waitForTimeout(400);
+    await expect(page.getByText(canary)).toHaveCount(0);
+    await expect(page.getByText(/chunk #1/)).toHaveCount(0);
+    await expect(page.getByText("Online", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Offline|Reconnecting/i)).toHaveCount(0);
+
+    // Let DELETE complete so the answer resets cleanly.
+    releaseDelete();
+    await expect(pttButton).toBeEnabled();
+    await expect(page.getByText(/chunk #0/)).toHaveCount(0);
+
+    // Wait past multiple chunk intervals (0.6s) and retry backoffs to confirm zero extra PUTs.
+    await page.waitForTimeout(1_600);
+    expect(seenAudioPuts).toHaveLength(2);
+    await expect(page.getByText(canary)).toHaveCount(0);
+    await expect(page.getByText("Online", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Offline|Reconnecting/i)).toHaveCount(0);
+
+    // Only seq=0 reached the mock API server; the held seq=1 was aborted client-side.
+    const serverAudioPuts = (await getCalls(request)).filter(
+      (c) =>
+        c.method === "PUT" &&
+        c.path.endsWith(`/answers/${heldAnswerId}/audio`),
+    );
+    expect(serverAudioPuts.map((c) => c.query)).toEqual(["?seq=0"]);
+  } finally {
+    releaseSeq1();
+    releaseDelete();
+  }
+});
