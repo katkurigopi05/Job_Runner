@@ -568,6 +568,8 @@ export function LiveInterviewWorkspace() {
     setActionBusy(true);
     setPttHolding(false);
     cancelActiveSpeech();
+    uploadQueueRef.current?.abort();
+    clearAudioSentFlag(current.sessionId, current.openAnswerId);
     audioRef.current?.setMode("idle");
     dispatch({ type: "PAUSE" });
     try {
