@@ -128,6 +128,26 @@ class DeliveryMetrics(_Model):
     clipping_ratio: float | None = Field(None, ge=0, le=1)
 
 
+#: The pace bands the Coach already uses (`coach_metrics.pace_status`).
+Pace = Literal["slow", "good", "fast", "not_measured"]
+
+
+class LiveDelivery(_Model):
+    """Pace and fillers so far in the open answer, from the partial transcript.
+
+    Sent with each partial transcript. Computed by `coach_metrics` on the server,
+    so the browser never re-implements them.
+    """
+
+    words: int = Field(ge=0)
+    words_per_minute: float | None = None
+    pace: Pace = "not_measured"
+    filler_count: int = Field(0, ge=0)
+    fillers_per_100_words: float | None = None
+    #: One fixed hint from a short list, or None. Never model text.
+    hint: str | None = None
+
+
 class PartialTranscript(_Model):
     answer_id: uuid.UUID
     #: The highest chunk number received so far.
@@ -137,6 +157,9 @@ class PartialTranscript(_Model):
     #: The prefix that will not change any more.
     stable_text: str
     audio_s: float = Field(ge=0)
+    #: Wave 2 live coaching: pace and fillers so far (insight_contracts.LiveDelivery).
+    #: None until the answer has enough words to measure.
+    live: LiveDelivery | None = None
 
 
 class FinalTranscript(_Model):
