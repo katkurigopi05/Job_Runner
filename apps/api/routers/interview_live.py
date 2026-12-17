@@ -85,7 +85,8 @@ log = structlog.get_logger(__name__)
 
 
 TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
-#: On every route that saves an answer, a checkpoint or a report.
+#: On every route that saves an answer, a checkpoint or a report, and listed
+#: first, so a failure in a session check resolved after it is mapped too.
 _SAVES = Depends(database_failures)
 
 _LOCKS: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
@@ -412,7 +413,7 @@ async def _locked_open(
 @router.post(
     "/sessions/{session_id}/next",
     response_model=InterviewerTurn,
-    dependencies=[Depends(require_stored_active_session), _SAVES],
+    dependencies=[_SAVES, Depends(require_stored_active_session)],
 )
 async def next_turn(
     session_id: uuid.UUID, db: SessionDep, now: NowDep, transcriber: TranscriberDep
@@ -670,7 +671,7 @@ async def _save_answer(
 @router.post(
     "/sessions/{session_id}/answers/{answer_id}/finalize",
     response_model=CandidateTurn,
-    dependencies=[Depends(require_finalizable_session), _SAVES],
+    dependencies=[_SAVES, Depends(require_finalizable_session)],
 )
 async def finalize_answer(
     session_id: uuid.UUID,

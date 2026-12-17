@@ -805,8 +805,10 @@ Rules a later change could quietly undo, each held by a test:
   transcriber cannot list a session's answers, so
   `routers/interview_live_buffers.py` remembers every answer id the audio
   route admitted. Pause, finish, expiry (every settle, the history list's
-  included), delete, and an upload the guard refuses each discard all of them
-  through `discard`, after the commit. An upload reads the session's epoch
+  included), delete, and an upload the guard refuses as not active each
+  discard all of them through `discard`, after the commit. An unknown session
+  is refused without a close: closing a made-up id records it, and enough of
+  them push live sessions out of the registry (brief 64). An upload reads the session's epoch
   before the guard reads the table (`arrival` is listed first among the audio
   router's dependencies) and is admitted only after its body arrives, if no
   close moved the epoch meanwhile. Moving `arrival` after the guard, or
@@ -820,5 +822,7 @@ Rules a later change could quietly undo, each held by a test:
   `IntegrityError` into `internal_error` ("nothing was saved") raised `from
   None`, and logs the exception's class and the ids. Without it the generic
   handler re-raised, and uvicorn printed the INSERT's `[parameters: ...]`:
-  the spoken answer. A new route that writes a turn or a report joins the
-  list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.
+  the spoken answer. It is listed first among a route's dependencies, so a
+  session check that fails in the database is mapped too; the audio routes
+  carry it for their check (brief 64). A new route that writes a turn or a
+  report joins the list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.

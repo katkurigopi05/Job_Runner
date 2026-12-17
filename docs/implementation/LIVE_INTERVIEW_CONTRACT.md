@@ -540,6 +540,9 @@ Answers to codex-2's storage and privacy audit (`reports/review-retention-by-cod
 - **Guard changes** (`interview_live_guard.py`, lead's file):
   - `require_active_session` takes the transcriber as a dependency. An override with any signature still replaces it.
   - `settle_expired_sessions` returns the ids it settled instead of a count.
+- **Security review notes (brief 64):**
+  - `database_failures` is listed first on every route that has it, so a database error in a session check is mapped too. It is now also on `PUT` and `DELETE …/audio`, whose guard reads the table.
+  - The guard discards the audio of a session that is not active, but not of an unknown one: closing a made-up id would record it and push live sessions out of the 1,024-entry registry.
 
 ### Review 59 changes (lead, 2026-12-16): no model-written text reaches the owner or storage
 

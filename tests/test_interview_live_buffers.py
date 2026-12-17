@@ -196,6 +196,9 @@ SAVES = {
     ("POST", "/interview/live/sessions/{session_id}/answers/{answer_id}/finalize"),
     ("PATCH", "/interview/live/sessions/{session_id}/turns/{seq}"),
     ("POST", "/interview/live/sessions/{session_id}/review"),
+    # No write, but their active check reads the database (brief 64).
+    ("PUT", "/interview/live/sessions/{session_id}/answers/{answer_id}/audio"),
+    ("DELETE", "/interview/live/sessions/{session_id}/answers/{answer_id}/audio"),
 }
 
 
@@ -217,6 +220,14 @@ def test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_err
         if any(d.call is database_failures for d in route.dependant.dependencies)
     }
     assert mapped == SAVES
+
+
+def test_the_mapper_wraps_every_check_resolved_after_it():
+    """Listed first, so a database error in a session check is mapped too (brief 64)."""
+    for route in _live_routes():
+        calls = [d.call for d in route.dependant.dependencies]
+        if database_failures in calls:
+            assert calls[0] is database_failures, route.path
 
 
 def test_an_upload_reads_its_epoch_before_the_active_check():
