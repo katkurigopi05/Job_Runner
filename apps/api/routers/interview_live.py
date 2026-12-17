@@ -124,7 +124,12 @@ def _report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> Sessio
         for t in turns
         if t.role == store.CANDIDATE and t.question_seq is not None
     }
-    return notes.build_report(row.id, asked, answers)
+    return notes.build_report(
+        row.id,
+        asked,
+        answers,
+        posting_selected_remotely=posting.selected_remotely(row.memory or {}),
+    )
 
 
 async def _finish(db: SessionDep, row: InterviewLiveSession, clock: engine.Clock) -> None:
