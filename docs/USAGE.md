@@ -622,7 +622,9 @@ interview whose time has run out.
 
 - **Audio stays on this Mac and is never stored.** It is transcribed in memory
   by faster-whisper and dropped. It is never written to the database or to
-  disk, and never logged.
+  disk, and never logged. Pausing, finishing or deleting an interview, or its
+  time running out, drops any audio still held for an unfinished answer at
+  once.
 - **Transcripts are kept as text history** in the local database until you
   delete the interview: the questions, your answers, word timings, delivery
   numbers and notes (owner's decision, 2026-12-15).

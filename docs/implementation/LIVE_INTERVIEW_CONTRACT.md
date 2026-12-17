@@ -520,3 +520,23 @@ Answers to codex-2's BLOCK review (`reports/review-peranswer-by-codex-2.md`):
     ledger "that never loses money".
 - **Evidence:** an excerpt that `doubtful_reason` flags is dropped. The fixed detail stays, so the note is
   still stored, and the answer still counts as reviewed.
+
+### Retention audit fixes (brief 60, claude-3)
+
+Answers to codex-2's storage and privacy audit (`reports/review-retention-by-codex-2.md`, findings 1 and 2):
+
+- **A stopped session holds no audio.** These discard every answer buffer the session holds, once their change is committed:
+  - pause and finish;
+  - every settle of an expired session: `GET` on the session, the history list, `next`, the checkpoint, the report, a correction, and an answer saved after the time ran out;
+  - delete;
+  - an audio upload or discard the guard refuses.
+
+  The ids are closed too, so a late chunk for one of them gets `invalid_state`. A resumed session takes new answer ids, as the screen already does. The idle sweeper (15 minutes) stays as a backstop.
+- **An upload in flight when the session stops is refused.**
+  - `PUT …/audio` keeps nothing it read before a close. It returns `invalid_state` with "The interview session stopped while this audio was arriving, so it was not kept."
+  - The audio is admitted only after the body has arrived, against the session's epoch read before the guard.
+- **Unchanged:** a decoder failure in finalize keeps the audio for a retry while the session is active.
+- **A database failure saves nothing and says so.** Any route that saves an answer, a checkpoint or a report returns `internal_error` with "A database error stopped this request, so nothing was saved. Try again." The server logs only the exception's class and the ids, never the bound values.
+- **Guard changes** (`interview_live_guard.py`, lead's file):
+  - `require_active_session` takes the transcriber as a dependency. An override with any signature still replaces it.
+  - `settle_expired_sessions` returns the ids it settled instead of a count.

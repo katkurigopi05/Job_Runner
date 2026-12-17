@@ -794,3 +794,24 @@ Rules a later change could quietly undo, each held by a test:
   route needs its own guard: audio refuses on expiry, finalize keeps the
   deadline answer, and `next` settles before refusing. Sharing one guard
   across them broke one of these each time (`tests/test_interview_live_races.py`).
+- **A stopped session holds no audio** (retention audit, brief 60). The
+  transcriber cannot list a session's answers, so
+  `routers/interview_live_buffers.py` remembers every answer id the audio
+  route admitted. Pause, finish, expiry (every settle, the history list's
+  included), delete, and an upload the guard refuses each discard all of them
+  through `discard`, after the commit. An upload reads the session's epoch
+  before the guard reads the table (`arrival` is listed first among the audio
+  router's dependencies) and is admitted only after its body arrives, if no
+  close moved the epoch meanwhile. Moving `arrival` after the guard, or
+  admitting before the body is read, lets an upload that passed the guard
+  before a delete start a buffer after it. A decoder failure in finalize still
+  keeps the audio while the session is active (the contract's bounded retry);
+  the idle sweeper stays as the backstop (`test_interview_live_retention.py`).
+- **A database failure on a route that saves an answer, a checkpoint or a
+  report never reaches the server's traceback.** `database_failures`
+  (`routers/interview_live_failures.py`) turns any `SQLAlchemyError` but
+  `IntegrityError` into `internal_error` ("nothing was saved") raised `from
+  None`, and logs the exception's class and the ids. Without it the generic
+  handler re-raised, and uvicorn printed the INSERT's `[parameters: ...]`:
+  the spoken answer. A new route that writes a turn or a report joins the
+  list in `test_every_route_that_saves_an_answer_checkpoint_or_report_maps_database_errors`.
