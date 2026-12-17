@@ -2,15 +2,17 @@
 
 Owner's decision (2026-12-15): the owner approves each answer.
 - `GET …/review/preview` builds every answer exactly as it would be sent, on
-  this machine, and never builds a provider: contact details masked with
-  readable labels (`review.ShownRedactor`), and a `revision` fingerprinting
-  that outbound text.
+  this machine, and never builds a provider: the user prompt the privacy
+  wrapper would leave unchanged (`review.outbound`: contacts masked with
+  readable labels, cut at a word's end), and a `revision` fingerprinting it.
 - `POST …/review` sends only the answers named in `answers`, each with its
   question when that is the bank's wording. A flagged answer the owner ticked
   is sent: they have seen its text. Refused before anything is sent: an id
-  that is not an answer of this session, and a revision that no longer
-  matches what would be sent (the answer was edited since the preview,
-  review 53). An answer that already holds model notes is not sent again.
+  that is not an answer of this session, a revision that no longer matches
+  what would be sent (the answer was edited since the preview, review 53),
+  and a prompt the wrapper's check mode would still mask (a contact changed
+  since the preview, review 59). An answer that already holds model notes is
+  not sent again.
 - It returns `ReviewResult`: an answer is `reviewed` only when a note of its
   was stored; otherwise it is `skipped`, already reviewed or with no note
   that passed the checks.
@@ -99,7 +101,14 @@ async def _candidates(
     asked = {t.seq: store.interviewer_turn(t) for t in turns if t.role == store.INTERVIEWER}
     answers = [store.candidate_turn(t) for t in _answer_turns(turns).values()]
     interview_type = store.config_of(row).interview_type
-    return review.candidates(interview_type, asked, answers, await _redactor())
+    try:
+        return review.candidates(interview_type, asked, answers, await _redactor())
+    except review.UnstablePayload:
+        log.warning("interview_live_review_unstable_mask", session_id=str(row.id))
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            "An answer could not be masked to one fixed text, so nothing was shown or sent.",
+        ) from None
 
 
 def _current_report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> SessionReport:
@@ -225,6 +234,12 @@ async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> 
             return _result(report, body.answers, [], skipped)
         try:
             added = await review.content_review(sent)
+        except review.PayloadChanged:
+            raise ApiError(
+                ErrorCode.INVALID_STATE,
+                "A contact detail changed since the preview, so the text to send no longer "
+                "matches what you approved. Nothing was sent. Reload the preview.",
+            ) from None
         except review.ReviewUnavailable:
             raise ApiError(
                 ErrorCode.INTERNAL_ERROR,

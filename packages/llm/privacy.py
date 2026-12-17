@@ -4,6 +4,13 @@ Production callers use ``build_provider``; raw transports are for isolated
 transport tests. Mappings live only for one call and never enter a prompt,
 log or database. This is contact minimization, not general anonymization:
 unknown people's names and identifying employment history are not detected.
+
+Check mode (`protect_provider(..., check=True)`) is for text the owner
+approved exactly as it will be sent (the live interview's review, brief 63).
+It reads the contacts once for the wrapper's lifetime, and where masking
+would change the prompt it raises `MaskingWouldChange` instead of rewriting,
+so nothing different from the approved text is sent. The default, which chat
+uses, masks and sends as before.
 """
 
 from __future__ import annotations
@@ -359,26 +366,59 @@ def _guarded_schema[T: BaseModel](schema: type[T], redactor: Redactor) -> type[T
     )
 
 
+class MaskingWouldChange(Exception):
+    """Check mode: masking would change an approved prompt, so nothing was sent."""
+
+
 class PrivacyProvider:
     """Wrap a cloud transport once; routing, auditing and budgets stay intact."""
 
-    def __init__(self, inner: LLMProvider) -> None:
+    def __init__(self, inner: LLMProvider, *, check: bool = False) -> None:
         self.inner = inner
         self.name = inner.name
+        #: Refuse, rather than rewrite, a user prompt that masking would change.
+        self.check = check
+        self._identifiers: Identifiers | None = None
 
     def __getattr__(self, key: str) -> Any:
         return getattr(self.inner, key)
 
-    async def _prepare(self, system: str, user: str) -> tuple[Redactor, str, str]:
+    async def _redactor(self) -> Redactor:
+        """A fresh read for each call; in check mode, one read for the wrapper's life."""
         from packages.llm.provider import LLMError
 
         try:
-            redactor = Redactor(await load_identifiers())
-            return redactor, redactor.mask(system), redactor.mask(user)
+            if not self.check:
+                return Redactor(await load_identifiers())
+            if self._identifiers is None:
+                self._identifiers = await load_identifiers()
+            return Redactor(self._identifiers)
         except Exception:
             raise LLMError(
                 "Cloud call refused: privacy guard could not read or mask contacts."
             ) from None
+
+    async def verify(self, *users: str) -> None:
+        """Check mode, before anything is sent: refuse if masking would change any prompt."""
+        redactor = await self._redactor()
+        if any(redactor.mask(user) != user for user in users):
+            raise MaskingWouldChange("Masking would change an approved prompt.")
+
+    async def _prepare(self, system: str, user: str) -> tuple[Redactor, str, str]:
+        from packages.llm.provider import LLMError
+
+        redactor = await self._redactor()
+        try:
+            masked_system, masked_user = redactor.mask(system), redactor.mask(user)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+        if self.check and masked_user != user:
+            # The system prompt is this application's own text and is masked
+            # as usual; the user prompt is what the owner approved.
+            raise MaskingWouldChange("Masking would change an approved prompt.")
+        return redactor, masked_system, masked_user
 
     async def complete(
         self,
@@ -419,13 +459,21 @@ class PrivacyProvider:
             await pieces.aclose()
 
 
-def protect_provider(provider: LLMProvider) -> LLMProvider:
-    """Unknown providers are remote by default, including hosted notebooks."""
+def protect_provider(provider: LLMProvider, *, check: bool = False) -> LLMProvider:
+    """Unknown providers are remote by default, including hosted notebooks.
+
+    `check` asks for check mode (see the module docstring); an already
+    wrapped provider is re-wrapped in it rather than silently left rewriting.
+    """
+    if isinstance(provider, PrivacyProvider):
+        if check and not provider.check:
+            return PrivacyProvider(provider.inner, check=True)
+        return provider
     local = is_local(provider.name, getattr(provider, "model", None))
     if local and provider.name == "ollama":
         # A non-cloud model on somebody else's Ollama host still leaves this
         # machine. Only a loopback daemon qualifies for the local exemption.
         local = is_loopback(getattr(provider, "base_url", ""))
-    if isinstance(provider, PrivacyProvider) or local:
+    if local:
         return provider
-    return PrivacyProvider(provider)
+    return PrivacyProvider(provider, check=check)

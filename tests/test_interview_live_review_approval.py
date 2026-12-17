@@ -23,6 +23,7 @@ from packages.llm import privacy
 from tests.interview_live_review_support import (
     ANSWER,
     DEPTH,
+    OUTLINE,
     PRIVATE_MARKER,
     QUESTION,
     STALE,
@@ -82,7 +83,7 @@ async def test_an_answer_edited_after_the_preview_is_refused_and_nothing_is_sent
 ):
     client, db, path = review_client
     answer_id = db.add_answer("I compared two queue designs. SafePreviewCanary.")
-    builds = Builds(ScriptedProvider(model_reply({**DEPTH, "evidence": None})))
+    builds = Builds(ScriptedProvider(model_reply(DEPTH)))
     monkeypatch.setattr(engine, "kaggle_provider", builds)
     [shown] = (await client.get(f"{path}/preview")).json()["items"]
 
@@ -105,7 +106,7 @@ async def test_the_preview_masks_contacts_and_the_notebook_receives_exactly_that
         "Write to review53canary@example.org or call +1 415 555 0100."
     )
     answer_id = db.add_answer(answer)
-    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": None}))
+    provider = ScriptedProvider(model_reply(DEPTH))
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
     [shown] = (await client.get(f"{path}/preview")).json()["items"]
@@ -128,7 +129,7 @@ async def test_a_contact_added_after_the_preview_refuses_the_old_approval(
     """The transcript did not change, but what would be sent did."""
     client, db, path = review_client
     answer_id = db.add_answer("Sam Lee and I compared two queue designs.")
-    builds = Builds(ScriptedProvider(model_reply({**DEPTH, "evidence": None})))
+    builds = Builds(ScriptedProvider(model_reply(DEPTH)))
     monkeypatch.setattr(engine, "kaggle_provider", builds)
     [shown] = (await client.get(f"{path}/preview")).json()["items"]
 
@@ -175,14 +176,26 @@ async def test_repeated_ids_are_refused_before_any_provider(review_client, monke
     assert builds.count == 0 and db.commits == 0
 
 
-async def test_an_excerpt_the_filter_doubts_is_dropped_and_the_fixed_feedback_kept(
-    review_client, monkeypatch
-):
-    """codex-2's repro: the filter misses this wording; the wider check does not."""
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("My target total annual package is negotiable.", "package"),  # codex-2's review 59
+        ("My permission to take employment here expires next month.", "permission"),  # review 53
+    ],
+)
+async def test_no_note_can_carry_the_answer_s_words(review_client, monkeypatch, text, word):
+    """A note is a category, a status and a vetted phrase: nothing the model wrote."""
     client, db, path = review_client
-    text = "My permission to take employment here expires next month."
     answer_id = db.add_answer(text)
-    provider = ScriptedProvider(model_reply({**DEPTH, "evidence": text}))
+    provider = ScriptedProvider(
+        model_reply(
+            {**DEPTH, "evidence": text},  # an exact sentence of the answer
+            {**DEPTH, "evidence": None},  # the old field, even empty
+            {**DEPTH, "detail": f"{DEPTH['detail']} {text}"},
+            {**OUTLINE, "detail": text},
+            DEPTH,
+        )
+    )
     monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
 
     response = await approve(client, path, answer_id)
@@ -190,9 +203,16 @@ async def test_an_excerpt_the_filter_doubts_is_dropped_and_the_fixed_feedback_ke
     assert response.status_code == 200
     assert response.json()["reviewed"] == [answer_id]
     notes = response.json()["report"]["questions"][0]["notes"]
-    [model_note] = [n for n in notes if n["source"] == "model"]
-    assert model_note["detail"] == DEPTH["detail"]
-    assert all("permission" not in n["detail"] for n in db.turns[1].notes)
+    assert [n["detail"] for n in notes if n["source"] == "model"] == [DEPTH["detail"]]
+    stored = json.dumps(db.turns[1].notes) + json.dumps(db.row.report["questions"][0]["notes"])
+    assert text not in stored and word not in stored
+    assert "evidence" not in review._SYSTEM
+
+
+def test_every_phrase_a_note_can_hold_is_fixed_and_clear_of_protected_topics():
+    phrases = [p for by_status in review._DETAILS.values() for ps in by_status.values() for p in ps]
+    for phrase in (*phrases, *review._OUTLINES):
+        assert engine.doubtful_reason(phrase) is None, phrase
 
 
 async def test_an_unusable_reply_is_listed_as_skipped_and_can_be_retried(
@@ -219,8 +239,7 @@ async def test_each_ticked_answer_says_what_happened_to_it(review_client, monkey
     noted = db.add_answer()
     empty = db.add_answer("I measured both designs under load.")
     done = db.add_answer("I wrote the runbook.")
-    model_note = {k: v for k, v in DEPTH.items() if k != "evidence"}
-    db.turns[5].notes = [*db.turns[5].notes, {**model_note, "source": "model"}]
+    db.turns[5].notes = [*db.turns[5].notes, {**DEPTH, "source": "model"}]
 
     class OneUsableReply(ScriptedProvider):
         async def complete(self, system, user, **kwargs):
@@ -249,7 +268,7 @@ async def test_postgres_an_approval_from_before_a_correction_sends_nothing(
     async with open_live(client, committing_sessionmaker) as live:
         original = "I compared two queue designs. SafePreviewCanary."
         replacement = "I need visa sponsorship. UnseenStaleApprovalCanary."
-        builds = Builds(ScriptedProvider(model_reply({**DEPTH, "evidence": None})))
+        builds = Builds(ScriptedProvider(model_reply(DEPTH)))
         monkeypatch.setattr(engine, "kaggle_provider", builds)
         session_id, (answer_id,) = await finished(live, original)
         path = f"{BASE}/sessions/{session_id}/review"

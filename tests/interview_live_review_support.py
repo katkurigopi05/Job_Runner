@@ -41,7 +41,6 @@ DEPTH = {
     "category": "depth",
     "status": "warn",
     "detail": "Explain why the approach fit the constraints.",
-    "evidence": "I compared two queue designs.",
 }
 OUTLINE = {
     "category": "outline",
