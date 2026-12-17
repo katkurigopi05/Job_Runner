@@ -52,6 +52,9 @@ _ELIGIBILITY = re.compile(
     r"|pr|green[\s-]?cards?|blue[\s-]?cards?|permanent(?:ly)? resid\w*|residency"
     r"|residence permits?|work permits?|permits?|ead|opt|cpt|tn|ilr|stamped"
     r"|petitions?|indefinite leave|work rights|any employer"
+    r"|permission to (?:work|be employed"
+    r"|(?:take|accept|hold|start) (?:up )?(?:employment|work|a job))"
+    r"|employment (?:pass|permission|eligibility|authori[sz]ation)"
     r"|h[\s-]?(?:1|one)[\s-]?b|[lo][\s-]?(?:1|one)|h[\s-]?4|j[\s-]?1|e[\s-]?3"
     r"|sponsor\w*|immigra\w*|asylum|refugees?|settled status|leave to remain"
     r"|(?:authori[sz]ed|eligible|allowed|permitted|entitled|cleared) to work|right to work"
@@ -293,6 +296,49 @@ def protected_reason(text: str) -> FlagReason | None:
     return _question_reason(text) or _answer_reason(text)
 
 
+#: Wider than the filter, for text a model wrote or quotes back, where a miss
+#: costs only that text: a posting question (the bank fills in) or a note's
+#: excerpt (the fixed feedback stays). Review 53: the filter misses ordinary
+#: wordings ("my permission to take employment here expires"), so any word of a
+#: family is a doubt, and any doubt drops the text.
+_DOUBT: tuple[tuple[FlagReason, re.Pattern[str]], ...] = (
+    (
+        "pay",
+        re.compile(
+            r"\b(?:salar\w*|pay(?:s|ing|roll|check|cheque)?|paid|compensat\w*|wages?|earn\w*"
+            r"|bonus\w*|equity|stock options?|benefits?|perks?|how much|money|raises?"
+            r"|(?:hourly|day|daily|your) rates?|(?:job|counter)[\s-]?offers?|(?:an|the) offer)\b",
+            re.I,
+        ),
+    ),
+    (
+        "work_authorization",
+        re.compile(
+            r"\b(?:permi(?:t|ts|tted|ssions?)|employ\w*|expir\w*|status|legal\w*|eligib\w*"
+            r"|resid\w*|relocat\w*|authori[sz]ed to|nationalit\w*|countr(?:y|ies) of)\b",
+            re.I,
+        ),
+    ),
+    (
+        "employment_history",
+        re.compile(
+            r"\b(?:previous|former|prior|past|last|old|current)\s+(?:\w+\s+)?"
+            r"(?:jobs?|roles?|employers?|compan(?:y|ies)|positions?|managers?|bosses|teams?|work)\b"
+            r"|\b(?:left|leav(?:e|ing)|quit|resign\w*|fired|laid off|notice period|tenure"
+            r"|start date|when can you start|career|résumé|resume|cv|years of experience)\b",
+            re.I,
+        ),
+    ),
+)
+
+
+def doubtful_reason(text: str) -> FlagReason | None:
+    """The filter's reason, or any word of its three families: drop on any doubt."""
+    if reason := protected_reason(text):
+        return reason
+    return next((reason for reason, words in _DOUBT if words.search(text)), None)
+
+
 def _stated_reason(text: str) -> FlagReason | None:
     if _ELIGIBILITY.search(text):
         return "work_authorization"
@@ -485,3 +531,63 @@ def allowed_followup(text: str) -> bool:
     if _claims_about_the_candidate(line) or _PRAISE.search(line) or _YEAR.search(line):
         return False
     return _question_reason(line) is None
+
+
+#: The only shapes a posting question may take (review 53): a question about
+#: the role, put as what the candidate would do. Anything else is dropped.
+_POSTING_SHAPE = re.compile(
+    r"^(?:how would you|what would you|how do you approach|describe how you would)\s+\w", re.I
+)
+#: Base verbs that end in "ed" ("how would you embed"), not past tenses.
+_ED_BASES = "need embed feed seed speed proceed exceed succeed shed bleed breed heed weed shred"
+#: "you" then a past tense: the candidate's own past ("the migration you led").
+#: After "would", "do" or another auxiliary the verb is the question's own.
+_PAST_AFTER_YOU = re.compile(
+    rf"\b(\w+\s+)?you\s+(?!(?:{'|'.join(_ED_BASES.split())})\b)"
+    rf"(?:\w+ed|were|was|did|used to|{'|'.join(_IRREGULAR_PAST.split())})\b",
+    re.I,
+)
+#: A perfect, or "your" before a past participle or a past role ("your completed
+#: project", "your previous team").
+_PERFECT = re.compile(
+    rf"\byou(?:'ve|'d|\s+have|\s+had)\b"
+    rf"|\byour\s+(?:\w+ed|{'|'.join(_IRREGULAR_PAST.split())}|previous|former|prior|past|last)\b",
+    re.I,
+)
+MAX_POSTING_WORDS = 25
+
+
+def _refers_to_the_candidate_s_past(line: str) -> bool:
+    if _PERFECT.search(line):
+        return True
+    for match in _PAST_AFTER_YOU.finditer(line):
+        before = (match.group(1) or "").strip().lower()
+        if before not in _AUXILIARIES:
+            return True
+    return False
+
+
+def allowed_posting_question(text: str) -> bool:
+    """A question about the role in one of four fixed shapes, or nothing.
+
+    "How would you …?", "What would you …?", "How do you approach …?" or
+    "Describe how you would …". One sentence of at most MAX_POSTING_WORDS
+    words with no comma, dash or bracket; nothing about the candidate's past,
+    no premise, praise or year; and no doubt about pay, work authorization or
+    employment history (`doubtful_reason`). Unlike a follow-up there is no
+    answer to refer back to, so "the migration you led" is a premise.
+    """
+    line = " ".join(text.split())
+    if not 0 < len(line) <= MAX_FOLLOWUP_CHARS or len(line.split()) > MAX_POSTING_WORDS:
+        return False
+    if not _POSTING_SHAPE.match(line):
+        return False
+    ends = ".?" if line.lower().startswith("describe") else "?"
+    body = line[:-1]
+    if line[-1] not in ends or any(mark in body for mark in ".?!;:,"):
+        return False
+    if _CLAUSE_MARK.search(line) or _refers_to_the_candidate_s_past(line):
+        return False
+    if _claims_about_the_candidate(line) or _PRAISE.search(line) or _YEAR.search(line):
+        return False
+    return doubtful_reason(line) is None

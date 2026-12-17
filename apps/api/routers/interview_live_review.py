@@ -2,12 +2,18 @@
 
 Owner's decision (2026-12-15): the owner approves each answer.
 - `GET …/review/preview` builds every answer exactly as it would be sent, on
-  this machine, and never builds a provider.
-- `POST …/review` sends only the answers named in `answer_ids`, each with its
+  this machine, and never builds a provider: contact details masked with
+  readable labels (`review.ShownRedactor`), and a `revision` fingerprinting
+  that outbound text.
+- `POST …/review` sends only the answers named in `answers`, each with its
   question when that is the bank's wording. A flagged answer the owner ticked
-  is sent: they have seen its text. An id that is not an answer of this
-  session is refused before anything is sent. An answer that already holds
-  model notes is not sent again.
+  is sent: they have seen its text. Refused before anything is sent: an id
+  that is not an answer of this session, and a revision that no longer
+  matches what would be sent (the answer was edited since the preview,
+  review 53). An answer that already holds model notes is not sent again.
+- It returns `ReviewResult`: an answer is `reviewed` only when a note of its
+  was stored; otherwise it is `skipped`, already reviewed or with no note
+  that passed the checks.
 
 A review's notes are stored on the answer's own turn, so the report rebuilt
 from the turns keeps them, and a correction drops only that answer's notes.
@@ -32,9 +38,12 @@ from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview.live import review, store
 from packages.interview.live.contracts import (
+    ApprovedAnswer,
     EvaluationNote,
     ReviewPreview,
     ReviewRequest,
+    ReviewResult,
+    ReviewSkipped,
     SessionReport,
 )
 
@@ -71,12 +80,25 @@ def _answer_turns(turns: list[InterviewLiveTurn]) -> dict[UUID, InterviewLiveTur
     }
 
 
-def _candidates(
+async def _redactor() -> review.ShownRedactor:
+    """The owner's contacts, to mask what is shown and sent; refuse rather than show them."""
+    try:
+        return await review.shown_redactor()
+    except Exception as exc:
+        log.warning("interview_live_review_contacts_unreadable", error_type=type(exc).__name__)
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            "Contact details could not be read to mask them, so nothing was shown or sent.",
+        ) from None
+
+
+async def _candidates(
     row: InterviewLiveSession, turns: list[InterviewLiveTurn]
 ) -> tuple[review.Candidate, ...]:
     asked = {t.seq: store.interviewer_turn(t) for t in turns if t.role == store.INTERVIEWER}
     answers = [store.candidate_turn(t) for t in _answer_turns(turns).values()]
-    return review.candidates(store.config_of(row).interview_type, asked, answers)
+    interview_type = store.config_of(row).interview_type
+    return review.candidates(interview_type, asked, answers, await _redactor())
 
 
 def _current_report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> SessionReport:
@@ -87,22 +109,38 @@ def _current_report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -
 
 @router.get("/sessions/{session_id}/review/preview", response_model=ReviewPreview)
 async def review_preview(session_id: UUID, db: SessionDep) -> ReviewPreview:
-    """Every answer as it would be sent, with the filter's reason to start it unticked."""
+    """Every answer as it would be sent, masked, with its revision and the filter's reason."""
     row = await _completed_session(db, session_id, lock=False)
-    return review.preview(_candidates(row, await store.turns_of(db, session_id)))
+    return review.preview(await _candidates(row, await store.turns_of(db, session_id)))
 
 
-def _ticked(
-    found: tuple[review.Candidate, ...], answer_ids: tuple[UUID, ...]
-) -> list[review.Candidate]:
-    """The named answers not reviewed yet; any id that is not an answer here is refused."""
+def _approved(
+    found: tuple[review.Candidate, ...], answers: tuple[ApprovedAnswer, ...]
+) -> tuple[list[review.Candidate], list[ReviewSkipped]]:
+    """The approved answers to send, and those already reviewed.
+
+    Refuses, before any provider exists: an id that is not an answer here
+    (`invalid_request`), and a revision that is not the text it would send now
+    (`invalid_state`), so an answer edited since the preview is never sent.
+    """
     by_id = {c.answer_id: c for c in found}
-    if any(answer_id not in by_id for answer_id in answer_ids):
+    if any(a.answer_id not in by_id for a in answers):
         raise ApiError(
             ErrorCode.INVALID_REQUEST,
             "Some ticked answers are not answers of this session, so nothing was sent.",
         )
-    return [by_id[i] for i in dict.fromkeys(answer_ids) if not by_id[i].reviewed]
+    if any(by_id[a.answer_id].revision != a.revision for a in answers):
+        raise ApiError(
+            ErrorCode.INVALID_STATE,
+            "An answer changed since the preview, so nothing was sent. Reload the preview.",
+        )
+    ticked = [by_id[a.answer_id] for a in answers]
+    already = [
+        ReviewSkipped(answer_id=c.answer_id, reason="already_reviewed")
+        for c in ticked
+        if c.reviewed
+    ]
+    return [c for c in ticked if not c.reviewed], already
 
 
 async def _save(
@@ -110,8 +148,12 @@ async def _save(
     session_id: UUID,
     sent: list[review.Candidate],
     added: dict[UUID, tuple[EvaluationNote, ...]],
-) -> SessionReport:
-    """Store the notes on each answer's turn, unless a ticked answer changed meanwhile."""
+) -> tuple[SessionReport, list[UUID]]:
+    """Store the notes on each answer's turn, unless a ticked answer changed meanwhile.
+
+    Returns the report and the answers whose notes were stored; an answer
+    another review stored first keeps that review's notes.
+    """
     row = await _completed_session(db, session_id)
     turns = await store.turns_of(db, session_id)
     answers = _answer_turns(turns)
@@ -121,16 +163,18 @@ async def _save(
     if changed:
         await db.rollback()
         raise ApiError(ErrorCode.INVALID_STATE, "An answer changed while it was being reviewed.")
+    stored = []
     for answer_id, notes in added.items():
         turn = answers[answer_id]
         held = store.notes_of(turn.notes)
         if any(note.source == "model" for note in held):
             continue  # another review saved first
         turn.notes = [n.model_dump(mode="json") for n in (*held, *notes)]
+        stored.append(answer_id)
     report = _report(row, turns)
     row.report = report.model_dump(mode="json")
     await db.commit()
-    return report
+    return report, stored
 
 
 async def _unchanged_report(db: SessionDep, session_id: UUID) -> SessionReport:
@@ -140,16 +184,40 @@ async def _unchanged_report(db: SessionDep, session_id: UUID) -> SessionReport:
     return report
 
 
-@router.post("/sessions/{session_id}/review", response_model=SessionReport)
-async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> SessionReport:
+def _result(
+    report: SessionReport,
+    ticked: tuple[ApprovedAnswer, ...],
+    stored: list[UUID],
+    skipped: list[ReviewSkipped],
+) -> ReviewResult:
+    """Per answer, in the order ticked: reviewed only with a stored note."""
+    reasons = {s.answer_id: s.reason for s in skipped}
+    done = set(stored)
+    return ReviewResult(
+        report=report,
+        reviewed=tuple(a.answer_id for a in ticked if a.answer_id in done),
+        skipped=tuple(
+            ReviewSkipped(
+                answer_id=a.answer_id, reason=reasons.get(a.answer_id, "no_admissible_notes")
+            )
+            for a in ticked
+            if a.answer_id not in done
+        ),
+    )
+
+
+@router.post("/sessions/{session_id}/review", response_model=ReviewResult)
+async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> ReviewResult:
     async with _session_lock(session_id):
         row = await _completed_session(db, session_id)
-        sent = _ticked(_candidates(row, await store.turns_of(db, session_id)), body.answer_ids)
+        found = await _candidates(row, await store.turns_of(db, session_id))
+        sent, skipped = _approved(found, body.answers)
         # The privacy wrapper reads contact identifiers in its own DB session.
         # Release this transaction and its row lock before the call.
         await db.rollback()
         if not sent:
-            return await _unchanged_report(db, session_id)
+            report = await _unchanged_report(db, session_id)
+            return _result(report, body.answers, [], skipped)
         try:
             added = await review.content_review(sent)
         except review.ReviewUnavailable:
@@ -158,7 +226,11 @@ async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> 
                 "Kaggle could not complete this review, so nothing was saved.",
             ) from None
         if not added:
-            return await _unchanged_report(db, session_id)
-        report = await _save(db, session_id, sent, added)
-        log.info("interview_live_reviewed", session_id=str(session_id), answers=len(added))
-        return report
+            report = await _unchanged_report(db, session_id)
+            return _result(report, body.answers, [], skipped)
+        report, stored = await _save(db, session_id, sent, added)
+        concurrent = [
+            ReviewSkipped(answer_id=i, reason="already_reviewed") for i in added if i not in stored
+        ]
+        log.info("interview_live_reviewed", session_id=str(session_id), answers=len(stored))
+        return _result(report, body.answers, stored, [*skipped, *concurrent])

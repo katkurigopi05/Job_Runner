@@ -3,19 +3,24 @@
 Owner's decision (2026-12-15): no filter can keep pay, work authorization or
 employment history away from a model, so the owner approves each answer.
 `candidates` builds, locally, every answer exactly as it would be sent, with
-the filter's reason for starting it unticked (`engine.flag_reason`). The
-preview shows them; `content_review` sends only the answers the owner ticked,
-flagged or not, each with its question when that is the bank's wording.
+the filter's reason for starting it unticked (`engine.flag_reason`): contact
+details masked first with readable labels (`ShownRedactor`), so the privacy
+wrapper has nothing left to mask, and a `revision` over that text which the
+owner's approval names (review 53). The preview shows them; `content_review`
+sends only the answers the owner ticked, flagged or not, each with its
+question when that is the bank's wording.
 
 Every reply is checked here (codex-2's checks, brief 50): a fixed category and
 status, a vetted phrase, an excerpt that is an exact sentence of the answer, a
 coaching question that passes `allowed_followup`, an outline that describes
-structure only, and no §2.2 topic in the note.
+structure only, and no §2.2 topic in the note. An excerpt with any doubt about
+§2.2 (`doubtful_reason`) is dropped and the fixed feedback kept (review 53).
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import uuid
@@ -39,6 +44,7 @@ from packages.interview.live.contracts import (
     ReviewPreviewItem,
 )
 from packages.interview.live.protected import protected_reason
+from packages.llm import privacy
 from packages.llm.privacy import protect_provider
 from packages.llm.structured import StructuredOutputError, complete_structured
 
@@ -50,6 +56,42 @@ _MAX_NOTE_CHARS = 240
 MAX_ANSWER_CHARS = 4000
 MAX_QUESTION_CHARS = 600
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_LINK = re.compile(r"(?:https?://|mailto:)", re.I)
+#: Digits that make a masked span a phone number rather than a name.
+_PHONE_DIGITS = 7
+
+
+class ShownRedactor(privacy.Redactor):
+    """The privacy wrapper's own masking, with labels the owner can read.
+
+    The wrapper masks each call with a random marker, so its text cannot be
+    shown beforehand. This masks the same spans first, with fixed labels:
+    the wrapper then finds nothing left to mask, and the notebook receives
+    exactly the text the preview showed (review 53).
+    """
+
+    def _token(self, value: str) -> str:
+        if _LINK.match(value):
+            return "[link]"
+        if "@" in value:
+            return "[email]"
+        if sum(char.isdigit() for char in value) >= _PHONE_DIGITS:
+            return "[phone]"
+        return "[name]"
+
+
+async def shown_redactor() -> ShownRedactor:
+    """The owner's contacts, read locally, ready to mask a preview."""
+    return ShownRedactor(await privacy.load_identifiers())
+
+
+def revision_of(question: str | None, answer: str) -> str:
+    """A fingerprint of the exact outbound text, which the owner's approval names."""
+    outbound = json.dumps(
+        {"question": question, "answer": answer}, ensure_ascii=False, sort_keys=True
+    )
+    return hashlib.sha256(outbound.encode("utf-8")).hexdigest()
+
 
 # Kaggle makes the content judgments and selects advice. Only these instructions
 # may accompany an exact excerpt, so a reply cannot assert a new fact in prose.
@@ -123,10 +165,12 @@ class Candidate:
 
     answer_id: uuid.UUID
     question_seq: int
-    #: The question text sent with it, or None when it stays local.
+    #: The question text sent with it, masked, or None when it stays local.
     question: str | None
-    #: The answer text sent, verbatim (cut at MAX_ANSWER_CHARS).
+    #: The answer text sent, verbatim: masked, then cut at MAX_ANSWER_CHARS.
     answer: str
+    #: `revision_of(question, answer)`: what the owner approves.
+    revision: str
     #: The stored transcript the answer was cut from, to notice a correction.
     transcript: str
     flag_reason: FlagReason | None
@@ -134,32 +178,40 @@ class Candidate:
     reviewed: bool
 
 
-def _shared_question(turn: InterviewerTurn) -> str | None:
+def _shared_question(turn: InterviewerTurn, redactor: privacy.Redactor) -> str | None:
     """The review's disclosure covers the bank's own questions only."""
     if turn.source != "bank" or turn.kind != "question":
         return None
     if not engine.shareable_question(turn.question_key):
         return None
-    return turn.text[:MAX_QUESTION_CHARS]
+    return redactor.mask(turn.text)[:MAX_QUESTION_CHARS]
 
 
 def candidates(
     interview_type: InterviewType,
     asked: Mapping[int, InterviewerTurn],
     answers: Sequence[CandidateTurn],
+    redactor: privacy.Redactor,
 ) -> tuple[Candidate, ...]:
-    """Every answer with text, in the order given, as the preview shows it."""
+    """Every answer with text, in the order given, as the preview shows it.
+
+    Masked before it is cut, so a cut cannot split a contact into pieces the
+    masking no longer recognises.
+    """
     found = []
     for answer in answers:
         turn = asked.get(answer.question_seq)
         if turn is None or not answer.text.strip():
             continue
+        question = _shared_question(turn, redactor)
+        shown = redactor.mask(answer.text)[:MAX_ANSWER_CHARS]
         found.append(
             Candidate(
                 answer_id=answer.answer_id,
                 question_seq=answer.question_seq,
-                question=_shared_question(turn),
-                answer=answer.text[:MAX_ANSWER_CHARS],
+                question=question,
+                answer=shown,
+                revision=revision_of(question, shown),
                 transcript=answer.text,
                 flag_reason=engine.flag_reason(interview_type, turn.text, answer.text),
                 reviewed=any(note.source == "model" for note in answer.notes),
@@ -176,6 +228,7 @@ def preview(found: Sequence[Candidate]) -> ReviewPreview:
                 question_seq=c.question_seq,
                 question=c.question,
                 answer=c.answer,
+                revision=c.revision,
                 flagged=c.flag_reason is not None,
                 flag_reason=c.flag_reason,
             )
@@ -209,7 +262,11 @@ def _validated_note(pair: Candidate, raw: object) -> EvaluationNote | None:
         sentences = _SENTENCE_END.split(" ".join(pair.answer.split()))
         if not evidence or evidence not in sentences:
             return None
-        detail = f"{detail} Answer excerpt: “{evidence}”"
+        # Sending the answer was the owner's choice; storing a §2.2 sentence
+        # in a note is not. On any doubt the excerpt goes and the fixed
+        # feedback stays (review 53).
+        if engine.doubtful_reason(evidence) is None:
+            detail = f"{detail} Answer excerpt: “{evidence}”"
     if len(detail) > _MAX_NOTE_CHARS or protected_reason(detail) is not None:
         return None
     return EvaluationNote(

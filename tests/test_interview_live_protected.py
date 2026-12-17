@@ -550,3 +550,34 @@ def test_a_question_s_topic_flags_the_answer_whatever_it_says(question: str, rea
 )
 def test_the_cheap_wins_leave_ordinary_stories_unflagged(answer: str) -> None:
     assert engine.flag_reason("behavioral", PROBE_QUESTION, answer) is None
+
+
+# --------------------------------------------------------------------------
+# Review 53 (brief 54): codex-2's wording, and the wider check for model text
+# --------------------------------------------------------------------------
+
+
+def test_permission_to_take_employment_is_flagged() -> None:
+    answer = "My permission to take employment here expires next month."
+    assert engine.flag_reason("behavioral", "Tell me about a project.", answer) == (
+        "work_authorization"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("Our status page went red twice that week.", "work_authorization"),
+        ("The work permit renewal is due in March.", "work_authorization"),
+        ("We moved the payroll export to a nightly job.", "pay"),
+        ("My manager at my previous company liked it.", "employment_history"),
+        ("That was before I left.", "employment_history"),
+    ],
+)
+def test_the_wider_check_doubts_any_word_of_a_family(text: str, reason: str) -> None:
+    """Only for text a model wrote or quotes back, where dropping it costs little."""
+    assert engine.doubtful_reason(text) == reason
+
+
+def test_the_wider_check_leaves_an_ordinary_story_alone() -> None:
+    assert engine.doubtful_reason("I compared two queue designs and measured both.") is None

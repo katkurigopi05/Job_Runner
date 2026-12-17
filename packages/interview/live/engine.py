@@ -6,10 +6,11 @@ remote AI and started from an application, and sends what `REMOTE_DISCLOSURE`
 lists: the posting's title and description. No answer leaves the machine
 during an interview: follow-ups are worded by the local templates (owner,
 2026-12-15). Reviewing answers afterwards is the owner's choice, answer by
-answer (`review.py`). What comes back is kept only if it is one genuine
-interviewer question (`allowed_followup`); `flag_reason` and
-`shareable_question` serve the review. The three live in `protected.py` and are
-re-exported here. Readiness reads the local configuration and contacts nothing
+answer (`review.py`). A posting question is kept only in one of four fixed
+shapes with no doubt about §2.2 (`allowed_posting_question`, review 53);
+`allowed_followup`, `flag_reason`, `doubtful_reason` and `shareable_question`
+serve the review. They live in `protected.py` and are re-exported here.
+Readiness reads the local configuration and contacts nothing
 (`kaggle_configuration`).
 
 The clock counts active time only. `elapsed_s` is the time banked by earlier
@@ -45,6 +46,8 @@ from packages.interview.live.notes import (
     word_count,
 )
 from packages.interview.live.protected import allowed_followup as allowed_followup
+from packages.interview.live.protected import allowed_posting_question as allowed_posting_question
+from packages.interview.live.protected import doubtful_reason as doubtful_reason
 from packages.interview.live.protected import flag_reason as flag_reason
 from packages.interview.live.protected import shareable_question as shareable_question
 from packages.interview.live.questions import (
@@ -564,17 +567,18 @@ def kaggle_provider() -> LLMProvider:
 
 _POSTING_SYSTEM = (
     "You are preparing a mock job interview from a job posting. Write up to three "
-    "interview questions about the work this posting describes. Each must be one short "
-    "question of at most 25 words, beginning with What, How, Why, When, Which, Who, Tell "
-    "me, Walk me through, or Can, Could or Would you, in one plain clause with no commas, "
-    "dashes or dates. Do not assume anything about the candidate, and never ask about "
-    "pay, salary, benefits, work authorization, visas, sponsorship or past employers, "
+    "interview questions about the work this posting describes. Each must be one "
+    "sentence of at most 25 words that begins with exactly one of: How would you, What "
+    "would you, How do you approach, or Describe how you would. Use no commas, dashes or "
+    "dates. Ask what the candidate would do in this role; never refer to anything the "
+    "candidate did, has, holds or said. Never ask about pay, salary, benefits, work "
+    "authorization, permits, visas, sponsorship, employment status or past employers, "
     "even when the posting mentions them."
 )
 
 
 class PostingQuestions(BaseModel):
-    #: Bounded loosely here; `allowed_followup` decides what may be asked.
+    #: Bounded loosely here; `allowed_posting_question` decides what may be asked.
     questions: list[str] = Field(max_length=10)
 
 
@@ -582,9 +586,10 @@ async def posting_questions(title: str, description: str) -> tuple[str, ...]:
     """Up to MAX_POSTING_QUESTIONS questions from the posting's title and description.
 
     Sends those two fields and nothing else: no résumé, plan, profile or
-    answer. Each question must pass `allowed_followup`, which refuses one
-    about pay, sponsorship or work authorization even when the posting
-    mentions them. Raises one of REMOTE_FAILURES when Kaggle does not answer,
+    answer. Each question must pass `allowed_posting_question` (review 53):
+    one of four fixed shapes, nothing about the candidate's past, and no
+    doubt about pay, work authorization or employment history, even when the
+    posting mentions them. Raises one of REMOTE_FAILURES when Kaggle does not answer,
     and UnusableReply when its answer is malformed or holds no usable
     question; the caller falls back to the bank either way.
     """
@@ -606,7 +611,9 @@ async def posting_questions(title: str, description: str) -> tuple[str, ...]:
     except StructuredOutputError:
         raise UnusableReply("not a list of questions") from None
     kept = dict.fromkeys(
-        line for line in (" ".join(q.split()) for q in result.questions) if allowed_followup(line)
+        line
+        for line in (" ".join(q.split()) for q in result.questions)
+        if allowed_posting_question(line)
     )
     if not kept:
         raise UnusableReply("no usable question")
