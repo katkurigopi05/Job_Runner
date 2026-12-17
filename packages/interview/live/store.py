@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Application, Posting, Project, Resume
 from packages.core.models_interview import InterviewPlan, InterviewRound
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine
+from packages.interview.live import engine, vetted
 from packages.interview.live.contracts import (
     CandidateTurn,
     Checkpoint,
@@ -211,7 +211,10 @@ def pending_question(turns: Sequence[InterviewLiveTurn]) -> InterviewLiveTurn | 
 
 
 def notes_of(raw: Any) -> tuple[EvaluationNote, ...]:
-    return tuple(EvaluationNote.model_validate(n) for n in raw or [])
+    """A turn's stored notes as they may be read: every model note reduced to its
+    vetted phrase (`vetted.read_back`, review 66), for the transcript, the report
+    rebuilt from turns, the planner's history and a review's save alike."""
+    return vetted.read_back_all(EvaluationNote.model_validate(n) for n in raw or [])
 
 
 def interviewer_turn(row: InterviewLiveTurn) -> InterviewerTurn:

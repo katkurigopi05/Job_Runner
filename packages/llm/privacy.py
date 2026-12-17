@@ -5,12 +5,15 @@ transport tests. Mappings live only for one call and never enter a prompt,
 log or database. This is contact minimization, not general anonymization:
 unknown people's names and identifying employment history are not detected.
 
-Check mode (`protect_provider(..., check=True)`) is for text the owner
-approved exactly as it will be sent (the live interview's review, brief 63).
-It reads the contacts once for the wrapper's lifetime, and where masking
-would change the prompt it raises `MaskingWouldChange` instead of rewriting,
-so nothing different from the approved text is sent. The default, which chat
-uses, masks and sends as before.
+Check mode (`protect_provider(..., snapshot=contacts)`) is for text the owner
+approved exactly as it will be sent (the live interview's review, briefs 63
+and 67). The caller read the contacts once and built the approved text from
+them; the wrapper reads none and checks against that same snapshot. The user
+prompt is `approved_prompt(fields)`: its keys are the application's words, its
+values the approved text. Where masking would change a value it raises
+`MaskingWouldChange` instead of rewriting, and the prompt goes out unchanged.
+The default, which chat uses, reads the contacts for each call and masks the
+whole prompt, as before.
 """
 
 from __future__ import annotations
@@ -370,54 +373,99 @@ class MaskingWouldChange(Exception):
     """Check mode: masking would change an approved prompt, so nothing was sent."""
 
 
+def approved_prompt(fields: dict[str, str]) -> str:
+    """The one serialization check mode sends: a JSON object of approved strings."""
+    return json.dumps(fields, ensure_ascii=False)
+
+
+def _approved_values(user: str) -> tuple[str, ...]:
+    """The values of a check-mode prompt, which must be exactly `approved_prompt(...)`.
+
+    Its keys are the application's own words, like the system prompt, so a
+    contact named "Answer" does not refuse every prompt. Anything else (a
+    duplicate key, other spacing, a value that is not text) is refused: those
+    would send words this check never looked at.
+    """
+    from packages.llm.provider import LLMError
+
+    try:
+        fields = json.loads(user)
+    except ValueError:
+        fields = None
+    if (
+        not isinstance(fields, dict)
+        or not all(isinstance(value, str) for value in fields.values())
+        or approved_prompt(fields) != user
+    ):
+        raise LLMError("Cloud call refused: check mode sends only an approved prompt.")
+    return tuple(fields.values())
+
+
 class PrivacyProvider:
     """Wrap a cloud transport once; routing, auditing and budgets stay intact."""
 
-    def __init__(self, inner: LLMProvider, *, check: bool = False) -> None:
+    def __init__(self, inner: LLMProvider, *, snapshot: Identifiers | None = None) -> None:
         self.inner = inner
         self.name = inner.name
-        #: Refuse, rather than rewrite, a user prompt that masking would change.
-        self.check = check
-        self._identifiers: Identifiers | None = None
+        #: Check mode when set: the contacts the approved prompts were built from.
+        self.snapshot = snapshot
+
+    @property
+    def check(self) -> bool:
+        return self.snapshot is not None
 
     def __getattr__(self, key: str) -> Any:
         return getattr(self.inner, key)
 
     async def _redactor(self) -> Redactor:
-        """A fresh read for each call; in check mode, one read for the wrapper's life."""
+        """A fresh read for each call; in check mode, the caller's snapshot and no read."""
         from packages.llm.provider import LLMError
 
         try:
-            if not self.check:
-                return Redactor(await load_identifiers())
-            if self._identifiers is None:
-                self._identifiers = await load_identifiers()
-            return Redactor(self._identifiers)
+            if self.snapshot is not None:
+                return Redactor(self.snapshot)
+            return Redactor(await load_identifiers())
         except Exception:
             raise LLMError(
                 "Cloud call refused: privacy guard could not read or mask contacts."
             ) from None
 
+    @staticmethod
+    def _check_approved(redactor: Redactor, user: str) -> None:
+        """Check mode: refuse, rather than rewrite, a prompt whose values masking would change."""
+        from packages.llm.provider import LLMError
+
+        values = _approved_values(user)
+        try:
+            changed = any(redactor.mask(value) != value for value in values)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+        if changed:
+            raise MaskingWouldChange("Masking would change an approved prompt.")
+
     async def verify(self, *users: str) -> None:
         """Check mode, before anything is sent: refuse if masking would change any prompt."""
         redactor = await self._redactor()
-        if any(redactor.mask(user) != user for user in users):
-            raise MaskingWouldChange("Masking would change an approved prompt.")
+        for user in users:
+            self._check_approved(redactor, user)
 
     async def _prepare(self, system: str, user: str) -> tuple[Redactor, str, str]:
         from packages.llm.provider import LLMError
 
         redactor = await self._redactor()
+        if self.check:
+            # The user prompt is what the owner approved: checked, sent unchanged.
+            self._check_approved(redactor, user)
         try:
-            masked_system, masked_user = redactor.mask(system), redactor.mask(user)
+            # The system prompt is this application's own text, masked as usual.
+            masked_system = redactor.mask(system)
+            masked_user = user if self.check else redactor.mask(user)
         except Exception:
             raise LLMError(
                 "Cloud call refused: privacy guard could not read or mask contacts."
             ) from None
-        if self.check and masked_user != user:
-            # The system prompt is this application's own text and is masked
-            # as usual; the user prompt is what the owner approved.
-            raise MaskingWouldChange("Masking would change an approved prompt.")
         return redactor, masked_system, masked_user
 
     async def complete(
@@ -459,15 +507,16 @@ class PrivacyProvider:
             await pieces.aclose()
 
 
-def protect_provider(provider: LLMProvider, *, check: bool = False) -> LLMProvider:
+def protect_provider(provider: LLMProvider, *, snapshot: Identifiers | None = None) -> LLMProvider:
     """Unknown providers are remote by default, including hosted notebooks.
 
-    `check` asks for check mode (see the module docstring); an already
-    wrapped provider is re-wrapped in it rather than silently left rewriting.
+    `snapshot` asks for check mode against those contacts (see the module
+    docstring); an already wrapped provider is re-wrapped with it rather than
+    left reading its own.
     """
     if isinstance(provider, PrivacyProvider):
-        if check and not provider.check:
-            return PrivacyProvider(provider.inner, check=True)
+        if snapshot is not None and provider.snapshot is not snapshot:
+            return PrivacyProvider(provider.inner, snapshot=snapshot)
         return provider
     local = is_local(provider.name, getattr(provider, "model", None))
     if local and provider.name == "ollama":
@@ -476,4 +525,4 @@ def protect_provider(provider: LLMProvider, *, check: bool = False) -> LLMProvid
         local = is_loopback(getattr(provider, "base_url", ""))
     if local:
         return provider
-    return PrivacyProvider(provider, check=check)
+    return PrivacyProvider(provider, snapshot=snapshot)

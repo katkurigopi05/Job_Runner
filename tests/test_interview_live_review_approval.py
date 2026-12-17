@@ -17,7 +17,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from packages.interview.live import engine, review
+from packages.interview.live import engine, review, vetted
 from packages.interview.live.contracts import ReviewResult
 from packages.llm import privacy
 from tests.interview_live_review_support import (
@@ -210,8 +210,8 @@ async def test_no_note_can_carry_the_answer_s_words(review_client, monkeypatch, 
 
 
 def test_every_phrase_a_note_can_hold_is_fixed_and_clear_of_protected_topics():
-    phrases = [p for by_status in review._DETAILS.values() for ps in by_status.values() for p in ps]
-    for phrase in (*phrases, *review._OUTLINES):
+    phrases = [p for by_status in vetted.DETAILS.values() for ps in by_status.values() for p in ps]
+    for phrase in (*phrases, *vetted.OUTLINES):
         assert engine.doubtful_reason(phrase) is None, phrase
 
 

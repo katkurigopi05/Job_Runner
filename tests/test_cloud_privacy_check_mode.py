@@ -1,7 +1,8 @@
-"""The privacy wrapper's check mode (brief 63): refuse, never rewrite, an approved prompt.
+"""The privacy wrapper's check mode (briefs 63 and 67): refuse, never rewrite, an
+approved prompt, checked against the caller's contact snapshot.
 
-The default mode, which chat uses, is held by `test_cloud_privacy.py` and
-must not change; the last tests here check it is still the default.
+The default mode, which chat uses, is held by `test_cloud_privacy.py` and must
+not change; the last tests here check it is still the default.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from packages.llm import privacy
 from packages.llm.provider import LLMError, StubProvider
 
 NAME = "Alex Morgan"
+SNAPSHOT = privacy.Identifiers(names=(NAME,))
 
 
 class Remote(StubProvider):
@@ -40,25 +42,29 @@ def reads(monkeypatch) -> Reads:
     return counter
 
 
-def _checked() -> tuple[privacy.PrivacyProvider, Remote]:
+def _checked(snapshot: privacy.Identifiers = SNAPSHOT) -> tuple[privacy.PrivacyProvider, Remote]:
     inner = Remote()
-    wrapped = privacy.protect_provider(inner, check=True)
+    wrapped = privacy.protect_provider(inner, snapshot=snapshot)
     assert isinstance(wrapped, privacy.PrivacyProvider) and wrapped.check
     return wrapped, inner
 
 
-async def test_check_mode_refuses_a_prompt_masking_would_change(reads):
+def _prompt(**fields: str) -> str:
+    return privacy.approved_prompt(fields)
+
+
+async def test_check_mode_refuses_a_value_masking_would_change(reads):
     wrapped, inner = _checked()
 
     with pytest.raises(privacy.MaskingWouldChange):
-        await wrapped.complete("Review this.", f'{{"answer": "{NAME} led it."}}')
+        await wrapped.complete("Review this.", _prompt(answer=f"{NAME} led it."))
 
     assert inner.calls == []
 
 
-async def test_check_mode_sends_an_unchanged_prompt_exactly(reads):
+async def test_check_mode_sends_an_approved_prompt_exactly(reads):
     wrapped, inner = _checked()
-    user = '{"answer": "[name] led it."}'
+    user = _prompt(answer="[name] led it.\nIt worked.", question="What changed?")
 
     assert await wrapped.complete(f"Review {NAME}'s style.", user) == "ok"
 
@@ -67,37 +73,59 @@ async def test_check_mode_sends_an_unchanged_prompt_exactly(reads):
     assert NAME not in system  # the application's own text is still masked
 
 
-async def test_verify_refuses_before_anything_is_sent(reads):
-    wrapped, inner = _checked()
+@pytest.mark.parametrize("owner", ["Jordan Answer", "Jordan Question"])
+async def test_the_prompt_s_keys_are_never_checked(reads, owner):
+    """Review 66, finding 3: a contact word that matches a key refuses nothing."""
+    wrapped, inner = _checked(privacy.Identifiers(names=(owner,)))
+    user = _prompt(answer="I compared two queue designs.", question="Which was simpler?")
 
-    await wrapped.verify('{"answer": "fine"}', '{"answer": "also fine"}')
-    with pytest.raises(privacy.MaskingWouldChange):
-        await wrapped.verify('{"answer": "fine"}', f'{{"answer": "{NAME}"}}')
+    await wrapped.verify(user)
+    await wrapped.complete("Review the answer to the question.", user)
 
-    assert inner.calls == []
-
-
-async def test_check_mode_reads_the_contacts_once(reads):
-    wrapped, inner = _checked()
-    await wrapped.verify('{"answer": "one"}')
-    reads.names.append("Auburn Juniper")  # added after the check
-
-    for n in range(3):
-        await wrapped.complete("Review this.", f'{{"answer": "Answer {n} with Auburn Juniper"}}')
-
-    assert reads.count == 1 and len(inner.calls) == 3
+    assert inner.calls[0][1] == user
 
 
-async def test_an_unreadable_contact_list_still_blocks_in_check_mode(monkeypatch):
-    async def broken() -> privacy.Identifiers:
-        raise RuntimeError("database down")
-
-    monkeypatch.setattr(privacy, "load_identifiers", broken)
+@pytest.mark.parametrize(
+    "user",
+    [
+        "Alex led it.",  # not JSON
+        '["fine"]',  # not an object
+        '{"answer": 1}',  # a value that is not text
+        '{"answer":"fine"}',  # not the one serialization
+        '{"answer": "Alex Morgan", "answer": "fine"}',  # a duplicate key hides a value
+    ],
+)
+async def test_check_mode_sends_only_the_one_approved_serialization(reads, user):
     wrapped, inner = _checked()
 
     with pytest.raises(LLMError):
-        await wrapped.verify('{"answer": "fine"}')
+        await wrapped.verify(user)
+    with pytest.raises(LLMError):
+        await wrapped.complete("Review this.", user)
+
     assert inner.calls == []
+
+
+async def test_verify_refuses_before_anything_is_sent(reads):
+    wrapped, inner = _checked()
+
+    await wrapped.verify(_prompt(answer="fine"), _prompt(answer="also fine"))
+    with pytest.raises(privacy.MaskingWouldChange):
+        await wrapped.verify(_prompt(answer="fine"), _prompt(answer=NAME))
+
+    assert inner.calls == []
+
+
+async def test_check_mode_reads_no_contacts_and_keeps_its_snapshot(reads):
+    """Review 66, finding 2: a contact added mid-batch changes nothing it checks."""
+    wrapped, inner = _checked()
+    reads.names.append("Auburn Juniper")
+
+    for n in range(3):
+        await wrapped.complete("Review this.", _prompt(answer=f"Answer {n} with Auburn Juniper"))
+
+    assert reads.count == 0 and len(inner.calls) == 3
+    assert all("Auburn Juniper" in user for _system, user in inner.calls)
 
 
 async def test_default_mode_still_masks_and_reads_for_each_call(reads):
@@ -106,19 +134,21 @@ async def test_default_mode_still_masks_and_reads_for_each_call(reads):
     assert isinstance(wrapped, privacy.PrivacyProvider) and not wrapped.check
 
     await wrapped.complete("Review this.", f"{NAME} led it.")
-    await wrapped.complete("Review this.", f"{NAME} led it.")
+    await wrapped.complete("Review this.", f'{{"answer": "{NAME} led it."}}')
 
     assert all(NAME not in user and "JR_PRIVATE_" in user for _, user in inner.calls)
     assert reads.count == 2
 
 
-def test_check_is_asked_for_explicitly_and_rewraps_a_default_wrapper():
+def test_check_is_asked_for_with_a_snapshot_and_rewraps_a_default_wrapper():
     inner = Remote()
     default = privacy.protect_provider(inner)
-    checked = privacy.protect_provider(default, check=True)
+    checked = privacy.protect_provider(default, snapshot=SNAPSHOT)
 
-    assert isinstance(checked, privacy.PrivacyProvider) and checked.check
+    assert isinstance(checked, privacy.PrivacyProvider) and checked.snapshot is SNAPSHOT
     assert checked.inner is inner
     assert privacy.protect_provider(checked) is checked
-    assert privacy.protect_provider(checked, check=True) is checked
+    assert privacy.protect_provider(checked, snapshot=SNAPSHOT) is checked
+    other = privacy.Identifiers(names=("Auburn Juniper",))
+    assert privacy.protect_provider(checked, snapshot=other).snapshot is other
     assert privacy.protect_provider(default) is default

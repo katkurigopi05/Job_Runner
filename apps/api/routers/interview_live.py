@@ -51,7 +51,7 @@ from apps.api.routers.interview_live_guard import (
 from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, notes, posting, store
+from packages.interview.live import engine, notes, posting, store, vetted
 from packages.interview.live.contracts import (
     AnswerFinalize,
     CandidateTurn,
@@ -131,6 +131,17 @@ def _report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> Sessio
         answers,
         posting_selected_remotely=posting.selected_remotely(row.memory or {}),
     )
+
+
+def _cached_report(row: InterviewLiveSession) -> SessionReport | None:
+    """The stored report, or None to rebuild it: when there is none, or when reading its
+    notes back changes them (review 66: an older build stored an excerpt of the answer
+    after a note's phrase). A report rebuilt from the turns reads their notes back too.
+    """
+    if row.report is None:
+        return None
+    cached = SessionReport.model_validate(row.report)
+    return cached if vetted.read_back_report(cached) == cached else None
 
 
 async def _finish(db: SessionDep, row: InterviewLiveSession, clock: engine.Clock) -> None:
@@ -290,16 +301,21 @@ async def get_report(
     settled = changed = await _settle(db, row, now)
     if row.state != "completed":
         raise ApiError(ErrorCode.INVALID_STATE, "The report is built when the session finishes.")
-    if row.report is None:  # settled by the history list, which writes no report
+    # None when settled by the history list, which writes no report, or when
+    # its notes no longer read back unchanged: built, stored and returned.
+    report = _cached_report(row)
+    if report is None:
         await store.get_session(db, row.id, lock=True)
-        if row.report is None:
-            row.report = _report(row, await store.turns_of(db, row.id)).model_dump(mode="json")
+        report = _cached_report(row)
+        if report is None:
+            report = _report(row, await store.turns_of(db, row.id))
+            row.report = report.model_dump(mode="json")
             changed = True
     if changed:
         await db.commit()
     if settled:
         await _stop_audio(transcriber, row)
-    return SessionReport.model_validate(row.report)
+    return report
 
 
 # --------------------------------------------------------------------------

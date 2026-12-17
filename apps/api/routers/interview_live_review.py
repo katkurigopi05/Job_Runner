@@ -3,16 +3,20 @@
 Owner's decision (2026-12-15): the owner approves each answer.
 - `GET …/review/preview` builds every answer exactly as it would be sent, on
   this machine, and never builds a provider: the user prompt the privacy
-  wrapper would leave unchanged (`review.outbound`: contacts masked with
-  readable labels, cut at a word's end), and a `revision` fingerprinting it.
-- `POST …/review` sends only the answers named in `answers`, each with its
-  question when that is the bank's wording. A flagged answer the owner ticked
-  is sent: they have seen its text. Refused before anything is sent: an id
-  that is not an answer of this session, a revision that no longer matches
-  what would be sent (the answer was edited since the preview, review 53),
-  and a prompt the wrapper's check mode would still mask (a contact changed
-  since the preview, review 59). An answer that already holds model notes is
-  not sent again.
+  wrapper's check mode leaves unchanged (`review.outbound`: the answer and
+  question masked with readable labels, cut at a word's end), and a
+  `revision` fingerprinting it.
+- `POST …/review` reads the contacts once, under the session lock, and uses
+  that snapshot for every revision check and every string sent; the wrapper
+  checks against the same snapshot (review 66, the lead's decision). It sends
+  only the answers named in `answers`, each with its question when that is the
+  bank's wording. A flagged answer the owner ticked is sent: they have seen
+  its text. Refused before anything is sent: an id that is not an answer of
+  this session, and a revision that no longer matches what would be sent (the
+  answer was edited since the preview, review 53, or a contact added since
+  masks it now, review 59). A contact added while the calls run does not
+  change them; the next preview masks it. An answer that already holds model
+  notes is not sent again.
 - It returns `ReviewResult`: an answer is `reviewed` only when a note of its
   was stored; otherwise it is `skipped`, already reviewed or with no note
   that passed the checks.
@@ -35,7 +39,7 @@ from pydantic import BeforeValidator
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
-from apps.api.routers.interview_live import _report, _session_lock
+from apps.api.routers.interview_live import _cached_report, _report, _session_lock
 from apps.api.routers.interview_live_failures import database_failures
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
@@ -49,6 +53,7 @@ from packages.interview.live.contracts import (
     ReviewSkipped,
     SessionReport,
 )
+from packages.llm import privacy
 
 router = APIRouter(prefix="/interview/live", tags=["interview-live"])
 log = structlog.get_logger(__name__)
@@ -83,10 +88,11 @@ def _answer_turns(turns: list[InterviewLiveTurn]) -> dict[UUID, InterviewLiveTur
     }
 
 
-async def _redactor() -> review.ShownRedactor:
-    """The owner's contacts, to mask what is shown and sent; refuse rather than show them."""
+async def _contacts() -> privacy.Identifiers:
+    """The owner's contacts, read once, to mask what is shown and sent; refuse rather than
+    show them. The POST's one read is the snapshot its checks and its calls use."""
     try:
-        return await review.shown_redactor()
+        return await privacy.load_identifiers()
     except Exception as exc:
         log.warning("interview_live_review_contacts_unreadable", error_type=type(exc).__name__)
         raise ApiError(
@@ -96,13 +102,13 @@ async def _redactor() -> review.ShownRedactor:
 
 
 async def _candidates(
-    row: InterviewLiveSession, turns: list[InterviewLiveTurn]
+    row: InterviewLiveSession, turns: list[InterviewLiveTurn], contacts: privacy.Identifiers
 ) -> tuple[review.Candidate, ...]:
     asked = {t.seq: store.interviewer_turn(t) for t in turns if t.role == store.INTERVIEWER}
     answers = [store.candidate_turn(t) for t in _answer_turns(turns).values()]
     interview_type = store.config_of(row).interview_type
     try:
-        return review.candidates(interview_type, asked, answers, await _redactor())
+        return review.candidates(interview_type, asked, answers, contacts)
     except review.UnstablePayload:
         log.warning("interview_live_review_unstable_mask", session_id=str(row.id))
         raise ApiError(
@@ -112,16 +118,16 @@ async def _candidates(
 
 
 def _current_report(row: InterviewLiveSession, turns: list[InterviewLiveTurn]) -> SessionReport:
-    if row.report is not None:
-        return SessionReport.model_validate(row.report)
-    return _report(row, turns)
+    """The stored report, or one rebuilt when its notes do not read back unchanged."""
+    return _cached_report(row) or _report(row, turns)
 
 
 @router.get("/sessions/{session_id}/review/preview", response_model=ReviewPreview)
 async def review_preview(session_id: UUID, db: SessionDep) -> ReviewPreview:
     """Every answer as it would be sent, masked, with its revision and the filter's reason."""
     row = await _completed_session(db, session_id, lock=False)
-    return review.preview(await _candidates(row, await store.turns_of(db, session_id)))
+    turns = await store.turns_of(db, session_id)
+    return review.preview(await _candidates(row, turns, await _contacts()))
 
 
 def _approved(
@@ -142,7 +148,8 @@ def _approved(
     if any(by_id[a.answer_id].revision != a.revision for a in answers):
         raise ApiError(
             ErrorCode.INVALID_STATE,
-            "An answer changed since the preview, so nothing was sent. Reload the preview.",
+            "An answer, or a contact detail that masks it, changed since the preview, so "
+            "nothing was sent. Reload the preview.",
         )
     ticked = [by_id[a.answer_id] for a in answers]
     already = [
@@ -224,21 +231,23 @@ def _result(
 async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> ReviewResult:
     async with _session_lock(session_id):
         row = await _completed_session(db, session_id)
-        found = await _candidates(row, await store.turns_of(db, session_id))
+        # The request's one contact read: it masks and checks every answer
+        # here, and the wrapper checks the calls against it, reading none.
+        contacts = await _contacts()
+        found = await _candidates(row, await store.turns_of(db, session_id), contacts)
         sent, skipped = _approved(found, body.answers)
-        # The privacy wrapper reads contact identifiers in its own DB session.
-        # Release this transaction and its row lock before the call.
+        # The calls are slow: release this transaction and its row lock first.
         await db.rollback()
         if not sent:
             report = await _unchanged_report(db, session_id)
             return _result(report, body.answers, [], skipped)
         try:
-            added = await review.content_review(sent)
+            added = await review.content_review(sent, contacts)
         except review.PayloadChanged:
             raise ApiError(
                 ErrorCode.INVALID_STATE,
-                "A contact detail changed since the preview, so the text to send no longer "
-                "matches what you approved. Nothing was sent. Reload the preview.",
+                "The text to send did not pass its privacy check, so nothing was sent. "
+                "Reload the preview.",
             ) from None
         except review.ReviewUnavailable:
             raise ApiError(
