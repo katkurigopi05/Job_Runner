@@ -91,7 +91,9 @@ def _database_url(url: str, database: str) -> str:
 
 
 async def _admin(url: str, statements: list[str]) -> None:
-    engine = create_async_engine(_maintenance_url(url), isolation_level="AUTOCOMMIT")
+    engine = create_async_engine(
+        _maintenance_url(url), isolation_level="AUTOCOMMIT", hide_parameters=True
+    )
     try:
         async with engine.connect() as connection:
             for statement in statements:
@@ -158,7 +160,9 @@ async def verify_restore(
         error = await asyncio.to_thread(_run_restore, tools, database_url, database, dump)
         report.checks.append(Check("restore", not error, error or f"restored into {database}"))
         if not error:
-            engine = create_async_engine(_database_url(database_url, database))
+            engine = create_async_engine(
+                _database_url(database_url, database), hide_parameters=True
+            )
             try:
                 async with engine.connect() as connection:
                     counts = await _counts(connection)

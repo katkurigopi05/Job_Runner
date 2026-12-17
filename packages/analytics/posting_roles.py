@@ -139,7 +139,9 @@ async def sync_posting_roles_on_connection(connection: AsyncConnection) -> Posti
 
 async def sync_posting_roles(database_url: str) -> PostingRolesSyncReport:
     """Connect with `database_url` and rebuild the posting-role mirror."""
-    engine = create_async_engine(async_database_url(database_url), pool_pre_ping=True)
+    engine = create_async_engine(
+        async_database_url(database_url), pool_pre_ping=True, hide_parameters=True
+    )
     try:
         async with engine.begin() as connection:
             return await sync_posting_roles_on_connection(connection)

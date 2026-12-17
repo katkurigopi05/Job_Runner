@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -H ${JOBRUNNER_WEB_HOST:-127.0.0.1} -p ${JOBRUNNER_WEB_PORT:-3001}",
-    "build": "next build",
-    "start": "next start -H ${JOBRUNNER_WEB_HOST:-127.0.0.1} -p ${JOBRUNNER_WEB_PORT:-3000}",
+    "dev": "NEXT_TELEMETRY_DISABLED=1 next dev -H ${JOBRUNNER_WEB_HOST:-127.0.0.1} -p ${JOBRUNNER_WEB_PORT:-3001}",
+    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "start": "NEXT_TELEMETRY_DISABLED=1 next start -H ${JOBRUNNER_WEB_HOST:-127.0.0.1} -p ${JOBRUNNER_WEB_PORT:-3000}",
     "lint": "eslint",
     "test:dependencies": "node --test tooling/minimatch-compat.test.cjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
