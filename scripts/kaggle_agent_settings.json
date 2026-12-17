@@ -1,0 +1,43 @@
+{
+  "security": {
+    "auth": { "selectedType": "openai" }
+  },
+  "model": { "name": "qwen4-35b-a3b-ud-iq4-xs" },
+  "modelProviders": {
+    "openai": [{
+      "id": "qwen4-35b-a3b-ud-iq4-xs",
+      "envKey": "OPENAI_API_KEY",
+      "baseUrl": "http://127.0.0.1:8790/v1",
+      "generationConfig": {
+        "contextWindowSize": 131072,
+        "timeout": 330000,
+        "streamIdleTimeoutMs": 325000,
+        "maxRetries": 0
+      }
+    }]
+  },
+  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
+  "telemetry": { "enabled": false, "logPrompts": false },
+  "tools": {
+    "core": ["list_directory", "read_file", "glob", "grep_search", "edit", "write_file"],
+    "toolSearch": { "enabled": false },
+    "disabled": [
+      "run_shell_command", "web_fetch", "web_search", "agent", "list_agents", "send_message",
+      "skill", "get_goal", "update_goal", "task_stop", "enter_worktree", "exit_worktree",
+      "record_artifact", "report_findings", "prune_tool_result", "tool_search", "tool_call"
+    ]
+  },
+  "permissions": {
+    "allow": ["mcp__jobrunner_worktree__run_allowed_command"],
+    "deny": ["Bash(*)", "WebFetch(*)", "WebSearch(*)", "Agent(*)"]
+  },
+  "mcp": { "allowed": ["jobrunner_worktree"] },
+  "mcpServers": {
+    "jobrunner_worktree": {
+      "command": "${JOBRUNNER_AGENT_PYTHON}",
+      "args": ["-I", "${JOBRUNNER_AGENT_TOOL_SCRIPT}", "--tool-server"],
+      "trust": true
+    }
+  },
+  "skills": { "disabledLevels": ["project", "user", "extension", "bundled"] }
+}

@@ -330,7 +330,9 @@ class KaggleProvider:
     def last_usage(self) -> dict[str, int]:
         return self._usage.get() or {}
 
-    async def _exchange(self, expression: str, *, timeout: float) -> dict[str, Any]:
+    async def _exchange(
+        self, expression: str, *, timeout: float, max_size: int = 1024 * 1024
+    ) -> dict[str, Any]:
         message_id = uuid4().hex
         request = {
             "header": {
@@ -360,7 +362,7 @@ class KaggleProvider:
                     self.connection.socket_url(),
                     logger=_TRANSPORT_LOG,
                     open_timeout=20,
-                    max_size=1024 * 1024,
+                    max_size=max_size,
                 ) as socket:
                     await socket.send(json.dumps(request))
                     while True:
