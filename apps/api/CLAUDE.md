@@ -759,14 +759,25 @@ Rules a later change could quietly undo, each held by a test:
 - **No answer reaches Kaggle during an interview** (owner, 2026-12-15).
   Follow-ups come from the local templates. With `remote_ai`, the posting's
   questions at start are the one call (`test_interview_live_remote.py`).
-- **A review sends only the answers the owner ticked.** `GET …/review/preview`
-  builds each answer as it would be sent and never builds a provider;
-  `POST …/review` refuses any id that is not an answer of the session before
-  sending anything. `protected.flag_reason` only pre-unticks: it is a filter,
+- **A review sends only the answers the owner ticked, as the owner saw them.**
+  `GET …/review/preview` builds each answer as it would be sent and never
+  builds a provider: contacts masked with readable labels
+  (`review.ShownRedactor`), so the wrapper has nothing left to mask, and a
+  `revision` over that text. `POST …/review` refuses, before any provider
+  exists, an id that is not an answer of the session, a repeated id, and a
+  revision that is not what it would send now (review 53: an edit after the
+  preview was sent unseen). Computing the revision over anything but the
+  masked outbound text, or after the call, reopens that. `protected.flag_reason` only pre-unticks: it is a filter,
   not a gate, so a ticked flagged answer is sent. Making it a gate again, or
   sending the preview's candidates instead of the ticked ids, breaks the
   owner's decision (`test_interview_live_review.py`). Every reply check
-  (`review._validated_note`) stays, including `protected_reason` on the note.
+  (`review._validated_note`) stays, including `protected_reason` on the note;
+  an excerpt with any doubt (`doubtful_reason`) is dropped, the fixed feedback
+  kept. The answer is `reviewed` in `ReviewResult` only with a stored note.
+- **A posting question has its own validator** (`allowed_posting_question`):
+  four fixed shapes, nothing about the candidate's past, no doubt about §2.2.
+  The follow-up validator lets "the team you led" refer back to an answer;
+  a posting question has no answer to refer to (review 53).
 - **The review router is included before `interview_live`.** Its
   `POST /sessions/{id}/{action}` matches `/review` too and refuses it as an
   action (`test_the_review_route_is_reached_before_the_session_actions`).

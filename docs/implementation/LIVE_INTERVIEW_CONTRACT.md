@@ -461,8 +461,9 @@ Three rounds of adversarial probes showed that a filter cannot reliably keep ans
 - **Where the notes go:** on the answer's own turn (`InterviewLiveTurn.notes`), then `report` is rebuilt
   from the turns. So "already reviewed" is per answer, and correcting a transcript drops only that
   answer's model notes. Model notes are left out of `next_steps`.
-- **The POST:** ids are checked under the row lock, before any provider is built. A repeated id is sent
-  once. When every ticked answer is already reviewed, the current report is returned with no call. If a
+- **The POST:** ids are checked under the row lock, before any provider is built. (A repeated id was sent
+  once; since review 53 it is refused.) When every ticked answer is already reviewed, the current report
+  is returned with no call. If a
   sent answer is corrected during the call, `invalid_state` and nothing is saved. If Kaggle answered but
   no note passed the checks, nothing is saved, so a later review of that answer sends it again.
 - **Routing:** `interview_live_review.router` is included before `interview_live.router`, whose
@@ -483,3 +484,39 @@ Answers to codex-2's BLOCK review (`reports/review-peranswer-by-codex-2.md`):
   - Allowed shapes: "How would you …?", "What would you …?", "How do you approach …?", "Describe how you would …".
   - Any doubt drops the question. The local bank fills the gap.
 - **No protected sentence is stored as evidence (P2).** An evidence sentence that the filter flags is dropped. The fixed feedback stays.
+
+**As built (brief 54, claude-3):**
+- **Masking:** `review.ShownRedactor` is the privacy wrapper's `Redactor` with fixed labels (`[name]`,
+  `[email]`, `[phone]`, `[link]`) in place of its per-call random markers. The preview's text is masked,
+  then cut. The wrapper still runs on the call and finds nothing left to mask, so the notebook receives
+  the preview's text exactly. If the contacts cannot be read, the preview and the POST return
+  `internal_error`, and nothing is shown or sent.
+- **Revision:** `review.revision_of(question, answer)` is the sha256 hex of
+  `{"answer", "question"}` as sorted JSON, over the masked outbound text.
+  - The POST recomputes it under the session lock with freshly read contacts.
+  - A contact added since the preview therefore also refuses the approval.
+  - Check order: unknown id (`invalid_request`), then any stale revision (`invalid_state`), then
+    already reviewed (skipped).
+- **ReviewResult:**
+  - `reviewed` and `skipped` follow the order of `answers`.
+  - An answer another request reviewed during the call is skipped as `already_reviewed`.
+  - A `no_admissible_notes` answer saves nothing, so it can be sent again.
+- **Posting validator:**
+  - `protected.allowed_posting_question` takes at most 25 words: one sentence, with no comma, dash or
+    bracket.
+  - It drops these premises:
+    - "you" followed by a past tense, unless an auxiliary comes first ("would you split" is fine; "the
+      migration you led" is not);
+    - "you've", "you'd", "you have" and "you had";
+    - "your" followed by a past participle, or by previous, former, prior, past or last.
+  - It also drops anything the wider check (`protected.doubtful_reason`) doubts. That check is the
+    filter plus any word of three families:
+    - pay: salary, pay, paid, compensation, wages, bonus, benefits, "how much", money and offers;
+    - work authorization: permit or permission, employ, expire, status, legal, eligible, resident and
+      relocate;
+    - employment history: a previous or current job, employer or team; left, quit, resign or fired;
+      career; résumé.
+  - Known over-blocks, accepted as "any doubt drops": "status page", "role permissions" and a payments
+    ledger "that never loses money".
+- **Evidence:** an excerpt that `doubtful_reason` flags is dropped. The fixed detail stays, so the note is
+  still stored, and the answer still counts as reviewed.

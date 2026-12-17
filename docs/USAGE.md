@@ -634,13 +634,21 @@ interview whose time has run out.
   posting, once at the start. Only the posting's title and description are
   sent, which is the employer's text. A question it writes about pay,
   sponsorship or work authorization is dropped, even when the posting mentions
-  them. Salary negotiation practice never uses Kaggle.
+  them, and so is one that assumes anything about your past: each must be put
+  as "How would you…", "What would you…", "How do you approach…" or "Describe
+  how you would…", and a dropped one is replaced from the question bank.
+  Salary negotiation practice never uses Kaggle.
 - **Review with Kaggle, after the interview, answer by answer.** A finished
   interview's report offers **Review with Kaggle**. It first shows every
   answer exactly as it would be sent, with its question when that is a
-  built-in one, and nothing has left this Mac yet. You tick the answers to
-  send, and only those are sent. Each is sent once: an answer already reviewed
-  is not sent again, and correcting its transcript drops its review.
+  built-in one, and nothing has left this Mac yet. Names, email addresses and
+  phone numbers already show as `[name]`, `[email]` and `[phone]`, because
+  that is what is sent. You tick the answers to send, and only those are
+  sent, exactly as you saw them: if an answer was corrected after you opened
+  the review, nothing is sent and the review asks you to look again. Each is
+  sent once: an answer already reviewed is not sent again, and correcting its
+  transcript drops its review. An answer for which Kaggle gave no usable note
+  stays unreviewed, and you can send it again.
 - **Some answers start unticked**, with the reason shown, because they look
   like salary, work authorization or employment history:
   - an answer that uses a word about citizenship, residency, visas,
@@ -659,7 +667,8 @@ interview whose time has run out.
   profile answers or contact details.
 - **Kaggle's notes are checked before they are kept.** Each must use a fixed
   category and wording, quote only a sentence you said, and say nothing about
-  pay, work authorization or employment history. An outline describes the
+  pay, work authorization or employment history. A quoted sentence with any
+  hint of those is left out, and the note keeps only its fixed wording. An outline describes the
   answer's structure, never facts. If Kaggle does not answer every ticked
   answer, nothing is saved.
 - **Contact details are masked** before sending, and each call is listed in the
