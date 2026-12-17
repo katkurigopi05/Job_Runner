@@ -192,11 +192,13 @@ export function planRecovery(
         : openStillPending
           ? "LISTENING"
           : "THINKING";
+    // The API discards and revokes the open answer's audio buffer on pause,
+    // so never carry a revoked checkpoint open_answer_id back into the machine.
     return {
       action: "none",
       nextPhase: "PAUSED",
       pausedFrom,
-      openAnswerId: openStillPending,
+      openAnswerId: null,
       questionSeq: unansweredSeq,
     };
   }
@@ -469,10 +471,17 @@ export function interviewMachineReducer(
     case "PAUSE": {
       if (state.phase === "PAUSED") return state;
       if (!PAUSABLE_PHASES.has(state.phase)) return state;
+      // Pause revokes the open answer buffer on the server; drop it immediately
+      // so the upload queue aborts and resume always allocates a fresh id.
       return {
         ...state,
         phase: "PAUSED",
         pausedFrom: state.phase,
+        openAnswerId: null,
+        audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
+        lastUploadedSeq: -1,
+        partial: null,
         bargedIn: false,
       };
     }
@@ -482,20 +491,16 @@ export function interviewMachineReducer(
       const target = state.pausedFrom && PAUSABLE_PHASES.has(state.pausedFrom)
         ? state.pausedFrom
         : "THINKING";
-      if (target === "LISTENING") {
-        const nextOpen = state.openAnswerId ?? action.openAnswerId ?? null;
-        return {
-          ...state,
-          phase: "LISTENING",
-          pausedFrom: null,
-          openAnswerId: nextOpen,
-          error: null,
-        };
-      }
       return {
         ...state,
         phase: target,
         pausedFrom: null,
+        openAnswerId: target === "LISTENING" ? (action.openAnswerId ?? null) : null,
+        audioSentForOpenAnswer: false,
+        audioClosedForOpenAnswer: false,
+        lastUploadedSeq: -1,
+        partial: null,
+        bargedIn: false,
         error: null,
       };
     }
@@ -527,6 +532,7 @@ export function interviewMachineReducer(
 
     case "RECOVERY_COMPLETE": {
       if (state.phase !== "RECOVERING") return state;
+      const isPaused = action.nextPhase === "PAUSED";
       return {
         ...state,
         phase: action.nextPhase,
@@ -534,9 +540,12 @@ export function interviewMachineReducer(
           action.currentQuestionSeq !== undefined
             ? action.currentQuestionSeq
             : state.currentQuestionSeq,
-        openAnswerId:
-          action.openAnswerId !== undefined ? action.openAnswerId : null,
-        audioSentForOpenAnswer: action.audioSentForOpenAnswer ?? false,
+        openAnswerId: isPaused
+          ? null
+          : action.openAnswerId !== undefined
+            ? action.openAnswerId
+            : null,
+        audioSentForOpenAnswer: isPaused ? false : (action.audioSentForOpenAnswer ?? false),
         audioClosedForOpenAnswer: false,
         lastUploadedSeq: -1,
         partial: null,

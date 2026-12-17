@@ -6,6 +6,7 @@ const WEB_URL = process.env.LIVE_E2E_WEB_URL ?? "http://127.0.0.1:3101";
 const AUDIO_DIR = process.env.LIVE_E2E_AUDIO_DIR ?? "/private/tmp/jr-interview-work/e2e-audio";
 const WAV_MAIN = process.env.LIVE_E2E_WAV_MAIN ?? `${AUDIO_DIR}/answers-1-and-2.wav`;
 const WAV_RECOVERY = process.env.LIVE_E2E_WAV_RECOVERY ?? `${AUDIO_DIR}/answer3.wav`;
+const WAV_PAUSE = process.env.LIVE_E2E_WAV_PAUSE ?? `${AUDIO_DIR}/answer1.wav`;
 
 const ANSWER_1_DISTINCTIVE = [
   "migration",
@@ -496,6 +497,146 @@ test.describe("live interview real-stack E2E", () => {
           }),
       );
 
+      expect(runtimeErrors, "browser runtime/console errors").toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("real API + faster-whisper + browser: pause mid-answer and resume rotates answer id without 409", async ({
+    request,
+  }) => {
+    expect(fs.existsSync(WAV_PAUSE), `Missing synthetic WAV fixture: ${WAV_PAUSE}`).toBe(true);
+
+    const browser = await chromium.launch({
+      headless: true,
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+        `--use-file-for-fake-audio-capture=${WAV_PAUSE}`,
+      ],
+    });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const runtimeErrors: string[] = [];
+    page.on("pageerror", (err) => runtimeErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") runtimeErrors.push(msg.text());
+    });
+
+    const tracker = attachNetworkTracker(page);
+    const audioPuts: { phase: string; answerId: string; seq: string | null; status: number }[] = [];
+    let phase = "init";
+    page.on("response", (res) => {
+      const req = res.request();
+      if (req.method() !== "PUT") return;
+      const m = new URL(req.url()).pathname.match(/\/answers\/([^/]+)\/audio$/);
+      if (!m) return;
+      audioPuts.push({
+        phase,
+        answerId: m[1],
+        seq: new URL(req.url()).searchParams.get("seq"),
+        status: res.status(),
+      });
+    });
+
+    try {
+      await installLocalVoiceStub(page);
+      await page.goto(`${WEB_URL}/interview/live`, { waitUntil: "domcontentloaded" });
+      await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("checkbox", { name: /Enable remote AI \(Kaggle\)/i }),
+      ).not.toBeChecked();
+
+      await page.getByRole("button", { name: "Start interview", exact: true }).click();
+      await expect(page).toHaveURL(/\/interview\/live\?session=/);
+      const sessionId = new URL(page.url()).searchParams.get("session");
+      expect(sessionId).toBeTruthy();
+
+      await page.getByRole("button", { name: /Push-to-talk:/i }).click();
+      const ptt = page.getByRole("button", { name: /Hold to speak/i });
+      await expect(ptt).toBeEnabled();
+
+      phase = "before_pause";
+      await ptt.dispatchEvent("pointerdown", { pointerId: 1, button: 0 });
+      await expect
+        .poll(
+          () => audioPuts.filter((p) => p.phase === "before_pause" && p.status === 200).length,
+          { timeout: 20_000 },
+        )
+        .toBeGreaterThanOrEqual(2);
+      const beforeIds = [
+        ...new Set(audioPuts.filter((p) => p.phase === "before_pause").map((p) => p.answerId)),
+      ];
+      expect(beforeIds).toHaveLength(1);
+
+      phase = "paused";
+      await page.getByRole("button", { name: "Pause", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Resume interview", exact: true })).toBeVisible();
+      await page.waitForTimeout(600);
+
+      phase = "after_resume";
+      await page.getByRole("button", { name: "Resume interview", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+      await expect(ptt).toBeEnabled();
+
+      await ptt.dispatchEvent("pointerdown", { pointerId: 2, button: 0 });
+      await expect
+        .poll(
+          () => audioPuts.filter((p) => p.phase === "after_resume" && p.status === 200).length,
+          { timeout: 20_000 },
+        )
+        .toBeGreaterThanOrEqual(3);
+
+      const afterPuts = audioPuts.filter((p) => p.phase === "after_resume");
+      const afterIds = [...new Set(afterPuts.map((p) => p.answerId))];
+      expect(afterIds).toHaveLength(1);
+      expect(afterIds[0]).not.toBe(beforeIds[0]);
+      expect(afterPuts[0]?.seq).toBe("0");
+      expect(audioPuts.some((p) => p.status === 409)).toBe(false);
+      await expect(page.getByText(/Audio stream closed for this answer/i)).toHaveCount(0);
+      await expect(page.getByText("Online", { exact: true })).toBeVisible();
+
+      // Release PTT (label switches to "Release to send answer" while held) and verify finalize.
+      phase = "finalizing";
+      await page
+        .getByRole("button", { name: /Release to send answer/i })
+        .dispatchEvent("pointerup", { pointerId: 2, button: 0 });
+      await expect
+        .poll(
+          async () => {
+            const res = await request.get(`${API_URL}/interview/live/sessions/${sessionId}`);
+            if (!res.ok()) return false;
+            const data = (await res.json()) as {
+              turns: { answer_id?: string; text?: string }[];
+            };
+            return data.turns.some(
+              (t) => t.answer_id === afterIds[0] && Boolean(t.text?.trim().length),
+            );
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
+
+      await page.getByRole("button", { name: "End interview", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Interview report" })).toBeVisible({
+        timeout: 20_000,
+      });
+
+      console.log(
+        "REAL_E2E_PAUSE_RESUME_METRICS=" +
+          JSON.stringify({
+            sessionId,
+            beforeAnswerId: beforeIds[0],
+            afterAnswerId: afterIds[0],
+            beforeChunks: audioPuts.filter((p) => p.phase === "before_pause").length,
+            afterChunks: afterPuts.length,
+            finalizeLatenciesMs: tracker.finalizeLatenciesMs,
+            failedRequests: tracker.failedRequests,
+          }),
+      );
+
+      expect(tracker.failedRequests).toEqual([]);
       expect(runtimeErrors, "browser runtime/console errors").toEqual([]);
     } finally {
       await browser.close();

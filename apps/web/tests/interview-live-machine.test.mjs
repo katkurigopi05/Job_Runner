@@ -268,10 +268,110 @@ describe("pause and resume from every phase", () => {
       assert.equal(resumed.phase, scenario.name);
       assert.equal(resumed.pausedFrom, null);
       if (scenario.name === "LISTENING") {
-        assert.equal(resumed.openAnswerId, "ans-1");
+        assert.equal(resumed.openAnswerId, "ans-fallback");
+      } else {
+        assert.equal(resumed.openAnswerId, null);
       }
     });
   }
+
+  test("RESUME into LISTENING rotates openAnswerId and resets all per-answer flags", () => {
+    const active = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: true },
+      { type: "BARGE_IN", openAnswerId: "ans-revoked" },
+      {
+        type: "AUDIO_CHUNK_ACK",
+        partial: {
+          answerId: "ans-revoked",
+          seq: 2,
+          text: "partial",
+          stableText: "partial",
+          audioS: 1.8,
+        },
+      },
+      { type: "AUDIO_ANSWER_CLOSED", answerId: "ans-revoked" },
+    ]);
+    assert.equal(active.audioSentForOpenAnswer, true);
+    assert.equal(active.audioClosedForOpenAnswer, true);
+    assert.equal(active.lastUploadedSeq, 2);
+    assert.ok(active.partial !== null);
+    assert.equal(active.bargedIn, true);
+
+    const paused = interviewMachineReducer(active, { type: "PAUSE" });
+    assert.equal(paused.phase, "PAUSED");
+    assert.equal(paused.openAnswerId, null);
+    assert.equal(paused.audioSentForOpenAnswer, false);
+    assert.equal(paused.audioClosedForOpenAnswer, false);
+    assert.equal(paused.lastUploadedSeq, -1);
+    assert.equal(paused.partial, null);
+    assert.equal(paused.bargedIn, false);
+
+    const resumed = interviewMachineReducer(paused, {
+      type: "RESUME",
+      openAnswerId: "ans-fresh",
+    });
+    assert.equal(resumed.phase, "LISTENING");
+    assert.equal(resumed.openAnswerId, "ans-fresh");
+    assert.equal(resumed.audioSentForOpenAnswer, false);
+    assert.equal(resumed.audioClosedForOpenAnswer, false);
+    assert.equal(resumed.lastUploadedSeq, -1);
+    assert.equal(resumed.partial, null);
+    assert.equal(resumed.bargedIn, false);
+    assert.equal(shouldCaptureAudio(resumed), true);
+
+    // Even if a PAUSED state still carries a stale openAnswerId, RESUME never reuses it.
+    const stalePaused = {
+      ...paused,
+      openAnswerId: "ans-stale",
+      audioSentForOpenAnswer: true,
+      audioClosedForOpenAnswer: true,
+      lastUploadedSeq: 4,
+      partial: active.partial,
+    };
+    const resumedFromStale = interviewMachineReducer(stalePaused, {
+      type: "RESUME",
+      openAnswerId: "ans-fresh-2",
+    });
+    assert.equal(resumedFromStale.openAnswerId, "ans-fresh-2");
+    assert.equal(resumedFromStale.audioSentForOpenAnswer, false);
+    assert.equal(resumedFromStale.audioClosedForOpenAnswer, false);
+    assert.equal(resumedFromStale.lastUploadedSeq, -1);
+    assert.equal(resumedFromStale.partial, null);
+  });
+
+  test("REPLAY_QUESTION -> PAUSE -> RESUME -> SPEAK_FINISHED/BARGE_IN uses a fresh answer id", () => {
+    const pausedDuringReplay = run([
+      { type: "PREPARE_START" },
+      { type: "SESSION_STARTED", sessionId: "sess-1" },
+      { type: "QUESTION_RECEIVED", questionSeq: 0, speak: false, openAnswerId: "ans-revoked" },
+      { type: "REPLAY_QUESTION" },
+      { type: "PAUSE" },
+    ]);
+    assert.equal(pausedDuringReplay.phase, "PAUSED");
+    assert.equal(pausedDuringReplay.pausedFrom, "SPEAKING");
+    assert.equal(pausedDuringReplay.openAnswerId, null);
+
+    const resumed = interviewMachineReducer(pausedDuringReplay, {
+      type: "RESUME",
+      openAnswerId: "ans-unused-while-speaking",
+    });
+    assert.equal(resumed.phase, "SPEAKING");
+    assert.equal(resumed.openAnswerId, null);
+
+    const finished = interviewMachineReducer(resumed, {
+      type: "SPEAK_FINISHED",
+      openAnswerId: "ans-after-replay",
+    });
+    assert.equal(finished.openAnswerId, "ans-after-replay");
+
+    const barged = interviewMachineReducer(resumed, {
+      type: "BARGE_IN",
+      openAnswerId: "ans-barge-after-replay",
+    });
+    assert.equal(barged.openAnswerId, "ans-barge-after-replay");
+  });
 
   test("PAUSE is ignored in IDLE, PREPARING, RECOVERING, and COMPLETED", () => {
     const idle = initialMachineState();
@@ -363,7 +463,7 @@ describe("recovery planning and transitions", () => {
     assert.equal(plan.openAnswerId, null);
   });
 
-  test("recovers a paused session directly into PAUSED without active-only mutations", () => {
+  test("recovers a paused session directly into PAUSED, discarding revoked checkpoint answer id", () => {
     const session = {
       id: "sess-2",
       state: "paused",
@@ -374,7 +474,7 @@ describe("recovery planning and transitions", () => {
     assert.equal(plan.action, "none");
     assert.equal(plan.nextPhase, "PAUSED");
     assert.equal(plan.pausedFrom, "LISTENING");
-    assert.equal(plan.openAnswerId, "ans-paused");
+    assert.equal(plan.openAnswerId, null);
 
     const state = run([
       { type: "RECOVERY_START", sessionId: "sess-2" },
@@ -390,8 +490,18 @@ describe("recovery planning and transitions", () => {
     ]);
     assert.equal(state.phase, "PAUSED");
     assert.equal(state.pausedFrom, "LISTENING");
-    assert.equal(state.openAnswerId, "ans-paused");
-    assert.equal(state.audioSentForOpenAnswer, true);
+    assert.equal(state.openAnswerId, null);
+    assert.equal(state.audioSentForOpenAnswer, false);
+
+    const resumed = interviewMachineReducer(state, {
+      type: "RESUME",
+      openAnswerId: "ans-after-reload",
+    });
+    assert.equal(resumed.phase, "LISTENING");
+    assert.equal(resumed.openAnswerId, "ans-after-reload");
+    assert.equal(resumed.audioSentForOpenAnswer, false);
+    assert.equal(resumed.audioClosedForOpenAnswer, false);
+    assert.equal(shouldCaptureAudio(resumed), true);
   });
 
   test("recovers a completed session into COMPLETED to load its report", () => {

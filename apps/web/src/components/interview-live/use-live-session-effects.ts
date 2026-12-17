@@ -311,13 +311,14 @@ export function useSessionRecovery(params: {
         }
         if (plan.action === "none") {
           loadedSessionIdRef.current = urlSessionId;
+          clearAudioSentFlag(urlSessionId, loaded.checkpoint?.open_answer_id ?? null);
           dispatch({
             type: "RECOVERY_COMPLETE",
             nextPhase: "PAUSED",
             currentQuestionSeq: plan.questionSeq,
-            openAnswerId: plan.openAnswerId,
+            openAnswerId: null,
             pausedFrom: plan.pausedFrom,
-            audioSentForOpenAnswer: hasBufferedAudio,
+            audioSentForOpenAnswer: false,
           });
           return;
         }
