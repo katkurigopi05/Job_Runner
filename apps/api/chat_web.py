@@ -9,6 +9,7 @@ import httpx
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core import search_allowance
 from packages.core.config import get_settings
 from packages.core.schemas import ChatReply, WebSource
 from packages.crawler.fetch import Blocked, PoliteFetcher, TooLarge
@@ -57,13 +58,17 @@ async def _public_query(session: AsyncSession, question: str) -> str:
     return " ".join(query.split()[:75])[:600].strip()
 
 
+#: "basic" costs 1 credit, "advanced" 2 (`search_allowance.TAVILY_CREDITS`).
+TAVILY_DEPTH = "basic"
+
+
 async def _tavily_results(
     key: SecretStr | None, query: str, *, count: int, domain: str | None
 ) -> list[WebSource]:
     payload = {
         "query": query,
         "max_results": count,
-        "search_depth": "basic",
+        "search_depth": TAVILY_DEPTH,
         "auto_parameters": False,
         "include_answer": False,
         "include_raw_content": False,
@@ -74,6 +79,9 @@ async def _tavily_results(
         if key
         else {"X-Tavily-Access-Mode": "keyless"}
     )
+    # Billed by depth, read from what is sent; raises SearchRefused, sending nothing.
+    credits = search_allowance.tavily_credits(str(payload["search_depth"]))
+    await search_allowance.reserve("tavily", credits)
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
         response = await client.post(
             "https://api.tavily.com/search",
@@ -96,6 +104,8 @@ class _Search:
         self.tavily_key = settings.tavily_api_key
         self.use_tavily = bool(self.tavily_key or settings.tavily_keyless)
         self.providers: set[str] = set()
+        #: Why a provider was skipped: shown with the answer (§11's allowance).
+        self.notices: list[str] = []
 
     async def results(
         self, query: str, *, count: int = 4, domain: str | None = None
@@ -104,6 +114,11 @@ class _Search:
             brave_query = f"site:{domain} " + " ".join(query.split()[:74]) if domain else query
             try:
                 results = await brave_results(brave_query[:600], count=count)
+            except search_allowance.SearchRefused as exc:
+                if not self.use_tavily:
+                    raise
+                self.use_brave = False
+                self.notices.append(exc.message)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in {402, 429} or not self.use_tavily:
                     raise
@@ -126,11 +141,14 @@ async def lookup(session: AsyncSession, question: str) -> tuple[tuple[WebSource,
     search = _Search()
     try:
         sources = tuple(source for source in await search.results(query) if source.snippet)
+    except search_allowance.SearchRefused as exc:
+        return (), " ".join([*search.notices, exc.message, "This answer has no web sources."])
     except (httpx.HTTPError, ValueError):
         return (), "Web search was unavailable. This answer has no web sources."
     if not sources:
         return (), "Web search returned no usable snippets for this question."
-    return sources, "Searched with Tavily." if "tavily" in search.providers else None
+    used = ["Searched with Tavily."] if "tavily" in search.providers else []
+    return sources, " ".join([*search.notices, *used]) or None
 
 
 _WEB = re.compile(
@@ -266,6 +284,8 @@ async def posting_reply(
                             break
                     if len(sources) == limit:
                         break
+        except search_allowance.SearchRefused as exc:
+            search.notices.append(exc.message)
         except (httpx.HTTPError, TimeoutError, ValueError):
             error = True
     names = {"brave": "Brave", "tavily": "Tavily"}
@@ -278,6 +298,8 @@ async def posting_reply(
         reply += " The live search ended before all boards could be checked."
     elif not query:
         reply = "Add a public job title or company to search for."
+    if search.notices:
+        reply += " " + " ".join(search.notices)
     return ChatReply(
         reply=reply,
         provider=next(iter(search.providers)) if len(search.providers) == 1 else "web",

@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from packages.core import search_allowance
 from packages.core.config import get_settings
 from packages.crawler.fetch import Blocked
 from packages.interview import public
@@ -228,6 +229,8 @@ def rebuild(
             )
     if progress.get("clarification"):
         plan.caveats.append("Clarification to ask: " + progress["clarification"])
+    # Why public search was skipped, such as a used-up free allowance (§11).
+    plan.caveats.extend(progress.get("research", {}).get("notices", []))
     progress["evidence"] = [s.model_dump(mode="json") for s in sources]
     progress["plan"] = plan.model_dump(mode="json")
 
@@ -249,6 +252,7 @@ async def step(
     searched = research.setdefault("searched", [])
     selected = research.setdefault("selected", [])
     checked_projects = research.setdefault("checked_projects", [])
+    notices = research.setdefault("notices", [])
 
     if snap.fixture:
         items = fixture_sources(snap)
@@ -264,7 +268,7 @@ async def step(
             (intent for intent in ("official", "firsthand") if intent not in searched), None
         )
         if intent:
-            await _search(snap, intent, pending, visited, searched, trace)
+            await _search(snap, intent, pending, visited, searched, trace, notices)
             return "search_public", "running"
 
     # Collect some public evidence even if Kaggle never connects.
@@ -334,7 +338,7 @@ async def step(
         and "format" not in searched
         and get_settings().interview_brave_api_key
     ):
-        await _search(snap, "format", pending, visited, searched, trace)
+        await _search(snap, "format", pending, visited, searched, trace, notices)
     elif decision.action == "read_project" and read_project and decision.index < len(project_ids):
         project_id = project_ids[decision.index]
         items = await read_project(project_id)
@@ -404,10 +408,16 @@ async def _search(
     visited: list[str],
     searched: list[str],
     trace: dict[str, Any],
+    notices: list[str],
 ) -> None:
     trace["intent"] = intent
     try:
         urls = await public.search(snap, intent)
+    except search_allowance.SearchRefused as exc:
+        urls = []
+        trace["outcome"] = "search_refused"  # the allowance (§11); nothing was sent
+        if exc.message not in notices:
+            notices.append(exc.message)
     except (httpx.HTTPError, ValueError):
         urls = []
         trace["outcome"] = "search_unavailable"

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from packages.core import search_allowance
 from packages.core.config import get_settings
 from packages.core.schemas import WebSource
 from packages.crawler.fetch import PoliteFetcher
@@ -139,6 +140,8 @@ async def brave_results(query: str, *, count: int = 4) -> list[WebSource]:
     token = get_settings().interview_brave_api_key
     if not token or not query:
         return []
+    # Spent before the call, and kept if it fails: raises SearchRefused, sending nothing.
+    await search_allowance.reserve("brave")
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
         response = await client.get(
             "https://api.search.brave.com/res/v1/web/search",

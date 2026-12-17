@@ -63,7 +63,7 @@ async def test_public_query_and_failures(monkeypatch):
     assert not sources and "unavailable" in notice
 
 
-async def test_brave_snippets_and_interview_urls(monkeypatch):
+async def test_brave_snippets_and_interview_urls(monkeypatch, search_reservations):
     from packages.interview import public
 
     async def respond(request):
@@ -88,6 +88,7 @@ async def test_brave_snippets_and_interview_urls(monkeypatch):
     settings = SimpleNamespace(interview_brave_api_key=SecretStr("test"))
     monkeypatch.setattr(public, "get_settings", lambda: settings)
     assert await public.brave_results("python releases") == [SOURCE]
+    assert search_reservations == [("brave", 1)]  # counted before the call (§11)
 
     search = AsyncMock(return_value=[SOURCE])
     monkeypatch.setattr(public, "brave_results", search)
@@ -237,7 +238,9 @@ async def test_tavily_fallback_for_general_search(monkeypatch, status):
 
 
 @pytest.mark.parametrize("use_key", [True, False])
-async def test_tavily_only_sends_basic_search_to_the_selected_domain(monkeypatch, use_key):
+async def test_tavily_only_sends_basic_search_to_the_selected_domain(
+    monkeypatch, use_key, search_reservations
+):
     key = SecretStr("tavily-test") if use_key else None
     settings = SimpleNamespace(
         interview_brave_api_key=None, tavily_api_key=key, tavily_keyless=not use_key
@@ -282,6 +285,7 @@ async def test_tavily_only_sends_basic_search_to_the_selected_domain(monkeypatch
     monkeypatch.setattr(chat_web.httpx, "AsyncClient", lambda **_: client)
     assert await chat_web._Search().results("data scientist", count=10, domain=domain) == [SOURCE]
     brave.assert_not_awaited()
+    assert search_reservations == [("tavily", 1)]  # a basic search is 1 credit
 
 
 async def test_web_postings_keep_using_tavily_after_brave_quota_failure(monkeypatch):
