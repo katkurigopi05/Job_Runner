@@ -18,7 +18,8 @@ import numpy as np
 import structlog
 from numpy.typing import NDArray
 
-from packages.interview import coach_media, coach_metrics
+from packages.interview import coach_media
+from packages.interview.live import delivery
 from packages.interview.live.contracts import (
     MAX_ANSWER_SECONDS,
     MAX_CHUNK_BYTES,
@@ -181,12 +182,14 @@ def _partials(
                 cutoff = min(cutoff, undecided[0].start - _TAIL_OVERLAP_S)
         boundary = max(boundary, cutoff)
     tail = " ".join(word.word for word in tentative)
+    text = " ".join(filter(None, (stable, tail)))
     partial = PartialTranscript(
         answer_id=answer_id,
         seq=seq,
-        text=" ".join(filter(None, (stable, tail))),
+        text=text,
         stable_text=stable,
         audio_s=duration,
+        live=delivery.live(text, duration),  # Wave 2's coaching strip; None under 15 words
     )
     return partial, current[:agreed], tentative, boundary
 
@@ -213,9 +216,8 @@ def _final_transcript(answer: _Answer) -> FinalTranscript:
 
 def _metrics(samples: NDArray[np.int16], text: str) -> DeliveryMetrics:
     duration, volume, pauses = coach_media.analyze_pcm_samples(samples, SAMPLE_RATE)
-    tokens = coach_metrics._WORD_RE.findall(text.lower())
-    fillers = Counter(coach_metrics._extract_fillers(text, tokens))
-    fillers.update(token for token in tokens if token in coach_metrics.UM_TOKENS)
+    tokens = delivery.tokens(text)
+    fillers = delivery.fillers(text, tokens)
     phrases = Counter(zip(tokens, tokens[1:], tokens[2:], strict=False))
     clipping_ratio = float(np.mean(np.abs(samples.astype(np.float32)) >= 0.985 * 32768))
     return DeliveryMetrics(

@@ -29,12 +29,14 @@ from apps.api.errors import ApiError, register_error_handlers
 from apps.api.routers.interview_live_audio import router
 from apps.api.routers.interview_live_guard import require_active_session
 from packages.core.enums import ErrorCode
-from packages.interview.live import speech
+from packages.interview import coach_metrics
+from packages.interview.live import delivery, speech
 from packages.interview.live.contracts import (
     MAX_ANSWER_SECONDS,
     MAX_CHUNK_BYTES,
     SAMPLE_RATE,
     AnswerClosed,
+    Word,
     get_transcriber,
 )
 
@@ -88,6 +90,38 @@ def test_readiness_and_dependency_share_the_coach_model(local_model, transcriber
     assert transcriber.ready() == ("base.en", False)
     transcriber.append(SESSION_ID, uuid4(), 0, _tone(1))
     assert transcriber.ready() == ("base.en", True)
+
+
+def test_partial_coaching_uses_the_coach_counts_and_fifteen_word_boundary(monkeypatch, transcriber):
+    samples = [
+        "Um, we tested the queue and, you know, found the delayed retry was wrong",
+        "Um, we tested the queue and, you know, found the delayed retry was entirely wrong",
+    ]
+    answers = iter(samples)
+
+    def decode(_samples, **_options):
+        text = next(answers)
+        return text, tuple(
+            Word(word=word, start=i * 0.2, end=(i + 1) * 0.2) for i, word in enumerate(text.split())
+        )
+
+    monkeypatch.setattr(speech, "_decode", decode)
+    short = transcriber.append(SESSION_ID, uuid4(), 0, _tone(6))
+    assert len(coach_metrics._WORD_RE.findall(short.text)) == 14
+    assert short.model_dump()["live"] is None
+    measured = transcriber.append(SESSION_ID, uuid4(), 0, _tone(6))
+    tokens = coach_metrics._WORD_RE.findall(measured.text.lower())
+    fillers = coach_metrics._extract_fillers(measured.text, tokens)
+    ums = sum(token in coach_metrics.UM_TOKENS for token in tokens)
+    assert len(tokens) == 15 and measured.live is not None
+    reading = measured.live
+    assert reading.words == 15
+    assert reading.words_per_minute == 60 * len(tokens) / measured.audio_s
+    assert coach_metrics.pace_status(reading.words_per_minute) == "pass"
+    assert reading.pace == "good"
+    assert reading.filler_count == len(fillers) + ums
+    assert reading.fillers_per_100_words == round((len(fillers) + ums) * 100 / len(tokens), 2)
+    assert reading.hint == delivery.HINTS["fillers"]
 
 
 def test_partials_confirm_prefix_and_stop_rescanning_it(monkeypatch, transcriber):

@@ -49,7 +49,10 @@ class BadCursor(ValueError):
 # --------------------------------------------------------------------------
 
 
-def new_session(config: SessionCreate, level: Level, now: datetime) -> InterviewLiveSession:
+def new_session(
+    config: SessionCreate, level: Level, now: datetime, *, practice: tuple[str, ...] = ()
+) -> InterviewLiveSession:
+    """A created session. `practice` is the bank question keys a practice session asks."""
     return InterviewLiveSession(
         id=uuid.uuid4(),
         config=config.model_dump(mode="json"),
@@ -58,11 +61,23 @@ def new_session(config: SessionCreate, level: Level, now: datetime) -> Interview
         current_difficulty=level,
         elapsed_s=0.0,
         checkpoint=Checkpoint().model_dump(mode="json"),
-        memory={},
+        memory={"practice": list(practice)} if practice else {},
         application_id=config.application_id,
         plan_id=config.plan_id,
         created_at=now,
     )
+
+
+async def open_session(
+    db: AsyncSession, config: SessionCreate, now: datetime, *, practice: tuple[str, ...] = ()
+) -> InterviewLiveSession:
+    """Persist a new session. Practice uses the ordinary start edge immediately."""
+    row = new_session(config, engine.initial_level(config.difficulty), now, practice=practice)
+    if practice:
+        apply_clock(row, engine.act(clock_of(row), "start", now))
+    db.add(row)
+    await db.commit()
+    return row
 
 
 async def get_session(
