@@ -30,7 +30,7 @@ VERIFIED, INTEGRATED, BLOCKED.
 | Agent | Kind | Herdr pane | Task (prompt's agent numbers) | Branch and worktree | Owns | Status | Review |
 |---|---|---|---|---|---|---|---|
 | lead | Claude | w1:p1 | audit, contracts, integration, browser check | `feat/live-interview` (`/private/tmp/jr-interview`) | `contracts.py`, the docs in this folder | IN_PROGRESS | — |
-| claude-3 | Claude | w1:pE | 01 session engine + 17 database, for the live interview | `feat/live-interview-engine` (`/private/tmp/jr-live-engine`) | see the contract's ownership table | PENDING | independent reviewer subagent |
+| claude-3 | Claude | w1:pE | 01 session engine + 17 database, for the live interview; per-answer review, retention, payload | `feat/live-interview-engine` (`/private/tmp/jr-live-engine`) | see the contract's ownership table | PENDING | independent reviewer subagent |
 | codex-2 | Codex | w1:pF | 02 local streaming transcription | `feat/live-interview-speech` (`/private/tmp/jr-live-speech`) | `speech.py`, `interview_live_audio.py` | PENDING | independent reviewer subagent |
 | agy-2 | Antigravity | w1:pG | 03 voice + 04 frontend | `feat/live-interview-web` (`/private/tmp/jr-live-web`) | `apps/web` interview files, NAV | PENDING | independent reviewer subagent |
 
@@ -138,3 +138,13 @@ points are kept here.
   - Wave 0 audits done.
   - Contract and three test databases created.
   - claude-3, codex-2 and agy-2 started in Herdr tab "interview" (w1:t7).
+
+- 2026-12-17 00:20, lead: **Wave 1 is built.** It is in its last review round.
+  - **Integrated at `5d68304`:** the engine, speech, voice and workspace; the owner-approves-each-answer review; posting questions by number; freeing audio on stop; aborting uploads; the database-failure wrapper.
+  - **Reviews that passed:**
+    - the posting change (agy-2);
+    - the retention fixes (security subagent);
+    - the upload abort (TypeScript subagent);
+    - stale-reload choices (codex-2).
+  - **Open:** brief 67, the fixes for re-review 66 (claude-3); brief 69, the review of brief 64 (codex-2); brief 68, the real end-to-end rerun (agy-2).
+  - **Owner decisions:** per-answer approval (2026-12-15); history kept as text only.
