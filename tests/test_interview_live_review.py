@@ -423,7 +423,9 @@ async def test_outline_requires_a_valid_content_warning(review_client, monkeypat
     response = await approve(client, path, answer_id)
     assert response.status_code == 200
     assert response.json()["report"]["used_remote_ai"] is False
-    assert db.row.report is None and db.commits == 0
+    # No note is saved; the missing report is built and stored (review 72, brief 75).
+    assert [n["source"] for n in db.turns[1].notes] == ["rules"]
+    assert db.row.report == response.json()["report"] and db.commits == 1
 
 
 async def test_review_coaching_question_uses_shared_reply_validator(review_client, monkeypatch):

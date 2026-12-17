@@ -157,6 +157,32 @@ async def test_postgres_an_old_excerpt_appears_nowhere(
         assert "Answer excerpt" in stored_notes  # not migrated; never read back
 
 
+async def test_postgres_a_review_that_sends_nothing_stores_the_rebuilt_report(
+    client: AsyncClient, committing_sessionmaker: Any, monkeypatch
+):
+    """Review 72, note 2 (brief 75): a re-approval with every answer skipped rebuilds a
+    stale cached report, and stores it, so the next read does not rebuild it again."""
+    use_contacts(monkeypatch)
+    provider = ScriptedProvider(model_reply(DEPTH))
+    monkeypatch.setattr(engine, "kaggle_provider", lambda: provider)
+    async with open_live(client, committing_sessionmaker) as live:
+        session_id, (answer_id,) = await finished(live, PAY)
+        await _seed(live, session_id, answer_id, cached=True)
+        path = f"{BASE}/sessions/{session_id}/review"
+        [item] = (await client.get(f"{path}/preview")).json()["items"]
+        before, _ = await _stored(live, session_id)
+
+        again = await client.post(path, json=ticked((answer_id, item["revision"])))
+
+        assert again.status_code == 200, again.text
+        assert again.json()["skipped"] == [{"answer_id": answer_id, "reason": "already_reviewed"}]
+        assert provider.prompts == []
+        assert "Answer excerpt" in before  # the preview stores nothing
+        stored, _ = await _stored(live, session_id)
+        assert "Answer excerpt" not in stored
+        assert json.loads(stored) == again.json()["report"]
+
+
 async def test_postgres_a_clean_cached_report_is_not_rebuilt(
     client: AsyncClient, committing_sessionmaker: Any
 ):

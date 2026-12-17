@@ -231,7 +231,9 @@ async def test_an_unusable_reply_is_listed_as_skipped_and_can_be_retried(
     assert first.json()["reviewed"] == []
     assert first.json()["skipped"] == [{"answer_id": answer_id, "reason": "no_admissible_notes"}]
     assert second.json()["reviewed"] == [answer_id] and second.json()["skipped"] == []
-    assert len(provider.prompts) == 2 and db.commits == 1
+    # The first stores only the missing report (review 72, brief 75); the second, the notes.
+    assert len(provider.prompts) == 2 and db.commits == 2
+    assert all(n["source"] != "model" for n in first.json()["report"]["questions"][0]["notes"])
 
 
 async def test_each_ticked_answer_says_what_happened_to_it(review_client, monkeypatch):

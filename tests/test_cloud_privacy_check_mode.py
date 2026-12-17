@@ -106,6 +106,32 @@ async def test_check_mode_sends_only_the_one_approved_serialization(reads, user)
     assert inner.calls == []
 
 
+DEEP = 100_000  # past the json parser's recursion limit
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        '{"answer":' * DEEP + '"x"' + "}" * DEEP,  # nested objects
+        '{"answer": ' + "[" * DEEP + "]" * DEEP + "}",  # a value nested inside
+    ],
+    ids=["objects", "value"],
+)
+async def test_a_prompt_too_deep_to_parse_gets_the_same_refusal(reads, user):
+    """Review 72, note 1 (brief 75): a RecursionError is refused like any other prompt."""
+    wrapped, inner = _checked()
+    refusal = "Cloud call refused: check mode sends only an approved prompt."
+
+    with pytest.raises(LLMError) as checked:
+        await wrapped.verify(user)
+    with pytest.raises(LLMError) as sent:
+        await wrapped.complete("Review this.", user)
+
+    assert str(checked.value) == str(sent.value) == refusal
+    assert checked.value.__cause__ is None  # no parser frame rides along
+    assert inner.calls == []
+
+
 async def test_verify_refuses_before_anything_is_sent(reads):
     wrapped, inner = _checked()
 
