@@ -761,26 +761,35 @@ Rules a later change could quietly undo, each held by a test:
   questions at start are the one call (`test_interview_live_remote.py`).
 - **A review sends only the answers the owner ticked, as the owner saw them.**
   `GET …/review/preview` builds each answer's exact user prompt and never
-  builds a provider: `review.outbound` masks with the wrapper's own function
-  and readable labels (`review.ShownRedactor`), cuts at a word's end, and
-  masks again until masking the whole prompt changes nothing. The `revision`
-  fingerprints that prompt. `POST …/review` refuses, before any provider
-  exists, an id that is not an answer of the session, a repeated id, and a
-  revision that is not what it would send now (review 53: an edit after the
-  preview was sent unseen). It then sends each prompt unchanged through the
-  wrapper in check mode (`protect_provider(..., check=True)`), which reads the
-  contacts once, checks every prompt before the first is sent, and refuses
-  (`invalid_state`) where it would mask (review 59: a cut leaving "Robin" of
-  "Robinhood", a contact added after the approval). Cutting before masking
-  settles, or sending without check mode, lets the notebook receive text the
-  owner never saw. `protected.flag_reason` only pre-unticks: it is a filter,
+  builds a provider: `review.outbound` masks the answer and question values
+  (never the prompt's keys, review 66: a contact named "Jordan Answer") with
+  the wrapper's own function and readable labels (`review.ShownRedactor`),
+  cuts at a word's end, and masks again until masking each value changes
+  nothing. The `revision` fingerprints the serialized prompt. `POST …/review`
+  reads the contacts once, under the session lock: that snapshot masks every
+  answer, and it refuses, before any provider exists, an id that is not an
+  answer of the session, a repeated id, and a revision that is not what it
+  would send now (review 53: an edit after the preview was sent unseen;
+  review 59: a contact added since). It then sends each prompt unchanged
+  through the wrapper in check mode against the same snapshot
+  (`protect_provider(..., snapshot=contacts)`), which reads none, checks every
+  prompt's values before the first is sent, and refuses where it would mask.
+  A contact added while the calls run does not change them (the lead's
+  decision, review 66: the owner approved those strings); the next preview
+  masks it. Cutting before masking settles, a second contact read, or sending
+  without check mode, lets the notebook receive text the owner never saw. `protected.flag_reason` only pre-unticks: it is a filter,
   not a gate, so a ticked flagged answer is sent. Making it a gate again, or
   sending the preview's candidates instead of the ticked ids, breaks the
   owner's decision (`test_interview_live_review.py`). A note is a category, a
   status and a vetted phrase: the reply has no `evidence` field, and a note
   carrying one is refused (review 59: a quote of a pay sentence slipped past
-  every filter). The answer is `reviewed` in `ReviewResult` only with a
-  stored note (`test_interview_live_review_payload.py`).
+  every filter). It is checked again whenever it is read back
+  (`vetted.read_back` in `store.notes_of`, and `_cached_report`): an older
+  build stored an excerpt after the phrase, so a model note keeps its phrase
+  and nothing after it, and a cached report whose notes change is rebuilt
+  (review 66, `test_interview_live_review_read_back.py`). The answer is
+  `reviewed` in `ReviewResult` only with a stored note
+  (`test_interview_live_review_payload.py`).
 - **A posting question has its own validator** (`allowed_posting_question`):
   four fixed shapes, nothing about the candidate's past, no doubt about §2.2.
   The follow-up validator lets "the team you led" refer back to an answer;

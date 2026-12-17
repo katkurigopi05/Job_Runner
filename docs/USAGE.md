@@ -648,7 +648,9 @@ interview whose time has run out.
   that is what is sent, and a long answer is cut where it will be cut. You
   tick the answers to send, and only those are sent, exactly as you saw them:
   if an answer was corrected, or a contact detail was added, after you opened
-  the review, nothing is sent and the review asks you to look again. Each is
+  the review, nothing is sent and the review asks you to look again. A
+  contact added while the answers are being sent is masked from the next
+  review on. Each is
   sent once: an answer already reviewed is not sent again, and correcting its
   transcript drops its review. An answer for which Kaggle gave no usable note
   stays unreviewed, and you can send it again.
