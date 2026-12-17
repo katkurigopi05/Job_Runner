@@ -292,6 +292,14 @@ BANK: Mapping[InterviewType, tuple[Question, ...]] = {
     "salary_negotiation": _parse_table(_SALARY_NEGOTIATION),
 }
 
+#: Every bank question by key, with its interview type (Wave 2: the bank page, practice).
+BANK_BY_KEY: Mapping[str, tuple[InterviewType, Question]] = {
+    question.key: (interview_type, question)
+    for interview_type, questions in BANK.items()
+    for question in questions
+}
+assert len(BANK_BY_KEY) == sum(map(len, BANK.values())), "bank keys must be unique"
+
 #: Which personal sources each type draws on, in the order they are tried.
 #: Salary negotiation draws on none: it never reads the owner's material.
 PERSONAL_SOURCES: Mapping[InterviewType, tuple[Source, ...]] = {

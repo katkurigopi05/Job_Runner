@@ -28,6 +28,8 @@ from typing import TypeVar
 import structlog
 from pydantic import BaseModel
 
+from packages.core.protected_fields import PROTECTED_FIELDS as PROTECTED_FIELDS
+from packages.core.protected_fields import is_protected as is_protected
 from packages.llm.provider import (
     DEFAULT_TEMPERATURE,
     LLMError,
@@ -42,21 +44,6 @@ log = structlog.get_logger(__name__)
 
 #: Matches `LLMProvider.complete_json`'s schema parameter.
 T = TypeVar("T", bound=BaseModel)
-
-#: Fields whose answers are copied from the profile, never generated. §2.2
-#: names work authorization and employment history; salary sits alongside them
-#: in packages/ats/answers.py::VERBATIM_KEYS and is treated the same.
-PROTECTED_FIELDS = frozenset(
-    {
-        "work_auth",
-        "work_authorization",
-        "employment_history",
-        "employment",
-        "salary_expectation",
-        "sponsorship",
-        "needs_sponsorship",
-    }
-)
 
 
 class ProtectedFieldError(LLMError):
@@ -397,16 +384,3 @@ def answer_open_ended_question(field: str) -> LLMProvider:
             "(CLAUDE.md §2.2). Read it from the profile instead."
         )
     return _for_task("answer_open_ended_question")
-
-
-def is_protected(field: str) -> bool:
-    """Whether a field's answer must come from the profile rather than a model.
-
-    Matches on substrings too: an ATS names the same question
-    `question_12074270004` one day and `work_authorization_status` the next, and
-    a protected field that is only recognised by exact name is not protected.
-    """
-    normalized = field.strip().lower().replace("-", "_").replace(" ", "_")
-    if normalized in PROTECTED_FIELDS:
-        return True
-    return any(protected in normalized for protected in PROTECTED_FIELDS)
