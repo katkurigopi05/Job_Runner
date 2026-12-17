@@ -18,6 +18,7 @@ from packages.interview.coach_schema import (
     CoachInput,
     CoachMetricsInput,
     PauseMetrics,
+    PreviousAttemptInput,
     WordTiming,
 )
 from packages.llm.kaggle import QWEN4_MODEL, QWEN38_MODEL
@@ -225,7 +226,7 @@ async def test_ground_rules_preserve_provided_numbers_and_refuse_av_guesses() ->
             )
         ]
     )
-    outcome = await coach.evaluate_answer(body, provider=provider)
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
     by_id = {c.id: c for c in outcome.report.categories}
 
     assert [c.id for c in outcome.report.categories] == list(CATEGORY_IDS)
@@ -275,7 +276,7 @@ async def test_pydantic_retries_once_on_malformed_json_and_guards_fabrications()
             ),
         ]
     )
-    outcome = await coach.evaluate_answer(body, provider=provider)
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
     assert len(provider.calls) == 3
     assert outcome.guard.ok is True
     assert outcome.guard.retried is True
@@ -309,6 +310,69 @@ def test_audio_and_video_signal_extractors() -> None:
     backlit_frame = np.full((120, 160, 3), 235, dtype=np.uint8)
     backlit_frame[30:93, 48:112, :] = 30
     assert coach_media.classify_frame_lighting([backlit_frame]) == "backlit"
+
+
+@pytest.mark.parametrize("choice", [{}, {"use_kaggle": False}])
+async def test_api_local_review_never_builds_a_provider(client: Any, monkeypatch, choice) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Local Coach must never build a Kaggle provider")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={"transcript": "I built and tested a reporting pipeline.", **choice},
+    )
+    assert response.status_code == 200
+    assert response.json()["mode"] == "offline_metrics"
+    assert response.json()["model"] is None
+    assert response.json()["kaggle_notice"] is None
+    assert "local review" in response.json()["report"]["headline"]
+
+
+async def test_api_rejects_string_consent(client: Any, monkeypatch) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("String input must never build a Kaggle provider")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={"transcript": "This is a sample answer.", "use_kaggle": "true"},
+    )
+    assert response.status_code == 400
+
+
+async def test_api_context_never_constructs_a_kaggle_client(client: Any, monkeypatch) -> None:
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Opening Coach must never construct a Kaggle provider")
+
+    monkeypatch.setattr(coach, "read_connection", lambda _path: object())
+    monkeypatch.setattr(coach, "KaggleProvider", forbid_provider)
+    response = await client.get("/interview-coach/context")
+    assert response.status_code == 200
+    assert response.json()["kaggle_35b"]["state"] == "unchecked"
+
+
+@pytest.mark.parametrize("choice", [None, "false", "true"])
+async def test_api_media_analysis_stays_local(client: Any, monkeypatch, choice) -> None:
+    from apps.api.routers import interview_coach
+
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("Media analysis must never build a Kaggle provider")
+
+    async def analyze_locally(payload: bytes, filename: str) -> coach_media.MediaAnalysisResult:
+        assert payload == b"synthetic audio"
+        assert filename == "sample.wav"
+        return coach_media.MediaAnalysisResult()
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    monkeypatch.setattr(coach, "KaggleProvider", forbid_provider)
+    monkeypatch.setattr(interview_coach, "analyze_media", analyze_locally)
+    response = await client.post(
+        "/interview-coach/analyze-media",
+        files={"file": ("sample.wav", b"synthetic audio", "audio/wav")},
+        data={} if choice is None else {"use_kaggle": choice},
+    )
+    assert response.status_code == 200
 
 
 async def test_api_media_analysis_and_retake_progress(
@@ -359,6 +423,7 @@ async def test_api_media_analysis_and_retake_progress(
         json={
             "question": "Tell me about a data pipeline you built.",
             "question_type": "technical",
+            "use_kaggle": True,
             "target_role": "Data Engineer",
             "transcript": (
                 "Um I built a Python pipeline and uh it improved query speed um significantly "
@@ -378,6 +443,7 @@ async def test_api_media_analysis_and_retake_progress(
         json={
             "question": "Tell me about a data pipeline you built.",
             "question_type": "technical",
+            "use_kaggle": True,
             "target_role": "Data Engineer",
             "transcript": (
                 "I built, automated, and shipped a Python pipeline that improved query speed "
@@ -397,3 +463,102 @@ async def test_api_media_analysis_and_retake_progress(
     listed = await client.get("/interview-coach/attempts")
     assert listed.status_code == 200
     assert len(listed.json()) == 2
+    assert len(scripted.calls) == 2
+
+
+async def test_remote_retake_prompt_excludes_words_from_local_attempt(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local_word = "ARCHITECTED"
+    question = "Describe a pipeline you tested."
+    local = await client.post(
+        "/interview-coach/review",
+        json={
+            "question": question,
+            "transcript": f"I {local_word} the reporting pipeline and verified the daily results.",
+            "words": [{"w": local_word, "start": 0.1, "end": 0.6}],
+            "metrics": {"wpm": 101},
+        },
+    )
+    assert local.status_code == 200
+    assert local.json()["mode"] == "offline_metrics"
+    assert local_word in local.json()["metrics"]["power_words"]
+
+    remote_text = "I tested the new reporting pipeline and verified that the daily totals matched."
+    scripted = ScriptedProvider([_sample_llm_report_json(optimized_answer=remote_text)])
+    monkeypatch.setattr(coach, "coach_provider", lambda: scripted)
+    remote = await client.post(
+        "/interview-coach/review",
+        json={"question": question, "transcript": remote_text, "use_kaggle": True},
+    )
+    assert remote.status_code == 200
+    assert remote.json()["mode"] == "kaggle_qwen4_35b"
+    [(_, prompt)] = scripted.calls
+    payload = json.loads(prompt)
+    assert payload["transcript"] == remote_text
+    assert local_word not in prompt
+    previous = payload["previous_attempt"]["metrics"]
+    assert previous["power_words"] == len(local.json()["metrics"]["power_words"])
+    assert previous["wpm"] == 101
+
+
+async def test_prompt_excludes_words_absent_from_transcript() -> None:
+    """Server-side guard: prompt payload never forwards words not in the given transcript."""
+    stale_word = "LocalRecordingJuniper"
+    stale_metric_word = "SecretMetricToken"
+    stale_prior_word = "PriorNegativeBlame"
+    transcript = "I'm testing a real-time application pipeline."
+
+    body = CoachInput(
+        question="Walk through a pipeline you tested.",
+        question_type="technical",
+        transcript=transcript,
+        words=[
+            WordTiming(w="I'm", start=0.0, end=0.2),
+            WordTiming(w=stale_word, start=0.2, end=0.8),
+            WordTiming(w=f"pipeline {stale_word}", start=0.8, end=1.1),
+            WordTiming(w="cat", start=1.1, end=1.3),  # substring of 'application', not a word
+            WordTiming(w="real-time", start=1.3, end=1.8),
+            WordTiming(w="pipeline.", start=1.8, end=2.2),
+        ],
+        metrics=CoachMetricsInput(
+            power_words=[stale_metric_word, "testing"],
+            negative_words=[stale_prior_word],
+        ),
+        previous_attempt=PreviousAttemptInput(
+            grade="SILVER",
+            metrics={
+                "wpm": 128,
+                "power_words": [stale_word, "built"],
+                "negative_words": [stale_prior_word],
+                "untrusted_note": stale_word,
+            },
+        ),
+    )
+    provider = ScriptedProvider([_sample_llm_report_json(optimized_answer=transcript)])
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
+    assert outcome.mode == "kaggle_qwen4_35b"
+    [(_, prompt)] = provider.calls
+    assert stale_word not in prompt
+    assert stale_metric_word not in prompt
+    assert stale_prior_word not in prompt
+
+    payload = json.loads(prompt)
+    assert [item["w"] for item in payload["words"]] == ["I'm", "real-time", "pipeline."]
+    assert payload["metrics"]["power_words"] == ["testing"]
+    assert payload["metrics"]["negative_words"] == []
+    assert payload["previous_attempt"]["metrics"] == {
+        "wpm": 128,
+        "power_words": 2,
+        "negative_words": 1,
+    }
+
+    # When every timed word belongs to a different transcript, omit `words` completely.
+    all_stale = CoachInput(
+        question="Walk through a pipeline you tested.",
+        transcript="I tested a revised reporting pipeline.",
+        words=[WordTiming(w=stale_word, start=0.0, end=0.8)],
+    )
+    stale_payload = coach.build_prompt_payload(all_stale, coach_metrics.compute_signals(all_stale))
+    assert "words" not in stale_payload
+    assert stale_word not in json.dumps(stale_payload)

@@ -89,7 +89,9 @@ async def _run(args: argparse.Namespace) -> int:
         else args.job_description
     )
     db_url = args.database_url or settings.database_url
-    engine = create_async_engine(async_database_url(db_url), pool_pre_ping=True)
+    engine = create_async_engine(
+        async_database_url(db_url), pool_pre_ping=True, hide_parameters=True
+    )
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
 
     async def on_checkpoint(event: CheckpointEvent) -> None:

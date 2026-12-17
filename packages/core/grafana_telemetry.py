@@ -854,7 +854,9 @@ async def provision_telemetry(
     if not parsed.database or not parsed.username:
         raise TelemetryProvisionError("database_url must specify both a username and database")
 
-    engine = create_async_engine(async_database_url(database_url), pool_pre_ping=True)
+    engine = create_async_engine(
+        async_database_url(database_url), pool_pre_ping=True, hide_parameters=True
+    )
     try:
         async with engine.begin() as connection:
             return await provision_telemetry_on_connection(
@@ -1066,7 +1068,9 @@ async def sync_llm_telemetry(
     daily_remote_limit: int | None = None,
 ) -> TelemetrySyncReport:
     """Connect with `database_url` and mirror the LLM audit/timing journals."""
-    engine = create_async_engine(async_database_url(database_url), pool_pre_ping=True)
+    engine = create_async_engine(
+        async_database_url(database_url), pool_pre_ping=True, hide_parameters=True
+    )
     try:
         async with engine.begin() as connection:
             return await sync_llm_telemetry_on_connection(

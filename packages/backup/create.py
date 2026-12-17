@@ -142,7 +142,7 @@ async def create_backup(
     destination.mkdir(parents=True, exist_ok=False)
     os.chmod(destination, 0o700)
     try:
-        engine = create_async_engine(_async_url(database_url))
+        engine = create_async_engine(_async_url(database_url), hide_parameters=True)
         try:
             async with engine.connect() as connection:
                 # One snapshot for the counts and the dump, so a worker writing

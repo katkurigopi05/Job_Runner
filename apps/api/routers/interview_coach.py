@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -19,7 +19,7 @@ from packages.interview import service
 from packages.interview.coach import (
     CoachMode,
     evaluate_answer,
-    kaggle_35b_readiness,
+    kaggle_35b_configuration,
     question_key,
 )
 from packages.interview.coach_media import (
@@ -78,6 +78,8 @@ class CoachContextOut(BaseModel):
 
 class CoachReviewIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+    use_kaggle: bool = Field(default=False, strict=True)
 
     question: str = Field(default="Tell me about yourself.", min_length=1, max_length=600)
     question_type: QuestionType = "other"
@@ -179,8 +181,8 @@ def _attempt_to_out(row: InterviewCoachAttempt) -> CoachAttemptOut:
 
 @router.get("/context", response_model=CoachContextOut)
 async def get_coach_context(session: SessionDep) -> CoachContextOut:
-    """Load available applications, saved interview questions, résumés, and Qwen4 35B readiness."""
-    kaggle_info = await kaggle_35b_readiness()
+    """Load Coach context and read Kaggle configuration locally."""
+    kaggle_info = kaggle_35b_configuration()
 
     app_rows = (
         await session.execute(
@@ -270,8 +272,13 @@ async def get_coach_context(session: SessionDep) -> CoachContextOut:
 
 
 @router.post("/analyze-media", response_model=MediaAnalysisResult)
-async def analyze_coach_media(file: UploadFile = File(...)) -> MediaAnalysisResult:  # noqa: B008
-    """Extract duration, volume/clipping, lighting, and optional STT/gaze; discard raw media."""
+async def analyze_coach_media(
+    file: Annotated[UploadFile, File()],
+    use_kaggle: Annotated[
+        bool, Form(description="Reserved for review consent. Media processing always runs locally.")
+    ] = False,
+) -> MediaAnalysisResult:
+    """Extract local media signals and discard raw audio and video."""
     payload = await file.read(MAX_MEDIA_BYTES + 1)
     if not payload:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Uploaded recording is empty.")
@@ -368,7 +375,7 @@ async def review_interview_answer(body: CoachReviewIn, session: SessionDep) -> C
     )
 
     try:
-        outcome = await evaluate_answer(coach_input)
+        outcome = await evaluate_answer(coach_input, use_kaggle=body.use_kaggle)
     except ValueError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from None
 

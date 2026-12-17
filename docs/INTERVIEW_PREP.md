@@ -14,6 +14,8 @@ For a live application, an interview invitation that reaches the inbox starts a 
 
 Configure [Kaggle Qwen 27B](KAGGLE_ASSISTANT.md) and opt in on the confirmation form to use live planning and synthesis. The separate recruiter-mail checkbox controls inclusion of invitation or phone-note excerpts. The mock has its own per-turn sharing control. The browser shows the saved local plan and evidence during a provider outage. A queued retry continues from the last saved batch. After retries are exhausted, **Resume research** can enqueue that revision again. Set `INTERVIEW_BRAVE_API_KEY` for search, or supply public URLs for research without a search key.
 
+Interview Coach generates feedback locally by default. Opt in to Kaggle for each answer you want sent for AI feedback.
+
 For a reproducible Chromium check against the running demo, run
 `cd apps/web && node e2e/interview-live.mjs`. Use `CHROMIUM_EXECUTABLE` to point at an existing Chromium binary.
 

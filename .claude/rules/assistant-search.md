@@ -1545,8 +1545,10 @@ McNemar p = 0.023). Medium +5, tough +6, not in the data +2, easy -1. It cost 1.
 and about 1,660 extra tokens a question, and the median answer took 18.5 s against 16.5 s. It
 ran on 176 questions, declined on 108, and never fell back. Four losses named a posting where
 none was open; two showed the right posting without citing it. That run was c22189c, before the
-review fixes; fix B changes which rows the wide BM25 scan reads, so the shipped code's own
-score is the next run's.
+review fixes. The shipped code (00469eb, review fixes in) scored **426**, against the same main
+run: 20 won and 6 lost (p = 0.009), medium +7, tough +6, not in the data +1, easy 0; against
+c22189c it ties (9 won, 7 lost, p = 0.80). Calls and tokens a question were the same (1.08,
+about 1,660); its median answer took 28.0 s, a slower Kaggle session than the earlier runs'.
 
 What a later change could quietly undo:
 
