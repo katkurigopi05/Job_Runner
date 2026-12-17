@@ -6,6 +6,7 @@
  * local API and are never persisted or logged.
  */
 
+import type { LiveDelivery } from "@/lib/interview-live-insights";
 import type { ReviewPreview, ReviewRequest, ReviewResult } from "@/lib/interview-live-review";
 
 export type InterviewType =
@@ -88,6 +89,7 @@ export interface PartialTranscript {
   text: string;
   stable_text: string;
   audio_s: number;
+  live: LiveDelivery | null;
 }
 
 export interface FinalTranscript {

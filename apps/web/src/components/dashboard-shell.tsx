@@ -19,7 +19,10 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/applications", label: "Pipeline", icon: "pipeline", group: "Applications" },
   { href: "/resumes", label: "Résumés", icon: "resumes" },
   { href: "/tracker", label: "Tracker", icon: "tracker" },
-  { href: "/interview/live", label: "Interview", icon: "interview" },
+  { href: "/interview/live", label: "Interview", icon: "interview", group: "Interview" },
+  { href: "/interview/analytics", label: "Analytics", icon: "ranking" },
+  { href: "/interview/questions", label: "Questions", icon: "notes" },
+  { href: "/interview/learning", label: "Learning", icon: "compass" },
   { href: "/coach", label: "Coach", icon: "coach" },
   { href: "/chat", label: "Assistant", icon: "assistant", separator: true },
   { href: "/profile", label: "Profile", icon: "profile" },
@@ -83,7 +86,7 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
               {item.group ? <p className="nav-group">{item.group}</p> : null}
               {item.separator ? <div className="nav-separator" role="separator" /> : null}
               <Link href={item.href} className="nav-link" onClick={() => setMenuOpen(false)}
-                aria-current={(item.href === "/" ? pathname === "/" : item.href === "/interview/live" ? pathname.startsWith("/interview/") : pathname.startsWith(item.href)) ? "page" : undefined}>
+                aria-current={(item.href === "/" ? pathname === "/" : item.href === "/interview/live" ? pathname === "/interview/live" || pathname === "/interview/history" : pathname.startsWith(item.href)) ? "page" : undefined}>
                 <Icon name={item.icon} />{item.label}
                 {item.href === "/review" && (countsKnown || live) && waiting > 0 ? (
                   <span className="ml-auto inline-flex items-center gap-2 font-mono text-xs text-attn-text tabular-nums">
