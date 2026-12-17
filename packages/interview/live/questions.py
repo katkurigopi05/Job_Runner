@@ -380,11 +380,7 @@ def plan_questions(progress: Mapping[str, Any] | None) -> list[Question]:
 
 
 def posting_questions(texts: Iterable[str]) -> list[Question]:
-    """Questions the owner's Kaggle notebook wrote from the application's posting.
-
-    Already validated by `engine.posting_questions` and kept in the session's
-    memory as text, so each `next` builds the same questions with the same keys.
-    """
+    """Locally rendered posting questions with stable keys across turns."""
     return [
         Question(
             key=f"posting:{_digest(text)}",

@@ -21,7 +21,7 @@ import pytest_asyncio
 import structlog
 from httpx import AsyncClient
 
-from packages.interview.live import engine
+from packages.interview.live import engine, posting
 from packages.llm.provider import LLMError
 from tests.interview_live_support import (
     BASE,
@@ -38,7 +38,7 @@ from tests.interview_live_support import (
 
 SHORT = "I enjoy puzzles and quiet focus."
 GOOD_REPLY = '{"question": "Which puzzle did you solve most recently?"}'
-GOOD_QUESTION = "How would you design a Kafka ingestion pipeline that survives a broker outage?"
+PICK = '[{"skill": 1, "template": 2}]'
 
 
 @pytest_asyncio.fixture
@@ -153,7 +153,7 @@ async def test_with_remote_ai_the_posting_call_at_start_is_the_only_one(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ids = await owner_material_with_posting(live)
-    provider = ScriptedProvider(json.dumps({"questions": [GOOD_QUESTION]}))
+    provider = ScriptedProvider(PICK)
     recorder = Recorder(provider)
     monkeypatch.setattr(engine, "kaggle_provider", recorder)
 
@@ -164,7 +164,15 @@ async def test_with_remote_ai_the_posting_call_at_start_is_the_only_one(
 
     assert recorder.built == 1 and len(provider.prompts) == 1
     sent = provider.prompts[0][1]
-    assert json.loads(sent) == {"title": POSTING_TITLE, "description": POSTING_DESCRIPTION}
+    assert json.loads(sent) == {
+        "title": POSTING_TITLE,
+        "description": POSTING_DESCRIPTION,
+        "skills": [{"number": 1, "name": "Kafka"}],
+        "templates": [
+            {"number": number, "text": template}
+            for number, template in enumerate(posting.TEMPLATES, 1)
+        ],
+    }
     for answer in INTERVIEW_ANSWERS:
         assert answer not in sent
 
@@ -199,7 +207,7 @@ def test_kaggle_is_built_for_this_feature_s_audit_trail(monkeypatch: pytest.Monk
 
 #: One case per path of the posting call: (Kaggle's reply, the event it logs).
 _LOGGED = {
-    "kept": (json.dumps({"questions": [GOOD_QUESTION]}), "interview_live_posting_questions"),
+    "kept": (PICK, "interview_live_posting_questions"),
     "refused": (
         json.dumps({"questions": ["Are you authorized to work here, Kafka expert?"]}),
         "interview_live_posting_refused",

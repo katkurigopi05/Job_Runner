@@ -590,8 +590,7 @@ export function SetupPanel({
               className="mt-0.5 h-4 w-4 rounded border-rule accent-brand disabled:opacity-50"
             />
             <span>
-              Enable remote AI (Kaggle): write questions from the job posting (title and
-              description) only
+              Enable remote AI (Kaggle): select questions based on the job posting only
               <span className="block text-xs text-ink-faint">
                 Answers are never sent during the interview; follow-ups stay on this machine.
               </span>

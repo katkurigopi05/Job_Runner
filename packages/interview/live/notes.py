@@ -364,6 +364,8 @@ def build_report(
     session_id: object,
     asked: Sequence[tuple[InterviewerTurn, tuple[EvaluationNote, ...]]],
     answers: Mapping[int, CandidateTurn],
+    *,
+    posting_selected_remotely: bool = True,
 ) -> SessionReport:
     """Per question and in total. `asked` pairs each interviewer turn with its own notes."""
     questions = []
@@ -382,9 +384,10 @@ def build_report(
             )
         )
     answered = list(answers.values())
-    used_model = any(t.source in ("model", "posting") for t, _ in asked) or any(
-        n.source == "model" for n in every_note
-    )
+    used_model = any(
+        t.source == "model" or (t.source == "posting" and posting_selected_remotely)
+        for t, _ in asked
+    ) or any(n.source == "model" for n in every_note)
     return SessionReport.model_validate(
         {
             "session_id": session_id,
