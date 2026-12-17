@@ -127,6 +127,14 @@ The dictionary stays in memory and is not logged or persisted. The existing
 audit/quota trail records the masked prompt actually handed to the transport.
 An unreadable contact source or masking failure refuses the cloud call.
 
+**Check mode** (`protect_provider(provider, check=True)`) is for a user prompt
+the owner approved exactly as sent: the live interview's review. It reads the
+contacts once for the wrapper's life, `verify()` checks prompts before any is
+sent, and a user prompt masking would change raises `MaskingWouldChange`
+instead of being rewritten. The system prompt is the application's own text
+and is masked as usual. The default is unchanged and chat must keep it
+(`tests/test_cloud_privacy_check_mode.py`, `tests/test_cloud_privacy.py`).
+
 Restore exact returned placeholders locally, including across stream chunks
 and before JSON validators and tailoring's fabrication guard. Damaged markers
 are refused; tailoring keeps its original bullet on a provider failure as

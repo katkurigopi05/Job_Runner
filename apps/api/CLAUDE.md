@@ -760,20 +760,27 @@ Rules a later change could quietly undo, each held by a test:
   Follow-ups come from the local templates. With `remote_ai`, the posting's
   questions at start are the one call (`test_interview_live_remote.py`).
 - **A review sends only the answers the owner ticked, as the owner saw them.**
-  `GET …/review/preview` builds each answer as it would be sent and never
-  builds a provider: contacts masked with readable labels
-  (`review.ShownRedactor`), so the wrapper has nothing left to mask, and a
-  `revision` over that text. `POST …/review` refuses, before any provider
+  `GET …/review/preview` builds each answer's exact user prompt and never
+  builds a provider: `review.outbound` masks with the wrapper's own function
+  and readable labels (`review.ShownRedactor`), cuts at a word's end, and
+  masks again until masking the whole prompt changes nothing. The `revision`
+  fingerprints that prompt. `POST …/review` refuses, before any provider
   exists, an id that is not an answer of the session, a repeated id, and a
   revision that is not what it would send now (review 53: an edit after the
-  preview was sent unseen). Computing the revision over anything but the
-  masked outbound text, or after the call, reopens that. `protected.flag_reason` only pre-unticks: it is a filter,
+  preview was sent unseen). It then sends each prompt unchanged through the
+  wrapper in check mode (`protect_provider(..., check=True)`), which reads the
+  contacts once, checks every prompt before the first is sent, and refuses
+  (`invalid_state`) where it would mask (review 59: a cut leaving "Robin" of
+  "Robinhood", a contact added after the approval). Cutting before masking
+  settles, or sending without check mode, lets the notebook receive text the
+  owner never saw. `protected.flag_reason` only pre-unticks: it is a filter,
   not a gate, so a ticked flagged answer is sent. Making it a gate again, or
   sending the preview's candidates instead of the ticked ids, breaks the
-  owner's decision (`test_interview_live_review.py`). Every reply check
-  (`review._validated_note`) stays, including `protected_reason` on the note;
-  an excerpt with any doubt (`doubtful_reason`) is dropped, the fixed feedback
-  kept. The answer is `reviewed` in `ReviewResult` only with a stored note.
+  owner's decision (`test_interview_live_review.py`). A note is a category, a
+  status and a vetted phrase: the reply has no `evidence` field, and a note
+  carrying one is refused (review 59: a quote of a pay sentence slipped past
+  every filter). The answer is `reviewed` in `ReviewResult` only with a
+  stored note (`test_interview_live_review_payload.py`).
 - **A posting question has its own validator** (`allowed_posting_question`):
   four fixed shapes, nothing about the candidate's past, no doubt about §2.2.
   The follow-up validator lets "the team you led" refer back to an answer;

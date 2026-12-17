@@ -561,3 +561,21 @@ Three rounds of probes found protected topics and invented premises slipping pas
 **Model notes (uses 1 and 3):**
 - The `evidence` field is removed. A note is its fixed category, its status and its vetted phrase from the fixed list, and nothing written by the model.
 - Outlines are unchanged: vetted phrases only.
+
+**As built (brief 63, claude-3), review payload and notes:**
+- **The payload:** `review.outbound(redactor, question, answer)` builds the exact strings.
+  - It masks with the wrapper's own `Redactor.mask`, using readable labels (`ShownRedactor`). The contacts are read with the wrapper's own `privacy.load_identifiers`.
+  - The cut ends at a word's end, so "Robin" of "Robinhood" is not left as a fragment. A cut can still land mid-word, but only when no word ends within 64 characters.
+  - It masks again, up to four passes, until masking the whole user prompt `{"answer", "question"}` changes nothing.
+  - `revision_of(question, answer)` is the sha256 of that prompt.
+  - A label that is itself one of the owner's contact words (an owner named "Link") shows as `[…]`.
+  - Masking that never settles returns `internal_error`, and nothing is shown or sent.
+- **The send:** `content_review` sends each candidate's prompt unchanged, through `protect_provider(kaggle, check=True)`.
+  - The wrapper reads the contacts once, and `verify()` checks every ticked prompt before the first is sent.
+  - A prompt it would mask raises `MaskingWouldChange`. The POST then returns `invalid_state` with "A contact detail changed since the preview, so the text to send no longer matches what you approved. Nothing was sent. Reload the preview."
+  - The system prompt is this application's text and is still masked as usual.
+  - Chat's default mode is unchanged.
+- **Notes:**
+  - `_NoteDraft` has no `evidence` field, and the prompt no longer offers one.
+  - A note that carries one, even `null`, is refused under the strict schema.
+  - A stored note is the category, the status and the vetted phrase. No vetted phrase is doubted by `doubtful_reason` (a test holds it).

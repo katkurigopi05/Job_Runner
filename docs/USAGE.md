@@ -645,8 +645,9 @@ interview whose time has run out.
   answer exactly as it would be sent, with its question when that is a
   built-in one, and nothing has left this Mac yet. Names, email addresses and
   phone numbers already show as `[name]`, `[email]` and `[phone]`, because
-  that is what is sent. You tick the answers to send, and only those are
-  sent, exactly as you saw them: if an answer was corrected after you opened
+  that is what is sent, and a long answer is cut where it will be cut. You
+  tick the answers to send, and only those are sent, exactly as you saw them:
+  if an answer was corrected, or a contact detail was added, after you opened
   the review, nothing is sent and the review asks you to look again. Each is
   sent once: an answer already reviewed is not sent again, and correcting its
   transcript drops its review. An answer for which Kaggle gave no usable note
@@ -667,11 +668,10 @@ interview whose time has run out.
 - **Never sent:** audio or video, answers you leave unticked, questions built
   from your plans, résumé or project names, résumé text, recruiter mail,
   profile answers or contact details.
-- **Kaggle's notes are checked before they are kept.** Each must use a fixed
-  category and wording, quote only a sentence you said, and say nothing about
-  pay, work authorization or employment history. A quoted sentence with any
-  hint of those is left out, and the note keeps only its fixed wording. An outline describes the
-  answer's structure, never facts. If Kaggle does not answer every ticked
+- **Kaggle only picks; it never writes what you read.** Each note is a fixed
+  category, a status and one of a fixed list of phrases. Kaggle's own words,
+  and any quote of your answer, are never shown or kept. An outline is one of
+  a few fixed descriptions of an answer's structure. If Kaggle does not answer every ticked
   answer, nothing is saved.
 - **Contact details are masked** before sending, and each call is listed in the
   audit trail as `interview_live`.
