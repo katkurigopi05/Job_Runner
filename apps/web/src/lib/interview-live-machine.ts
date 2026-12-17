@@ -488,9 +488,10 @@ export function interviewMachineReducer(
 
     case "RESUME": {
       if (state.phase !== "PAUSED") return state;
-      const target = state.pausedFrom && PAUSABLE_PHASES.has(state.pausedFrom)
+      const from = state.pausedFrom && PAUSABLE_PHASES.has(state.pausedFrom)
         ? state.pausedFrom
         : "THINKING";
+      const target = from === "TRANSCRIBING" ? "THINKING" : from;
       return {
         ...state,
         phase: target,
