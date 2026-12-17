@@ -114,7 +114,7 @@ points are kept here.
 | Wave | Content | Status |
 |---|---|---|
 | 0 | audit, hardware, contracts, test databases, agents | INTEGRATED (this file, the contract) |
-| 1 | live interview MVP: engine, streaming transcription, voice, workspace, history, report | IN_PROGRESS |
+| 1 | live interview MVP: engine, streaming transcription, voice, workspace, history, report | COMPLETE on `feat/live-interview` (`cda6513`), not pushed; waiting for the owner's PR approval |
 | 2 | live coaching, interview RAG, company questions, analytics, learning | PENDING |
 | 3 | job discovery expansion, feed filters, careers URL edits, résumé intelligence | PENDING |
 | 4 | coding workspace (sandbox design first), system-design whiteboard | PENDING |
@@ -148,3 +148,13 @@ points are kept here.
     - stale-reload choices (codex-2).
   - **Open:** brief 67, the fixes for re-review 66 (claude-3); brief 69, the review of brief 64 (codex-2); brief 68, the real end-to-end rerun (agy-2).
   - **Owner decisions:** per-answer approval (2026-12-15); history kept as text only.
+- 2026-12-17 01:55, lead: **Wave 1 is complete locally** at `cda6513`.
+  - **Final real end-to-end run** (agy-2): 3 of 3 real specs pass, plus both manual checks (a pause while TRANSCRIBING; the review preview without sending).
+    - Readiness: 8 ms.
+    - Partials: p50 405 ms, p95 565 ms.
+    - Finalize: 446 to 700 ms for normal answers. A 2.4 s cut-off took 3.26 s, because Whisper repeats the last phrase on very short cut-offs.
+    - Words recognized: 16 of 18. It still misses "postgresql" and "reconciliation".
+    - 0 provider calls, 0 transcript text in logs, 0 errors.
+  - **CI dry run** (lead, CI's database setup): 8,949 passed, 7 skipped (optional or environment); gates 1 to 6 green; the migration check, the security tests and the dashboard build all green.
+  - **Next:** the owner approves the push and the PR. After merge, the owner approves migrating the live database to `e5c7a9b1d3f6`.
+
