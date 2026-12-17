@@ -1,4 +1,10 @@
-"""Raw PCM upload and discard for an active local interview."""
+"""Raw PCM upload and discard for an active local interview.
+
+An upload is admitted (`interview_live_buffers.admit`) only after its body
+has arrived, and only if its session did not stop meanwhile: the epoch it
+read on arrival, before the active check, must still hold. A session that
+stops discards every admitted answer's audio.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.requests import ClientDisconnect
 
 from apps.api.errors import ApiError
+from apps.api.routers import interview_live_buffers as buffers
 from apps.api.routers.interview_live_guard import require_active_session
 from packages.core.enums import ErrorCode
 from packages.interview.live.contracts import (
@@ -23,10 +30,15 @@ from packages.interview.live.contracts import (
 from packages.interview.live.speech import AudioBufferError, SpeechDecodeError
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/interview/live", dependencies=[Depends(require_active_session)])
+#: Order matters: the epoch is read before the active check reads the database.
+router = APIRouter(
+    prefix="/interview/live",
+    dependencies=[Depends(buffers.arrival), Depends(require_active_session)],
+)
 _AUDIO_PATH = "/sessions/{session_id}/answers/{answer_id}/audio"
 _INVALID_PCM = "Audio must be 16-bit PCM within the chunk size limit."
 TranscriberDep = Annotated[StreamingTranscriber, Depends(get_transcriber)]
+EpochDep = Annotated[int, Depends(buffers.arrival)]
 
 
 @router.put(
@@ -46,6 +58,7 @@ async def append_audio(
     answer_id: UUID,
     seq: Annotated[int, Query(ge=0)],
     transcriber: TranscriberDep,
+    epoch: EpochDep,
 ) -> PartialTranscript:
     pcm = bytearray()
     try:
@@ -60,6 +73,7 @@ async def append_audio(
     if len(pcm) % 2:
         raise ApiError(ErrorCode.INVALID_REQUEST, _INVALID_PCM)
 
+    buffers.admit(session_id, answer_id, epoch)
     try:
         return await asyncio.to_thread(transcriber.append, session_id, answer_id, seq, bytes(pcm))
     except AudioBufferError as exc:
@@ -86,4 +100,5 @@ async def append_audio(
 @router.delete(_AUDIO_PATH, status_code=204)
 async def discard_audio(session_id: UUID, answer_id: UUID, transcriber: TranscriberDep) -> Response:
     await asyncio.to_thread(transcriber.discard, session_id, answer_id)
+    buffers.forget(session_id, answer_id)
     return Response(status_code=204)

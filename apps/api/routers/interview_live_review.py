@@ -28,12 +28,13 @@ from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 from pydantic import BeforeValidator
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.routers.interview_live import _report, _session_lock
+from apps.api.routers.interview_live_failures import database_failures
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview.live import review, store
@@ -206,7 +207,11 @@ def _result(
     )
 
 
-@router.post("/sessions/{session_id}/review", response_model=ReviewResult)
+@router.post(
+    "/sessions/{session_id}/review",
+    response_model=ReviewResult,
+    dependencies=[Depends(database_failures)],  # it stores notes and the report
+)
 async def review_session(session_id: UUID, body: ReviewBody, db: SessionDep) -> ReviewResult:
     async with _session_lock(session_id):
         row = await _completed_session(db, session_id)
