@@ -21,6 +21,7 @@ import {
   isPreviewItemReviewed,
   orderedApprovedAnswers,
   partitionQuestionNotes,
+  reconcileSelectionOnReload,
   submitApprovedReview,
   toggleAnswerSelection,
 } from "../src/lib/interview-live-review.ts";
@@ -198,6 +199,7 @@ describe("Per-answer Kaggle review helpers and revision binding", () => {
     const staleOutcome = await submitApprovedReview({
       sessionId: "sess-1",
       approvedAnswers: [{ answer_id: "ans-1", revision: "rev-old-111" }],
+      previousItems: [makeItem({ answer_id: "ans-1", revision: "rev-old-111" })],
       report: makeReport(),
       doneIds: new Set(),
       selectedIds: ["ans-1"],
@@ -221,6 +223,48 @@ describe("Per-answer Kaggle review helpers and revision binding", () => {
     assert.deepEqual(staleOutcome.preview, freshPreview);
     // Newly flagged edited answer starts unticked after preview reload.
     assert.deepEqual(staleOutcome.nextSelectedIds, []);
+  });
+
+  it("reconcileSelectionOnReload keeps unticked unticked, unticks changed/new/flagged, keeps unchanged ticked", async () => {
+    const prevItems = [
+      makeItem({ answer_id: "ans-changed-unflagged", revision: "rev-a1", flagged: false }),
+      makeItem({ answer_id: "ans-unchanged-unticked", revision: "rev-b1", flagged: false }),
+      makeItem({ answer_id: "ans-unchanged-ticked", revision: "rev-c1", flagged: false }),
+      makeItem({ answer_id: "ans-flagged-ticked", revision: "rev-d1", flagged: true, flag_reason: "pay" }),
+    ];
+    // Owner ticked A, C, and D, and explicitly unticked B.
+    const prevSelected = ["ans-changed-unflagged", "ans-unchanged-ticked", "ans-flagged-ticked"];
+
+    const freshItems = [
+      makeItem({ answer_id: "ans-changed-unflagged", revision: "rev-a2", flagged: false }),
+      makeItem({ answer_id: "ans-unchanged-unticked", revision: "rev-b1", flagged: false }),
+      makeItem({ answer_id: "ans-unchanged-ticked", revision: "rev-c1", flagged: false }),
+      makeItem({ answer_id: "ans-flagged-ticked", revision: "rev-d1", flagged: true, flag_reason: "pay" }),
+      makeItem({ answer_id: "ans-new-unflagged", revision: "rev-e1", flagged: false }),
+    ];
+
+    const reconciled = reconcileSelectionOnReload(prevItems, prevSelected, freshItems, null);
+    assert.deepEqual(reconciled, ["ans-unchanged-ticked"]);
+
+    // Also verify end-to-end through submitApprovedReview on invalid_state.
+    const outcome = await submitApprovedReview({
+      sessionId: "sess-1",
+      approvedAnswers: [
+        { answer_id: "ans-changed-unflagged", revision: "rev-a1" },
+        { answer_id: "ans-unchanged-ticked", revision: "rev-c1" },
+      ],
+      previousItems: prevItems,
+      report: makeReport(),
+      doneIds: new Set(),
+      selectedIds: prevSelected,
+      skipReasons: {},
+      requestReview: async () => {
+        throw new InterviewLiveApiError("Answer changed.", 409, "invalid_state");
+      },
+      fetchPreview: async () => ({ items: freshItems, disclosure: DEFAULT_REVIEW_DISCLOSURE }),
+    });
+    assert.equal(outcome.kind, "stale");
+    assert.deepEqual(outcome.nextSelectedIds, ["ans-unchanged-ticked"]);
   });
 
   it("marks already-reviewed answers as done and keeps them excluded from approved list", () => {

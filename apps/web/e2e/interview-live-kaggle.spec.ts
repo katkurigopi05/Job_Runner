@@ -352,6 +352,75 @@ test("invalid_state on stale revision reloads preview and prompts owner to check
   }
 });
 
+test("stale reload keeps unticked answer B unticked and unticks edited unflagged answer A", async ({
+  page,
+  request,
+  runtimeErrors,
+}) => {
+  const { sessionId, candidateTurns } = await completeTypedInterview(page, request, [
+    "Answer A original unflagged latency debugging note.",
+    "Answer B private local note KeepUntickedAfterReload.",
+  ]);
+  const [turnA, turnB] = candidateTurns;
+  const ansAId = turnA.answer_id!;
+  const ansBId = turnB.answer_id!;
+
+  await page.getByRole("button", { name: "Review with Kaggle", exact: true }).click();
+  const itemA = page.getByTestId(`review-preview-item-${ansAId}`);
+  const itemB = page.getByTestId(`review-preview-item-${ansBId}`);
+  await expect(itemA.getByRole("checkbox")).toBeChecked();
+  await expect(itemB.getByRole("checkbox")).toBeChecked();
+
+  // Owner explicitly unticks B.
+  await itemB.getByRole("checkbox").uncheck();
+  await expect(page.getByRole("button", { name: "Send 1 answer to Kaggle" })).toBeEnabled();
+
+  // Edit A elsewhere to a new, still-unflagged text.
+  const patchRes = await request.patch(
+    `${apiOrigin}/interview/live/sessions/${sessionId}/turns/${turnA.seq}`,
+    {
+      data: { text: "Answer A revised unflagged indexing benchmark note." },
+    },
+  );
+  expect(patchRes.ok()).toBeTruthy();
+
+  await page.getByRole("button", { name: "Send 1 answer to Kaggle" }).click();
+  await expect(page.locator("main").getByRole("alert")).toContainText(
+    "An answer changed since you looked; please check again.",
+  );
+
+  // After reload: B stays unticked, and changed unflagged A is unticked requiring a fresh tick.
+  await expect(itemA).toContainText("Answer A revised unflagged indexing benchmark note.");
+  await expect(itemA.getByRole("checkbox")).not.toBeChecked();
+  await expect(itemB.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Send 0 answers to Kaggle" })).toBeDisabled();
+
+  // Freshly tick only A and submit; second POST must contain only A and never B.
+  await itemA.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Send 1 answer to Kaggle" }).click();
+  await expect(itemA.getByText("Done", { exact: true })).toBeVisible();
+  await expect(itemB.getByRole("checkbox")).not.toBeChecked();
+
+  const calls = await getCalls(request);
+  const reviewCalls = calls.filter(
+    (c) => c.method === "POST" && c.path === `/interview/live/sessions/${sessionId}/review`,
+  );
+  expect(reviewCalls).toHaveLength(2);
+  const secondBody = reviewCalls[1]?.body as {
+    consent: boolean;
+    answers: { answer_id: string; revision: string }[];
+  };
+  expect(secondBody.consent).toBe(true);
+  expect(secondBody.answers.map((a) => a.answer_id)).toEqual([ansAId]);
+  expect(JSON.stringify(secondBody)).not.toContain(ansBId);
+
+  for (let i = runtimeErrors.length - 1; i >= 0; i -= 1) {
+    if (/Failed to load resource: the server responded with a status of 409/.test(runtimeErrors[i])) {
+      runtimeErrors.splice(i, 1);
+    }
+  }
+});
+
 test("report review shows plain error when Kaggle notebook is unreachable and keeps report local", async ({
   page,
   request,

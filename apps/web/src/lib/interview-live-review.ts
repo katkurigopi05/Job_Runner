@@ -125,6 +125,36 @@ export function initialSelectedAnswerIds(
     .map((item) => item.answer_id);
 }
 
+/**
+ * Preserves the owner's explicit choices after a stale-preview reload:
+ * - an unticked answer stays unticked;
+ * - a ticked answer whose revision is unchanged stays ticked (unless flagged or done);
+ * - an answer whose revision changed, or a new answer, starts unticked even if unflagged;
+ * - flagged answers stay unticked.
+ */
+export function reconcileSelectionOnReload(
+  previousItems: readonly ReviewPreviewItem[],
+  previousSelectedIds: readonly string[],
+  freshItems: readonly ReviewPreviewItem[],
+  report: SessionReport | null,
+  doneAnswerIds?: ReadonlySet<string>,
+): string[] {
+  const selectedSet = new Set(previousSelectedIds);
+  const previousRevisionById = new Map<string, string>();
+  for (const item of previousItems) {
+    previousRevisionById.set(item.answer_id, item.revision);
+  }
+  return freshItems
+    .filter((item) => {
+      if (item.flagged) return false;
+      if (isPreviewItemReviewed(item, report, doneAnswerIds)) return false;
+      if (!selectedSet.has(item.answer_id)) return false;
+      const prevRevision = previousRevisionById.get(item.answer_id);
+      return prevRevision !== undefined && prevRevision === item.revision;
+    })
+    .map((item) => item.answer_id);
+}
+
 export function toggleAnswerSelection(
   selectedIds: readonly string[],
   answerId: string,
@@ -237,6 +267,7 @@ export type SubmitReviewOutcome =
 export async function submitApprovedReview(params: {
   sessionId: string;
   approvedAnswers: readonly ApprovedAnswer[];
+  previousItems: readonly ReviewPreviewItem[];
   report: SessionReport;
   doneIds: ReadonlySet<string>;
   selectedIds: readonly string[];
@@ -247,6 +278,7 @@ export async function submitApprovedReview(params: {
   const {
     sessionId,
     approvedAnswers,
+    previousItems,
     report,
     doneIds,
     selectedIds,
@@ -268,7 +300,13 @@ export async function submitApprovedReview(params: {
         return {
           kind: "stale",
           preview: freshPreview,
-          nextSelectedIds: initialSelectedAnswerIds(freshPreview.items, report, doneIds),
+          nextSelectedIds: reconcileSelectionOnReload(
+            previousItems,
+            selectedIds,
+            freshPreview.items,
+            report,
+            doneIds,
+          ),
           message: STALE_REVIEW_MESSAGE,
         };
       } catch {

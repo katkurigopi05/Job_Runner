@@ -249,6 +249,7 @@ export function ReportView({
       const outcome = await submitApprovedReview({
         sessionId: targetSessionId,
         approvedAnswers,
+        previousItems: preview.items,
         report,
         doneIds: doneAnswerIds,
         selectedIds,
