@@ -446,50 +446,158 @@ export function requestNextQuestion(sessionId: string): Promise<InterviewerTurn>
   });
 }
 
+export const DEFAULT_CHUNK_UPLOAD_TIMEOUT_MS = 15_000;
+
+export interface UploadAudioChunkOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function makeAbortError(reason?: unknown): DOMException {
+  if (reason instanceof DOMException && reason.name === "AbortError") {
+    return reason;
+  }
+  return new DOMException("Aborted", "AbortError");
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
+function createAttemptSignal(
+  callerSignal?: AbortSignal,
+  timeoutMs: number = DEFAULT_CHUNK_UPLOAD_TIMEOUT_MS,
+): { signal: AbortSignal; didTimeout: () => boolean; cleanup: () => void } {
+  const timeoutCtrl = new AbortController();
+  let timedOut = false;
+  const timer =
+    timeoutMs > 0 && Number.isFinite(timeoutMs)
+      ? setTimeout(() => {
+          timedOut = true;
+          timeoutCtrl.abort(new DOMException("Audio chunk upload timed out.", "TimeoutError"));
+        }, timeoutMs)
+      : null;
+
+  if (callerSignal && typeof AbortSignal.any === "function") {
+    return {
+      signal: AbortSignal.any([callerSignal, timeoutCtrl.signal]),
+      didTimeout: () => timedOut,
+      cleanup: () => {
+        if (timer !== null) clearTimeout(timer);
+      },
+    };
+  }
+  if (!callerSignal) {
+    return {
+      signal: timeoutCtrl.signal,
+      didTimeout: () => timedOut,
+      cleanup: () => {
+        if (timer !== null) clearTimeout(timer);
+      },
+    };
+  }
+  const onCallerAbort = () => timeoutCtrl.abort(makeAbortError(callerSignal.reason));
+  if (callerSignal.aborted) onCallerAbort();
+  else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  return {
+    signal: timeoutCtrl.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      if (timer !== null) clearTimeout(timer);
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(makeAbortError(signal.reason));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      promise.catch(() => undefined);
+      reject(makeAbortError(signal.reason));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function uploadAudioChunk(
   sessionId: string,
   answerId: string,
   seq: number,
   pcm: Uint8Array,
+  options?: UploadAudioChunkOptions,
 ): Promise<PartialTranscript> {
+  if (options?.signal?.aborted) {
+    throw makeAbortError(options.signal.reason);
+  }
   if (pcm.byteLength > MAX_CHUNK_BYTES) {
     throw new InterviewLiveApiError("Audio chunk exceeds maximum allowed size.", 400, "invalid_request");
   }
   const body = new Blob([pcm.slice().buffer], { type: "application/octet-stream" });
-  const res = await fetch(
-    `${PREFIX}/sessions/${encodeURIComponent(sessionId)}/answers/${encodeURIComponent(answerId)}/audio?seq=${seq}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/octet-stream" },
-      body,
-      cache: "no-store",
-    },
-  );
-  return parseResponse<PartialTranscript>(res);
+  const attempt = createAttemptSignal(options?.signal, options?.timeoutMs);
+  try {
+    const fetchPromise = fetch(
+      `${PREFIX}/sessions/${encodeURIComponent(sessionId)}/answers/${encodeURIComponent(answerId)}/audio?seq=${seq}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body,
+        cache: "no-store",
+        signal: attempt.signal,
+      },
+    );
+    const res = await raceWithSignal(fetchPromise, attempt.signal);
+    if (options?.signal?.aborted) {
+      void res.body?.cancel?.().catch(() => undefined);
+      throw makeAbortError(options.signal.reason);
+    }
+    const partial = await raceWithSignal(parseResponse<PartialTranscript>(res), attempt.signal);
+    if (options?.signal?.aborted) throw makeAbortError(options.signal.reason);
+    return partial;
+  } catch (err) {
+    if (options?.signal?.aborted) throw makeAbortError(options.signal.reason);
+    if (attempt.didTimeout()) {
+      throw new DOMException("Audio chunk upload timed out.", "TimeoutError");
+    }
+    throw err;
+  } finally {
+    attempt.cleanup();
+  }
 }
 
 export interface RetryOptions {
   maxRetries?: number;
   baseDelayMs?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
   uploadFn?: (
     sessionId: string,
     answerId: string,
     seq: number,
     pcm: Uint8Array,
+    options?: UploadAudioChunkOptions,
   ) => Promise<PartialTranscript>;
   onAttemptFailed?: (attempt: number, error: unknown, exhausted: boolean) => void;
   onRecovered?: () => void;
 }
 
-/** Retry only network errors and 5xx responses; 4xx (including 409 invalid_state) is final. */
+/** Retry only network errors, timeouts, and 5xx responses; 4xx and explicit aborts are final. */
 export function isRetryableAudioError(error: unknown): boolean {
-  if (error instanceof DOMException && error.name === "AbortError") {
-    return false;
-  }
-  if (error instanceof InterviewLiveApiError) {
-    return error.status >= 500;
-  }
+  if (isAbortError(error)) return false;
+  if (error instanceof InterviewLiveApiError) return error.status >= 500;
   return true;
 }
 
@@ -501,7 +609,7 @@ export function isAudioChunkConflict(error: unknown): boolean {
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
+      reject(makeAbortError(signal.reason));
       return;
     }
     const timer = setTimeout(() => {
@@ -510,7 +618,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
+      reject(makeAbortError(signal?.reason));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
@@ -526,22 +634,36 @@ export async function uploadAudioChunkWithRetry(
   const maxRetries = options?.maxRetries ?? 3;
   const baseDelayMs = options?.baseDelayMs ?? 300;
   const uploader = options?.uploadFn ?? uploadAudioChunk;
+  const attemptOptions: UploadAudioChunkOptions = {
+    signal: options?.signal,
+    timeoutMs: options?.timeoutMs,
+  };
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (options?.signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
+      throw makeAbortError(options.signal.reason);
     }
     try {
-      const partial = await uploader(sessionId, answerId, seq, pcm);
+      const pending = uploader(sessionId, answerId, seq, pcm, attemptOptions);
+      const partial = await (options?.signal ? raceWithSignal(pending, options.signal) : pending);
+      if (options?.signal?.aborted) {
+        throw makeAbortError(options.signal.reason);
+      }
       if (attempt > 0) options?.onRecovered?.();
       return partial;
     } catch (err) {
+      if (options?.signal?.aborted) {
+        throw makeAbortError(options.signal.reason);
+      }
       lastError = err;
       if (!isRetryableAudioError(err)) {
         throw err;
       }
       const exhausted = attempt === maxRetries;
       options?.onAttemptFailed?.(attempt + 1, err, exhausted);
+      if (options?.signal?.aborted) {
+        throw makeAbortError(options.signal.reason);
+      }
       if (exhausted) {
         throw err;
       }
@@ -665,77 +787,4 @@ export function deleteSession(sessionId: string): Promise<void> {
   return liveFetch<void>(`/sessions/${encodeURIComponent(sessionId)}`, {
     method: "DELETE",
   });
-}
-
-interface RawApplication {
-  id: string;
-  url: string;
-  ats?: string | null;
-  status?: string;
-}
-
-interface RawCandidate {
-  id: string;
-}
-
-interface RawResume {
-  id: string;
-  version: number;
-  is_default: boolean;
-}
-
-export async function fetchSetupOptions(): Promise<{
-  applications: SetupApplicationOption[];
-  resumes: SetupResumeOption[];
-}> {
-  const [appsRes, candRes] = await Promise.all([
-    fetch("/api/applications", { cache: "no-store" }).catch(() => null),
-    fetch("/api/candidates", { cache: "no-store" }).catch(() => null),
-  ]);
-
-  const applications: SetupApplicationOption[] = [];
-  if (appsRes?.ok) {
-    const rawApps = (await appsRes.json().catch(() => [])) as RawApplication[];
-    if (Array.isArray(rawApps)) {
-      for (const app of rawApps) {
-        if (!app?.id) continue;
-        let label = app.url || app.id;
-        try {
-          const parsed = new URL(app.url);
-          const slug = parsed.pathname.split("/").filter(Boolean).slice(-2).join("/");
-          label = slug ? `${parsed.hostname} / ${slug}` : parsed.hostname;
-        } catch {
-          // Keep raw URL string as fallback label.
-        }
-        applications.push({ id: app.id, label });
-      }
-    }
-  }
-
-  const resumes: SetupResumeOption[] = [];
-  if (candRes?.ok) {
-    const rawCands = (await candRes.json().catch(() => [])) as RawCandidate[];
-    const candidateId = Array.isArray(rawCands) ? rawCands[0]?.id : null;
-    if (candidateId) {
-      const resumesRes = await fetch(
-        `/api/resumes?candidate_id=${encodeURIComponent(candidateId)}`,
-        { cache: "no-store" },
-      ).catch(() => null);
-      if (resumesRes?.ok) {
-        const rawResumes = (await resumesRes.json().catch(() => [])) as RawResume[];
-        if (Array.isArray(rawResumes)) {
-          for (const item of rawResumes) {
-            if (!item?.id) continue;
-            resumes.push({
-              id: item.id,
-              label: `v${item.version}${item.is_default ? " · default" : ""}`,
-              isDefault: Boolean(item.is_default),
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return { applications, resumes };
 }

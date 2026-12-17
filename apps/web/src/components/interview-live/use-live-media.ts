@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchReadiness,
-  fetchSetupOptions,
   type Readiness,
   type SetupApplicationOption,
   type SetupResumeOption,
@@ -52,6 +51,79 @@ export function clearAudioSentFlag(sessionId: string, answerId: string | null): 
   } catch {
     // Ignore storage cleanup errors.
   }
+}
+
+interface RawApplication {
+  id: string;
+  url: string;
+  ats?: string | null;
+  status?: string;
+}
+
+interface RawCandidate {
+  id: string;
+}
+
+interface RawResume {
+  id: string;
+  version: number;
+  is_default: boolean;
+}
+
+async function fetchSetupOptions(): Promise<{
+  applications: SetupApplicationOption[];
+  resumes: SetupResumeOption[];
+}> {
+  const [appsRes, candRes] = await Promise.all([
+    fetch("/api/applications", { cache: "no-store" }).catch(() => null),
+    fetch("/api/candidates", { cache: "no-store" }).catch(() => null),
+  ]);
+
+  const applications: SetupApplicationOption[] = [];
+  if (appsRes?.ok) {
+    const rawApps = (await appsRes.json().catch(() => [])) as RawApplication[];
+    if (Array.isArray(rawApps)) {
+      for (const app of rawApps) {
+        if (!app?.id) continue;
+        let label = app.url || app.id;
+        try {
+          const parsed = new URL(app.url);
+          const slug = parsed.pathname.split("/").filter(Boolean).slice(-2).join("/");
+          label = slug ? `${parsed.hostname} / ${slug}` : parsed.hostname;
+        } catch {
+          // Keep raw URL string as fallback label.
+        }
+        applications.push({ id: app.id, label });
+      }
+    }
+  }
+
+  const resumes: SetupResumeOption[] = [];
+  if (candRes?.ok) {
+    const rawCands = (await candRes.json().catch(() => [])) as RawCandidate[];
+    const candidateId = Array.isArray(rawCands) ? rawCands[0]?.id : null;
+    if (candidateId) {
+      const resumesRes = await fetch(
+        `/api/resumes?candidate_id=${encodeURIComponent(candidateId)}`,
+        { cache: "no-store" },
+      ).catch(() => null);
+      if (resumesRes?.ok) {
+        const rawResumes = (await resumesRes.json().catch(() => [])) as RawResume[];
+        if (Array.isArray(rawResumes)) {
+          for (const item of rawResumes) {
+            if (!item?.id) continue;
+            resumes.push({
+              id: item.id,
+              label: `v${item.version}${item.is_default ? " · default" : ""}`,
+              isDefault: Boolean(item.is_default),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { applications, resumes };
 }
 
 export function useSetupData() {

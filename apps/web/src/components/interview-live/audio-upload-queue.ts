@@ -172,16 +172,16 @@ export class AnswerAudioUploadQueue {
       try {
         const partial = await this.options.uploadChunk(head.seq, head.pcm, this.controller.signal, {
           onAttemptFailed: (_attempt, _err, exhausted) => {
-            if (this.closed || this.aborted) return;
+            if (this.closed || this.aborted || this.controller.signal.aborted) return;
             this.options.onConnectionStatus?.(exhausted ? "offline" : "retrying");
           },
           onRecovered: () => {
-            if (this.closed || this.aborted) return;
+            if (this.closed || this.aborted || this.controller.signal.aborted) return;
             this.hadOfflineFailure = false;
             this.options.onConnectionStatus?.("online");
           },
         });
-        if (this.closed || this.aborted) return;
+        if (this.closed || this.aborted || this.controller.signal.aborted) return;
         this.removePending(head);
         this.deliveredCount += 1;
         if (this.hadOfflineFailure) {
@@ -190,7 +190,11 @@ export class AnswerAudioUploadQueue {
         }
         this.options.onPartial?.(partial);
       } catch (err) {
-        if (this.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          this.aborted ||
+          this.controller.signal.aborted ||
+          ((err instanceof DOMException || err instanceof Error) && err.name === "AbortError")
+        ) {
           return;
         }
         if (this.options.isConflictError(err)) {
