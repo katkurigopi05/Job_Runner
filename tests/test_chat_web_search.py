@@ -93,8 +93,11 @@ async def test_brave_snippets_and_interview_urls(monkeypatch, search_reservation
     search = AsyncMock(return_value=[SOURCE])
     monkeypatch.setattr(public, "brave_results", search)
     monkeypatch.setattr(public, "public_query", lambda snapshot, intent: "python releases")
+    settings = SimpleNamespace(
+        interview_brave_api_key=SecretStr("test"), tavily_api_key=None, tavily_keyless=False
+    )
     assert await public.search(SimpleNamespace(company="Example"), "official") == [SOURCE.url]
-    search.assert_awaited_once_with("python releases")
+    search.assert_awaited_once_with("python releases", count=4)
 
 
 @pytest.mark.parametrize(
@@ -283,7 +286,7 @@ async def test_tavily_only_sends_basic_search_to_the_selected_domain(
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(chat_web.httpx, "AsyncClient", lambda **_: client)
-    assert await chat_web._Search().results("data scientist", count=10, domain=domain) == [SOURCE]
+    assert await chat_web._search().results("data scientist", count=10, domain=domain) == [SOURCE]
     brave.assert_not_awaited()
     assert search_reservations == [("tavily", 1)]  # a basic search is 1 credit
 

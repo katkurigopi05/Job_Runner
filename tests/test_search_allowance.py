@@ -168,7 +168,7 @@ def test_tavily_bills_by_depth_and_an_unknown_depth_is_refused():
 async def test_an_advanced_tavily_search_spends_two_credits(
     counted, committing_sessionmaker, monkeypatch
 ):
-    monkeypatch.setattr(chat_web, "TAVILY_DEPTH", "advanced")
+    monkeypatch.setattr(public, "TAVILY_DEPTH", "advanced")
     sent: list[str] = []
 
     def respond(request):
@@ -290,7 +290,10 @@ async def test_web_postings_show_the_refusal_and_send_nothing(
 async def test_research_notes_the_refusal_as_a_caveat_and_sends_nothing(
     counted, committing_sessionmaker, both_providers, no_requests
 ):
+    # Research moves to Tavily when Brave is used up (owner, 2026-12-17), so it
+    # is refused only once both allowances are spent.
     await _spend(committing_sessionmaker, "brave", FREE_SEARCH_MONTHLY)
+    await _spend(committing_sessionmaker, "tavily", FREE_SEARCH_MONTHLY)
     snapshot = Snapshot(
         company="Example Corp",
         role="Python Engineer",
@@ -312,8 +315,10 @@ async def test_research_notes_the_refusal_as_a_caveat_and_sends_nothing(
         assert trace["intent"] == intent and trace["outcome"] == "search_refused"
     research.rebuild(snapshot, [], progress)
 
-    assert progress["research"]["notices"] == [BRAVE_USED_UP]  # once, not per search
+    # Once each, not per search.
+    assert progress["research"]["notices"] == [BRAVE_USED_UP, TAVILY_USED_UP]
     assert BRAVE_USED_UP in progress["plan"]["caveats"]
+    assert TAVILY_USED_UP in progress["plan"]["caveats"]
     assert no_requests == []
 
 

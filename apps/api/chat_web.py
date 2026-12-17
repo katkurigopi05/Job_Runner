@@ -6,7 +6,6 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core import search_allowance
@@ -14,7 +13,12 @@ from packages.core.config import get_settings
 from packages.core.schemas import ChatReply, WebSource
 from packages.crawler.fetch import Blocked, PoliteFetcher, TooLarge
 from packages.crawler.ratelimit import HostRateLimiter
-from packages.interview.public import PublicTransport, brave_results, search_sources
+from packages.interview.public import (
+    PublicTransport,
+    WebSearch,
+    brave_results,
+)
+from packages.interview.public import tavily_results as _tavily_results
 from packages.llm.privacy import Redactor, read_identifiers
 
 _ACCESS_QUESTION = re.compile(
@@ -58,78 +62,12 @@ async def _public_query(session: AsyncSession, question: str) -> str:
     return " ".join(query.split()[:75])[:600].strip()
 
 
-#: "basic" costs 1 credit, "advanced" 2 (`search_allowance.TAVILY_CREDITS`).
-TAVILY_DEPTH = "basic"
+def _search() -> WebSearch:
+    """Brave, then Tavily once Brave's allowance is used up (`public.WebSearch`).
 
-
-async def _tavily_results(
-    key: SecretStr | None, query: str, *, count: int, domain: str | None
-) -> list[WebSource]:
-    payload = {
-        "query": query,
-        "max_results": count,
-        "search_depth": TAVILY_DEPTH,
-        "auto_parameters": False,
-        "include_answer": False,
-        "include_raw_content": False,
-        "include_domains": [domain] if domain else [],
-    }
-    headers = (
-        {"Authorization": f"Bearer {key.get_secret_value()}"}
-        if key
-        else {"X-Tavily-Access-Mode": "keyless"}
-    )
-    # Billed by depth, read from what is sent; raises SearchRefused, sending nothing.
-    credits = search_allowance.tavily_credits(str(payload["search_depth"]))
-    await search_allowance.reserve("tavily", credits)
-    async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
-        response = await client.post(
-            "https://api.tavily.com/search",
-            json=payload,
-            headers=headers,
-        )
-        response.raise_for_status()
-        data = response.json()
-    if not isinstance(data, dict):
-        raise ValueError("Invalid Tavily Search response")
-    return search_sources(data.get("results"), count=count, snippet_field="content")
-
-
-class _Search:
-    """Keep the fallback selected for the rest of a multi-board request."""
-
-    def __init__(self) -> None:
-        settings = get_settings()
-        self.use_brave = bool(settings.interview_brave_api_key)
-        self.tavily_key = settings.tavily_api_key
-        self.use_tavily = bool(self.tavily_key or settings.tavily_keyless)
-        self.providers: set[str] = set()
-        #: Why a provider was skipped: shown with the answer (§11's allowance).
-        self.notices: list[str] = []
-
-    async def results(
-        self, query: str, *, count: int = 4, domain: str | None = None
-    ) -> list[WebSource]:
-        if self.use_brave:
-            brave_query = f"site:{domain} " + " ".join(query.split()[:74]) if domain else query
-            try:
-                results = await brave_results(brave_query[:600], count=count)
-            except search_allowance.SearchRefused as exc:
-                if not self.use_tavily:
-                    raise
-                self.use_brave = False
-                self.notices.append(exc.message)
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code not in {402, 429} or not self.use_tavily:
-                    raise
-                self.use_brave = False
-            else:
-                self.providers.add("brave")
-                return results
-        assert self.use_tavily
-        results = await _tavily_results(self.tavily_key, query, count=count, domain=domain)
-        self.providers.add("tavily")
-        return results
+    Built from this module's names, so a test can replace either provider here.
+    """
+    return WebSearch(get_settings(), brave=brave_results, tavily=_tavily_results)
 
 
 async def lookup(session: AsyncSession, question: str) -> tuple[tuple[WebSource, ...], str | None]:
@@ -138,7 +76,7 @@ async def lookup(session: AsyncSession, question: str) -> tuple[tuple[WebSource,
     query = await _public_query(session, question)
     if not query:
         return (), "Web search skipped because the question has no public search terms."
-    search = _Search()
+    search = _search()
     try:
         sources = tuple(source for source in await search.results(query) if source.snippet)
     except search_allowance.SearchRefused as exc:
@@ -257,7 +195,7 @@ async def posting_reply(
     limit = min(requested, 20)
     error = False
     seen: set[tuple[str, str]] = set()
-    search = _Search()
+    search = _search()
     if query:
         try:
             async with (
