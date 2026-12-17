@@ -520,3 +520,24 @@ Answers to codex-2's BLOCK review (`reports/review-peranswer-by-codex-2.md`):
     ledger "that never loses money".
 - **Evidence:** an excerpt that `doubtful_reason` flags is dropped. The fixed detail stays, so the note is
   still stored, and the answer still counts as reviewed.
+
+### Review 59 changes (lead, 2026-12-16): no model-written text reaches the owner or storage
+
+Three rounds of probes found protected topics and invented premises slipping past every filter on model-written text. So the model no longer writes any text that is shown, spoken or stored. It only picks from options it is given, by number. **This supersedes the "Posting questions" validator and the note-evidence rules above.**
+
+**Posting questions (use 2):**
+1. This machine finds the posting's skills with `packages/matching/skill_vocab.find_skills` over the title and description. These are names from the fixed vocabulary, up to 12, most mentioned first.
+2. The prompt carries the posting's title and description (unchanged from use 2), the numbered skill list, and the numbered fixed templates in `posting.TEMPLATES`.
+3. Kaggle replies only with JSON `[{"skill": <n>, "template": <n>}]`, at most 3 items, distinct skills. The indices are validated, and anything else is refused.
+4. This machine renders each question as `TEMPLATES[t].format(skill=SKILLS[s].name)`. Templates mention only the skill: never the title, the employer, the candidate's past, pay, location or status.
+5. **Fallback:** if Kaggle fails, refuses, or there is no consent, the top skills are paired with the templates in order, and the interview still gets posting questions. With no skills found, there are no posting questions.
+6. `source` stays `"posting"`.
+
+**Review payload (use 1):**
+- At preview and at POST, the server builds the exact transport strings by applying the provider wrapper's own redaction locally, with the same function and the same contact read.
+- `revision` is computed over those final strings.
+- The POST sends the checked payload. The wrapper runs in a check mode that refuses, instead of rewriting, if its redaction would still change the payload. That refusal returns `invalid_state`, and the screen reloads the preview.
+
+**Model notes (uses 1 and 3):**
+- The `evidence` field is removed. A note is its fixed category, its status and its vetted phrase from the fixed list, and nothing written by the model.
+- Outlines are unchanged: vetted phrases only.
