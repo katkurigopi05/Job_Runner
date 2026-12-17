@@ -255,6 +255,7 @@ async def live_provider(expected_model: str = MODEL) -> AsyncIterator[LLMProvide
         raise ValueError("Pilot requires the existing Kaggle provider")
     engine = create_async_engine(
         get_settings().async_database_url,
+        hide_parameters=True,
         connect_args={"server_settings": {"default_transaction_read_only": "on"}},
         pool_size=1,
         max_overflow=0,

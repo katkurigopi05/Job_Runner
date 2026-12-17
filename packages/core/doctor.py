@@ -152,7 +152,7 @@ async def check_database() -> Check:
         from sqlalchemy import text
         from sqlalchemy.ext.asyncio import create_async_engine
 
-        engine = create_async_engine(async_url)
+        engine = create_async_engine(async_url, hide_parameters=True)
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_S):
                 async with engine.connect() as conn:
@@ -191,7 +191,8 @@ async def check_migrations() -> Check:
 
         settings = get_settings()
         engine = create_async_engine(
-            settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
+            hide_parameters=True,
         )
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_S):

@@ -22,6 +22,9 @@ def get_engine() -> AsyncEngine:
     return create_async_engine(
         settings.async_database_url,
         pool_pre_ping=True,
+        # A failed statement's error then never repeats its bound values:
+        # transcripts, résumé text and answers stay out of tracebacks (§10).
+        hide_parameters=True,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
     )
