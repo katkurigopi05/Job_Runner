@@ -115,7 +115,7 @@ points are kept here.
 |---|---|---|
 | 0 | audit, hardware, contracts, test databases, agents | INTEGRATED (this file, the contract) |
 | 1 | live interview MVP: engine, streaming transcription, voice, workspace, history, report | COMPLETE on `feat/live-interview` (`cda6513`), not pushed; waiting for the owner's PR approval |
-| 2 | live coaching, interview RAG, company questions, analytics, learning | PENDING |
+| 2 | live coaching, interview RAG, company questions, analytics, learning | IN_PROGRESS on `feat/interview-wave2` (contract `f05220f`) |
 | 3 | job discovery expansion, feed filters, careers URL edits, résumé intelligence | PENDING |
 | 4 | coding workspace (sandbox design first), system-design whiteboard | PENDING |
 | 5 | recruiter and career analytics, offers, calendar (read-only unless authorized) | PENDING |
@@ -157,4 +157,9 @@ points are kept here.
     - 0 provider calls, 0 transcript text in logs, 0 errors.
   - **CI dry run** (lead, CI's database setup): 8,949 passed, 7 skipped (optional or environment); gates 1 to 6 green; the migration check, the security tests and the dashboard build all green.
   - **Next:** the owner approves the push and the PR. After merge, the owner approves migrating the live database to `e5c7a9b1d3f6`.
+- 2026-12-17 02:10, lead: **Wave 2 started.** The contract is `f05220f`.
+  - **claude-3:** brief 80 first, the Brave and Tavily monthly hard stop, as a separate PR on main from `fix/search-allowance`. Then the Wave 2 server.
+  - **agy-2:** brief 81, the live coaching strip and the analytics, questions and learning pages, in `feat/w2-web`.
+  - **codex-2:** out of usage. It takes personalization and company questions when it is back.
+  - **Effort:** claude-3 runs at medium, at the owner's request.
 

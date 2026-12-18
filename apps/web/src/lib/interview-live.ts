@@ -6,6 +6,7 @@
  * local API and are never persisted or logged.
  */
 
+import type { LiveDelivery } from "@/lib/interview-live-insights";
 import type { ReviewPreview, ReviewRequest, ReviewResult } from "@/lib/interview-live-review";
 
 export type InterviewType =
@@ -88,6 +89,7 @@ export interface PartialTranscript {
   text: string;
   stable_text: string;
   audio_s: number;
+  live: LiveDelivery | null;
 }
 
 export interface FinalTranscript {
@@ -103,7 +105,7 @@ export interface EvaluationNote {
   detail: string;
 }
 
-export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting";
+export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting" | "company";
 
 export interface InterviewerTurn {
   seq: number;
@@ -308,6 +310,7 @@ export const INTERVIEWER_SOURCE_LABELS: Record<InterviewerSource, string> = {
   project: "Project",
   model: "Remote AI",
   posting: "From the posting",
+  company: "From this company's postings",
 };
 
 export const VOLUME_LABELS: Record<VolumeLabel, string> = {
