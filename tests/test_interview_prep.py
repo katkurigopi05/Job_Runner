@@ -206,7 +206,7 @@ async def test_interruption_resumes_last_committed_batch(client, worker_session,
     path = f"/applications/{app.id}/interview"
     calls = []
 
-    async def search(snapshot, intent):
+    async def search(snapshot, intent, web=None):
         calls.append(intent)
         return ["https://evidence.example.com/guide"]
 
