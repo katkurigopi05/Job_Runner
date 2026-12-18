@@ -75,7 +75,7 @@ class Usage(BaseModel):
 
 def month_of(now: datetime) -> str:
     """The UTC month, `YYYY-MM`: the allowance resets at 00:00 UTC on the 1st."""
-    if now.tzinfo is None:
+    if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("month_of needs a timezone-aware datetime")
     return now.astimezone(UTC).strftime("%Y-%m")
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -34,8 +34,10 @@ pytestmark = pytest.mark.real_search_allowance
 
 #: The class itself: the tests replace `httpx.AsyncClient` in the modules under test.
 REAL_CLIENT = httpx.AsyncClient
+#: A fixed datetime for tests that pass `now=` explicitly (month-rollover, etc.).
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
-MONTH = "2026-12"
+#: The month that `datetime.now(UTC)` resolves to right now — what the code actually reserves in.
+CURRENT_MONTH = search_allowance.month_of(datetime.now(UTC))
 BRAVE_USED_UP = "Brave's free monthly allowance (1,000) is used up; it resets on the 1st."
 TAVILY_USED_UP = "Tavily's free monthly allowance (1,000) is used up; it resets on the 1st."
 
@@ -53,7 +55,7 @@ def counted(committing_sessionmaker, monkeypatch):
     return limits
 
 
-async def _used(maker, provider: str, month: str = MONTH) -> int | None:
+async def _used(maker, provider: str, month: str = CURRENT_MONTH) -> int | None:
     async with maker() as session:
         return await session.scalar(
             select(SearchUsage.used).where(
@@ -189,6 +191,18 @@ def test_month_of_refuses_a_naive_datetime():
     naive = datetime(2026, 12, 17, 12, 0)
     with pytest.raises(ValueError, match="timezone-aware"):
         search_allowance.month_of(naive)
+
+
+def test_month_of_refuses_a_datetime_with_no_offset():
+    """Finding 3: a tzinfo whose utcoffset() returns None is also ambiguous."""
+
+    class OffsetlessTZ(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    offsetless = datetime(2026, 12, 17, 12, 0, tzinfo=OffsetlessTZ())
+    with pytest.raises(ValueError, match="timezone-aware"):
+        search_allowance.month_of(offsetless)
 
 
 async def test_an_advanced_tavily_search_spends_two_credits(
@@ -361,7 +375,7 @@ async def test_setup_status_shows_used_and_remaining_per_provider(counted, commi
 
     assert item.state == "ok"
     assert item.facts == {
-        "month": MONTH,
+        "month": search_allowance.month_of(NOW),
         "brave_used": 3,
         "brave_remaining": FREE_SEARCH_MONTHLY - 3,
         "brave_allowance": FREE_SEARCH_MONTHLY,
@@ -384,11 +398,23 @@ async def test_the_setup_endpoint_lists_the_allowance(counted, client):
     assert item["facts"]["brave_remaining"] == FREE_SEARCH_MONTHLY
 
 
-async def test_tavily_empty_query_returns_empty_without_reserving(counted, committing_sessionmaker):
+async def test_tavily_empty_query_returns_empty_without_reserving(
+    counted, committing_sessionmaker, monkeypatch
+):
     """Finding 4: an empty query returns [] before reserving or sending any request."""
+    sent: list[httpx.Request] = []
+
+    def should_not_happen(request):
+        sent.append(request)
+        pytest.fail("A Tavily request was sent for an empty query")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(should_not_happen))
+    monkeypatch.setattr(public.httpx, "AsyncClient", lambda **_: client)
+
     assert await public.tavily_results(SecretStr("test-key"), "", count=4) == []
     assert await public.tavily_results(SecretStr("test-key"), "   ", count=4) == []
 
+    assert sent == []
     assert await _used(committing_sessionmaker, "tavily") is None
 
 
@@ -399,7 +425,10 @@ async def test_setup_status_shows_the_search_allowance_item_when_the_table_is_mi
     from sqlalchemy.exc import ProgrammingError
 
     async def broken_usage(session, now=None):
-        raise ProgrammingError("relation search_usage does not exist", None, None)
+        class FakeOrig:
+            pgcode = "42P01"  # undefined_table
+
+        raise ProgrammingError("relation search_usage does not exist", None, FakeOrig())
 
     monkeypatch.setattr(search_allowance, "usage", broken_usage)
 
@@ -408,3 +437,24 @@ async def test_setup_status_shows_the_search_allowance_item_when_the_table_is_mi
 
     assert item.state == "unknown"
     assert "make migrate" in item.detail
+
+
+async def test_setup_status_shows_unknown_without_migration_hint_for_other_db_errors(
+    monkeypatch, committing_sessionmaker
+):
+    """Finding 4: a non-UndefinedTable database error keeps 'unknown' but no migration hint."""
+    from sqlalchemy.exc import ProgrammingError
+
+    async def permission_denied(session, now=None):
+        class FakeOrig:
+            pgcode = "42501"  # insufficient_privilege
+
+        raise ProgrammingError("permission denied", None, FakeOrig())
+
+    monkeypatch.setattr(search_allowance, "usage", permission_denied)
+
+    async with committing_sessionmaker() as session:
+        item = await search_allowance_item(session, datetime.now(UTC))
+
+    assert item.state == "unknown"
+    assert "make migrate" not in item.detail
