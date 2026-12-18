@@ -165,6 +165,8 @@ TAVILY_DEPTH = "basic"
 async def tavily_results(
     key: SecretStr | None, query: str, *, count: int, domain: str | None = None
 ) -> list[WebSource]:
+    if not query.strip():
+        return []
     payload = {
         "query": query,
         "max_results": count,

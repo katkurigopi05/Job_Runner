@@ -138,6 +138,25 @@ async def test_an_unreadable_count_sends_nothing(counted, monkeypatch):
     )
 
 
+async def test_a_failed_http_call_keeps_the_credit_counted(
+    counted, committing_sessionmaker, monkeypatch
+):
+    """Finding 1: reserve() commits before the HTTP call, so a failure after it stays counted."""
+    settings = SimpleNamespace(interview_brave_api_key=SecretStr("test"))
+    monkeypatch.setattr(public, "get_settings", lambda: settings)
+
+    async def failing_transport(request):
+        return httpx.Response(500)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(failing_transport))
+    monkeypatch.setattr(public.httpx, "AsyncClient", lambda **_: client)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await public.brave_results("test query")
+
+    assert await _used(committing_sessionmaker, "brave") == 1
+
+
 @pytest.mark.parametrize("value", [1_001, 5_000, -1])
 def test_an_allowance_above_the_free_tier_is_refused_at_startup(value):
     with pytest.raises(ValidationError):
@@ -163,6 +182,13 @@ def test_tavily_bills_by_depth_and_an_unknown_depth_is_refused():
     assert search_allowance.tavily_credits("advanced") == 2
     with pytest.raises(ValueError):
         search_allowance.tavily_credits("ultra")
+
+
+def test_month_of_refuses_a_naive_datetime():
+    """Finding 3: a naive datetime is ambiguous and must be refused."""
+    naive = datetime(2026, 12, 17, 12, 0)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        search_allowance.month_of(naive)
 
 
 async def test_an_advanced_tavily_search_spends_two_credits(
@@ -356,3 +382,29 @@ async def test_the_setup_endpoint_lists_the_allowance(counted, client):
     assert response.status_code == 200
     [item] = [i for i in response.json()["items"] if i["key"] == "search_allowance"]
     assert item["facts"]["brave_remaining"] == FREE_SEARCH_MONTHLY
+
+
+async def test_tavily_empty_query_returns_empty_without_reserving(counted, committing_sessionmaker):
+    """Finding 4: an empty query returns [] before reserving or sending any request."""
+    assert await public.tavily_results(SecretStr("test-key"), "", count=4) == []
+    assert await public.tavily_results(SecretStr("test-key"), "   ", count=4) == []
+
+    assert await _used(committing_sessionmaker, "tavily") is None
+
+
+async def test_setup_status_shows_the_search_allowance_item_when_the_table_is_missing(
+    monkeypatch, committing_sessionmaker
+):
+    """Finding 2: a missing search_usage table shows 'run make migrate' instead of raising."""
+    from sqlalchemy.exc import ProgrammingError
+
+    async def broken_usage(session, now=None):
+        raise ProgrammingError("relation search_usage does not exist", None, None)
+
+    monkeypatch.setattr(search_allowance, "usage", broken_usage)
+
+    async with committing_sessionmaker() as session:
+        item = await search_allowance_item(session, datetime.now(UTC))
+
+    assert item.state == "unknown"
+    assert "make migrate" in item.detail
