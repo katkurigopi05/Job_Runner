@@ -105,7 +105,7 @@ export interface EvaluationNote {
   detail: string;
 }
 
-export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting";
+export type InterviewerSource = "bank" | "plan" | "resume" | "project" | "model" | "posting" | "company";
 
 export interface InterviewerTurn {
   seq: number;
@@ -310,6 +310,7 @@ export const INTERVIEWER_SOURCE_LABELS: Record<InterviewerSource, string> = {
   project: "Project",
   model: "Remote AI",
   posting: "From the posting",
+  company: "From this company's postings",
 };
 
 export const VOLUME_LABELS: Record<VolumeLabel, string> = {

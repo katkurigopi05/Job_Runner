@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -25,7 +26,17 @@ from packages.interview.live.contracts import (
 )
 from packages.interview.live.insight_contracts import InterviewAnalytics, LearningPlan
 from packages.interview.live.questions import BANK, BANK_BY_KEY, Question
-from tests.interview_live_support import BASE, T0, Live, error_code, finalize, next_turn, open_live
+from tests.interview_live_support import (
+    BASE,
+    T0,
+    Live,
+    create,
+    error_code,
+    finalize,
+    next_turn,
+    open_live,
+    strong,
+)
 
 _STORY = next(q for q in BANK["behavioral"] if q.style == "story")
 _STAR = (
@@ -247,6 +258,58 @@ def test_practice_suggestions_put_never_answered_before_oldest_answers() -> None
     ]
 
 
+async def test_mock_personalization_starts_at_five_answers_and_keeps_bank_keys(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden() -> None:
+        pytest.fail("Personalization tried to construct a provider")
+
+    monkeypatch.setattr(engine, "kaggle_provider", forbidden)
+
+    async def memory_of(session_id: str) -> dict[str, Any]:
+        async with live.maker() as db:
+            row = await store.get_session(db, uuid.UUID(session_id))
+            assert row is not None
+            return row.memory
+
+    async with live.maker() as db:
+        history = _session(db, -2)
+        for i in range(4):
+            _turn(db, history, i * 2, text=_STAR, metrics=_FAST)
+        await db.commit()
+    before = await create(live)
+    assert insights.PERSONALIZED_KEY not in await memory_of(before["id"])
+
+    async with live.maker() as db:
+        history = _session(db, -1)
+        _turn(db, history, 0, text=_STAR, metrics=_FAST)
+        await db.commit()
+    after = await create(live)
+    keys = (await memory_of(after["id"]))[insights.PERSONALIZED_KEY]
+    assert len(keys) == len(set(keys)) == 3
+    assert all(BANK_BY_KEY[key][0] == "behavioral" for key in keys)
+    assert _STORY.key not in keys
+    assert insights.PERSONALIZED_KEY not in await memory_of(before["id"])
+    guided = await create(live, mode="guided")
+    assert insights.PERSONALIZED_KEY not in await memory_of(guided["id"])
+    salary = await create(live, interview_type="salary_negotiation")
+    assert insights.PERSONALIZED_KEY not in await memory_of(salary["id"])
+
+    started = await live.client.post(f"{BASE}/sessions/{after['id']}/start")
+    assert started.status_code == 200, started.text
+    first = await next_turn(live, after["id"])
+    saved = await finalize(live, after["id"], first["seq"], strong(first["text"]))
+    assert saved.status_code == 200, saved.text
+    second = await next_turn(live, after["id"])
+    assert second["question_key"] in keys and second["source"] == "bank"
+
+    practice = await live.client.post(f"{BASE}/practice", json={"question_keys": [_STORY.key]})
+    assert practice.status_code == 201, practice.text
+    practice_id = practice.json()["id"]
+    assert await memory_of(practice_id) == {"practice": [_STORY.key]}
+    assert (await next_turn(live, practice_id))["question_key"] == _STORY.key
+
+
 async def test_practice_starts_active_and_uses_exact_order_and_local_followups(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -311,14 +374,15 @@ async def test_insights_are_behind_the_app_local_guard() -> None:
         ).status_code == 401
 
 
-def test_importing_the_insights_router_loads_no_provider() -> None:
+def test_importing_insights_personalization_and_company_loads_no_provider() -> None:
     child = subprocess.run(
         [
             sys.executable,
             "-c",
             "import sys; import apps.api.routers.interview_insights; "
-            "assert not any(name.startswith('packages.llm.') for name in sys.modules), "
-            "[name for name in sys.modules if name.startswith('packages.llm.')]",
+            "from packages.interview.live import company, insights, posting; "
+            "assert not any(name == 'packages.llm' or name.startswith('packages.llm.') "
+            "for name in sys.modules), [name for name in sys.modules if 'llm' in name]",
         ],
         capture_output=True,
         text=True,

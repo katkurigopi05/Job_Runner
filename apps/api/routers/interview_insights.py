@@ -10,15 +10,12 @@ these routes like every other, and errors use the shared envelope.
 
 from __future__ import annotations
 
-import uuid
-from collections import defaultdict
-from datetime import datetime
 from typing import Annotated, Literal, get_args
 
 import structlog
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import aliased, load_only
+from sqlalchemy.orm import aliased
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
@@ -44,85 +41,6 @@ router = APIRouter(
 )
 
 _COMPLETED = InterviewLiveSession.state == "completed"
-
-
-async def _sessions(db: SessionDep, limit: int) -> list[insights.Session]:
-    """The newest `limit` completed sessions with their turns, oldest first."""
-    rows = (
-        await db.scalars(
-            select(InterviewLiveSession)
-            .options(
-                load_only(
-                    InterviewLiveSession.id,
-                    InterviewLiveSession.finished_at,
-                    InterviewLiveSession.created_at,
-                    InterviewLiveSession.interview_type,
-                    InterviewLiveSession.memory,
-                    raiseload=True,
-                )
-            )
-            .where(_COMPLETED)
-            .order_by(
-                func.coalesce(
-                    InterviewLiveSession.finished_at, InterviewLiveSession.created_at
-                ).desc(),
-                InterviewLiveSession.created_at.desc(),
-                InterviewLiveSession.id.desc(),
-            )
-            .limit(limit)
-        )
-    ).all()
-    if not rows:
-        return []
-    turns = (
-        await db.scalars(
-            select(InterviewLiveTurn)
-            .options(
-                load_only(
-                    InterviewLiveTurn.session_id,
-                    InterviewLiveTurn.seq,
-                    InterviewLiveTurn.role,
-                    InterviewLiveTurn.kind,
-                    InterviewLiveTurn.question_key,
-                    InterviewLiveTurn.question_seq,
-                    InterviewLiveTurn.text,
-                    InterviewLiveTurn.metrics,
-                    raiseload=True,
-                )
-            )
-            .where(InterviewLiveTurn.session_id.in_([r.id for r in rows]))
-            .order_by(InterviewLiveTurn.session_id, InterviewLiveTurn.seq)
-        )
-    ).all()
-    by_session: dict[uuid.UUID, list[InterviewLiveTurn]] = defaultdict(list)
-    for turn in turns:
-        by_session[turn.session_id].append(turn)
-    return [insights.read_session(row, by_session[row.id]) for row in reversed(rows)]
-
-
-async def _answered(db: SessionDep) -> dict[str, tuple[int, datetime]]:
-    """Per bank key: how often it was answered in live sessions, and when last.
-
-    An answer carries its question's seq; the key is on that interviewer turn.
-    """
-    question = aliased(InterviewLiveTurn)
-    answer = aliased(InterviewLiveTurn)
-    rows = await db.execute(
-        select(question.question_key, func.count(), func.max(answer.created_at))
-        .join(
-            answer,
-            (answer.session_id == question.session_id) & (answer.question_seq == question.seq),
-        )
-        .where(
-            question.kind == "question",
-            question.role == "interviewer",
-            question.source == "bank",
-            answer.role == "candidate",
-            question.question_key.in_(list(BANK_BY_KEY)),
-        )
-        .group_by(question.question_key)
-    )
-    return {key: (int(count), last) for key, count, last in rows.all()}
 
 
 async def _summaries(db: SessionDep) -> tuple[TypeSummary, ...]:
@@ -178,7 +96,9 @@ async def _summaries(db: SessionDep) -> tuple[TypeSummary, ...]:
 
 @router.get("/analytics", response_model=InterviewAnalytics)
 async def get_analytics(db: SessionDep) -> InterviewAnalytics:
-    return insights.analytics(await _summaries(db), await _sessions(db, insights.TREND_SESSIONS))
+    return insights.analytics(
+        await _summaries(db), await store.insight_sessions(db, insights.TREND_SESSIONS)
+    )
 
 
 @router.get("/questions", response_model=BankPage)
@@ -192,7 +112,7 @@ async def list_questions(
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
 ) -> BankPage:
     return insights.bank_page(
-        await _answered(db),
+        await store.bank_answers(db),
         interview_type=interview_type,
         topic=topic,
         difficulty=difficulty,
@@ -204,8 +124,8 @@ async def list_questions(
 
 @router.get("/learning", response_model=LearningPlan)
 async def get_learning(db: SessionDep) -> LearningPlan:
-    sessions = await _sessions(db, insights.WEAKNESS_SESSIONS)
-    return insights.learning(sessions, await _answered(db))
+    sessions = await store.insight_sessions(db, insights.WEAKNESS_SESSIONS)
+    return insights.learning(sessions, await store.bank_answers(db))
 
 
 @router.post(
