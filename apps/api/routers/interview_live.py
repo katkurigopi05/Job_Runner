@@ -51,7 +51,7 @@ from apps.api.routers.interview_live_guard import (
 from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, notes, posting, store, vetted
+from packages.interview.live import engine, insights, notes, posting, store, vetted
 from packages.interview.live.contracts import (
     AnswerFinalize,
     CandidateTurn,
@@ -234,7 +234,14 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
     missing = await store.missing_reference(db, body)
     if missing is not None:
         raise ApiError(ErrorCode.INVALID_REQUEST, f"No such {missing}.")
-    row = await store.open_session(db, body, now)
+    personalized: tuple[str, ...] = ()
+    if body.mode == "mock" and body.interview_type != "salary_negotiation":
+        history = await store.insight_sessions(db, insights.WEAKNESS_SESSIONS)
+        if history:
+            personalized = insights.personalized(
+                history, await store.bank_answers(db), body.interview_type
+            )
+    row = await store.open_session(db, body, now, personalized=personalized)
     await posting.prepare(db, row.id)  # one Kaggle call, only with remote_ai and an application
     log.info(
         "interview_live_created",
@@ -332,7 +339,7 @@ async def get_report(
 
 
 async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list[Question]:
-    """Plan, résumé and project questions for the types that draw on them."""
+    """Questions from saved material, postings, and recent interview weaknesses."""
     config = store.config_of(row)
     sources = PERSONAL_SOURCES[config.interview_type]
     found: dict[str, list[Question]] = {}
@@ -345,7 +352,9 @@ async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list
             candidate = resume.candidate_id if resume is not None else None
             found["project"] = project_questions(await store.project_names(db, candidate))
     personal = [q for source in sources for q in found.get(source, [])]
-    return posting.merged(row.memory or {}, config.interview_type, personal)
+    memory = row.memory or {}
+    personal.extend(insights.personalized_of(memory, config.interview_type))
+    return posting.merged(memory, config.interview_type, personal)
 
 
 def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:

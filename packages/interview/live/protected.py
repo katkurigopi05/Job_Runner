@@ -315,7 +315,8 @@ _DOUBT: tuple[tuple[FlagReason, re.Pattern[str]], ...] = (
         "work_authorization",
         re.compile(
             r"\b(?:permi(?:t|ts|tted|ssions?)|employ\w*|expir\w*|status|legal\w*|eligib\w*"
-            r"|resid\w*|relocat\w*|authori[sz]ed to|nationalit\w*|countr(?:y|ies) of)\b",
+            r"|resid\w*|relocat\w*|clearances?|authori[sz]ed to|nationalit\w*"
+            r"|countr(?:y|ies) of)\b",
             re.I,
         ),
     ),
@@ -401,9 +402,8 @@ def _mainly_employers_with_dates(text: str) -> bool:
 
 
 #: Question keys whose text a review never sends: the owner's own material (a
-#: project's name, a saved plan), and a question Kaggle wrote from the posting,
-#: which the review's disclosure does not list.
-_UNSHARED_SOURCES = ("plan:", "project:", "posting:")
+#: project's name, a saved plan) and questions drawn from stored postings.
+_UNSHARED_SOURCES = ("plan:", "project:", "posting:", "company:")
 
 
 def shareable_question(question_key: str) -> bool:

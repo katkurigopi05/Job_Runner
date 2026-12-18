@@ -17,7 +17,7 @@ from typing import Final, Literal, cast, get_args
 
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
 from packages.interview import coach_metrics
-from packages.interview.live import delivery, notes
+from packages.interview.live import delivery, notes, protected
 from packages.interview.live.contracts import DeliveryMetrics, InterviewType
 from packages.interview.live.insight_contracts import (
     MIN_ANSWERS_FOR_WEAKNESS,
@@ -40,6 +40,8 @@ WEAKNESS_SESSIONS: Final = 10
 TARGET_SHARE: Final = 0.7
 MAX_WEAKEST: Final = 3
 MAX_PRACTICE: Final = 5
+MAX_PERSONALIZED: Final = 3
+PERSONALIZED_KEY: Final = "personalized_questions"
 
 Category = Literal["pace", "fillers", "star", "length", "answered"]
 CATEGORIES: Final[tuple[Category, ...]] = ("pace", "fillers", "star", "length", "answered")
@@ -308,13 +310,19 @@ def bank_page(
     )
 
 
-def _practice_for(category: Category, answered: Answered) -> tuple[BankQuestion, ...]:
+def _practice_for(
+    category: Category, answered: Answered, *, interview_type: InterviewType | None = None
+) -> tuple[BankQuestion, ...]:
     """Bank questions of the category's styles, never answered first, then oldest answered."""
     styles = _PRACTICE_STYLES[category]
     candidates = [
         (index, kind, question)
         for index, (kind, question) in enumerate(BANK_BY_KEY.values())
         if question.style in styles
+        and (
+            interview_type is None
+            or (kind == interview_type and protected.doubtful_reason(question.text) is None)
+        )
     ]
 
     def least_recent(entry: tuple[int, InterviewType, Question]) -> tuple[int, float, int]:
@@ -324,6 +332,33 @@ def _practice_for(category: Category, answered: Answered) -> tuple[BankQuestion,
 
     chosen = sorted(candidates, key=least_recent)
     return tuple(_bank_question(kind, q, answered) for _, kind, q in chosen[:MAX_PRACTICE])
+
+
+def personalized(
+    sessions: Sequence[Session], answered: Answered, interview_type: InterviewType
+) -> tuple[str, ...]:
+    """Bank keys for a new mock session, in weakness and practice priority."""
+    if interview_type == "salary_negotiation":
+        return ()
+    keys = dict.fromkeys(
+        question.key
+        for weakness in weakest(sessions)
+        for question in _practice_for(weakness.category, answered, interview_type=interview_type)
+    )
+    return tuple(keys)[:MAX_PERSONALIZED]
+
+
+def personalized_of(memory: Mapping[str, object], interview_type: InterviewType) -> list[Question]:
+    keys = memory.get(PERSONALIZED_KEY)
+    if interview_type == "salary_negotiation" or not isinstance(keys, list):
+        return []
+    questions = []
+    for key in keys[:MAX_PERSONALIZED]:
+        if isinstance(key, str) and key in BANK_BY_KEY:
+            kind, question = BANK_BY_KEY[key]
+            if kind == interview_type and protected.doubtful_reason(question.text) is None:
+                questions.append(question)
+    return questions
 
 
 def learning(sessions: Sequence[Session], answered: Answered) -> LearningPlan:

@@ -186,11 +186,9 @@ class InterviewerTurn(_Model):
     text: str
     topic: str
     difficulty: Literal["easy", "medium", "hard"]
-    #: Where the question came from: bank, plan, resume, project, model.
-    #: "posting": written by the owner's Kaggle notebook from the application's
-    #: posting (title and description), only for a session with `remote_ai`.
+    #: "posting" and "company": locally rendered using skills in stored postings.
     #: "model": a follow-up worded by the notebook.
-    source: Literal["bank", "plan", "resume", "project", "model", "posting"]
+    source: Literal["bank", "plan", "resume", "project", "model", "posting", "company"]
     created_at: datetime
 
 

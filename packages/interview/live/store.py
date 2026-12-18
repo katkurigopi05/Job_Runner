@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -18,11 +19,12 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, load_only
 
 from packages.core.models import Application, Posting, Project, Resume
 from packages.core.models_interview import InterviewPlan, InterviewRound
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, vetted
+from packages.interview.live import engine, insights, vetted
 from packages.interview.live.contracts import (
     CandidateTurn,
     Checkpoint,
@@ -33,7 +35,7 @@ from packages.interview.live.contracts import (
     SessionSummary,
     SessionView,
 )
-from packages.interview.live.questions import LEVELS, MAX_PROJECTS, Level
+from packages.interview.live.questions import BANK_BY_KEY, LEVELS, MAX_PROJECTS, Level
 
 INTERVIEWER = "interviewer"
 CANDIDATE = "candidate"
@@ -50,9 +52,19 @@ class BadCursor(ValueError):
 
 
 def new_session(
-    config: SessionCreate, level: Level, now: datetime, *, practice: tuple[str, ...] = ()
+    config: SessionCreate,
+    level: Level,
+    now: datetime,
+    *,
+    practice: tuple[str, ...] = (),
+    personalized: tuple[str, ...] = (),
 ) -> InterviewLiveSession:
     """A created session. `practice` is the bank question keys a practice session asks."""
+    memory = {}
+    if practice:
+        memory["practice"] = list(practice)
+    elif personalized:
+        memory[insights.PERSONALIZED_KEY] = list(personalized)
     return InterviewLiveSession(
         id=uuid.uuid4(),
         config=config.model_dump(mode="json"),
@@ -61,7 +73,7 @@ def new_session(
         current_difficulty=level,
         elapsed_s=0.0,
         checkpoint=Checkpoint().model_dump(mode="json"),
-        memory={"practice": list(practice)} if practice else {},
+        memory=memory,
         application_id=config.application_id,
         plan_id=config.plan_id,
         created_at=now,
@@ -69,10 +81,21 @@ def new_session(
 
 
 async def open_session(
-    db: AsyncSession, config: SessionCreate, now: datetime, *, practice: tuple[str, ...] = ()
+    db: AsyncSession,
+    config: SessionCreate,
+    now: datetime,
+    *,
+    practice: tuple[str, ...] = (),
+    personalized: tuple[str, ...] = (),
 ) -> InterviewLiveSession:
     """Persist a new session. Practice uses the ordinary start edge immediately."""
-    row = new_session(config, engine.initial_level(config.difficulty), now, practice=practice)
+    row = new_session(
+        config,
+        engine.initial_level(config.difficulty),
+        now,
+        practice=practice,
+        personalized=personalized,
+    )
     if practice:
         apply_clock(row, engine.act(clock_of(row), "start", now))
     db.add(row)
@@ -114,6 +137,85 @@ async def recent_asked(db: AsyncSession, row: InterviewLiveSession) -> tuple[str
     memories = (await db.execute(query)).scalars().all()
     newest_first = (key for memory in memories for key in reversed((memory or {}).get("asked", [])))
     return tuple(dict.fromkeys(newest_first))
+
+
+async def insight_sessions(db: AsyncSession, limit: int) -> list[insights.Session]:
+    """The newest `limit` completed sessions with their turns, oldest first."""
+    rows = (
+        await db.scalars(
+            select(InterviewLiveSession)
+            .options(
+                load_only(
+                    InterviewLiveSession.id,
+                    InterviewLiveSession.finished_at,
+                    InterviewLiveSession.created_at,
+                    InterviewLiveSession.interview_type,
+                    InterviewLiveSession.memory,
+                    raiseload=True,
+                )
+            )
+            .where(InterviewLiveSession.state == "completed")
+            .order_by(
+                func.coalesce(
+                    InterviewLiveSession.finished_at, InterviewLiveSession.created_at
+                ).desc(),
+                InterviewLiveSession.created_at.desc(),
+                InterviewLiveSession.id.desc(),
+            )
+            .limit(limit)
+        )
+    ).all()
+    if not rows:
+        return []
+    turns = (
+        await db.scalars(
+            select(InterviewLiveTurn)
+            .options(
+                load_only(
+                    InterviewLiveTurn.session_id,
+                    InterviewLiveTurn.seq,
+                    InterviewLiveTurn.role,
+                    InterviewLiveTurn.kind,
+                    InterviewLiveTurn.question_key,
+                    InterviewLiveTurn.question_seq,
+                    InterviewLiveTurn.text,
+                    InterviewLiveTurn.metrics,
+                    raiseload=True,
+                )
+            )
+            .where(InterviewLiveTurn.session_id.in_([r.id for r in rows]))
+            .order_by(InterviewLiveTurn.session_id, InterviewLiveTurn.seq)
+        )
+    ).all()
+    by_session: dict[uuid.UUID, list[InterviewLiveTurn]] = defaultdict(list)
+    for turn in turns:
+        by_session[turn.session_id].append(turn)
+    return [insights.read_session(row, by_session[row.id]) for row in reversed(rows)]
+
+
+async def bank_answers(db: AsyncSession) -> dict[str, tuple[int, datetime]]:
+    """Per bank key: how often it was answered in live sessions, and when last.
+
+    An answer carries its question's seq; the key is on that interviewer turn.
+    """
+    question = aliased(InterviewLiveTurn)
+    answer = aliased(InterviewLiveTurn)
+    rows = await db.execute(
+        select(question.question_key, func.count(), func.max(answer.created_at))
+        .join(
+            answer,
+            (answer.session_id == question.session_id) & (answer.question_seq == question.seq),
+        )
+        .where(
+            question.kind == "question",
+            question.role == "interviewer",
+            question.source == "bank",
+            answer.role == "candidate",
+            question.question_key.in_(list(BANK_BY_KEY)),
+        )
+        .group_by(question.question_key)
+    )
+    return {key: (int(count), last) for key, count, last in rows.all()}
 
 
 def encode_cursor(created_at: datetime, session_id: uuid.UUID) -> str:
@@ -355,6 +457,23 @@ async def posting_text(db: AsyncSession, application_id: uuid.UUID) -> tuple[str
     if found is None:
         return None
     return found.title or "", found.description_raw or ""
+
+
+async def company_postings(db: AsyncSession, application_id: uuid.UUID) -> list[tuple[str, str]]:
+    """The newest 50 stored titles and descriptions for the application's company."""
+    company_id = (
+        select(Posting.company_id)
+        .join(Application, Application.posting_id == Posting.id)
+        .where(Application.id == application_id)
+        .scalar_subquery()
+    )
+    query = (
+        select(Posting.title, Posting.description_raw)
+        .where(Posting.company_id == company_id)
+        .order_by(Posting.first_seen_at.desc(), Posting.id)
+        .limit(50)
+    )
+    return [(title or "", description or "") for title, description in await db.execute(query)]
 
 
 async def plan_progress(db: AsyncSession, config: SessionCreate) -> dict[str, Any] | None:
