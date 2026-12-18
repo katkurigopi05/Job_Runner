@@ -106,6 +106,42 @@ def _tool_server() -> None:
     mcp.run()
 
 
+_PLAIN_PATH = re.compile(r"/[A-Za-z0-9/_.-]+")
+
+
+def _assigned_paths() -> tuple[list[str], str]:
+    """Extra paths the lead assigns at launch: read-only trees and a report-file prefix.
+
+    `JOBRUNNER_AGENT_READ` is a colon-separated list of folders the agent may read
+    (task briefs, reports, worktrees it reviews). `JOBRUNNER_AGENT_WRITE_PREFIX`
+    is an absolute path prefix for the only files outside its worktree it may write
+    (its own reports). `.env`, `.secrets` and `storage` stay unreadable in each.
+    """
+    read = [path for path in os.environ.get("JOBRUNNER_AGENT_READ", "").split(":") if path]
+    prefix = os.environ.get("JOBRUNNER_AGENT_WRITE_PREFIX", "")
+    for path in [*read, *([prefix] if prefix else [])]:
+        if not _PLAIN_PATH.fullmatch(path) or "/../" in f"{path}/" or path.rstrip("/") == "":
+            raise ValueError("Assigned agent paths must be plain absolute paths.")
+    return [path.rstrip("/") for path in read], prefix
+
+
+def _assigned_rules(read: list[str], prefix: str) -> str:
+    rules = []
+    if read:
+        allowed = "".join(f'  (subpath "{path}")\n' for path in read)
+        rules.append(f"(allow file-read-data file-read-xattr\n{allowed})")
+    if prefix:
+        rules.append(f'(allow file-write* (regex #"^{re.escape(prefix)}[^/]*$"))')
+    if read:
+        hidden = "".join(
+            f'  (literal "{path}/.env")\n  (subpath "{path}/.secrets")\n'
+            f'  (subpath "{path}/storage")\n'
+            for path in read
+        )
+        rules.append(f"(deny file-read-data file-read-xattr file-write*\n{hidden})")
+    return "\n".join(rules) + ("\n" if rules else "")
+
+
 def _launch(arguments: list[str]) -> None:
     worktree = Path.cwd().resolve()
     if (
@@ -167,8 +203,19 @@ def _launch(arguments: list[str]) -> None:
             if proc.returncode == 0 and value.strip():
                 env[f"GIT_AUTHOR_{field}"] = env[f"GIT_COMMITTER_{field}"] = value.strip()
 
+    read, prefix = _assigned_paths()
+    profile = SCRIPTS / "kaggle_agent.sb"
+    if extra := _assigned_rules(read, prefix):
+        # Outside the agent's writable state, so it cannot edit its own fence.
+        handle, generated = tempfile.mkstemp(prefix="jr-kaggle-fence-", suffix=".sb")
+        with os.fdopen(handle, "w") as fence:
+            fence.write(profile.read_text() + extra)
+        profile = Path(generated)
+    if read:
+        arguments = [*arguments, "--include-directories", ",".join(read)]
+
     mac_sandbox = "/usr/bin/sandbox-exec"
-    command = [mac_sandbox, "-f", str(SCRIPTS / "kaggle_agent.sb")]
+    command = [mac_sandbox, "-f", str(profile)]
     for key, value in params.items():
         command.extend(("-D", f"{key}={value}"))
     os.execve(mac_sandbox, [*command, qwen, "--approval-mode", "auto-edit", *arguments], env)
