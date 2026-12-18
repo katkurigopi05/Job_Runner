@@ -34,6 +34,10 @@ def settings_env_file() -> Path:
     return path
 
 
+#: The approved free tiers' monthly allowance, Brave and Tavily alike (§11).
+FREE_SEARCH_MONTHLY = 1_000
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
@@ -477,6 +481,12 @@ class Settings(BaseSettings):
     interview_brave_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     tavily_keyless: bool = False
+    #: Credits a month each search provider may spend (CLAUDE.md §11, owner
+    #: 2026-12-15): the free tier, 1,000, at most. A setting may only lower it;
+    #: a higher one is refused at startup, so nothing is ever billed.
+    #: `search_allowance.reserve` stops the calls there.
+    brave_monthly_allowance: int = Field(default=FREE_SEARCH_MONTHLY, ge=0, le=FREE_SEARCH_MONTHLY)
+    tavily_monthly_allowance: int = Field(default=FREE_SEARCH_MONTHLY, ge=0, le=FREE_SEARCH_MONTHLY)
 
     #: A second model that re-orders the assistant's top search results
     #: (`matching/rerank.py`): an embedding model or a cross-encoder, and the

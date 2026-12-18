@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from packages.core.config import get_settings
+from packages.core import search_allowance
 from packages.crawler.fetch import Blocked
 from packages.interview import public
 from packages.interview.plan import CANDIDATE_KINDS, GENERAL_PRACTICE, build_plan, evidence
@@ -228,6 +228,8 @@ def rebuild(
             )
     if progress.get("clarification"):
         plan.caveats.append("Clarification to ask: " + progress["clarification"])
+    # Why public search was skipped, such as a used-up free allowance (§11).
+    plan.caveats.extend(progress.get("research", {}).get("notices", []))
     progress["evidence"] = [s.model_dump(mode="json") for s in sources]
     progress["plan"] = plan.model_dump(mode="json")
 
@@ -249,6 +251,7 @@ async def step(
     searched = research.setdefault("searched", [])
     selected = research.setdefault("selected", [])
     checked_projects = research.setdefault("checked_projects", [])
+    notices = research.setdefault("notices", [])
 
     if snap.fixture:
         items = fixture_sources(snap)
@@ -264,7 +267,7 @@ async def step(
             (intent for intent in ("official", "firsthand") if intent not in searched), None
         )
         if intent:
-            await _search(snap, intent, pending, visited, searched, trace)
+            await _search(snap, intent, pending, visited, searched, trace, notices)
             return "search_public", "running"
 
     # Collect some public evidence even if Kaggle never connects.
@@ -315,7 +318,7 @@ async def step(
             "task": "Choose search (additional public format query if available), read (result "
             "index), read_project (project index), retrieve (requirement index), clarify "
             "(question for the user), or finish.",
-            "can_search": "format" not in searched and bool(get_settings().interview_brave_api_key),
+            "can_search": "format" not in searched and public.WebSearch().available,
             "projects": [projects[id_] for id_ in project_ids],
             "public_results": [
                 {"index": index, "host": clip(httpx.URL(url).host, 45)}
@@ -329,12 +332,8 @@ async def step(
     research["decisions"] = research.get("decisions", 0) + 1
     trace["choice_index"] = decision.index
     trace["choice"] = decision.action
-    if (
-        decision.action == "search"
-        and "format" not in searched
-        and get_settings().interview_brave_api_key
-    ):
-        await _search(snap, "format", pending, visited, searched, trace)
+    if decision.action == "search" and "format" not in searched and public.WebSearch().available:
+        await _search(snap, "format", pending, visited, searched, trace, notices)
     elif decision.action == "read_project" and read_project and decision.index < len(project_ids):
         project_id = project_ids[decision.index]
         items = await read_project(project_id)
@@ -404,17 +403,26 @@ async def _search(
     visited: list[str],
     searched: list[str],
     trace: dict[str, Any],
+    notices: list[str],
 ) -> None:
     trace["intent"] = intent
+    web = public.WebSearch()
+    refused: list[str] = []
     try:
-        urls = await public.search(snap, intent)
+        urls = await public.search(snap, intent, web=web)
+    except search_allowance.SearchRefused as exc:
+        urls = []
+        trace["outcome"] = "search_refused"  # both allowances (§11); nothing was sent
+        refused.append(exc.message)
     except (httpx.HTTPError, ValueError):
         urls = []
         trace["outcome"] = "search_unavailable"
     else:
-        trace["outcome"] = (
-            "searched" if get_settings().interview_brave_api_key else "search_key_missing"
-        )
+        trace["outcome"] = "searched" if web.available else "search_key_missing"
+    used = ["Searched with Tavily."] if "tavily" in web.providers else []
+    for notice in (*web.notices, *refused, *used):
+        if notice not in notices:
+            notices.append(notice)
     fresh = [url for url in urls if url not in pending and url not in visited]
     if intent == "firsthand" and fresh:
         # Read an initial result from each intent before asking Kaggle to choose more.

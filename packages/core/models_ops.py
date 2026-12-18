@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, String, text
+from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,4 +50,22 @@ class WorkerHeartbeat(Base):
     __table_args__ = (Index("ix_worker_heartbeats_last_seen_at", "last_seen_at"),)
 
 
-__all__ = ["WorkerHeartbeat"]
+class SearchUsage(Base):
+    """Credits each paid search provider has spent this month (CLAUDE.md §11).
+
+    One row per provider and UTC month (`YYYY-MM`), raised only by
+    `search_allowance.reserve`, before each call, and only while it stays
+    within the free allowance. A call that fails still counts: the provider
+    usually bills it.
+    """
+
+    __tablename__ = "search_usage"
+
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    used: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (CheckConstraint("used >= 0", name="ck_search_usage_used"),)
+
+
+__all__ = ["SearchUsage", "WorkerHeartbeat"]

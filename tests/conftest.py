@@ -153,6 +153,11 @@ def pytest_configure(config: pytest.Config) -> None:
     application, the submission ledger and the registry. The mark checked in
     `engine` covers a database this cannot name.
     """
+    config.addinivalue_line(
+        "markers",
+        "real_search_allowance: count Brave and Tavily calls in the test database "
+        "instead of the recording stub",
+    )
     if _LIVE_DATABASE_URL and same_database(TEST_DATABASE_URL, _LIVE_DATABASE_URL):
         raise pytest.UsageError(
             f"TEST_DATABASE_URL names {_where(TEST_DATABASE_URL)}, the database "
@@ -221,6 +226,7 @@ _ALL_TABLES = (
     "companies",
     # No foreign keys, so nothing cascades to it.
     "worker_heartbeats",
+    "search_usage",
     "search_preferences",
     "posting_versions",
     "canonical_jobs",
@@ -451,6 +457,27 @@ def _tmp_storage(tmp_path):
     set_storage(LocalStorage(tmp_path / "storage"))
     yield
     set_storage(None)
+
+
+@pytest.fixture(autouse=True)
+def search_reservations(request, monkeypatch) -> list[tuple[str, int]]:
+    """Brave and Tavily credits a test spent, recorded instead of counted (§11).
+
+    A search test needs no database for the allowance: `reserve` records the
+    provider and credits here and allows the call. Tests of the allowance
+    itself are marked `real_search_allowance` and count in the test database.
+    """
+    spent: list[tuple[str, int]] = []
+    if request.node.get_closest_marker("real_search_allowance"):
+        return spent
+    from packages.core import search_allowance
+
+    async def record(provider: str, credits: int = 1, *, now=None) -> int:
+        spent.append((provider, credits))
+        return len(spent)
+
+    monkeypatch.setattr(search_allowance, "reserve", record)
+    return spent
 
 
 @pytest.fixture(autouse=True)
