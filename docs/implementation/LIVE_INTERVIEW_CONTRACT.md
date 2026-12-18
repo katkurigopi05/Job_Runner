@@ -647,3 +647,28 @@ The types are in `packages/interview/live/insight_contracts.py`, and `LiveDelive
 - codex-2, when its usage allows: personalization from the owner's local evidence, and company questions from that company's stored postings. Both are local and come in a later contract section.
 
 **Separate from Wave 2's branch:** claude-3 builds the Brave and Tavily monthly allowance counter as its own PR on main (CLAUDE.md §11). It must not wait for the live interview PR.
+
+## Wave 2, part 2: personalized and company questions (lead, 2026-12-17)
+
+Everything here is built locally by code. No model writes text, and nothing leaves the machine. kaggle-1's survey (`reports/kaggle-1-design93.md`, spot-checked by the lead) maps the code.
+
+**(A) Personalized questions**
+- When a mock session is created and the owner has at least `MIN_ANSWERS_FOR_WEAKNESS` answers, add up to **3** bank questions to the session's personal questions.
+- They come from `insights.weakest()` and `_practice_for()`: the top weaknesses first, never-answered before least recently answered, and only bank questions of the session's interview type.
+- They keep their bank keys, and the existing `choose_question` mixing applies.
+- Practice sessions (`POST /interview/live/practice`) are not changed: they use exactly the questions picked.
+
+**(B) Company questions**
+- **When:** a session started from an application, for every interview type whose `PERSONAL_SOURCES` include `"posting"`.
+- **Input:** read up to **50** of that company's stored postings (`Posting.company_id`, newest first; title and description only). It is a bounded query.
+- **Skills:** count the skills found with `skill_vocab.find_skills`, the same vocabulary as `posting._ranked_skills`. Keep skills that appear in **at least 2** postings, take the top **3**, and drop any skill the posting questions would refuse.
+- **Wording:** render each skill with `posting.py`'s fixed templates, so every text is in `_RENDERED_QUESTIONS`. Skip skills the session's own posting questions already cover.
+- **Keys and source:** a new source `"company"`, with key `company:{sha256(text)[:16]}`.
+- **Where they go:** merge them after the posting questions and before the plan, résumé and project questions.
+- **Sharing:** whether a company question may go to Kaggle in the review follows the same rule as posting questions (`protected.shareable_question`).
+
+**§2.2 (both parts):** no question about work authorization, sponsorship, employment history or salary.
+- A test feeds postings full of sponsorship, clearance, visa and salary text, and asserts that no company question names them.
+- Skills come only from the fixed vocabulary.
+
+**No new API fields:** both features turn on by themselves when their data exists. The session view's existing question source shows `"company"` (the web may label it "From this company's postings").
