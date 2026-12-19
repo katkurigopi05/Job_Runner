@@ -196,3 +196,47 @@ test("application and tracker tables sort and filter without losing detail links
   await expect(page.getByRole("heading", { name: "Interview", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Rejection", exact: true })).toBeVisible();
 });
+
+test("posting evidence filters survive a reload and a saved search", async ({ page, request }) => {
+  await page.goto("/matches");
+  const controls = [
+    ["Work arrangement", "work_arrangement", "remote"],
+    ["Employment type", "employment_type", "full_time"],
+    ["Source", "source", "greenhouse"],
+  ] as const;
+  const control = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const row = page.getByText("Software Engineer, Agent Tools", { exact: true });
+  for (const [name, key, value] of controls) {
+    await control(name).selectOption(value);
+    await expect.poll(() => new URL(page.url()).searchParams.get(key)).toBe(value);
+  }
+  await page.reload();
+  for (const [name, , value] of controls) {
+    await expect(control(name)).toHaveValue(value);
+  }
+  await expect(row).toBeVisible();
+  await control("Source").selectOption("lever");
+  await expect(page.getByText("nothing scored yet", { exact: true })).toBeVisible();
+  await expect(control("Work arrangement")).toHaveValue("remote");
+  await expect(control("Employment type")).toHaveValue("full_time");
+  await control("Source").selectOption("greenhouse");
+  await expect(row).toBeVisible();
+
+  await page.getByRole("button", { name: "save as default search", exact: true }).click();
+  await expect(page.getByText("saved as your default search", { exact: true })).toBeVisible();
+  for (const [name, key] of controls) {
+    await control(name).selectOption("");
+    await expect.poll(() => new URL(page.url()).searchParams.has(key)).toBe(false);
+  }
+  await page.reload();
+  await page.getByRole("button", { name: "Use my saved search", exact: true }).click();
+  for (const [name, , value] of controls) {
+    await expect(control(name)).toHaveValue(value);
+  }
+  await expect(row).toBeVisible();
+  const calls = await (await request.get(`${apiOrigin}/__calls`)).json();
+  expect(calls.some((call: { path: string; query: string }) =>
+    call.path === "/matches" && controls.every(([, key, value]) =>
+      new URLSearchParams(call.query).get(key) === value)
+  )).toBeTruthy();
+});
