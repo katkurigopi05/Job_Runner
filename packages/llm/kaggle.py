@@ -221,6 +221,7 @@ class KaggleStatus(BaseModel):
     model: str | None = None
     context_tokens: int | None = None
     agent_slots: int = 0
+    helper_revision: int | None = None
 
 
 def not_ready_detail(model: str) -> str:
@@ -406,6 +407,7 @@ class KaggleProvider:
         if chosen is not None and chosen in ready:
             self.model = chosen
             self._helper = HELPERS[chosen]
+            revision = ready[chosen].get("helper_revision")
             return KaggleStatus(
                 state="ready",
                 detail=f"{MODEL_LABELS[chosen]} on Kaggle GPU and its helper are ready.",
@@ -413,6 +415,7 @@ class KaggleProvider:
                 model=chosen,
                 context_tokens=CONTEXT_TOKENS[chosen],
                 agent_slots=_queue_slots(ready[chosen], chosen),
+                helper_revision=revision if type(revision) is int else None,
             )
         states = {row.get("state") for row in reports if isinstance(row.get("state"), str)}
         state: State = (
