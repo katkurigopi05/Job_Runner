@@ -708,6 +708,78 @@ async def test_posting_evidence_filters(client, worker_session, complete_candida
         ]
 
 
+async def test_rippling_conflict_survives_feed_refresh(client, worker_session, complete_candidate):
+    import json
+
+    from sqlalchemy import select
+
+    from packages.core.models import Company
+    from packages.crawler import rippling
+    from packages.crawler.crawl import _store
+
+    title = "Software Engineer (Remote)"
+    place = {"name": "San Francisco, CA"}
+    bare = {"id": "1", "name": title, "locations": [place]}
+    boolean_only = {"id": "2", "name": "Backend Engineer (Remote)", "locations": [place]}
+
+    def listings(*items):
+        query = {"queryKey": ["board", "acme", "job-posts"], "state": {"data": {"items": items}}}
+        data = {"props": {"pageProps": {"dehydratedState": {"queries": [query]}}}}
+        rows, _, _, _ = rippling.parse_page(
+            f'<script id="__NEXT_DATA__">{json.dumps(data)}</script>', "acme"
+        )
+        return rippling.merge_rows(rows)
+
+    company = Company(name="Acme", ats_type="rippling")
+    worker_session.add(company)
+    await worker_session.flush()
+    await _store(worker_session, company, listings(bare, boolean_only), us_only=False)
+    postings = (
+        await worker_session.execute(
+            select(Posting.id, Posting.is_remote, Posting.work_arrangement)
+            .where(Posting.company_id == company.id)
+            .order_by(Posting.external_id)
+        )
+    ).all()
+    assert [(row.is_remote, row.work_arrangement) for row in postings] == [(True, None)] * 2
+    profile_id = complete_candidate["profile_id"]
+    worker_session.add_all(
+        Match(profile_id=uuid.UUID(profile_id), posting_id=row.id, score=score, reasons_json={})
+        for row, score in zip(postings, (0.9, 0.8), strict=True)
+    )
+    await worker_session.commit()
+
+    both = [title, boolean_only["name"]]
+    assert await _titles(client, profile_id, work_arrangement="remote") == both
+    conflict = listings(
+        {**bare, "locations": [{**place, "workplaceType": "ON_SITE"}]},
+        {**bare, "locations": [{**place, "workplaceType": "Remote"}]},
+    )
+    change = await _store(worker_session, company, conflict, us_only=False, partial=True)
+    await worker_session.commit()
+
+    assert await _titles(client, profile_id, work_arrangement="remote") == [boolean_only["name"]]
+    assert change.updated == [postings[0].id]
+    assert (
+        await worker_session.execute(
+            select(Posting.is_remote, Posting.work_arrangement).where(Posting.id == postings[0].id)
+        )
+    ).one() == (True, None)
+    assert await _titles(client, profile_id, work_arrangement="onsite") == []
+    assert await _titles(client, profile_id, work_arrangement="hybrid") == []
+    assert await _titles(client, profile_id, remote="true") == both
+    assert await _titles(client, profile_id) == both
+
+    await _store(worker_session, company, listings(bare), us_only=False, partial=True)
+    await worker_session.commit()
+    assert await _titles(client, profile_id, work_arrangement="remote") == [boolean_only["name"]]
+
+    change = await _store(worker_session, company, listings(bare, boolean_only), us_only=False)
+    await worker_session.commit()
+    assert change.updated == [postings[0].id]
+    assert await _titles(client, profile_id, work_arrangement="remote") == both
+
+
 async def test_my_matches_ids_agree_with_api(
     client, worker_session, complete_candidate, monkeypatch
 ):

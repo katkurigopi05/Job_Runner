@@ -285,6 +285,8 @@ async def _store(
 
     # The lookup uses the `company_id` index. The embeddings and
     # descriptions this used to pull back were never looked at.
+    from packages.matching.location_fields import has_work_arrangement_conflict
+
     rows = await session.execute(
         select(
             Posting.id,
@@ -292,6 +294,7 @@ async def _store(
             Posting.content_hash,
             Posting.closed_at,
             Posting.work_arrangement,
+            Posting.locations_json,
             Posting.employment_type,
         ).where(Posting.company_id == company.id)
     )
@@ -300,16 +303,16 @@ async def _store(
         for index, item in enumerate(extracted):
             if (held_row := existing.get(item.external_id)) is None:
                 continue
-            carried = item.model_copy(
-                update={
-                    "work_arrangement": item.work_arrangement or held_row.work_arrangement,
-                    "employment_type": item.employment_type or held_row.employment_type,
-                }
-            )
-            if (carried.work_arrangement, carried.employment_type) != (
-                item.work_arrangement,
-                item.employment_type,
-            ):
+            updates: dict[str, Any] = {}
+            if item.work_arrangement is None and not item.work_arrangement_conflict:
+                if held_row.work_arrangement is not None:
+                    updates["work_arrangement"] = held_row.work_arrangement
+                elif has_work_arrangement_conflict(held_row.locations_json):
+                    updates["work_arrangement_conflict"] = True
+            if item.employment_type is None and held_row.employment_type is not None:
+                updates["employment_type"] = held_row.employment_type
+            if updates:
+                carried = item.model_copy(update=updates)
                 carried.content_hash = posting_hash(carried)
                 extracted[index] = carried
 
@@ -374,6 +377,7 @@ async def _store(
             title=item.title,
             description=item.description_raw,
             source_locations=item.source_locations,
+            work_arrangement_conflict=item.work_arrangement_conflict,
         )
         for item in extracted
     }
@@ -948,6 +952,7 @@ async def _poll_paged(
         if hydrate is not None:
             from packages.core.config import get_settings
             from packages.core.models import CompanyCrawlState
+            from packages.matching.location_fields import has_work_arrangement_conflict
 
             # The listing itself has no description revision. Read our
             # current text once, reuse it, then spend a bounded detail budget.
@@ -979,6 +984,7 @@ async def _poll_paged(
                     published_at=row.published_at,
                     ats_type=seed.ats,
                     work_arrangement=row.work_arrangement,
+                    work_arrangement_conflict=has_work_arrangement_conflict(row.locations_json),
                     employment_type=row.employment_type,
                 )
                 for row in rows

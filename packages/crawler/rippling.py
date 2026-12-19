@@ -129,8 +129,13 @@ def merge_rows(rows: list[ExtractedPosting]) -> list[ExtractedPosting]:
             if place not in places:
                 places.append(place)
         held.location = "; ".join(places) or None
-        if held.work_arrangement != row.work_arrangement:
+        if (
+            held.work_arrangement_conflict
+            or row.work_arrangement_conflict
+            or held.work_arrangement != row.work_arrangement
+        ):
             held.work_arrangement = None
+            held.work_arrangement_conflict = True
         if held.employment_type != row.employment_type:
             held.employment_type = None
     for posting in merged.values():
@@ -157,6 +162,7 @@ def parse_page(
             workplace_label(location.get("workplaceType") if isinstance(location, dict) else None)
             for location in item.get("locations") or []
         }
+        posting_mode = workplace_label(item.get("workplaceType"))
         posting = ExtractedPosting(
             external_id=job_id,
             url=url,
@@ -164,12 +170,13 @@ def parse_page(
             location=_location(item),
             ats_type="rippling",
             work_arrangement=(
-                workplace_label(item["workplaceType"])
+                posting_mode
                 if "workplaceType" in item
-                else location_modes.pop()
+                else next(iter(location_modes))
                 if len(location_modes) == 1
                 else None
             ),
+            work_arrangement_conflict=posting_mode is None and len(location_modes) > 1,
             employment_type=employment_label(item.get("employmentType")),
         )
         posting.content_hash = posting_hash(posting)

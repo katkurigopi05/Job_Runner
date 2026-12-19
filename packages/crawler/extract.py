@@ -43,6 +43,7 @@ class ExtractedPosting(BaseModel):
     description_raw: str | None = None
     ats_type: str | None = None
     work_arrangement: WorkArrangement | None = None
+    work_arrangement_conflict: bool = False
     employment_type: EmploymentType | None = None
     #: When the source says the posting went up. None when the board does not
     #: say — which is a fact worth keeping, not a reason to substitute now().
@@ -229,6 +230,7 @@ def posting_hash(posting: ExtractedPosting) -> str:
                 posting.title or "",
                 posting.location or "",
                 posting.description_raw or "",
+                *(["work_arrangement_conflict"] if posting.work_arrangement_conflict else []),
                 *(
                     [json.dumps([posting.work_arrangement, posting.employment_type])]
                     if posting.work_arrangement or posting.employment_type

@@ -31,7 +31,7 @@ from packages.matching.locality import (
     location_aliases,
     reads_as_remote,
 )
-from packages.matching.location_fields import office_facts
+from packages.matching.location_fields import has_work_arrangement_conflict, office_facts
 from packages.matching.roles import ROLE_ALIASES, canonical, display_name
 
 #: What `SearchFilters.role` may ask for: the alias table's own keys, not a
@@ -387,11 +387,14 @@ def matches(posting: Posting, filters: SearchFilters) -> FilterVerdict:
     if filters.remote is not None and is_remote(posting) is not filters.remote:
         reasons.append("remote only" if filters.remote else "on-site only")
 
-    arrangement = posting.work_arrangement
-    if arrangement is None and posting.is_remote is True:
-        arrangement = "remote"
-    if filters.work_arrangement is not None and arrangement != filters.work_arrangement:
-        reasons.append("work arrangement does not match")
+    if filters.work_arrangement is not None:
+        arrangement = posting.work_arrangement
+        if arrangement is None and posting.is_remote is True:
+            arrangement = "remote"
+        if arrangement != filters.work_arrangement or has_work_arrangement_conflict(
+            posting.locations_json
+        ):
+            reasons.append("work arrangement does not match")
     if filters.employment_type is not None and posting.employment_type != filters.employment_type:
         reasons.append("employment type does not match")
     if filters.source is not None and posting.ats_type != filters.source:
