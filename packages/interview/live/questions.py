@@ -32,7 +32,7 @@ Level = Literal["easy", "medium", "hard"]
 #: result. concept / design: technical reasoning. conversation: an exchange
 #: with no story to tell (motivation, negotiation).
 Style = Literal["intro", "story", "concept", "design", "conversation"]
-Source = Literal["bank", "plan", "resume", "project", "posting"]
+Source = Literal["bank", "plan", "resume", "project", "posting", "company"]
 
 LEVELS: tuple[Level, ...] = get_args(Level)
 
@@ -292,18 +292,26 @@ BANK: Mapping[InterviewType, tuple[Question, ...]] = {
     "salary_negotiation": _parse_table(_SALARY_NEGOTIATION),
 }
 
+#: Every bank question by key, with its interview type (Wave 2: the bank page, practice).
+BANK_BY_KEY: Mapping[str, tuple[InterviewType, Question]] = {
+    question.key: (interview_type, question)
+    for interview_type, questions in BANK.items()
+    for question in questions
+}
+assert len(BANK_BY_KEY) == sum(map(len, BANK.values())), "bank keys must be unique"
+
 #: Which personal sources each type draws on, in the order they are tried.
 #: Salary negotiation draws on none: it never reads the owner's material.
 PERSONAL_SOURCES: Mapping[InterviewType, tuple[Source, ...]] = {
-    "recruiter_screen": ("resume", "plan"),
-    "hr": ("resume", "plan"),
-    "behavioral": ("plan", "resume"),
-    "technical": ("plan", "project"),
-    "hiring_manager": ("plan", "resume", "project"),
-    "system_design": ("plan",),
-    "project_deep_dive": ("project", "resume", "plan"),
-    "leadership": ("plan", "resume"),
-    "final_round": ("plan", "resume", "project"),
+    "recruiter_screen": ("posting", "resume", "plan"),
+    "hr": ("posting", "resume", "plan"),
+    "behavioral": ("posting", "plan", "resume"),
+    "technical": ("posting", "plan", "project"),
+    "hiring_manager": ("posting", "plan", "resume", "project"),
+    "system_design": ("posting", "plan"),
+    "project_deep_dive": ("project", "resume", "plan", "posting"),
+    "leadership": ("posting", "plan", "resume"),
+    "final_round": ("posting", "plan", "resume", "project"),
     "salary_negotiation": (),
 }
 
@@ -350,9 +358,10 @@ MAX_PROJECTS = 6
 MAX_PROJECT_NAME_CHARS = 120
 
 
-def _digest(text: str) -> str:
-    normalized = " ".join(text.lower().split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+def _digest(text: str, *, normalize: bool = True) -> str:
+    if normalize:
+        text = " ".join(text.lower().split())
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def plan_questions(progress: Mapping[str, Any] | None) -> list[Question]:
@@ -379,16 +388,18 @@ def plan_questions(progress: Mapping[str, Any] | None) -> list[Question]:
     ]
 
 
-def posting_questions(texts: Iterable[str]) -> list[Question]:
-    """Locally rendered posting questions with stable keys across turns."""
+def posting_questions(
+    texts: Iterable[str], *, source: Literal["posting", "company"] = "posting"
+) -> list[Question]:
+    """Locally rendered questions with stable keys across turns."""
     return [
         Question(
-            key=f"posting:{_digest(text)}",
+            key=f"{source}:{_digest(text, normalize=source == 'posting')}",
             text=text,
-            topic="the job posting",
+            topic="the job posting" if source == "posting" else "company skills",
             difficulty="medium",
             style="story" if text.lower().startswith(_STORY_OPENERS) else "concept",
-            source="posting",
+            source=source,
         )
         for text in dict.fromkeys(" ".join(t.split()) for t in texts if t.strip())
     ]
