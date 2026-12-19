@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from packages.llm import router as llm_router
+from packages.core.protected_fields import PROTECTED_FIELDS, is_protected
 
 #: Topics §2.2 keeps verbatim, as a person says them rather than as an ATS
 #: names a field. `router.is_protected` covers the field-name side — it matches
@@ -128,14 +128,14 @@ def names_a_protected_field(question: str) -> bool:
     # `PROTECTED_FIELDS`, and `work_history` was not reached by the topic
     # check, and both went to the model.
     normalized = text.replace("-", "_").replace(" ", "_")
-    if normalized in llm_router.PROTECTED_FIELDS or normalized in _PROTECTED_LABELS:
+    if normalized in PROTECTED_FIELDS or normalized in _PROTECTED_LABELS:
         return True
 
     # Only a single token falls through to the substring matcher, which is how
     # the ATS variants (`work_authorization_status`) are caught. Prose must not
     # reach it: "what salary expectation does this posting list?" contains a
     # field name and is a question about the posting.
-    return len(text.split()) == 1 and llm_router.is_protected(text)
+    return len(text.split()) == 1 and is_protected(text)
 
 
 def asks_for_a_protected_answer(question: str) -> bool:

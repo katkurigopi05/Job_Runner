@@ -2,6 +2,7 @@
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
+import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
 
 const now = "2026-01-15T12:00:00Z";
 const candidateId = "00000000-0000-4000-8000-000000000001";
@@ -74,6 +75,8 @@ const gapReply = {
   }],
 };
 const liveInterview = createLiveInterviewHandler(now);
+const interviewInsights = createInterviewInsightsHandler(liveInterview);
+liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -96,6 +99,7 @@ const server = createServer(async (req, res) => {
     rescorePending = false; crawlPending = false; crawlPaused = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
     liveInterview.reset();
+    interviewInsights.reset();
     calls = [];
     return json({ ok: true });
   }
@@ -109,6 +113,9 @@ const server = createServer(async (req, res) => {
   }
   if (key === "POST /__live-review-mode") {
     return json(liveInterview.setReviewMode(body));
+  }
+  if (key === "POST /__live-insights-mode") {
+    return json(interviewInsights.setMode(body));
   }
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
@@ -197,6 +204,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
+  if (interviewInsights.handle(req, url, body, json)) return;
   if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
   console.error(`Unexpected mock API request: ${key}`);
   json({ error: { code: "not_found", message: `No synthetic fixture for ${key}` } }, 404);

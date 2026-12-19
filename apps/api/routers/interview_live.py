@@ -51,7 +51,7 @@ from apps.api.routers.interview_live_guard import (
 from apps.api.routers.interview_live_guard import current_time as current_time
 from packages.core.enums import ErrorCode
 from packages.core.models_interview_live import InterviewLiveSession, InterviewLiveTurn
-from packages.interview.live import engine, notes, posting, store, vetted
+from packages.interview.live import engine, insights, notes, posting, store, vetted
 from packages.interview.live.contracts import (
     AnswerFinalize,
     CandidateTurn,
@@ -234,9 +234,14 @@ async def create_session(body: SessionCreate, db: SessionDep, now: NowDep) -> Se
     missing = await store.missing_reference(db, body)
     if missing is not None:
         raise ApiError(ErrorCode.INVALID_REQUEST, f"No such {missing}.")
-    row = store.new_session(body, engine.initial_level(body.difficulty), now)
-    db.add(row)
-    await db.commit()
+    personalized: tuple[str, ...] = ()
+    if body.mode == "mock" and body.interview_type != "salary_negotiation":
+        history = await store.insight_sessions(db, insights.WEAKNESS_SESSIONS)
+        if history:
+            personalized = insights.personalized(
+                history, await store.bank_answers(db), body.interview_type
+            )
+    row = await store.open_session(db, body, now, personalized=personalized)
     await posting.prepare(db, row.id)  # one Kaggle call, only with remote_ai and an application
     log.info(
         "interview_live_created",
@@ -334,7 +339,7 @@ async def get_report(
 
 
 async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list[Question]:
-    """Plan, résumé and project questions for the types that draw on them."""
+    """Questions from saved material, postings, and recent interview weaknesses."""
     config = store.config_of(row)
     sources = PERSONAL_SOURCES[config.interview_type]
     found: dict[str, list[Question]] = {}
@@ -347,7 +352,9 @@ async def _personal_questions(db: SessionDep, row: InterviewLiveSession) -> list
             candidate = resume.candidate_id if resume is not None else None
             found["project"] = project_questions(await store.project_names(db, candidate))
     personal = [q for source in sources for q in found.get(source, [])]
-    return posting.merged(row.memory or {}, config.interview_type, personal)
+    memory = row.memory or {}
+    personal.extend(insights.personalized_of(memory, config.interview_type))
+    return posting.merged(memory, config.interview_type, personal)
 
 
 def _history(turns: list[InterviewLiveTurn]) -> list[engine.AskedTurn]:
@@ -413,6 +420,7 @@ async def _plan(
     db: SessionDep, row: InterviewLiveSession, turns: list[InterviewLiveTurn], now: datetime
 ) -> engine.Planned:
     config = store.config_of(row)
+    practice = engine.practice_of(row.memory or {})
     planned = engine.plan_next(
         interview_type=config.interview_type,
         interviewer=config.interviewer,
@@ -420,8 +428,9 @@ async def _plan(
         memory=row.memory or {},
         remaining_s=engine.remaining(store.clock_of(row), config.duration_minutes, now),
         level=store.level_of(row.current_difficulty),
-        personal=await _personal_questions(db, row),
-        recent=await store.recent_asked(db, row),
+        personal=() if practice else await _personal_questions(db, row),
+        recent=() if practice else await store.recent_asked(db, row),
+        practice=practice,
     )
     if planned is None:
         raise ApiError(ErrorCode.INVALID_STATE, "The closing question has been answered.")
@@ -459,7 +468,8 @@ async def next_turn(
         pending = store.pending_question(turns)
         if pending is not None:
             return store.interviewer_turn(pending)
-        planned = await _plan(db, row, turns, now)
+        # For practice, choose from the latest asked turns under the row lock.
+        planned = None if (row.memory or {}).get("practice") else await _plan(db, row, turns, now)
         await db.commit()
         # A turn is inserted only under the row lock. Paused meanwhile is fine:
         # the turn waits as the pending question.
@@ -469,6 +479,8 @@ async def next_turn(
         if pending is not None:  # another worker asked first
             await db.commit()
             return store.interviewer_turn(pending)
+        if planned is None:
+            planned = await _plan(db, row, turns, now)
         seq = store.next_seq(turns)
         turn = _interviewer_row(row, seq, planned, now)
         db.add(turn)
