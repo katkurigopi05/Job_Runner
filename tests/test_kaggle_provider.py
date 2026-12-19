@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 
@@ -123,6 +124,33 @@ def serves(monkeypatch, kernel: Kernel) -> dict:
 
     monkeypatch.setattr(kaggle, "SessionConnection", connect)
     return seen
+
+
+async def test_metrics_opens_one_connection_per_sample_and_recovers(connection, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    opens = closes = 0
+
+    @asynccontextmanager
+    async def connect(_url, **_kwargs):
+        nonlocal opens, closes
+        opens += 1
+        if opens == 2:
+            # A handshake with no reply consumes the entire five-second sample budget.
+            await asyncio.Event().wait()
+        try:
+            yield Kernel(result={"queue": None, "gpus": []})
+        finally:
+            closes += 1
+
+    monkeypatch.setattr(kaggle, "SessionConnection", connect)
+    provider = kaggle.KaggleProvider(connection_file=connection)
+    assert await provider.metrics() is not None
+    assert (opens, closes) == (1, 1)
+    assert await provider.metrics() is None
+    assert (opens, closes) == (2, 1)
+    assert await provider.metrics() is not None
+    assert (opens, closes) == (3, 2)
 
 
 async def test_prompt_is_data_not_executable_code_and_history_is_off(

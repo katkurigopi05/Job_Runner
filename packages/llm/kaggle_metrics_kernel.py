@@ -10,7 +10,7 @@ import subprocess
 from time import monotonic
 from typing import Any
 
-# Both schedulers discard requests older than five minutes on the next reap.
+# Both schedulers discard requests waiting five minutes on the next reap.
 REQUEST_TTL_S = 300
 
 

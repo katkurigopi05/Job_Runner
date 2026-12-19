@@ -13,7 +13,10 @@ import json
 import urllib.request
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from threading import Event
+from contextlib import closing, suppress
+from http.client import HTTPConnection
+from socket import SHUT_RDWR, socket
+from threading import Event, Lock
 from time import monotonic
 from typing import Any, Protocol
 from uuid import UUID
@@ -33,11 +36,38 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
+HELPER_REVISION = 1
 MAX_REQUESTS = 32
 RESULT_TTL = 60.0
 REQUEST_TTL = 300.0
 HTTP_TIMEOUT = 300.0
 HEALTH_TIMEOUT = 5.0
+
+
+class Cancellation(Event):
+    """Interrupt blocking HTTP reads, including the wait for response headers."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = Lock()
+        self._socket: socket | None = None
+
+    def set_socket(self, connection: socket | None) -> None:
+        with self._lock:
+            self._socket = connection
+            if self.is_set():
+                self._shutdown()
+
+    def set(self) -> None:
+        with self._lock:
+            super().set()
+            self._shutdown()
+
+    def _shutdown(self) -> None:
+        if self._socket is not None:
+            # The peer or the stream may already have closed.
+            with suppress(OSError):
+                self._socket.shutdown(SHUT_RDWR)
 
 
 class Server(Protocol):
@@ -46,7 +76,7 @@ class Server(Protocol):
     def post(self, path: str, body: dict[str, Any], timeout: float = ...) -> dict[str, Any]: ...
 
     def stream(
-        self, path: str, body: dict[str, Any], cancelled: Event
+        self, path: str, body: dict[str, Any], cancelled: Cancellation
     ) -> Iterator[dict[str, Any]]: ...
 
 
@@ -54,6 +84,7 @@ class LoopbackServer:
     """llama-server on 127.0.0.1 inside the kernel's machine."""
 
     def __init__(self, port: int) -> None:
+        self.port = port
         self.base = f"http://127.0.0.1:{port}"
 
     def _request(self, path: str, body: dict[str, Any]) -> urllib.request.Request:
@@ -73,15 +104,31 @@ class LoopbackServer:
             data: dict[str, Any] = json.loads(response.read())
         return data
 
-    def stream(self, path: str, body: dict[str, Any], cancelled: Event) -> Iterator[dict[str, Any]]:
-        # Leaving the `with` closes the connection, and llama-server cancels the task.
-        with urllib.request.urlopen(self._request(path, body), timeout=HTTP_TIMEOUT) as response:
-            for raw in response:
+    def stream(
+        self, path: str, body: dict[str, Any], cancelled: Cancellation
+    ) -> Iterator[dict[str, Any]]:
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=HTTP_TIMEOUT)) as connection:
+            if cancelled.is_set():
+                return
+            connection.connect()
+            cancelled.set_socket(connection.sock)
+            try:
                 if cancelled.is_set():
                     return
-                line = raw.decode("utf-8", errors="replace").strip()
-                if line.startswith("data: "):
-                    yield json.loads(line[6:])
+                connection.request(
+                    "POST", path, json.dumps(body).encode(), {"Content-Type": "application/json"}
+                )
+                with connection.getresponse() as response:
+                    if response.status != 200:
+                        return
+                    for raw in response:
+                        if cancelled.is_set():
+                            return
+                        line = raw.decode("utf-8", errors="replace").strip()
+                        if line.startswith("data: "):
+                            yield json.loads(line[6:])
+            finally:
+                cancelled.set_socket(None)
 
 
 class Request:
@@ -92,7 +139,7 @@ class Request:
         self.budget = budget
         self.temperature = temperature
         self.created = monotonic()
-        self.cancelled = Event()
+        self.cancelled = Cancellation()
         self.future: Future[dict[str, Any]] | None = None
         self.response: dict[str, Any] | None = None
         self.finished: float | None = None
@@ -141,7 +188,7 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
         )
     except Exception:
         # A server error may quote the prompt. Return a fixed status.
-        return _result("error")
+        return _result("cancelled" if request.cancelled.is_set() else "error")
 
 
 class Agents:
@@ -216,10 +263,11 @@ class Agents:
         for request in done:
             self._collect(request, now)
         self.running = tuple(r for r in self.running if r not in done)
-        for key, queued in list(self.requests.items()):
-            expired = queued.finished is not None and now - queued.finished > RESULT_TTL
-            if expired or now - queued.created > REQUEST_TTL:
-                queued.cancelled.set()
+        for key, request in list(self.requests.items()):
+            expired = request.finished is not None and now - request.finished > RESULT_TTL
+            waited_too_long = request.future is None and now - request.created >= REQUEST_TTL
+            if expired or waited_too_long:
+                request.cancelled.set()
                 del self.requests[key]
 
     def _run(self) -> None:
@@ -322,6 +370,7 @@ def install(identity: dict[str, Any], server: Server | None = None) -> Callable[
             "model_sha256": MODEL_SHA256,
             "engram_sha256": ENGRAM_SHA256,
             "agent_slots": SERVER_SLOTS,
+            "helper_revision": HELPER_REVISION,
         }
 
     complete.jobrunner_health = health  # type: ignore[attr-defined]

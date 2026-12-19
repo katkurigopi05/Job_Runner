@@ -27,7 +27,15 @@ interface Snapshot {
   gpus: GpuMetrics[];
 }
 
+interface SamplingState {
+  model: string | null;
+  lastGood?: { snapshot: Snapshot; receivedAt: number };
+  failures: number;
+}
+
 const REFRESH_MS = 5000;
+const FETCH_TIMEOUT_MS = 7000;
+const UNAVAILABLE_AFTER = 3;
 const number = new Intl.NumberFormat();
 const gib = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
@@ -49,64 +57,106 @@ export function KaggleTelemetry({
   slots: number;
   contextTokens: number | null;
 }) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>();
+  const [state, setState] = useState<SamplingState>();
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let active: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     async function sample() {
-      if (document.visibilityState === "visible") {
-        try {
-          const response = await fetch("/api/chat/kaggle/metrics", {
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          const body: Snapshot | null = response.ok ? await response.json() : null;
-          if (!controller.signal.aborted) setSnapshot(body?.model === model ? body : null);
-        } catch {
-          if (!controller.signal.aborted) setSnapshot(null);
+      if (document.visibilityState !== "visible") return;
+      const controller = new AbortController();
+      active = controller;
+      const deadline = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      let lastGood: SamplingState["lastGood"];
+      try {
+        const response = await fetch("/api/chat/kaggle/metrics", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const snapshot: Snapshot | null = response.ok ? await response.json() : null;
+        if (snapshot && snapshot.model === model && !controller.signal.aborted) {
+          lastGood = { snapshot, receivedAt: Date.now() };
         }
+      } catch {
+        // Transport errors and timeouts both count as missed samples.
+      } finally {
+        clearTimeout(deadline);
       }
-      if (!controller.signal.aborted) timer = setTimeout(() => void sample(), REFRESH_MS);
+      if (active !== controller) return;
+      active = undefined;
+      setState((previous) => {
+        const current = previous?.model === model ? previous : undefined;
+        return {
+          model,
+          lastGood: lastGood ?? current?.lastGood,
+          failures: lastGood ? 0 : (current?.failures ?? 0) + 1,
+        };
+      });
+      timer = setTimeout(() => void sample(), REFRESH_MS);
     }
-    timer = setTimeout(() => void sample(), 0);
-    return () => {
-      controller.abort();
+
+    function stopSampling() {
       clearTimeout(timer);
+      active?.abort();
+      active = undefined;
+    }
+
+    function visibilityChanged() {
+      stopSampling();
+      setNow(Date.now());
+      void sample();
+    }
+
+    timer = setTimeout(() => void sample(), 0);
+    const ageTimer = setInterval(() => setNow(Date.now()), 1000);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    return () => {
+      stopSampling();
+      clearInterval(ageTimer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [model]);
 
+  const current = state?.model === model ? state : undefined;
+  const lastGood = current?.lastGood;
+  const snapshot = lastGood?.snapshot;
   const queue = snapshot?.queue;
-  const reserved = queue ? number.format(queue.reserved_context_tokens) : "—";
+  const unavailable = (current?.failures ?? 0) >= UNAVAILABLE_AFTER;
   const limit = contextTokens ? number.format(contextTokens) : null;
   return (
     <section aria-label="Kaggle live metrics" className="space-y-2 rounded-lg border border-rule p-2.5 text-xs">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="font-medium text-ink">Live GPU &amp; inference</h3>
         <p className="text-ink-soft">
-          {snapshot ? (
-            <>Updated <time dateTime={snapshot.sampled_at}>{new Date(snapshot.sampled_at).toLocaleTimeString()}</time></>
-          ) : snapshot === undefined ? "Waiting for first sample…" : "Live sample unavailable"}
+          {unavailable && "Live sample unavailable"}
+          {unavailable && lastGood && " · "}
+          {lastGood ? (
+            <time dateTime={lastGood.snapshot.sampled_at}>
+              Last updated {Math.max(0, Math.floor((now - lastGood.receivedAt) / 1000))} s ago
+            </time>
+          ) : !unavailable && "Waiting for first sample…"}
         </p>
       </div>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div className="rounded-md bg-paper px-2 py-1.5">
           <dt className="text-ink-soft">Active requests</dt>
           <dd className="font-medium tabular-nums text-ink">
-            {queue?.active_requests ?? "—"}{slots > 0 ? ` / ${slots} slots` : ""}
+            {queue ? `${queue.active_requests}${slots > 0 ? ` / ${slots} slots` : ""}` : "not reported"}
           </dd>
           {queue && <dd className="text-ink-soft">{queue.active_chat} chat · {queue.active_resume} résumé</dd>}
         </div>
         <div className="rounded-md bg-paper px-2 py-1.5">
           <dt className="text-ink-soft">Queued requests</dt>
-          <dd className="font-medium tabular-nums text-ink">{queue?.queued_requests ?? "—"}</dd>
+          <dd className="font-medium tabular-nums text-ink">{queue?.queued_requests ?? "not reported"}</dd>
           {queue?.oldest_queue_ms != null && (
             <dd className="text-ink-soft">Oldest waiting {(queue.oldest_queue_ms / 1000).toFixed(1)} s</dd>
           )}
         </div>
         <div className="col-span-2 rounded-md bg-paper px-2 py-1.5 sm:col-span-1">
           <dt className="text-ink-soft">Context reserved</dt>
-          <dd className="font-medium tabular-nums text-ink">{reserved} tokens</dd>
+          <dd className="font-medium tabular-nums text-ink">{queue ? `${number.format(queue.reserved_context_tokens)} tokens` : "not reported"}</dd>
           {limit && (
             <dd className="text-ink-soft">
               {limit} {snapshot ? (snapshot.shared_context ? "shared token limit" : "token limit per request") : "token capacity"}
