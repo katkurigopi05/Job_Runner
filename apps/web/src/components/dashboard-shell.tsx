@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/review", label: "Review", icon: "review" },
   { href: "/finish", label: "Finish", icon: "finish" },
   { href: "/matches", label: "Matches", icon: "matches", group: "Postings" },
+  { href: "/companies", label: "Companies", icon: "matches" },
   { href: "/swipe", label: "Rate", icon: "rate" },
   { href: "/label", label: "Grade", icon: "grade" },
   { href: "/ranking", label: "Ranking", icon: "ranking" },

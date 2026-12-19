@@ -1073,6 +1073,27 @@ export interface PostingAts {
   findings: AtsFinding[];
 }
 
+export interface CompanySummary {
+  id: string;
+  name: string;
+  domain: string | null;
+  careers_url: string | null;
+}
+
+export interface CompanyCareers extends CompanySummary {
+  correction: {
+    id: string;
+    candidate_url: string;
+    status: "pending" | "verified" | "failed";
+    error: { code: string; message: string } | null;
+  } | null;
+}
+
+export interface CompanyList {
+  items: CompanySummary[];
+  next_offset: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -1273,6 +1294,15 @@ export const api = {
   rescoreStatus: () => request<RescoreStatus>("/matches/rescore"),
   health: () => request<Health>("/health"),
   crawlStatus: () => request<CrawlStatus>("/crawl/status"),
+  companies: (q: string, offset: number, signal?: AbortSignal) =>
+    request<CompanyList>(`/companies?${new URLSearchParams({ q, offset: String(offset) })}`, { signal }),
+  companyCareers: (id: string, signal?: AbortSignal) =>
+    request<CompanyCareers>(`/companies/${id}`, { signal }),
+  submitCareersUrl: (id: string, careers_url: string) =>
+    request<CompanyCareers>(`/companies/${id}/careers-url`, {
+      method: "PATCH",
+      body: JSON.stringify({ careers_url }),
+    }),
   discoveryStatus: () => request<DiscoveryStatus>("/companies/status"),
   setupStatus: () => request<SetupStatus>("/setup/status"),
   registrySync: (dryRun: boolean) =>
