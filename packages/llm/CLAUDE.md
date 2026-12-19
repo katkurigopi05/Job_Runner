@@ -33,11 +33,15 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   every running prompt and answer budget fits in the context together. A
   request that does not fit waits at the head of the queue, and chat still
   goes first.
-- **Setup reloads an older helper** (`kaggle_setup._current`). Setup used to
-  stop at "ready", so a session that already had Qwen4 loaded kept the
-  one-slot helper after the four-slot change merged. A Qwen4 helper whose
-  slot count differs from this checkout's is now started again. That
-  restarts llama-server with the new arguments and installs the new helper.
+- **Setup reloads an older helper** (`kaggle_setup._current`). Qwen4 health
+  reports the slot count and `helper_revision`. Setup reloads the helper if
+  either differs from this checkout or the revision is missing. Bump
+  `HELPER_REVISION` in `scripts/kaggle_qwen4_helper.py` when changing deployed
+  helper behavior. The runtime reuses llama-server when its arguments match.
+- **Qwen4 queue expiry and cancellation.** The five-minute request TTL
+  applies while waiting for admission. Running requests use the HTTP
+  timeout. Explicit cancellation shuts down the completion socket even
+  during prompt processing, and the reservation ends as the worker exits.
 - **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.

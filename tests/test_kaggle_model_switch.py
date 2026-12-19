@@ -42,6 +42,7 @@ def report(model: str, **changes) -> dict:
         "model_sha256": kaggle.QWEN4_SHA256 if model == QWEN4 else kaggle.QWEN38_SHA256,
         **({"engram_sha256": kaggle.QWEN4_ENGRAM_SHA256} if model == QWEN4 else {}),
         "agent_slots": 1 if model == QWEN4 else 3,
+        **({"helper_revision": helper4_module.HELPER_REVISION} if model == QWEN4 else {}),
         **changes,
     }
 
@@ -93,6 +94,7 @@ async def test_chosen_qwen4_answers_when_its_helper_is_ready(monkeypatch):
     status = await chosen.health()
     assert status.state == "ready" and status.model == chosen.model == QWEN4
     assert status.context_tokens == 131072 and status.agent_slots == 1
+    assert status.helper_revision == helper4_module.HELPER_REVISION
     assert kaggle.MODEL_LABELS[QWEN4] in status.detail
 
 
@@ -189,6 +191,13 @@ def fake_kernel(monkeypatch, session, *, fail: str | None = None):
                 model=self.model if ready else None,
                 detail="Ready" if ready else "Not ready",
                 agent_slots=(qwen4_slots(k) if self.model == QWEN4 else 3) if ready else 0,
+                helper_revision=(
+                    helper4_module.HELPER_REVISION
+                    if ready and self.model == QWEN4 and k.get("helper4") is True
+                    else 0
+                    if k.get("helper4") == "old-revision"
+                    else None
+                ),
             )
 
     def qwen4_slots(k) -> int:
@@ -269,9 +278,11 @@ async def test_a_ready_qwen4_is_left_alone(saved_file, monkeypatch):
     assert events == []
 
 
-async def test_a_ready_qwen4_with_an_older_helper_is_started_again(saved_file, monkeypatch):
-    """Setup returned at "ready", so a session kept the one-slot helper after #417."""
-    session = FakeSession({SAVED: {"qwen4_model": True, "helper4": "old"}})
+@pytest.mark.parametrize("old_helper", ["old", "unversioned", "old-revision"])
+async def test_a_ready_qwen4_with_an_older_helper_is_started_again(
+    saved_file, monkeypatch, old_helper
+):
+    session = FakeSession({SAVED: {"qwen4_model": True, "helper4": old_helper}})
     events = fake_kernel(monkeypatch, session)
     assert await load(session, saved_file, QWEN4) == "ready"
     assert events == ["fetch4", "start4", "helper4"]

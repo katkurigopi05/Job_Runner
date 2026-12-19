@@ -1,7 +1,6 @@
 """The Qwen4 notebook helper: identity, prompt budget, queue and cancellation.
 
-A fake llama-server stands in for the one on the kernel's loopback; nothing
-here opens a socket or loads a model.
+Fake llama-server responses exercise the helper without loading a model.
 """
 
 from __future__ import annotations
@@ -9,11 +8,14 @@ from __future__ import annotations
 import json
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from packages.llm import kaggle
+from packages.llm.kaggle_metrics_kernel import queue_snapshot
 from scripts import kaggle_qwen4_helper as helper
 
 IDENTITY = {
@@ -162,6 +164,7 @@ def test_health_reports_identity_without_generating():
         "model_sha256": kaggle.QWEN4_SHA256,
         "engram_sha256": kaggle.QWEN4_ENGRAM_SHA256,
         "agent_slots": helper.SERVER_SLOTS,
+        "helper_revision": helper.HELPER_REVISION,
     }
     assert fake.completions == []
     fake.healthy = False
@@ -222,6 +225,95 @@ def test_cancel_stops_the_stream_and_frees_the_queue():
         complete.poll(str(uuid4()))
         time.sleep(0.01)
     assert not complete.busy()
+
+
+def test_cancel_releases_context_before_first_http_byte():
+    processing = threading.Event()
+    disconnected = threading.Event()
+    release = threading.Event()
+
+    class CompletionHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if len(body["prompt"]) > 1:
+                processing.set()
+                self.connection.settimeout(0.05)
+                while not release.is_set():
+                    try:
+                        if not self.connection.recv(1):
+                            disconnected.set()
+                            return
+                    except TimeoutError:
+                        continue
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'data: {"content":"ok","stop":true}\n')
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), CompletionHandler) as http:
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        agents = helper.Agents(helper.LoopbackServer(http.server_port))
+        first, second = str(uuid4()), str(uuid4())
+        try:
+            agents.requests[first] = helper.Request(
+                "assistant", [0] * (helper.CONTEXT_TOKENS - 1), 1, 0
+            )
+            assert json.loads(agents.poll(first))["status"] == "pending"
+            assert processing.wait(2)
+            agents.requests[second] = helper.Request("assistant", [1], 1, 0)
+            assert json.loads(agents.poll(second))["status"] == "pending"
+            sensor = SimpleNamespace(submit=agents.submit)
+            before = queue_snapshot(sensor)
+            assert before["reserved_context_tokens"] == helper.CONTEXT_TOKENS
+
+            started_at = time.monotonic()
+            assert json.loads(agents.cancel(first))["status"] == "cancelled"
+            after = None
+            while time.monotonic() - started_at < 1:
+                result = json.loads(agents.poll(second))["status"]
+                if result == "ok":
+                    after = queue_snapshot(sensor)
+                    break
+                time.sleep(0.01)
+            elapsed = time.monotonic() - started_at
+            current = queue_snapshot(sensor)
+            print(f"cancel after {elapsed:.3f}s: {before} -> {current}; queued result: {result}")
+            assert after is not None, f"queued request still {result} at {elapsed:.3f}s: {current}"
+            assert after["reserved_context_tokens"] == 0
+            assert disconnected.is_set()
+        finally:
+            release.set()
+            agents.pool.shutdown()
+            http.shutdown()
+            thread.join()
+
+
+def test_queue_ttl_expires_waiting_requests_but_keeps_running_requests():
+    fake = FakeServer(prompt_tokens=helper.CONTEXT_TOKENS - 1)
+    fake.release.clear()
+    agents = helper.Agents(fake)
+    first, second = str(uuid4()), str(uuid4())
+    message = payload(max_tokens=1)
+    try:
+        assert json.loads(agents.submit(first, message))["status"] == "pending"
+        assert json.loads(agents.submit(second, message))["status"] == "pending"
+        running, waiting = agents.requests[first], agents.requests[second]
+        running.created -= helper.REQUEST_TTL + 1
+        waiting.created -= helper.REQUEST_TTL + 1
+
+        assert json.loads(agents.poll(second))["status"] == "expired"
+        assert waiting.future is None
+        assert json.loads(agents.poll(first))["status"] == "pending"
+        assert not running.cancelled.is_set()
+        fake.release.set()
+        assert wait_for(agents, first)["status"] == "ok"
+    finally:
+        fake.release.set()
+        agents.pool.shutdown()
 
 
 def started(fake: FakeServer, count: int) -> list[str]:
