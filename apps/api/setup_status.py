@@ -191,9 +191,30 @@ def _describe(view: WorkerView) -> str:
 
 async def search_allowance_item(session: AsyncSession, now: datetime) -> SetupItemOut:
     """Brave's and Tavily's free monthly credits, used and remaining (CLAUDE.md §11)."""
+    from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
+
     from packages.core import search_allowance
 
-    counts = await search_allowance.usage(session, now=now)
+    try:
+        counts = await search_allowance.usage(session, now=now)
+    except SQLAlchemyError as exc:
+        is_undefined_table = (
+            isinstance(exc, ProgrammingError)
+            and exc.orig is not None
+            and getattr(exc.orig, "pgcode", None) == "42P01"
+        )
+        if is_undefined_table:
+            detail = "The search_usage table does not exist yet; run `make migrate`."
+        else:
+            detail = "Could not check the search allowance."
+        return SetupItemOut(
+            key="search_allowance",
+            title="Web search allowance",
+            group="tools",
+            state="unknown",
+            detail=detail,
+            facts={},
+        )
     facts: dict[str, str | int | float | bool | None] = {"month": counts[0].month}
     for count in counts:
         facts[f"{count.provider}_used"] = count.used
