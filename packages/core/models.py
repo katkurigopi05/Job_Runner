@@ -367,6 +367,8 @@ class Posting(Base):
     country_code: Mapped[str | None] = mapped_column(String(2))
     state_code: Mapped[str | None] = mapped_column(String(2))
     is_remote: Mapped[bool | None] = mapped_column(Boolean)
+    work_arrangement: Mapped[str | None] = mapped_column(String(20))
+    employment_type: Mapped[str | None] = mapped_column(String(20))
     locations_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     location_version: Mapped[int | None] = mapped_column(Integer)
     #: Original list label, such as "6 Locations", when details resolve it.

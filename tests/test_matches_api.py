@@ -639,3 +639,126 @@ async def test_a_posting_with_no_years_requirement_carries_null(
     """
     rows = (await client.get("/matches", params={"profile_id": experience_feed})).json()
     assert rows[2]["experience"] is None
+
+
+async def test_posting_evidence_filters(client, worker_session, complete_candidate):
+    from packages.core.models import Company
+
+    profile_id = uuid.UUID(complete_candidate["profile_id"])
+
+    company = Company(name="Acme", ats_type="greenhouse")
+    worker_session.add(company)
+    await worker_session.flush()
+    rows = [
+        ("unknown", None, None, False),
+        ("greenhouse", "unmapped", "unmapped", None),
+        ("lever", "hybrid", "part_time", False),
+        ("ashby", "onsite", "internship", False),
+        ("ashby", "remote", "contract", True),
+        ("ashby", None, "full_time", True),
+        (None, None, None, None),
+    ]
+    for index, (source, arrangement, employment, remote) in enumerate(rows):
+        posting = Posting(
+            title=f"Posting {index}",
+            url=f"https://example.com/{index}",
+            company_id=company.id,
+            ats_type=source,
+            work_arrangement=arrangement,
+            employment_type=employment,
+            is_remote=remote,
+        )
+        worker_session.add(posting)
+        await worker_session.flush()
+        worker_session.add(
+            Match(
+                profile_id=profile_id,
+                posting_id=posting.id,
+                score=0.9 - index / 10,
+                reasons_json={},
+            )
+        )
+    await worker_session.commit()
+
+    for filters, expected in [
+        ({}, list(range(len(rows)))),
+        ({"work_arrangement": "remote"}, [4, 5]),
+        ({"work_arrangement": "hybrid"}, [2]),
+        ({"work_arrangement": "onsite"}, [3]),
+        ({"employment_type": "part_time"}, [2]),
+        ({"employment_type": "internship"}, [3]),
+        ({"employment_type": "contract"}, [4]),
+        ({"employment_type": "full_time"}, [5]),
+        ({"source": "ashby"}, [3, 4, 5]),
+        ({"source": "greenhouse"}, [1]),
+        (
+            {
+                "source": "ashby",
+                "work_arrangement": "remote",
+                "employment_type": "full_time",
+                "remote": "true",
+                "limit": 1,
+            },
+            [5],
+        ),
+        ({"source": "ashby", "work_arrangement": "remote", "remote": "false"}, []),
+    ]:
+        assert await _titles(client, str(profile_id), **filters) == [
+            f"Posting {index}" for index in expected
+        ]
+
+
+async def test_my_matches_ids_agree_with_api(
+    client, worker_session, complete_candidate, monkeypatch
+):
+    from httpx import ASGITransport
+
+    from apps.api.main import app
+    from apps.mcp import server as mcp_server
+    from apps.mcp.client import JobrunnerClient
+    from tests.test_mcp import call
+
+    profile_id = complete_candidate["profile_id"]
+    for index, source in enumerate(["lever", "ashby"]):
+        posting = Posting(
+            title=f"Remote Engineer {index}",
+            url=f"https://example.com/{index}",
+            ats_type=source,
+            work_arrangement="remote",
+            employment_type="contract",
+        )
+        worker_session.add(posting)
+        await worker_session.flush()
+        worker_session.add(
+            Match(
+                profile_id=uuid.UUID(profile_id),
+                posting_id=posting.id,
+                score=0.9,
+                reasons_json={},
+            )
+        )
+    await worker_session.commit()
+    bound = JobrunnerClient(
+        base_url="http://localhost", transport=ASGITransport(app=app, client=("127.0.0.1", 1))
+    )
+    monkeypatch.setattr(mcp_server, "_client", bound)
+    options = {
+        "profile_id": profile_id,
+        "work_arrangement": "remote",
+        "employment_type": "contract",
+        "source": "ashby",
+        "limit": 5,
+    }
+    response = await client.get("/matches", params=options)
+    assert response.status_code == 200
+    payload = await call("my_matches", **options)
+    [api_row] = response.json()
+    assert [entry["id"] for entry in payload["matches"]] == [api_row["id"]]
+
+
+@pytest.mark.parametrize("key", ["work_arrangement", "employment_type", "source"])
+@pytest.mark.parametrize("value", ["", "unknown"])
+async def test_invalid_posting_evidence_filter(client, key, value):
+    response = await client.get("/matches", params={key: value})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"

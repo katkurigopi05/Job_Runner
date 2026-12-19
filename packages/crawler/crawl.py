@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
-from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for
+from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher, content_hash
 
 if TYPE_CHECKING:
@@ -239,6 +239,7 @@ async def _store(
     now: datetime | None = None,
     max_age_days: int | None = None,
     us_only: bool | None = None,
+    partial: bool = False,
 ) -> StoreResult:
     """Upsert a board's postings in one statement, returning what changed.
 
@@ -258,7 +259,8 @@ async def _store(
 
     **The read is narrow.** Classifying used to load whole `Posting` objects
     for the company, including `description_raw` and a 384-dimension vector
-    per row, to compare a hash. Only four small columns are needed.
+    per row, to compare a hash. The posting identifiers and small change-tracking
+    fields suffice.
     """
     current = now or datetime.now(UTC)
     result = StoreResult()
@@ -281,14 +283,35 @@ async def _store(
         )
     extracted = list(deduped.values())
 
-    # Four columns, on the new `company_id` index. The embeddings and
+    # The lookup uses the `company_id` index. The embeddings and
     # descriptions this used to pull back were never looked at.
     rows = await session.execute(
-        select(Posting.id, Posting.external_id, Posting.content_hash, Posting.closed_at).where(
-            Posting.company_id == company.id
-        )
+        select(
+            Posting.id,
+            Posting.external_id,
+            Posting.content_hash,
+            Posting.closed_at,
+            Posting.work_arrangement,
+            Posting.employment_type,
+        ).where(Posting.company_id == company.id)
     )
     existing = {row.external_id: row for row in rows if row.external_id}
+    if partial:
+        for index, item in enumerate(extracted):
+            if (held_row := existing.get(item.external_id)) is None:
+                continue
+            carried = item.model_copy(
+                update={
+                    "work_arrangement": item.work_arrangement or held_row.work_arrangement,
+                    "employment_type": item.employment_type or held_row.employment_type,
+                }
+            )
+            if (carried.work_arrangement, carried.employment_type) != (
+                item.work_arrangement,
+                item.employment_type,
+            ):
+                carried.content_hash = posting_hash(carried)
+                extracted[index] = carried
 
     # A listing recorded as another listing of a posting is not stored again
     # (owner, 2026-12-07: one row per post). It is noted as still listed, so the
@@ -419,6 +442,8 @@ async def _store(
         {
             "company_id": company.id,
             "ats_type": item.ats_type,
+            "work_arrangement": item.work_arrangement,
+            "employment_type": item.employment_type,
             "external_id": item.external_id,
             "url": item.url,
             "title": item.title,
@@ -602,6 +627,8 @@ def _upsert_statement(values: list[dict[str, object]]) -> Any:
                     "location_version",
                 )
             },
+            "work_arrangement": statement.excluded.work_arrangement,
+            "employment_type": statement.excluded.employment_type,
             "content_hash": statement.excluded.content_hash,
             # A board that stops reporting a date must not erase the one we
             # already have; `published_at` is the only evidence that
@@ -933,6 +960,8 @@ async def _poll_paged(
                         Posting.location,
                         Posting.listed_location,
                         Posting.locations_json,
+                        Posting.work_arrangement,
+                        Posting.employment_type,
                         Posting.description_raw,
                         Posting.published_at,
                     ).where(Posting.company_id == company.id)
@@ -949,6 +978,8 @@ async def _poll_paged(
                     description_raw=row.description_raw,
                     published_at=row.published_at,
                     ats_type=seed.ats,
+                    work_arrangement=row.work_arrangement,
+                    employment_type=row.employment_type,
                 )
                 for row in rows
                 if row.external_id is not None
@@ -993,7 +1024,9 @@ async def _poll_paged(
         return result
 
     seen_at = datetime.now(UTC)
-    stored = await _store(session, company, pages.postings, now=seen_at)
+    stored = await _store(
+        session, company, pages.postings, now=seen_at, partial=pages.partial or pages.truncated
+    )
     result.new_postings = len(stored.new)
     result.updated_postings = len(stored.updated)
     result.reopened_postings = len(stored.reopened)

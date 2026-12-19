@@ -108,6 +108,13 @@ async def hydrate(
         )
         if prior is not None and item.published_at is None:
             item.published_at = prior.published_at
+        if prior is not None:
+            # An unfetched detail is only partial evidence. A reader that
+            # supplied the field on the listing may already have cleared it.
+            if "work_arrangement" not in item.model_fields_set:
+                item.work_arrangement = prior.work_arrangement
+            if "employment_type" not in item.model_fields_set:
+                item.employment_type = prior.employment_type
         if same and prior is not None and prior.description_raw:
             item.description_raw = prior.description_raw
             item.location = prior.location
@@ -152,6 +159,8 @@ async def hydrate(
             item.source_locations = hydrated.source_locations
             item.description_raw = hydrated.description_raw
             item.published_at = hydrated.published_at
+            item.work_arrangement = hydrated.work_arrangement
+            item.employment_type = hydrated.employment_type
             item.content_hash = hydrated.content_hash
         if was_cached:
             cursor = item.external_id

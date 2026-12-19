@@ -14,8 +14,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import defer
@@ -39,6 +40,7 @@ from packages.core.schemas import (
     MatchSummaryOut,
     ProjectCoverageOut,
 )
+from packages.core.schemas_search import MatchFeedFilterQuery
 from packages.matching import project_coverage
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.keywords import find as find_keyword
@@ -157,6 +159,7 @@ MIN_DECISIONS_TO_SUGGEST = 10
 @router.get("", response_model=list[MatchOut])
 async def list_matches(
     session: SessionDep,
+    feed_filters: Annotated[MatchFeedFilterQuery, Depends()],
     profile_id: uuid.UUID | None = None,
     min_score: float = Query(default=0.0, ge=0.0, le=1.0),
     include_applied: bool = True,
@@ -221,6 +224,9 @@ async def list_matches(
         role=_one_of(role, ROLE_FILTERS, "role") if role else None,
         locations=tuple(loc.strip() for loc in locations.split(",") if loc.strip()),
         remote=remote,
+        work_arrangement=feed_filters.work_arrangement,
+        employment_type=feed_filters.employment_type,
+        source=feed_filters.source,
         min_seniority=min_seniority,
         max_seniority=max_seniority,
         posted_within_days=posted_within_days,

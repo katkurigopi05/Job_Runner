@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from packages.core.models import Posting
+from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.eligibility import Sponsorship
 from packages.matching.keywords import Hit
 from packages.matching.keywords import find_all as find_keywords
@@ -93,6 +94,9 @@ class SearchFilters:
     locations: tuple[str, ...] = ()
     #: True keeps only remote, False keeps only non-remote, None keeps both.
     remote: bool | None = None
+    work_arrangement: WorkArrangement | None = None
+    employment_type: EmploymentType | None = None
+    source: PostingSource | None = None
     #: Lowest and highest acceptable rungs of SENIORITY_ORDER.
     min_seniority: str | None = None
     max_seniority: str | None = None
@@ -382,6 +386,16 @@ def matches(posting: Posting, filters: SearchFilters) -> FilterVerdict:
 
     if filters.remote is not None and is_remote(posting) is not filters.remote:
         reasons.append("remote only" if filters.remote else "on-site only")
+
+    arrangement = posting.work_arrangement
+    if arrangement is None and posting.is_remote is True:
+        arrangement = "remote"
+    if filters.work_arrangement is not None and arrangement != filters.work_arrangement:
+        reasons.append("work arrangement does not match")
+    if filters.employment_type is not None and posting.employment_type != filters.employment_type:
+        reasons.append("employment type does not match")
+    if filters.source is not None and posting.ats_type != filters.source:
+        reasons.append("posting source does not match")
 
     # Only consulted against these two bounds, so with neither set there is
     # nothing to compare it to and no reason to spend the scan.
