@@ -641,7 +641,9 @@ class SiteReading:
         return "no_website"
 
 
-async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
+async def from_url(
+    url: str, fetcher: PoliteFetcher, *, follow_guessed_paths: bool = True
+) -> SiteReading:
     """`(vendor, slug)` for a URL the owner supplied, or why there is none.
 
     Two shapes arrive in a company list, and they need different handling.
@@ -682,7 +684,11 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
     if not response.ok:
         return SiteReading(unreachable=f"HTTP {response.status}")
 
-    home = _read_page(response.text, response.url)
+    base = response.final_url or response.url
+    redirected_board = board_root(base)
+    if redirected_board:
+        return SiteReading(board=redirected_board, read=True, careers_page=base)
+    home = _read_page(response.text, base)
     if home.board:
         return SiteReading(board=home.board, read=True)
     named, network = home.named, home.network
@@ -698,8 +704,8 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
     # between resolving a company from evidence and falling back to guessing a
     # slug from its name. A site that links no careers page at all often has
     # one at the usual address, so those are tried, in order, until one exists.
-    links = careers_links(response.text, url)[:MAX_CAREERS_HOPS]
-    usual = not links and careers_page is None
+    links = careers_links(response.text, base)[:MAX_CAREERS_HOPS]
+    usual = follow_guessed_paths and not links and careers_page is None
     candidates = [urljoin(response.url, path) for path in COMMON_CAREERS_PATHS] if usual else links
     tried: list[str] = []
     hop_blocked: str | None = None
@@ -719,7 +725,11 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
             continue
         if not page.ok:
             continue
-        said = _read_page(page.text, url)
+        page_url = page.final_url or page.url
+        linked_board = board_root(page_url)
+        if linked_board:
+            return SiteReading(board=linked_board, read=True, careers_page=page_url)
+        said = _read_page(page.text, page_url)
         if said.board:
             log.info("board_found_via_careers_link", company_page=url, careers_page=link)
             return SiteReading(board=said.board, read=True, careers_page=page.url)

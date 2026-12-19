@@ -131,10 +131,14 @@ class CrawlReport:
 
 async def upsert_company(session: AsyncSession, seed: CompanySeed) -> Company:
     """Find or create the Company row for a seed entry."""
-    company = await session.scalar(select(Company).where(Company.name == seed.name))
+    company = await session.scalar(
+        select(Company).where(Company.name == seed.name).with_for_update()
+    )
     if company is None:
         company = Company(name=seed.name)
         session.add(company)
+    elif company.source_evidence.get("method") == "careers_correction":
+        return company
 
     company.domain = seed.domain
     company.careers_url = seed.careers_url
@@ -788,22 +792,33 @@ async def _close_missing(
     return cast("CursorResult[Any]", closed).rowcount or 0, False
 
 
+class CrawlBoardChanged(Exception):
+    """The registry changed while this worker fetched the old board."""
+
+
 async def _poll_company(
     session: AsyncSession,
     seed: CompanySeed,
     fetcher: PoliteFetcher,
     *,
     force: bool = False,
+    company: Company | None = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """Poll one company. Does not commit."""
     result = CompanyResult(company=seed.name)
+    if company is None:
+        if extractor_for(seed.ats) is None:
+            result.skipped_reason = f"no extractor for {seed.ats}"
+            return result
+        company = await upsert_company(session, seed)
+        if company.source_evidence.get("method") == "careers_correction":
+            seed = seed.model_copy(update={"ats": company.ats_type, "slug": company.slug})
 
     extractor = extractor_for(seed.ats)
     if extractor is None:
         result.skipped_reason = f"no extractor for {seed.ats}"
         return result
-
-    company = await upsert_company(session, seed)
 
     if not force and not is_due(company):
         result.skipped_reason = "not due yet"
@@ -823,7 +838,9 @@ async def _poll_company(
         hydrate = getattr(extractor, "hydrate", None)
         if getattr(extractor, "reads_it_families", False):
             collect = await _with_held_it(session, company, collect)
-        return await _poll_paged(session, seed, fetcher, company, result, collect, hydrate)
+        return await _poll_paged(
+            session, seed, fetcher, company, result, collect, hydrate, before_write
+        )
 
     try:
         response = await fetcher.fetch(url)
@@ -838,6 +855,8 @@ async def _poll_company(
         result.error = f"fetch failed: {type(exc).__name__}"
         return result
 
+    if before_write is not None:
+        await before_write()
     result.fetched = True
     result.waited_seconds = response.waited
     company.last_polled_at = datetime.now(UTC)
@@ -907,6 +926,7 @@ async def _poll_paged(
     result: CompanyResult,
     collect: Any,
     hydrate: Any = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """A board that takes several requests to read — see `crawler.details`.
 
@@ -916,6 +936,7 @@ async def _poll_paged(
     exactly what `_close_missing` would read as "these postings have closed".
     So nothing here is stored unless every page arrived.
     """
+    state = None
     try:
         pages = await collect(fetcher, seed.slug)
         if hydrate is not None:
@@ -967,11 +988,6 @@ async def _poll_paged(
                 state.workday_pending_cursor if state else None,
                 max_age_days=get_settings().posting_max_age_days,
             )
-            if state is None:
-                state = CompanyCrawlState(company_id=company.id)
-                session.add(state)
-            state.workday_detail_cursor = cursor
-            state.workday_pending_cursor = pending_cursor
     except Blocked as exc:
         log.info("crawl_blocked", company=seed.name, reason=str(exc))
         result.skipped_reason = str(exc)
@@ -982,6 +998,14 @@ async def _poll_paged(
         result.error = f"fetch failed: {type(exc).__name__}"
         return result
 
+    if before_write is not None:
+        await before_write()
+    if hydrate is not None:
+        if state is None:
+            state = CompanyCrawlState(company_id=company.id)
+            session.add(state)
+        state.workday_detail_cursor = cursor
+        state.workday_pending_cursor = pending_cursor
     result.fetched = True
     result.waited_seconds = pages.waited_seconds
     company.last_polled_at = datetime.now(UTC)
@@ -1034,6 +1058,8 @@ async def crawl_company(
     *,
     force: bool = False,
     on_result: ResultHook | None = None,
+    company: Company | None = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """Poll one company, and hand the outcome to `on_result` if given.
 
@@ -1048,7 +1074,9 @@ async def crawl_company(
     happens when the seed names an ATS we have no extractor for and nothing
     was ever upserted.
     """
-    result = await _poll_company(session, seed, fetcher, force=force)
+    result = await _poll_company(
+        session, seed, fetcher, force=force, company=company, before_write=before_write
+    )
     if on_result is not None:
         company = await session.scalar(select(Company).where(Company.name == seed.name))
         await on_result(company, result)

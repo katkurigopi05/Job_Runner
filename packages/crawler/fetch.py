@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -102,6 +103,7 @@ class FetchResult:
     #: constants, which is what someone had to do the last time it was asked.
     #: Measured around the request, so it excludes the wait by construction.
     network: float = 0.0
+    final_url: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -133,6 +135,9 @@ class PoliteFetcher:
     #: Read-only probes use an in-memory limiter and disable DB metrics.
     #: Robots and the host floor still run unconditionally.
     record_metrics: bool = True
+    check_redirect_paths: bool = False
+    response_hook: Callable[[FetchResult], None] | None = None
+    throttle: tuple[str, float] | None = field(default=None, init=False)
     _client: httpx.AsyncClient | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -140,6 +145,8 @@ class PoliteFetcher:
             self.rate_limiter = HostRateLimiter()
         if self.robots is None:
             self.robots = RobotsCache(user_agent=self.user_agent, transport=self.transport)
+        if self.check_redirect_paths:
+            self.robots.on_throttle = self._back_off_robots
 
     def _client_for_requests(self) -> httpx.AsyncClient:
         """The pooled client, built on first use.
@@ -197,8 +204,8 @@ class PoliteFetcher:
         client: httpx.AsyncClient,
         url: str,
         host: str,
-    ) -> tuple[int, str, str]:
-        """Follow the chain and read the final body. Returns (status, text, host).
+    ) -> tuple[int, str, str, str]:
+        """Follow the chain and read the final body. Returns (status, text, host, final URL).
 
         Streamed, one hop at a time, for two reasons that used to be handled in
         different places and both belong here.
@@ -229,23 +236,24 @@ class PoliteFetcher:
                         # floor defensible rather than merely faster, so it is
                         # recorded against the host that actually sent it, or
                         # its zone (`ratelimit.SHARED_ZONES`).
-                        await self.rate_limiter.penalize(  # type: ignore[union-attr]
-                            budget_key(host), _retry_after(response, default=_DEFAULT_BACKOFF)
-                        )
+                        await self._back_off(host, response)
                         # The body is not read: nothing in it is worth having,
                         # and reading it would delay the backoff just asked for.
-                        return response.status_code, "", host
-                    return response.status_code, await self._read_body(response, url), host
+                        return response.status_code, "", host, url
+                    return response.status_code, await self._read_body(response, url), host, url
 
                 target = response.headers.get("Location")
                 if not target:
-                    return response.status_code, "", host
+                    return response.status_code, "", host, url
                 # Relative Locations are legal and common; resolve against the
                 # URL that issued them rather than guessing.
                 next_url = str(response.url.join(target))
                 next_host = host_key(next_url)
 
-            if next_host != host:
+            if self.check_redirect_paths:
+                await self._admit(next_url, next_host)
+                host = next_host
+            elif next_host != host:
                 # A new machine. It gets its own robots verdict and its own
                 # place in the queue, exactly as if we had started here.
                 decision = await self.robots.check(next_url)  # type: ignore[union-attr]
@@ -284,8 +292,42 @@ class PoliteFetcher:
         Raises:
             Blocked: robots.txt says no, or could not be read.
         """
-        assert self.robots is not None and self.rate_limiter is not None
         host = host_key(url)
+        waited = await self._admit(url, host)
+        # Both gates are behind us. Reusing the connection from here changes
+        # how much setup is repeated, never how long anything waited.
+        client = self._client_for_requests()
+        started = time.monotonic()
+        final_url = url
+        if method.upper() == "GET":
+            status, text, host, final_url = await self._walk(client, url, host)
+        else:
+            status, text = await self._send(client, method, url, host, json)
+        network = time.monotonic() - started
+
+        # Recorded against the host the request *ended* on: `_walk` follows
+        # redirects across machines, and a redirect's cost belongs to the host
+        # that served it, not to the one that pointed there.
+        if self.record_metrics:
+            await record_request(host, waited=waited, network=network)
+
+        result = FetchResult(
+            url=url,
+            status=status,
+            text=text,
+            content_hash=content_hash(text),
+            waited=waited,
+            network=network,
+            final_url=final_url,
+        )
+        if self.response_hook is not None:
+            self.response_hook(result)
+        return result
+
+    async def _admit(self, url: str, host: str) -> float:
+        if self.check_redirect_paths and self.throttle is not None:
+            raise Blocked("Verification was asked to retry later.")
+        assert self.robots is not None and self.rate_limiter is not None
 
         decision = await self.robots.check(url)
         if not decision.allowed:
@@ -316,32 +358,16 @@ class PoliteFetcher:
         if self.request_budget > 0:
             await reserve(self.request_budget, self.budget_window_seconds)
 
-        waited = await self.rate_limiter.acquire(budget)
+        return await self.rate_limiter.acquire(budget)
 
-        # Both gates are behind us. Reusing the connection from here changes
-        # how much setup is repeated, never how long anything waited.
-        client = self._client_for_requests()
-        started = time.monotonic()
-        if method.upper() == "GET":
-            status, text, host = await self._walk(client, url, host)
-        else:
-            status, text = await self._send(client, method, url, host, json)
-        network = time.monotonic() - started
+    async def _back_off_robots(self, response: httpx.Response) -> None:
+        await self._back_off(host_key(str(response.url)), response)
 
-        # Recorded against the host the request *ended* on: `_walk` follows
-        # redirects across machines, and a redirect's cost belongs to the host
-        # that served it, not to the one that pointed there.
-        if self.record_metrics:
-            await record_request(host, waited=waited, network=network)
-
-        return FetchResult(
-            url=url,
-            status=status,
-            text=text,
-            content_hash=content_hash(text),
-            waited=waited,
-            network=network,
-        )
+    async def _back_off(self, host: str, response: httpx.Response) -> None:
+        assert self.rate_limiter is not None
+        delay = _retry_after(response, default=_DEFAULT_BACKOFF)
+        self.throttle = (host, delay)
+        await self.rate_limiter.penalize(budget_key(host), delay)
 
     async def _send(
         self,
@@ -354,9 +380,7 @@ class PoliteFetcher:
         """One non-GET request, with the same 429 handling `_walk` applies."""
         async with client.stream(method.upper(), url, json=json) as response:
             if response.status_code in (429, 503):
-                await self.rate_limiter.penalize(  # type: ignore[union-attr]
-                    budget_key(host), _retry_after(response, default=_DEFAULT_BACKOFF)
-                )
+                await self._back_off(host, response)
                 return response.status_code, ""
             if response.is_redirect:
                 # See `fetch`. Returned rather than followed.
