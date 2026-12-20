@@ -61,6 +61,10 @@ def test_browser_tests_use_an_isolated_api_and_pinned_dev_dependency() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+", package["devDependencies"]["@playwright/test"])
     config = (ROOT / "apps/web/playwright.config.ts").read_text()
     assert "127.0.0.1" in config and "reuseExistingServer: false" in config
+    assert config.count("reuseExistingServer: false") == 2
+    assert config.count("...controlsEnv") == 2
+    assert "JOBRUNNER_WORKER_CONTROLS_FILE: join(controlsDir," in config
+    assert "port === 8000 || port === 3001" in config
     steps = _frontend_job()["steps"]
     e2e = next(step for step in steps if step.get("run") == "npm run test:e2e")
     assert e2e["env"]["E2E_MODE"] == "start"

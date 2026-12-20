@@ -4,6 +4,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
+const apiPort = Number(process.env.E2E_API_PORT);
+const apiOrigin = process.env.JOBRUNNER_API;
+if (
+  !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535 ||
+  apiPort === 8000 || apiPort === 3001 ||
+  apiOrigin !== `http://127.0.0.1:${apiPort}` ||
+  !process.env.JOBRUNNER_WORKER_CONTROLS_FILE
+) {
+  throw new Error("Launch the e2e web server with the isolated Playwright configuration");
+}
+
 const root = process.cwd();
 const dir = mkdtempSync(path.join(tmpdir(), "jobrunner-web-e2e-"));
 const excluded = new Set(["node_modules", ".next", ".next-dev", "test-results", "playwright-report", ".env", ".env.local"]);

@@ -2,19 +2,45 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from apps.api.deps import db_session
 from apps.api.main import app
+from packages.core import worker_controls
 from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND
 from packages.core.worker_controls import (
     ALL_WORKER_KINDS,
     load_worker_controls,
     save_worker_controls,
 )
+
+
+@pytest.mark.parametrize("use_override", [False, True])
+def test_controls_reject_default_path_before_test_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_override: bool
+) -> None:
+    # Reproduce the import/session/server window with a fake default file.
+    default = tmp_path / "storage" / "worker-controls.json"
+    default.parent.mkdir(exist_ok=True)
+    original = '{"crawler_paused": false, "max_workers": 1}'
+    default.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(worker_controls, "DEFAULT_CONTROLS_PATH", default)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_TEST_DIR", str(tmp_path / "isolated"))
+    if use_override:
+        monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_FILE", str(default))
+    else:
+        monkeypatch.delenv("JOBRUNNER_WORKER_CONTROLS_FILE", raising=False)
+
+    with pytest.raises(RuntimeError, match="test worker controls"):
+        save_worker_controls(crawler_paused=True)
+    assert default.read_text(encoding="utf-8") == original
 
 
 def test_worker_controls_persist_and_filter_active_kinds(tmp_path: Path, monkeypatch) -> None:
@@ -83,16 +109,18 @@ async def test_worker_run_once_respects_enabled_kinds_and_pause(
     assert captured_kinds == ["rescore"]
 
 
-async def test_crawl_pause_resume_stop_and_controls_routes(tmp_path: Path, monkeypatch) -> None:
+async def test_crawl_pause_resume_stop_and_controls_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from apps.api.routers import crawl as crawl_router
     from packages.core import heartbeat
 
     controls_file = tmp_path / "worker-controls.json"
-    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_FILE", str(controls_file))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
 
     fake_session = AsyncMock()
 
-    async def override_db():
+    async def override_db() -> AsyncIterator[AsyncMock]:
         yield fake_session
 
     monkeypatch.setattr(heartbeat, "workers", AsyncMock(return_value=[]))
@@ -110,6 +138,9 @@ async def test_crawl_pause_resume_stop_and_controls_routes(tmp_path: Path, monke
             pause_res = await client.post("/crawl/pause")
             assert pause_res.status_code == 200
             assert pause_res.json()["paused"] is True
+            persisted = json.loads(controls_file.read_text(encoding="utf-8"))
+            assert persisted["crawler_paused"] is True
+            assert persisted["max_workers"] == 1
 
             get_res = await client.get("/crawl/controls")
             assert get_res.status_code == 200
