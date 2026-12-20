@@ -3,10 +3,23 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type CompanyCareers, type CompanyList } from "@/lib/api";
 
+const MAX_ERROR_CHARS = 300;
+
+/** Tags removed until none are left, then any stray angle bracket, so no markup survives. */
+function stripMarkup(text: string): string {
+  let current = text;
+  let previous: string;
+  do {
+    previous = current;
+    current = current.replace(/<[^<>]*>/g, "");
+  } while (current !== previous);
+  return current.replace(/[<>]/g, "");
+}
+
 function message(error: unknown, fallback = "The request failed. Try again.") {
   const detail = error instanceof Error ? error.message : error;
-  const plainText = typeof detail === "string" ? detail.replace(/<[^<>]*>/g, "").trim() : "";
-  return plainText.slice(0, 300) || fallback;
+  const plainText = typeof detail === "string" ? stripMarkup(detail).trim() : "";
+  return plainText.slice(0, MAX_ERROR_CHARS) || fallback;
 }
 
 function CompanyEditor({ id }: { id: string }) {
