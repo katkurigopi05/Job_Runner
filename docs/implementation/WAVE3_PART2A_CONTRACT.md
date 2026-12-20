@@ -8,21 +8,20 @@ LinkedIn or Wellfound, and résumé intelligence (claude-3) are outside this par
 
 ### Registry evidence and build order
 
-Read-only PostgreSQL checks on 2026-12-19 found 10 registry rows in
-`jobrunner_demo`, all Greenhouse with no detection evidence, and zero rows
-in each of `jobrunner_test_wave3a` and `jobrunner_test_wave3b`. The dispatcher
-prohibits the live database. These databases cannot establish a production order.
+The lead counted companies with registry evidence on 2026-12-19. The owner
+approved the order below. Registration still requires the per-board listing
+and robots evidence under Listing surfaces and admission.
 
-| Detected ATS | Demo ATS or evidence | Wave 3a / 3b | Registry unlock count |
-|---|---:|---:|---|
-| BambooHR | 0 | 0 / 0 | Pending snapshot |
-| Jobvite | 0 | 0 / 0 | Pending snapshot |
-| SuccessFactors | 0 | 0 / 0 | Pending snapshot |
-| Eightfold | 0 | 0 / 0 | Pending snapshot |
-| Teamtailor | 0 | 0 / 0 | Pending snapshot |
-| JazzHR | 0 | 0 / 0 | Pending snapshot |
-| Gem | 0 | 0 / 0 | Pending snapshot |
-| Dover | 0 | 0 / 0 | Pending snapshot |
+| Detected ATS | Companies | Admission decision |
+|---|---:|---|
+| BambooHR | 21 | Withheld. No recorded registry board response showing jobs or a positive empty state, and no matching robots allow decision. |
+| Gem | 10 | Withheld. The inspected hosted board did not establish a readable public listing, and no matching robots allow decision is recorded. |
+| Teamtailor | 9 | Withheld. No qualifying employer-linked registry board and host robots allow decision are recorded. |
+| JazzHR | 9 | Withheld. The detection domain does not verify the employer's published listing path, and no matching robots allow decision is recorded. |
+| Jobvite | 8 | Withheld. The vendor example points to a replacement. No working employer-published registry listing and matching robots allow decision are recorded. |
+| Dover | 7 | Withheld. No employer-published registry listing URL and matching robots allow decision are recorded. |
+| SuccessFactors | 23 | Excluded from the initial build. |
+| Eightfold | 12 | Excluded from the initial build. |
 
 On a representative approved snapshot, take one read-only transaction
 over `companies`. Count distinct company IDs for each normalized
@@ -33,8 +32,8 @@ a newly supported, own-employer board. Exclude stale `previous` evidence,
 prose matches, shared portfolio boards, conflicting identity and companies
 already served by a working reader from the unlock count. Report unresolved
 conflicts and count their company IDs once separately. Rank eligible readers
-by descending unlock count, with canonical ATS key breaking ties. The table
-above preserves the brief order until there is a measured ranking.
+by descending unlock count, with canonical ATS key breaking ties. The 2026-12-19
+build uses the owner-approved order in the table.
 
 ### Listing surfaces and admission
 
@@ -44,7 +43,7 @@ pass the crawler's robots controls for our user agent. Product documentation,
 a public apply form and an indexed example each leave that host check open.
 The paths below are candidates or exclusion evidence. Reader enablement
 requires public, unauthenticated listing evidence and a recorded robots
-decision for an actual registry board. No reader is cleared by this draft.
+allow decision for an actual registry board.
 
 | System / proposed reader | Listing decision |
 |---|---|
