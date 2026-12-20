@@ -30,6 +30,7 @@ import sys
 import tarfile
 import time
 import urllib.request
+from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -40,6 +41,10 @@ HF_REVISION = "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c"
 LLAMA_RELEASE = "b13024"
 LLAMA_DIR = f"llama-{LLAMA_RELEASE}"
 ROOT = Path("/kaggle/tmp/jobrunner-qwen4")
+INPUT_ROOT = Path("/kaggle/input")
+#: Bound the walk under /kaggle/input so a huge attached dataset cannot stall setup.
+INPUT_MAX_DEPTH = 6
+INPUT_MAX_DIRS = 500
 PORT = 18184
 ALIAS = "qwen4-35b-a3b-ud-iq4-xs"
 GPU_COUNT = 2
@@ -227,12 +232,73 @@ def verified(directory: Path, item: Artifact) -> bool:
     )
 
 
-def fetch(item: Artifact, directory: Path, *, machine: Machine, say: Say) -> Path:
+def find_in_input(item: Artifact, input_root: Path | None) -> Path | None:
+    """Bounded search under `input_root` for a file matching `item`'s exact name and size."""
+    if input_root is None or not input_root.is_dir():
+        return None
+    queue: deque[tuple[Path, int]] = deque([(input_root, 0)])
+    visited = 0
+    while queue and visited < INPUT_MAX_DIRS:
+        current, depth = queue.popleft()
+        visited += 1
+        try:
+            with os.scandir(current) as stream:
+                entries = sorted(stream, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name == item.name:
+                with suppress(OSError):
+                    if (
+                        entry.is_file(follow_symlinks=True)
+                        and entry.stat(follow_symlinks=True).st_size == item.size
+                    ):
+                        return Path(entry.path)
+            elif depth < INPUT_MAX_DEPTH:
+                with suppress(OSError):
+                    if entry.is_dir(follow_symlinks=False):
+                        queue.append((Path(entry.path), depth + 1))
+    return None
+
+
+def fetch(
+    item: Artifact,
+    directory: Path,
+    *,
+    input_root: Path | None = INPUT_ROOT,
+    machine: Machine,
+    say: Say,
+) -> Path:
     path = directory / item.name
     if verified(directory, item):
+        if path.is_symlink():
+            say(f"{item.name}: found in Kaggle input (already checked in this session)")
+        else:
+            say(f"{item.name}: already downloaded in this session")
         return path
     started = machine.clock()
-    if not (path.is_file() and path.stat().st_size == item.size):
+    candidate = find_in_input(item, input_root)
+    fell_back = False
+    if candidate is not None:
+        if sha256_of(candidate) == item.sha256:
+            if path.is_symlink() or path.exists():
+                path.unlink()
+            path.symlink_to(candidate)
+            _marker(directory, item).write_text(item.sha256)
+            say(
+                f"{item.name}: found in Kaggle input "
+                f"({item.size / 1e9:.1f} GB, checked in {machine.clock() - started:.0f} s)"
+            )
+            return path
+        say(
+            f"{item.name}: Kaggle input file does not match its pinned SHA-256; "
+            "falling back to download"
+        )
+        fell_back = True
+    if not (path.is_file() and not path.is_symlink() and path.stat().st_size == item.size):
+        if fell_back and machine.free_bytes(directory) < item.size + SCRATCH_MARGIN_BYTES:
+            raise RuntimeError(NO_SCRATCH)
+        say(f"{item.name}: downloading {item.size / 1e9:.1f} GB")
         part = path.with_name(path.name + ".part")
         try:
             machine.download(item.url, part)
@@ -243,6 +309,8 @@ def fetch(item: Artifact, directory: Path, *, machine: Machine, say: Say) -> Pat
                 part.unlink()
             raise RuntimeError(DOWNLOAD_FAILED)
         os.replace(part, path)
+    else:
+        say(f"{item.name}: already downloaded in this session")
     if sha256_of(path) != item.sha256:
         path.unlink()
         raise RuntimeError(CHECKSUM_DIFFERS)
@@ -268,22 +336,29 @@ def unpack_llama(directory: Path) -> Path:
     return binary
 
 
-def fetch_all(directory: Path = ROOT, *, machine: Machine | None = None, say: Say = print) -> None:
+def fetch_all(
+    directory: Path = ROOT,
+    *,
+    input_root: Path | None = INPUT_ROOT,
+    machine: Machine | None = None,
+    say: Say = print,
+) -> None:
     """Stage and check every file. Touches no model, so it runs before any unload."""
     machine = machine or Machine()
     if len(machine.gpus()) != GPU_COUNT:
         raise RuntimeError(NEEDS_TWO_GPUS)
     directory.mkdir(parents=True, exist_ok=True)
-    needed = sum(
-        item.size
-        - ((directory / item.name).stat().st_size if (directory / item.name).is_file() else 0)
-        for item in ARTIFACTS
-        if not verified(directory, item)
-    )
+    needed = 0
+    for item in ARTIFACTS:
+        if verified(directory, item) or find_in_input(item, input_root) is not None:
+            continue
+        path = directory / item.name
+        existing = path.stat().st_size if path.is_file() and not path.is_symlink() else 0
+        needed += max(0, item.size - existing)
     if needed and machine.free_bytes(directory) < needed + SCRATCH_MARGIN_BYTES:
         raise RuntimeError(NO_SCRATCH)
     for item in ARTIFACTS:
-        fetch(item, directory, machine=machine, say=say)
+        fetch(item, directory, input_root=input_root, machine=machine, say=say)
     unpack_llama(directory)
 
 
