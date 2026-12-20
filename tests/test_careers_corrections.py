@@ -17,7 +17,7 @@ from packages.core.models import (
     Posting,
     QueueTask,
 )
-from packages.core.queue import ClaimedTask, RetryPolicy, claim_task, enqueue
+from packages.core.queue import DEFAULT_MAX_ATTEMPTS, ClaimedTask, RetryPolicy, claim_task, enqueue
 from packages.crawler.fetch import PoliteFetcher
 from packages.crawler.ratelimit import HostRateLimiter
 
@@ -402,6 +402,12 @@ async def test_stale_verification_does_not_overwrite_newer_state(
             if change == "attempt":
                 correction = await other.get(CompanyCareersCorrection, company.id)
                 correction.id = newer
+                # PATCH commits every new attempt together with its task.
+                await enqueue(
+                    other,
+                    "verify_careers_correction",
+                    {"company_id": str(company.id), "attempt_id": str(newer)},
+                )
             else:
                 current.careers_url = "https://jobs.lever.co/newer"
                 current.slug = "newer"
@@ -418,7 +424,8 @@ async def test_stale_verification_does_not_overwrite_newer_state(
     else:
         assert result["careers_url"] == "https://jobs.lever.co/newer"
         assert result["correction"]["error"]["code"] == "invalid_state"
-    assert await worker_session.scalar(select(func.count()).select_from(QueueTask)) == 1
+    kinds = (await worker_session.scalars(select(QueueTask.kind))).all()
+    assert kinds == ["verify_careers_correction"] * (2 if change == "attempt" else 1)
     assert (
         await worker_session.scalars(
             select(CompanyCrawlState).where(CompanyCrawlState.company_id == company.id)
@@ -531,3 +538,96 @@ async def test_correction_fetcher_applies_host_floor(monkeypatch, host, floor):
         await fetcher.fetch(f"https://{host}/board")
         await fetcher.fetch(f"https://{host}/board")
     assert [time for _, path, time in requests if path == "/board"] == [0, floor]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_status", ["failed", "cancelled", "expired", None])
+async def test_resubmit_when_verification_task_is_gone(client, worker_session, terminal_status):
+    company, _ = await existing_company(worker_session)
+    lead = "https://acme.com/careers"
+    attempt = await submit(client, company, lead)
+    queued = await worker_session.scalar(select(QueueTask))
+    assert queued is not None
+    if terminal_status is None:
+        await worker_session.delete(queued)
+    elif terminal_status == "expired":
+        queued.status = "running"
+        queued.attempts = DEFAULT_MAX_ATTEMPTS
+        queued.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    else:
+        queued.status = terminal_status
+    await worker_session.commit()
+
+    detail = await client.get(f"/companies/{company.id}")
+    correction = detail.json()["correction"]
+    assert correction["status"] == "failed"
+    assert correction["id"] == attempt["id"]
+    assert correction["error"]["code"] == "internal_error"
+    assert (await submit(client, company, lead))["id"] != attempt["id"]
+
+
+@pytest.mark.asyncio
+async def test_careers_verification_cannot_be_cancelled(client, worker_session):
+    company, _ = await existing_company(worker_session)
+    attempt = await submit(client, company, "https://acme.com/careers")
+    queued = await worker_session.scalar(select(QueueTask))
+    assert queued is not None
+    by_id = await client.post(f"/queue/tasks/{queued.id}/cancel")
+    by_kind = await client.post("/queue/cancel", json={"kind": queued.kind})
+    assert by_id.status_code == by_kind.status_code == 409
+    detail = await client.get(f"/companies/{company.id}")
+    assert detail.json()["correction"] == attempt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["timeout", "connection", "budget"])
+@pytest.mark.parametrize("failed_path", ["/careers", "/jobs"])
+async def test_temporary_careers_fetch_failure_retries(
+    client, worker_session, monkeypatch, failure, failed_path
+):
+    from apps.worker import run
+    from packages.crawler.budget import BudgetExhausted
+
+    def respond(host, path):
+        if path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\n")
+        if path != failed_path:
+            return httpx.Response(200, text='<a href="/jobs">Jobs</a>')
+        if failure == "timeout":
+            raise httpx.ReadTimeout("fixture timeout")
+        if failure == "connection":
+            raise httpx.ConnectError("fixture connection error")
+        raise BudgetExhausted("fixture budget exhausted")
+
+    _, limiter = fixture_fetcher(monkeypatch, respond)
+    monkeypatch.setitem(
+        run.RETRY_POLICIES, "verify_careers_correction", RetryPolicy(base_s=1, max_attempts=2)
+    )
+    company, _ = await existing_company(worker_session)
+    await submit(client, company, "https://acme.com/careers")
+    # `_process` rolls back on failure, which expires every object in this session.
+    company_id = company.id
+
+    for expected in ("pending", "failed"):
+        claim = await claim_task(worker_session, worker_id="verification-test")
+        assert claim is not None
+        await worker_session.commit()
+        await run._process(worker_session, claim)
+        await worker_session.refresh(claim.task)
+        assert claim.task.status == expected
+        detail = await client.get(f"/companies/{company_id}")
+        correction = detail.json()["correction"]
+        assert correction["status"] == expected
+        if expected == "pending":
+            limiter.reset()
+            claim.task.run_after = datetime.now(UTC) - timedelta(seconds=1)
+            await worker_session.commit()
+
+    assert "temporarily unavailable" in correction["error"]["message"]
+
+
+def test_public_address_rejects_nat64() -> None:
+    from packages.core.careers import public_address
+
+    assert not public_address("64:ff9b::7f00:1")
+    assert public_address("2606:4700::1111")

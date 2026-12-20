@@ -1100,8 +1100,15 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
   ) {
-    super(message);
+    super(typeof message === "string" && message.trim() ? message : `Request failed (HTTP ${status}).`);
   }
+}
+
+function companyPath(id: string) {
+  if (id === "status" || id === "." || id === "..") {
+    throw new ApiError(400, "invalid_company_id", "Invalid company ID.");
+  }
+  return `/companies/${encodeURIComponent(id)}`;
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1296,10 +1303,10 @@ export const api = {
   crawlStatus: () => request<CrawlStatus>("/crawl/status"),
   companies: (q: string, offset: number, signal?: AbortSignal) =>
     request<CompanyList>(`/companies?${new URLSearchParams({ q, offset: String(offset) })}`, { signal }),
-  companyCareers: (id: string, signal?: AbortSignal) =>
-    request<CompanyCareers>(`/companies/${id}`, { signal }),
-  submitCareersUrl: (id: string, careers_url: string) =>
-    request<CompanyCareers>(`/companies/${id}/careers-url`, {
+  companyCareers: async (id: string, signal?: AbortSignal) =>
+    request<CompanyCareers>(companyPath(id), { signal }),
+  submitCareersUrl: async (id: string, careers_url: string) =>
+    request<CompanyCareers>(`${companyPath(id)}/careers-url`, {
       method: "PATCH",
       body: JSON.stringify({ careers_url }),
     }),

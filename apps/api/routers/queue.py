@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND
 from packages.core.enums import ErrorCode, QueueTaskStatus
 from packages.core.models import QueueTask
 from packages.core.queue import cancel_pending, queue_stats
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/queue", tags=["queue"])
 
 #: Kinds whose loss breaks something else, and what to do instead.
 NOT_CANCELLABLE: dict[str, str] = {
+    VERIFY_CAREERS_CORRECTION_TASK_KIND: "Careers verification cannot be cancelled while pending.",
     "apply": "an apply task is withdrawn by rejecting the application",
     "crawl": "the crawl tick schedules the next one itself; cancelling it stops crawling",
     "inbox": "the inbox poll schedules the next one itself; cancelling it stops mail",

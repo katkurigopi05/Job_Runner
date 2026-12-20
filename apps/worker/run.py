@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.worker.apply_job import TaskPayloadError, handle_apply
 from apps.worker.careers_correction_job import (
+    CareersTemporarilyUnavailable,
     CareersThrottled,
     fail_careers_task,
     handle_verify_careers_correction,
@@ -349,12 +350,16 @@ async def _process(session: AsyncSession, claimed: ClaimedTask) -> None:
         # deadline set here having passed is "timed out".
         timed_out = isinstance(exc, TimeoutError) and deadline.expired()
         message = f"timed out after {limit:g}s" if timed_out else type(exc).__name__
+        temporary = isinstance(exc, CareersTemporarilyUnavailable)
+        if temporary:
+            message = CareersTemporarilyUnavailable.message
         will_retry = await _fail(
             session,
             claimed,
             message,
             policy=retry_policy(task_kind),
             throttle=exc if isinstance(exc, CareersThrottled) else None,
+            temporary=temporary,
             careers_task=(
                 VerifyCareersCorrectionTask.model_validate(task_payload)
                 if task_kind == VERIFY_CAREERS_CORRECTION_TASK_KIND
@@ -426,6 +431,7 @@ async def _fail(
     max_attempts: int | None = None,
     policy: RetryPolicy | None = None,
     throttle: CareersThrottled | None = None,
+    temporary: bool = False,
     careers_task: VerifyCareersCorrectionTask | None = None,
 ) -> bool | None:
     """Record failure only while this exact claim generation is current."""
@@ -440,7 +446,9 @@ async def _fail(
     ):
         # Match promotion's lock order: company first, then the queue claim.
         # If we lost the claim, both writes roll back below.
-        await fail_careers_task(session, careers_task, throttled=throttle is not None)
+        await fail_careers_task(
+            session, careers_task, throttled=throttle is not None, temporary=temporary
+        )
     will_retry = await fail_task(
         session, claimed, message, policy=policy, max_attempts=max_attempts, retry_in_s=retry_in_s
     )
