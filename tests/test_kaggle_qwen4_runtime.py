@@ -380,3 +380,116 @@ def test_known_failures_are_fixed_sentences():
     for message in kaggle_qwen4.KNOWN_FAILURES:
         assert "{" not in message and "http" not in message
         assert message.endswith(".")
+
+
+def test_fetch_uses_kaggle_input_checks_once_and_symlinks(
+    machine, directory, tmp_path, monkeypatch
+):
+    input_root = tmp_path / "kaggle-input"
+    nested = input_root / "qwen4-ud-iq4-xs" / "UD-IQ4_XS"
+    nested.mkdir(parents=True)
+    model_src = nested / "model.gguf"
+    engram_src = nested / "engram.gguf"
+    model_src.write_bytes(CONTENT["model.gguf"])
+    engram_src.write_bytes(CONTENT["engram.gguf"])
+
+    real_sha256 = runtime.sha256_of
+    hashed: list[Path] = []
+
+    def counting_sha256(path: Path) -> str:
+        hashed.append(path)
+        return real_sha256(path)
+
+    monkeypatch.setattr(runtime, "sha256_of", counting_sha256)
+
+    lines: list[str] = []
+    runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines.append)
+
+    assert len(machine.downloads) == 1
+    assert runtime.LLAMA_ARCHIVE.name in machine.downloads[0]
+    assert (directory / "model.gguf").is_symlink()
+    assert (directory / "model.gguf").resolve() == model_src.resolve()
+    assert (directory / "engram.gguf").is_symlink()
+    assert (directory / "engram.gguf").resolve() == engram_src.resolve()
+    assert not list(input_root.rglob("*.sha256"))
+    assert all(runtime.verified(directory, item) for item in runtime.ARTIFACTS)
+    assert any("model.gguf" in line and "found in Kaggle input" in line for line in lines)
+    assert any("engram.gguf" in line and "found in Kaggle input" in line for line in lines)
+    assert any(runtime.LLAMA_ARCHIVE.name in line and "downloading" in line for line in lines)
+    assert len(hashed) == 3
+
+    # A second call in the same session reuses the markers without re-hashing or downloading.
+    lines_again: list[str] = []
+    runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines_again.append)
+    assert len(machine.downloads) == 1
+    assert len(hashed) == 3
+    assert any("model.gguf" in line and "found in Kaggle input" in line for line in lines_again)
+    assert any(
+        runtime.LLAMA_ARCHIVE.name in line and "already downloaded in this session" in line
+        for line in lines_again
+    )
+
+
+def test_wrong_checksum_in_kaggle_input_falls_back_to_download(machine, directory, tmp_path):
+    input_root = tmp_path / "kaggle-input"
+    dataset = input_root / "qwen4-bad"
+    dataset.mkdir(parents=True)
+    bad_bytes = b"X" * len(CONTENT["engram.gguf"])
+    bad_input = dataset / "engram.gguf"
+    bad_input.write_bytes(bad_bytes)
+
+    lines: list[str] = []
+    runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines.append)
+
+    assert len(machine.downloads) == 3
+    assert not (directory / "engram.gguf").is_symlink()
+    assert (directory / "engram.gguf").read_bytes() == CONTENT["engram.gguf"]
+    assert bad_input.read_bytes() == bad_bytes
+    assert runtime.verified(directory, runtime.ENGRAM_FILE)
+    assert any("engram.gguf" in line and "SHA-256" in line for line in lines)
+    assert any("engram.gguf" in line and "downloading" in line for line in lines)
+
+
+def test_fetch_skips_free_space_check_for_files_from_kaggle_input(machine, directory, tmp_path):
+    input_root = tmp_path / "kaggle-input"
+    dataset = input_root / "qwen4-ok"
+    dataset.mkdir(parents=True)
+    (dataset / "model.gguf").write_bytes(CONTENT["model.gguf"])
+    (dataset / "engram.gguf").write_bytes(CONTENT["engram.gguf"])
+
+    # Exactly enough for llama.cpp + margin, less than all three + margin.
+    machine.free = runtime.LLAMA_ARCHIVE.size + runtime.SCRATCH_MARGIN_BYTES
+    runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lambda line: None)
+    assert len(machine.downloads) == 1
+    assert all(runtime.verified(directory, item) for item in runtime.ARTIFACTS)
+
+
+def test_input_search_is_bounded_and_requires_exact_size(machine, directory, tmp_path):
+    input_root = tmp_path / "kaggle-input"
+    shallow = input_root / "wrong-size"
+    shallow.mkdir(parents=True)
+    (shallow / "model.gguf").write_bytes(b"short")
+
+    deep = input_root
+    for i in range(runtime.INPUT_MAX_DEPTH + 2):
+        deep = deep / f"d{i}"
+    deep.mkdir(parents=True)
+    (deep / "model.gguf").write_bytes(CONTENT["model.gguf"])
+
+    assert runtime.find_in_input(runtime.MODEL_FILE, input_root) is None
+
+
+def test_fetch_messages_report_downloading_and_already_downloaded(machine, directory, tmp_path):
+    empty_input = tmp_path / "empty-input"
+    empty_input.mkdir()
+
+    first: list[str] = []
+    runtime.fetch_all(directory, input_root=empty_input, machine=machine, say=first.append)
+    assert any("model.gguf" in line and "downloading" in line and "GB" in line for line in first)
+
+    second: list[str] = []
+    runtime.fetch_all(directory, input_root=empty_input, machine=machine, say=second.append)
+    assert any(
+        "model.gguf" in line and "already downloaded in this session" in line for line in second
+    )
+    assert not any("downloading" in line for line in second)

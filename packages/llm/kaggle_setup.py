@@ -456,7 +456,7 @@ async def _start_qwen4(
     await _step(
         connection,
         kaggle_qwen4.fetch_cell(),
-        "Downloading and checking Qwen4's files (32 GB, about 6 minutes the first time)",
+        "Getting Qwen4's files (a 32 GB download only in a new session without a Kaggle input)",
         FETCH_TIMEOUT_S,
         say,
     )
