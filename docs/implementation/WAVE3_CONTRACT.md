@@ -22,7 +22,9 @@ résumé intelligence belong to part 2, which requires a Claude review.
   `invalid_request`. Apply supplied filters with AND in
   `packages/matching/search.py` before the feed takes its result limit.
   Null, unrecognized and ambiguous stored values fail their respective
-  filter. Omitted filters leave those postings eligible. The existing
+  filter, except that `is_remote = true` qualifies a null work arrangement as
+  remote when the evidence does not conflict. Conflicting arrangement evidence
+  fails the arrangement filters. Omitted filters leave those postings eligible. The existing
   `remote` boolean keeps its own semantics and combines with the new filters.
 - Add the three optional keys to `my_matches` and forward supplied values to
   `GET /matches`. Keep the API as the authority for applying them.

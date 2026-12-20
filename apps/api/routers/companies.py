@@ -18,8 +18,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 from pydantic import HttpUrl, ValidationError
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
@@ -43,7 +44,7 @@ from packages.core.models import (
     QueueTask,
     company_board_identity,
 )
-from packages.core.queue import enqueue
+from packages.core.queue import DEFAULT_MAX_ATTEMPTS, enqueue
 from packages.core.schemas import DiscoveryStatusOut, ErrorDetail
 from packages.crawler.dispatch import CRAWL_COMPANY_TASK_KIND, DISCOVER_COMPANY_TASK_KIND
 from packages.matching.idf import MIN_DOCUMENTS, open_document_count
@@ -150,19 +151,49 @@ async def list_companies(
     )
 
 
+_STALE_CORRECTION_MESSAGE = "Verification could not finish. Try submitting the link again."
+
+
+def _live_verification(attempt_id: InstrumentedAttribute[uuid.UUID] | str) -> ColumnElement[bool]:
+    return (
+        select(QueueTask.id)
+        .where(
+            QueueTask.kind == VERIFY_CAREERS_CORRECTION_TASK_KIND,
+            QueueTask.payload_json["attempt_id"].astext == cast(attempt_id, String),
+            (
+                (QueueTask.status == QueueTaskStatus.PENDING.value)
+                & (QueueTask.attempts < DEFAULT_MAX_ATTEMPTS)
+            )
+            | (
+                (QueueTask.status == QueueTaskStatus.RUNNING.value)
+                & QueueTask.lease_expires_at.is_not(None)
+                & (
+                    (QueueTask.attempts < DEFAULT_MAX_ATTEMPTS)
+                    | (QueueTask.lease_expires_at >= func.clock_timestamp())
+                )
+            ),
+        )
+        .exists()
+    )
+
+
 def _careers_out(
-    company: Company, correction: CompanyCareersCorrection | None
+    company: Company, correction: CompanyCareersCorrection | None, *, live: bool = True
 ) -> CompanyCareersOut:
     correction_out = None
     if correction is not None:
         error = None
-        if correction.error_code is not None and correction.error_message is not None:
+        status = correction.status
+        if status == "pending" and not live:
+            status = "failed"
+            error = ErrorDetail(code=ErrorCode.INTERNAL_ERROR, message=_STALE_CORRECTION_MESSAGE)
+        elif correction.error_code is not None and correction.error_message is not None:
             error = ErrorDetail(code=correction.error_code, message=correction.error_message)
         correction_out = CareersCorrectionOut.model_validate(
             {
                 "id": correction.id,
                 "candidate_url": correction.candidate_url,
-                "status": correction.status,
+                "status": status,
                 "error": error,
             }
         )
@@ -179,14 +210,19 @@ def _careers_out(
 async def company_careers(company_id: uuid.UUID, session: SessionDep) -> CompanyCareersOut:
     row = (
         await session.execute(
-            select(Company, CompanyCareersCorrection)
+            select(
+                Company,
+                CompanyCareersCorrection,
+                _live_verification(CompanyCareersCorrection.id),
+            )
             .outerjoin(CompanyCareersCorrection, CompanyCareersCorrection.company_id == Company.id)
             .where(Company.id == company_id)
         )
     ).one_or_none()
     if row is None:
         raise ApiError(ErrorCode.NOT_FOUND, "Company not found.")
-    return _careers_out(*row)
+    company, correction, live = row
+    return _careers_out(company, correction, live=live)
 
 
 @router.patch("/{company_id}/careers-url", response_model=CompanyCareersOut, status_code=202)
@@ -200,9 +236,16 @@ async def submit_careers_url(
     correction = await session.get(CompanyCareersCorrection, company_id)
     candidate = str(body.careers_url)
     if correction is not None and correction.status == "pending":
-        if correction.candidate_url != candidate:
-            raise ApiError(ErrorCode.INVALID_STATE, "Wait for the pending careers link to finish.")
-        return _careers_out(company, correction)
+        if await session.scalar(select(_live_verification(str(correction.id)))):
+            if correction.candidate_url != candidate:
+                raise ApiError(
+                    ErrorCode.INVALID_STATE, "Wait for the pending careers link to finish."
+                )
+            return _careers_out(company, correction)
+        correction.status = "failed"
+        correction.error_code = ErrorCode.INTERNAL_ERROR.value
+        correction.error_message = _STALE_CORRECTION_MESSAGE
+        correction.updated_at = datetime.now(UTC)
 
     if company.careers_url:
         try:
@@ -211,7 +254,9 @@ async def submit_careers_url(
             active = company.careers_url
         if active == candidate:
             response.status_code = 200
-            return _careers_out(company, correction)
+            result = _careers_out(company, correction)
+            await session.commit()
+            return result
 
     if correction is None:
         correction = CompanyCareersCorrection(company_id=company_id)

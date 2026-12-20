@@ -3,8 +3,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type CompanyCareers, type CompanyList } from "@/lib/api";
 
-function message(error: unknown) {
-  return error instanceof Error ? error.message : "The request failed. Try again.";
+function message(error: unknown, fallback = "The request failed. Try again.") {
+  const detail = error instanceof Error ? error.message : error;
+  const plainText = typeof detail === "string" ? detail.replace(/<[^<>]*>/g, "").trim() : "";
+  return plainText.slice(0, 300) || fallback;
 }
 
 function CompanyEditor({ id }: { id: string }) {
@@ -63,11 +65,11 @@ function CompanyEditor({ id }: { id: string }) {
 
   const active = company?.careers_url;
   return (
-    <section className="space-y-4">
-      {error && <p role="alert">{error}</p>}
+    <section className="space-y-4" aria-labelledby={company ? "company-editor-heading" : undefined}>
+      {error && <p role="alert" className="break-words">{error}</p>}
       {company ? (
         <>
-          <h2 className="text-xl font-semibold">{company.name}</h2>
+          <h2 id="company-editor-heading" className="text-xl font-semibold">{company.name}</h2>
           <p>
             Active careers URL{" "}
             {active && /^https?:\/\//i.test(active) ? (
@@ -77,12 +79,14 @@ function CompanyEditor({ id }: { id: string }) {
           {company.correction && (
             <div aria-live="polite" className="space-y-2">
               <p className="break-all">Proposed careers URL {company.correction.candidate_url}</p>
-              {pending && <p>Verification pending</p>}
+              {pending && <p id="company-verification-pending">Verification pending</p>}
               {company.correction.status === "verified" && <p>Careers link verified</p>}
-              {company.correction.status === "failed" && (
-                <p role="alert">{company.correction.error?.message ?? "Verification failed. Try another link."}</p>
-              )}
             </div>
+          )}
+          {company.correction?.status === "failed" && (
+            <p role="alert" className="break-words">
+              {message(company.correction.error?.message, "Verification failed. Try another link.")}
+            </p>
           )}
           <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
             <label className="flex flex-1 flex-col gap-1">
@@ -93,6 +97,7 @@ function CompanyEditor({ id }: { id: string }) {
                 required
                 maxLength={2083}
                 disabled={pending || saving}
+                aria-describedby={pending ? "company-verification-pending" : undefined}
                 value={candidate}
                 onChange={(event) => setCandidate(event.target.value)}
               />
@@ -149,7 +154,7 @@ export default function CompaniesPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
       <h1 className="text-2xl font-semibold">Companies</h1>
       <div className="grid gap-8 md:grid-cols-2">
         <section className="space-y-3" aria-label="Company search">
@@ -163,7 +168,7 @@ export default function CompaniesPage() {
             </label>
             <button className="rounded border px-3 py-2">Search</button>
           </form>
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert" className="break-words">{error}</p>}
           {!page && !error && <p role="status">Loading companies…</p>}
           {page?.items.length === 0 && <p>No matching companies.</p>}
           <ul className="divide-y">
@@ -176,12 +181,12 @@ export default function CompaniesPage() {
             ))}
           </ul>
           <div className="flex gap-2">
-            {search.offset > 0 && <button type="button" onClick={() => find(search.q, Math.max(0, search.offset - 25))}>Previous</button>}
-            {page?.next_offset != null && <button type="button" onClick={() => find(search.q, page.next_offset!)}>Next</button>}
+            {search.offset > 0 && <button type="button" className="rounded border px-3 py-2" aria-label="Previous page of companies" onClick={() => find(search.q, Math.max(0, search.offset - 25))}>Previous</button>}
+            {page?.next_offset != null && <button type="button" className="rounded border px-3 py-2" aria-label="Next page of companies" onClick={() => find(search.q, page.next_offset!)}>Next</button>}
           </div>
         </section>
         {selected && <CompanyEditor key={selected} id={selected} />}
       </div>
-    </main>
+    </div>
   );
 }
