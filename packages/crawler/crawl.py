@@ -828,11 +828,13 @@ async def _close_missing(
     extracted: list[ExtractedPosting],
     *,
     seen_at: datetime,
+    confirmed_empty: bool = False,
 ) -> tuple[int, bool]:
     """Mark postings the board no longer lists as closed.
 
     Returns `(closed, suspect)`. A board that fetched cleanly and parsed to
-    *nothing* while we still hold open postings is refused: the far likelier
+    *nothing* without an explicit empty state while we still hold open postings
+    is refused: the far likelier
     explanation is that the extractor broke — the ATS changed its payload
     shape, or served a degraded response with a 200 — than that an employer
     closed every requisition between two polls.
@@ -849,7 +851,7 @@ async def _close_missing(
         .where(Posting.company_id == company.id, Posting.closed_at.is_(None))
     )
 
-    if not extracted and open_count:
+    if not extracted and open_count and not confirmed_empty:
         log.warning(
             "crawl_parse_yielded_nothing",
             company=company.name,
@@ -1161,7 +1163,7 @@ async def _poll_paged(
         return result
 
     result.closed_postings, result.suspect_parse = await _close_missing(
-        session, company, pages.postings, seen_at=seen_at
+        session, company, pages.postings, seen_at=seen_at, confirmed_empty=pages.confirmed_empty
     )
     if not result.suspect_parse:
         company.board_hash = board_hash

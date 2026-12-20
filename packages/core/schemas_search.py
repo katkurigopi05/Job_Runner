@@ -19,10 +19,13 @@ PostingSource = Literal[
     "dice",
     "greenhouse",
     "icims",
+    "jazzhr",
+    "jobvite",
     "jsonld",
     "lever",
     "oracle",
     "rippling",
+    "teamtailor",
     "workable",
     "workday",
 ]

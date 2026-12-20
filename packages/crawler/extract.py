@@ -617,13 +617,32 @@ def _detail_board(ats: str) -> PostingExtractor | None:
             from packages.crawler.rippling import RipplingExtractor
 
             _DETAIL_BOARDS[ats] = RipplingExtractor()
+        elif ats in {"jazzhr", "jobvite", "teamtailor"}:
+            from packages.crawler.jazzhr import JazzHRExtractor
+            from packages.crawler.jobvite import JobviteExtractor
+            from packages.crawler.teamtailor import TeamtailorExtractor
+
+            _DETAIL_BOARDS[ats] = {
+                "jazzhr": JazzHRExtractor,
+                "jobvite": JobviteExtractor,
+                "teamtailor": TeamtailorExtractor,
+            }[ats]()
         else:
             return None
     return _DETAIL_BOARDS[ats]
 
 
 def extractor_for(ats: str) -> PostingExtractor | None:
-    if ats in {"workday", "breezy", "rippling", "icims", "oracle"}:
+    if ats in {
+        "workday",
+        "breezy",
+        "rippling",
+        "icims",
+        "oracle",
+        "jazzhr",
+        "jobvite",
+        "teamtailor",
+    }:
         return _detail_board(ats)
     global _jsonld_extractor
     if ats == JSONLD_ATS:
