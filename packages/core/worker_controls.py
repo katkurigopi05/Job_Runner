@@ -13,6 +13,8 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND
+
 ALL_WORKER_KINDS: tuple[str, ...] = (
     "rescore",
     "apply",
@@ -53,9 +55,13 @@ class WorkerControlsState:
         disabled = set(ALL_WORKER_KINDS) - set(self.enabled_kinds)
         out: list[str] = []
         for kind in available:
-            if kind in disabled:
+            # Careers verification shares discovery's persisted owner control.
+            control_kind = (
+                "discover_company" if kind == VERIFY_CAREERS_CORRECTION_TASK_KIND else kind
+            )
+            if control_kind in disabled:
                 continue
-            if self.crawler_paused and kind in CRAWLER_TASK_KINDS:
+            if self.crawler_paused and control_kind in CRAWLER_TASK_KINDS:
                 continue
             out.append(kind)
         return out

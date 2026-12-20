@@ -281,6 +281,7 @@ async def verify_board(
     via: str,
     now: datetime,
     by: str = "discovery",
+    preserve_on_conflict: bool = False,
 ) -> bool:
     """Make `outcome` the company's board and queue its first crawl. Does not commit.
 
@@ -294,7 +295,8 @@ async def verify_board(
     # the same board, and verifying both stored every posting on it twice.
     holder = await holder_of(session, outcome.ats, outcome.slug, other_than=company.id)
     if holder is not None:
-        await _occupied_board(session, company, state, holder, outcome, evidence, now)
+        if not preserve_on_conflict:
+            await _occupied_board(session, company, state, holder, outcome, evidence, now)
         return False
     try:
         # A savepoint, opened before the row is touched: opening one
@@ -308,6 +310,11 @@ async def verify_board(
             company.source_verified_at = now
             company.discovery_failure = None
             company.source_evidence = evidence
+            if preserve_on_conflict:
+                company.board_hash = None
+                company.last_polled_at = None
+                state.workday_detail_cursor = None
+                state.workday_pending_cursor = None
             # Nothing more is owed to discovery, and the board is owed a
             # first fetch now. Both written here, in the handler's
             # transaction, with the crawl task — see the module docstring
@@ -331,7 +338,8 @@ async def verify_board(
         holder = await holder_of(session, outcome.ats, outcome.slug, other_than=company.id)
         if holder is None:
             raise
-        await _occupied_board(session, company, state, holder, outcome, evidence, now)
+        if not preserve_on_conflict:
+            await _occupied_board(session, company, state, holder, outcome, evidence, now)
         return False
     await issues.resolve(session, company.id, stage="discovery", by=by, now=now)
     log.info(

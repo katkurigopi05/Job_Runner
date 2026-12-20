@@ -24,6 +24,7 @@ the reasons `urllib.robotparser` no longer reads it are.
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -135,6 +136,7 @@ class RobotsCache:
     ttl_seconds: float = CACHE_TTL_SECONDS
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = 15.0
+    on_throttle: Callable[[httpx.Response], Awaitable[None]] | None = None
     _cache: dict[str, _CachedRobots] = field(default_factory=dict)
     _client: httpx.AsyncClient | None = field(default=None, init=False, repr=False)
 
@@ -179,6 +181,12 @@ class RobotsCache:
             response, body = await _read_capped(self._client_for_requests(), robots_url)
         except Exception as exc:  # noqa: BLE001 - any failure means "unknown"
             log.warning("robots_unreachable", host=host, error=type(exc).__name__)
+            entry = _CachedRobots(rules=None, fetched_at=time.monotonic(), reachable=False)
+            self._cache[host] = entry
+            return entry
+
+        if response.status_code in (429, 503) and self.on_throttle is not None:
+            await self.on_throttle(response)
             entry = _CachedRobots(rules=None, fetched_at=time.monotonic(), reachable=False)
             self._cache[host] = entry
             return entry

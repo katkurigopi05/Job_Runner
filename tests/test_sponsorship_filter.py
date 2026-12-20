@@ -174,14 +174,26 @@ def test_every_control_the_filter_bar_renders_reaches_the_api() -> None:
     web = Path(__file__).resolve().parents[1] / "apps/web/src/app/matches"
     bar = (web / "filter-bar.tsx").read_text()
     page = (web / "page.tsx").read_text()
+    query = (web / "filter-query.ts").read_text()
+    assert "const query = matchFeedQuery(params);" in page
+    assert "api.matchesFiltered(query)" in page
 
     written = set(re.findall(r'\bset\(\s*"([a-z_]+)"', bar))
     written |= set(re.findall(r'\bunknownSwitch\(\s*"([a-z_]+)"', bar))
     assert "sponsorship" in written, "the sponsorship control is not in the filter bar"
 
-    block = re.search(r"const FILTER_KEYS = \[(.*?)\] as const;", page, re.S)
-    assert block is not None, "the page no longer has a FILTER_KEYS list to read"
+    options = re.search(r"const EVIDENCE_OPTIONS = \{(.*?)^\} as const;", query, re.M | re.S)
+    assert options is not None, "the query module no longer declares the evidence controls"
+    evidence_keys = set(re.findall(r"^  ([a-z_]+):", options.group(1), re.M))
+    assert {"work_arrangement", "employment_type", "source"} <= evidence_keys
+    assert "Object.keys(EVIDENCE_OPTIONS)" in bar
+    written |= evidence_keys
+
+    block = re.search(r"const FILTER_KEYS = \[(.*?)\] as const;", query, re.S)
+    assert block is not None, "the query module no longer has a FILTER_KEYS list to read"
     forwarded = set(re.findall(r'"([a-z_]+)"', block.group(1)))
+    if "...Object.keys(EVIDENCE_OPTIONS)" in block.group(1):
+        forwarded |= evidence_keys
 
     dropped = written - forwarded
     assert not dropped, f"the filter bar sets keys the page never forwards: {sorted(dropped)}"

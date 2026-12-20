@@ -341,6 +341,30 @@ class Company(Base):
     )
 
 
+def company_board_identity(company: Company) -> list[str | None]:
+    return [company.careers_url, company.ats_type, company.slug, company.source_status]
+
+
+class CompanyCareersCorrection(Base):
+    __tablename__ = "company_careers_corrections"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'verified', 'failed')", name="ck_careers_status"),
+    )
+
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, unique=True)
+    candidate_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    active_board: Mapped[list[str | None]] = mapped_column(JSONB, nullable=False)
+    active_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _created_at()
+
+
 class Posting(Base):
     """A job posting from a company's careers page."""
 
