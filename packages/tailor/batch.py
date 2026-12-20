@@ -284,6 +284,7 @@ async def run(
         published = await publish_tailored(
             session,
             candidate_id=profile.candidate_id,
+            source_resume_id=resume.id,
             parsed=parsed,
             result=rewrites,
             projects=relevant_projects,

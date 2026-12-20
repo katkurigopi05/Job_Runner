@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Project
 from packages.github.client import GitHubClient, GitHubError, RateLimited, Repository
+from packages.github.technology_evidence import TechnologyEvidence, write_technology_evidence
 
 log = structlog.get_logger(__name__)
 
@@ -175,13 +176,18 @@ async def read_dependency_evidence(
     read = 0
     for position, repository in enumerate(due):
         try:
-            found = await client.repository_technologies(repository)
+            citations: list[TechnologyEvidence] = []
+            found = await client.repository_technologies(repository, citations=citations)
         except RateLimited:
             log.warning("github_dependencies_rate_limited", remaining=len(due) - position)
             return read, len(due) - position
         except GitHubError:
             continue
         project = projects[repository.external_id]
+        try:
+            write_technology_evidence(project.id, repository.pushed_at, citations)
+        except OSError:
+            log.warning("github_technology_evidence_unavailable", project_id=str(project.id))
         project.dependency_technologies = found
         project.dependencies_pushed_at = repository.pushed_at
         read += 1

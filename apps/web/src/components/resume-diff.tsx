@@ -1,4 +1,6 @@
 import type { ResumeDiff } from "@/lib/api";
+import { explanationFor, type ResumeInsights } from "@/lib/resume-insights";
+import { ChangeExplanationPopover } from "@/components/change-explanation";
 
 /**
  * Which model wrote the document being approved.
@@ -182,7 +184,13 @@ function RecruiterPanel({ recruiter }: { recruiter: NonNullable<ResumeDiff["recr
  * line. It is reported rather than hidden — a high count means the model kept
  * trying to invent, which is worth knowing before approving.
  */
-export function ResumeDiffView({ diff }: { diff: ResumeDiff }) {
+export function ResumeDiffView({
+  diff,
+  insights,
+}: {
+  diff: ResumeDiff;
+  insights: ResumeInsights | null;
+}) {
   // The reuse paths carry no counts at all: an overnight batch or a cache hit
   // attached a document written in an earlier run, and there is nothing about
   // *this* run to diff. Checked before the counts because `changed` is
@@ -269,14 +277,18 @@ export function ResumeDiffView({ diff }: { diff: ResumeDiff }) {
       {diff.recruiter ? <RecruiterPanel recruiter={diff.recruiter} /> : null}
 
       <ul className="space-y-4">
-        {changes.map((change, index) => (
-          <li key={index} className="border border-rule bg-paper">
-            <p className="border-b border-rule px-3 py-2 text-sm text-ink-faint line-through decoration-stop/50">
-              {change.original}
-            </p>
-            <p className="px-3 py-2 text-sm">{change.tailored}</p>
-          </li>
-        ))}
+        {changes.map((change, index) => {
+          const explanation = explanationFor(insights, change);
+          return (
+            <li key={index} className="border border-rule bg-paper">
+              <p className="border-b border-rule px-3 py-2 text-sm text-ink-faint line-through decoration-stop/50">
+                {change.original}
+              </p>
+              <p className="px-3 py-2 text-sm">{change.tailored}</p>
+              {explanation ? <ChangeExplanationPopover explanation={explanation} /> : null}
+            </li>
+          );
+        })}
       </ul>
 
       <p className="text-xs text-ink-faint">

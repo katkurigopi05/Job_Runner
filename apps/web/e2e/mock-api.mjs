@@ -3,6 +3,7 @@
 import { createServer } from "node:http";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
+import { createResumeReviewHandler } from "./mock-api-review.mjs";
 
 const now = "2026-01-15T12:00:00Z";
 const candidateId = "00000000-0000-4000-8000-000000000001";
@@ -79,6 +80,8 @@ const liveInterview = createLiveInterviewHandler(now);
 const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
+const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const chunks = [];
@@ -101,6 +104,7 @@ const server = createServer(async (req, res) => {
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
     liveInterview.reset();
     interviewInsights.reset();
+    resumeReview.reset();
     calls = [];
     savedMatchFilters = {};
     return json({ ok: true });
@@ -111,6 +115,10 @@ const server = createServer(async (req, res) => {
       { id: "synthetic-application", candidate_id: candidateId, profile_id: profileId, url: match.url, ats: "greenhouse", status: "submitted", outcome: "interview", created_at: "2026-01-12T00:00:00Z", updated_at: "2026-01-14T00:00:00Z", failure_reason: null },
       { id: "synthetic-second", candidate_id: candidateId, profile_id: profileId, url: "https://alpha.example/jobs/platform", ats: "lever", status: "submitted", outcome: "rejected", created_at: "2026-01-10T00:00:00Z", updated_at: "2026-01-15T00:00:00Z", failure_reason: null },
     ];
+    return json({ ok: true });
+  }
+  if (key === "POST /__resume-review") {
+    applications = [resumeReview.park(body)];
     return json({ ok: true });
   }
   if (key === "POST /__live-review-mode") {
@@ -216,6 +224,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
+  if (resumeReview.handle(req, url, body, json)) return;
   if (interviewInsights.handle(req, url, body, json)) return;
   if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
   console.error(`Unexpected mock API request: ${key}`);

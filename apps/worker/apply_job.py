@@ -49,6 +49,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.models import (
     Application,
+    ApplicationEvent,
     Candidate,
     Company,
     Match,
@@ -68,6 +69,7 @@ from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
+from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.readiness import assess
 
@@ -264,7 +266,18 @@ async def _run_pipeline(
             # render can change its bytes even when the inputs are the same.
             diff = review.get("resume_diff")
         else:
+            previous_resume_id = application.tailored_resume_id
             diff = await _tailor(session, application, profile, posting)
+            if application.tailored_resume_id != previous_resume_id:
+                for resume_id in (previous_resume_id, application.tailored_resume_id):
+                    if resume_id is not None:
+                        session.add(
+                            ApplicationEvent(
+                                application_id=application.id,
+                                type="resume_tailored",
+                                payload_json={"resume_id": str(resume_id)},
+                            )
+                        )
         await _review_github_code(session, application, posting.description_raw or "")
 
         # Same rule as the résumé above, for the same reason: the document has
@@ -322,7 +335,15 @@ async def _run_pipeline(
             source["resume"] = {
                 "id": str(resume.id),
                 "version": resume.version,
-                "parsed": resume.parsed_json,
+                "parsed": (
+                    {
+                        key: value
+                        for key, value in resume.parsed_json.items()
+                        if key != REVIEW_BASIS_KEY
+                    }
+                    if resume.parsed_json is not None
+                    else None
+                ),
             }
         source["posting"] = await _submission_posting(session, application, posting)
         report.screenshot_ref = await _capture(page, application, "filled-form.png")
@@ -794,6 +815,7 @@ async def _tailor(
         published = await publish_tailored(
             session,
             candidate_id=resume.candidate_id,
+            source_resume_id=resume.id,
             parsed=parsed,
             result=result,
             projects=projects,

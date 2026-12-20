@@ -17,6 +17,7 @@ stored, logged or put in an error.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -35,6 +36,7 @@ from packages.github.file_evidence import (
 )
 from packages.github.infrastructure import declared_in, evidence_order, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
+from packages.github.technology_evidence import TechnologyEvidence
 
 log = structlog.get_logger(__name__)
 
@@ -199,7 +201,12 @@ class GitHubClient:
         log.info("github_repos_fetched", username=username, count=len(repositories))
         return repositories
 
-    async def repository_technologies(self, repository: Repository) -> list[str]:
+    async def repository_technologies(
+        self,
+        repository: Repository,
+        *,
+        citations: list[TechnologyEvidence] | None = None,
+    ) -> list[str]:
         """What `repository`'s own files show it uses, by résumé name.
 
         One API call (the tree listing). From it: the languages its source
@@ -220,10 +227,25 @@ class GitHubClient:
                 (path for path in blobs if is_manifest_path(path) or is_infrastructure_path(path)),
                 key=evidence_order,
             )[:MAX_MANIFESTS]
-            declared = await _declared(raw, manifests)
-            worked = await _work_files(raw, blobs)
+            declared = await _declared(raw, manifests, citations)
+            worked = await _work_files(raw, blobs, citations)
 
-        found = sorted({*declared, *languages_in(blobs), *worked}, key=str.lower)
+        languages = languages_in(blobs)
+        if citations is not None:
+            remaining = set(languages)
+            for path in sorted(blobs):
+                for language in sorted(remaining.intersection(languages_in([path]))):
+                    citations.append(
+                        TechnologyEvidence(
+                            technology=language,
+                            path=path,
+                            excerpt=path[:200],
+                        )
+                    )
+                    remaining.remove(language)
+                if not remaining:
+                    break
+        found = sorted({*declared, *languages, *worked}, key=str.lower)
         log.info(
             "github_dependencies_read",
             repository=repository.full_name,
@@ -288,7 +310,32 @@ class _RawFiles:
         return response.content
 
 
-async def _declared(raw: _RawFiles, paths: list[str]) -> set[str]:
+def _cite(
+    technology: str,
+    path: str,
+    text: str,
+    identifier: str,
+) -> TechnologyEvidence:
+    token = r"[-_.]".join(re.escape(part) for part in re.split(r"[-_.]", identifier))
+    pattern = re.compile(rf"(?<![\w-]){token}(?![\w-])", re.I)
+    for position, row in enumerate(text.splitlines(), 1):
+        if row.lstrip().startswith(("#", "//", "<!--")):
+            continue
+        if match := pattern.search(row):
+            return TechnologyEvidence(
+                technology=technology,
+                path=path,
+                line=position,
+                excerpt=match.group()[:200],
+            )
+    return TechnologyEvidence(technology=technology, path=path, excerpt=path[:200])
+
+
+async def _declared(
+    raw: _RawFiles,
+    paths: list[str],
+    citations: list[TechnologyEvidence] | None,
+) -> set[str]:
     """What the dependency, container and CI files among `paths` declare."""
     declared: set[str] = set()
     named: set[str] = set()
@@ -302,13 +349,27 @@ async def _declared(raw: _RawFiles, paths: list[str]) -> set[str]:
             break
         text = content.decode("utf-8", errors="replace")
         if is_infrastructure_path(path):
-            named |= declared_in(path, text)
+            direct = declared_in(path, text)
+            named |= direct
+            if citations is not None:
+                citations.extend(_cite(name, path, text, name) for name in sorted(direct))
         else:
-            declared |= packages_in(path, text)
+            packages = packages_in(path, text)
+            declared |= packages
+            if citations is not None:
+                citations.extend(
+                    _cite(name, path, text, package)
+                    for package in sorted(packages)
+                    for name in technologies([package])
+                )
     return {*technologies(declared), *named}
 
 
-async def _work_files(raw: _RawFiles, blobs: dict[str, int]) -> set[str]:
+async def _work_files(
+    raw: _RawFiles,
+    blobs: dict[str, int],
+    citations: list[TechnologyEvidence] | None,
+) -> set[str]:
     """What the repository's workbooks and notebooks show, smallest files first."""
     found: set[str] = set()
     budget = MAX_WORK_FILE_BYTES
@@ -320,14 +381,24 @@ async def _work_files(raw: _RawFiles, blobs: dict[str, int]) -> set[str]:
         content = await raw.get(path, MAX_WORKBOOK_BYTES)
         if content is not None:
             budget -= len(content)
-            found |= workbook_technologies(content)
+            direct = workbook_technologies(content)
+            found |= direct
+            if citations is not None:
+                citations.extend(
+                    TechnologyEvidence(technology=name, path=path, excerpt=path[:200])
+                    for name in sorted(direct)
+                )
     for path in notebooks:
         if blobs[path] > budget:
             break
         content = await raw.get(path, MAX_NOTEBOOK_BYTES)
         if content is not None:
             budget -= len(content)
-            found |= notebook_technologies(content.decode("utf-8", errors="replace"))
+            text = content.decode("utf-8", errors="replace")
+            direct = notebook_technologies(text)
+            found |= direct
+            if citations is not None:
+                citations.extend(_cite(name, path, text, name) for name in sorted(direct))
     return found
 
 

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.resume_insights import application_insights, require_no_insight_hold
 from apps.api.status_stream import stream
 from packages.core import submissions
 from packages.core.application_review import file_fingerprint, fingerprint, with_resume
@@ -26,6 +28,7 @@ from packages.core.models import (
     Posting,
     Profile,
     Resume,
+    ResumeFindingAcknowledgment,
 )
 from packages.core.queue import enqueue
 from packages.core.schemas import (
@@ -49,6 +52,13 @@ from packages.core.schemas import (
 from packages.core.state import transition
 from packages.core.storage import get_storage
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
+from packages.tailor.insights import (
+    REVIEW_BASIS_KEY,
+    ContradictionOut,
+    FindingAcknowledgmentIn,
+    ResumeInsightsOut,
+    ReviewBasis,
+)
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -253,6 +263,8 @@ async def review_application(
                 ErrorCode.INVALID_STATE, await _cannot_approve(session, application, blocker)
             )
 
+        await require_no_insight_hold(session, application)
+
         payload: dict[str, Any] = {"decision": "approve"}
         if body.note:
             payload["note"] = body.note
@@ -442,6 +454,7 @@ async def select_tailoring(
         raise ApiError(ErrorCode.NOT_FOUND, "compared résumé not found")
     review = with_resume(review, get_storage().path_for(resume.storage_ref))
 
+    previous_tailored_resume_id = application.tailored_resume_id
     application.tailored_resume_id = body.resume_id
     # Pinned for the same reason an owner's edit is: approving re-enters
     # `_tailor` from the top, which reattaches whatever the router's default
@@ -458,7 +471,12 @@ async def select_tailoring(
         ApplicationEvent(
             application_id=application.id,
             type="tailoring_selected",
-            payload_json={"resume_id": str(body.resume_id)},
+            payload_json={
+                "resume_id": str(body.resume_id),
+                "previous_tailored_resume_id": (
+                    str(previous_tailored_resume_id) if previous_tailored_resume_id else None
+                ),
+            },
         )
     )
     await session.commit()
@@ -531,6 +549,82 @@ async def get_application_resume(
         contact=parsed.get("contact") or {},
         sections=parsed.get("sections") or {},
     )
+
+
+@router.get("/{application_id}/resume/insights", response_model=ResumeInsightsOut)
+async def get_resume_insights(
+    application_id: uuid.UUID,
+    session: SessionDep,
+    version_id: uuid.UUID | None = None,
+) -> ResumeInsightsOut:
+    application = await session.get(Application, application_id)
+    if application is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "application not found")
+    return await application_insights(session, application, version_id)
+
+
+@router.post(
+    "/{application_id}/resume/insights/acknowledgments",
+    response_model=ContradictionOut,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": ContradictionOut}},
+)
+async def acknowledge_resume_finding(
+    application_id: uuid.UUID,
+    body: FindingAcknowledgmentIn,
+    response: Response,
+    session: SessionDep,
+) -> ContradictionOut:
+    application = await session.get(Application, application_id, with_for_update=True)
+    if application is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "application not found")
+    if body.tailored_version_id != application.tailored_resume_id:
+        raise ApiError(
+            ErrorCode.INVALID_STATE, "acknowledge a finding on the current tailored résumé"
+        )
+    await session.get(Resume, body.tailored_version_id, with_for_update=True)
+    insights = await application_insights(session, application)
+    finding = next(
+        (item for item in insights.contradictions if item.id == str(body.finding_id)), None
+    )
+    if finding is None:
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST, "finding was not found in the current résumé insights"
+        )
+    if finding.kind == "profile_mismatch":
+        raise ApiError(
+            ErrorCode.INVALID_STATE,
+            "Correct the résumé or the profile before approval. "
+            "Protected profile mismatches cannot be acknowledged.",
+        )
+    if finding.severity != "blocking":
+        raise ApiError(ErrorCode.INVALID_STATE, "only blocking résumé findings can be acknowledged")
+    if finding.acknowledged_at is not None:
+        response.status_code = status.HTTP_200_OK
+        return finding
+
+    row = await session.scalar(
+        select(ResumeFindingAcknowledgment).where(
+            ResumeFindingAcknowledgment.tailored_version_id == insights.tailored_version_id,
+            ResumeFindingAcknowledgment.finding_id == finding.id,
+        )
+    )
+    if row is None:
+        row = ResumeFindingAcknowledgment(
+            application_id=application.id,
+            tailored_version_id=insights.tailored_version_id,
+            finding_id=finding.id,
+            insight_version=insights.insight_version,
+        )
+        session.add(row)
+    else:
+        row.application_id = application.id
+        row.insight_version = insights.insight_version
+        row.acknowledged_at = datetime.now(UTC)
+    await session.flush()
+    finding.acknowledged_at = row.acknowledged_at
+    await session.commit()
+    return finding
 
 
 @router.post("/{application_id}/resume/edit", response_model=ApplicationOut)
@@ -611,6 +705,25 @@ async def edit_application_resume(
         ).all():
             other.base_resume_id = resume.id
 
+    basis_data = (source.parsed_json or {}).get(REVIEW_BASIS_KEY)
+    previous_basis = ReviewBasis.model_validate(basis_data) if basis_data else None
+    base_id = previous_basis.source_resume_id if previous_basis else source.id
+    rewrite_id = previous_basis.rewrite_resume_id if previous_basis else None
+    if application.tailored_resume_id == source.id and (
+        previous_basis is None or previous_basis.origin == "rewrite"
+    ):
+        rewrite_id = source.id
+    basis = ReviewBasis(
+        source_resume_id=base_id,
+        guard=previous_basis.guard if previous_basis else ("on" if body.guard else "off"),
+        origin="owner_edit",
+        rewrite_resume_id=rewrite_id,
+    )
+    resume.parsed_json = {
+        **(resume.parsed_json or {}),
+        REVIEW_BASIS_KEY: basis.model_dump(mode="json"),
+    }
+    previous_tailored_resume_id = application.tailored_resume_id
     application.tailored_resume_id = resume.id
     review = with_resume(application.review_json or {}, get_storage().path_for(resume.storage_ref))
     application.review_json = {
@@ -638,6 +751,9 @@ async def edit_application_resume(
             payload_json={
                 "resume_id": str(resume.id),
                 "from_resume_id": str(source.id),
+                "previous_tailored_resume_id": (
+                    str(previous_tailored_resume_id) if previous_tailored_resume_id else None
+                ),
                 "adopted": bool(body.adopt),
             },
         )
