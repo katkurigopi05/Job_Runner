@@ -20,7 +20,7 @@ from packages.core.queue import ClaimedTask
 from packages.crawler.board_directory import Candidate, confirms, normalize_name, registrable_domain
 from packages.crawler.defer import defer_if_host_busy, defer_if_zone_full
 from packages.crawler.extract import extractor_for
-from packages.crawler.fetch import Blocked, FetchResult, build_fetcher
+from packages.crawler.fetch import TRANSIENT_FETCH_ERRORS, Blocked, FetchResult, build_fetcher
 from packages.crawler.find_boards import Resolved, _probe, board_root, from_url
 from packages.crawler.public_transport import PublicTransport
 from packages.crawler.runs import ensure_state
@@ -30,6 +30,13 @@ class CareersThrottled(Exception):
     def __init__(self, delay: float) -> None:
         self.delay = delay
         super().__init__("Careers verification was throttled.")
+
+
+class CareersTemporarilyUnavailable(Exception):
+    message = "Careers verification was temporarily unavailable. Try submitting the link again."
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
 
 
 def _matches(
@@ -50,7 +57,11 @@ def _fail(correction: CompanyCareersCorrection, code: ErrorCode, message: str) -
 
 
 async def fail_careers_task(
-    session: AsyncSession, task: VerifyCareersCorrectionTask, *, throttled: bool
+    session: AsyncSession,
+    task: VerifyCareersCorrectionTask,
+    *,
+    throttled: bool,
+    temporary: bool,
 ) -> None:
     await session.get(Company, task.company_id, with_for_update=True)
     correction = await session.get(
@@ -63,6 +74,8 @@ async def fail_careers_task(
                 ErrorCode.RATE_LIMITED,
                 "The site kept rate limiting verification. Try again later.",
             )
+        elif temporary:
+            _fail(correction, ErrorCode.INTERNAL_ERROR, CareersTemporarilyUnavailable.message)
         else:
             _fail(
                 correction,
@@ -162,6 +175,8 @@ async def _resolve(
                     "The submitted link or one of its destinations could not be read safely.",
                 )
             if reading.board is None:
+                if fetcher.transient_failure:
+                    raise CareersTemporarilyUnavailable()
                 return None, "Enter a supported job board or a careers page that links to one."
 
             vendor, slug = reading.board
@@ -173,6 +188,8 @@ async def _resolve(
             count, canonical, blocked = await _probe(fetcher, vendor, slug)
             if fetcher.throttle is not None:
                 raise CareersThrottled(fetcher.throttle[1])
+            if count is None and fetcher.transient_failure:
+                raise CareersTemporarilyUnavailable()
             if transport.refused or blocked or count is None:
                 return None, "The proposed job board could not be verified."
 
@@ -212,6 +229,10 @@ async def _resolve(
                 )
 
             return Resolved(name, vendor, slug, canonical, count, source_url=lead), why
+        except TRANSIENT_FETCH_ERRORS:
+            if fetcher.throttle is not None:
+                raise CareersThrottled(fetcher.throttle[1]) from None
+            raise CareersTemporarilyUnavailable() from None
         except Blocked:
             if fetcher.throttle is not None:
                 raise CareersThrottled(fetcher.throttle[1]) from None

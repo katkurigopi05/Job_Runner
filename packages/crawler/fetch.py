@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 import structlog
 
-from packages.crawler.budget import reserve
+from packages.crawler.budget import BudgetExhausted, reserve
 from packages.crawler.meter import record_request
 from packages.crawler.ratelimit import (
     MAX_CONFIGURED_DELAY_SECONDS,
@@ -31,6 +31,14 @@ from packages.crawler.ratelimit import (
 from packages.crawler.robots import USER_AGENT, RobotsCache
 
 log = structlog.get_logger(__name__)
+
+TRANSIENT_FETCH_ERRORS = (
+    TimeoutError,
+    ConnectionError,
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    BudgetExhausted,
+)
 
 #: Used when a 429 arrives with no Retry-After to say how long to wait.
 _DEFAULT_BACKOFF = 60.0
@@ -137,6 +145,8 @@ class PoliteFetcher:
     record_metrics: bool = True
     check_redirect_paths: bool = False
     response_hook: Callable[[FetchResult], None] | None = None
+    # Discovery probes can absorb fetch exceptions while looking for other evidence.
+    transient_failure: bool = field(default=False, init=False)
     throttle: tuple[str, float] | None = field(default=None, init=False)
     _client: httpx.AsyncClient | None = field(default=None, init=False, repr=False)
 
@@ -304,16 +314,22 @@ class PoliteFetcher:
             Blocked: robots.txt says no, or could not be read.
         """
         host = host_key(url)
-        waited = await self._admit(url, host)
-        # Both gates are behind us. Reusing the connection from here changes
-        # how much setup is repeated, never how long anything waited.
-        client = self._client_for_requests()
-        started = time.monotonic()
-        final_url = url
-        if method.upper() == "GET":
-            status, text, host, final_url = await self._walk(client, url, host, redirect_allowed)
-        else:
-            status, text = await self._send(client, method, url, host, json)
+        try:
+            waited = await self._admit(url, host)
+            # Both gates are behind us. Reusing the connection from here changes
+            # how much setup is repeated, never how long anything waited.
+            client = self._client_for_requests()
+            started = time.monotonic()
+            final_url = url
+            if method.upper() == "GET":
+                status, text, host, final_url = await self._walk(
+                    client, url, host, redirect_allowed
+                )
+            else:
+                status, text = await self._send(client, method, url, host, json)
+        except TRANSIENT_FETCH_ERRORS:
+            self.transient_failure = True
+            raise
         network = time.monotonic() - started
 
         # Recorded against the host the request *ended* on: `_walk` follows
