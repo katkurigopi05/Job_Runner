@@ -48,6 +48,7 @@ import structlog
 
 from packages.crawler.extract import (
     ExtractedPosting,
+    employment_label,
     parse_timestamp,
     posting_hash,
     strip_html,
@@ -292,6 +293,8 @@ def to_posting(node: dict[str, Any], *, page_url: str) -> ExtractedPosting | Non
         # do emit both, and the exception escaped `extract` entirely.
         description_raw=strip_html(_text(node.get("description"))),
         ats_type=ATS,
+        work_arrangement="remote" if node.get("jobLocationType") == "TELECOMMUTE" else None,
+        employment_type=employment_label(node.get("employmentType")),
         published_at=_published(node),
     )
     posting.content_hash = posting_hash(posting)

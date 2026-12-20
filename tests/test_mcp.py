@@ -518,6 +518,9 @@ async def test_my_matches_passes_on_the_filters_it_was_given(feed) -> None:
         sponsorship="available",
         include_unknown_sponsorship=True,
         remote=False,
+        work_arrangement="hybrid",
+        employment_type="contract",
+        source="rippling",
         limit=5,
     )
 
@@ -530,6 +533,9 @@ async def test_my_matches_passes_on_the_filters_it_was_given(feed) -> None:
             "include_unknown_sponsorship": True,
             # Given as false, which is an answer and not the absence of one.
             "remote": False,
+            "work_arrangement": "hybrid",
+            "employment_type": "contract",
+            "source": "rippling",
         }
     ]
 
@@ -566,8 +572,10 @@ def test_every_filter_the_tool_takes_is_one_the_feed_reads() -> None:
     import inspect
 
     from apps.api.routers import matches as feed_route
+    from packages.core.schemas_search import MatchFeedFilterQuery
 
     read_by_the_feed = set(inspect.signature(feed_route.list_matches).parameters)
+    read_by_the_feed.update(MatchFeedFilterQuery.model_fields)
     taken_by_the_tool = set(inspect.signature(mcp_server.my_matches).parameters)
 
     assert taken_by_the_tool <= read_by_the_feed, taken_by_the_tool - read_by_the_feed

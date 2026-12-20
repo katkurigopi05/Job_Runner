@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from apps.api.deps import db_session
 from apps.api.main import app
+from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND
 from packages.core.worker_controls import (
     ALL_WORKER_KINDS,
     load_worker_controls,
@@ -20,21 +21,24 @@ def test_worker_controls_persist_and_filter_active_kinds(tmp_path: Path, monkeyp
     controls_file = tmp_path / "worker-controls.json"
     monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_FILE", str(controls_file))
 
+    available = (*ALL_WORKER_KINDS, VERIFY_CAREERS_CORRECTION_TASK_KIND)
     initial = load_worker_controls()
     assert initial.crawler_paused is False
     assert initial.max_workers == 1
     assert initial.enabled_kinds == list(ALL_WORKER_KINDS)
+    assert VERIFY_CAREERS_CORRECTION_TASK_KIND in initial.active_kinds(available)
 
     paused = save_worker_controls(crawler_paused=True, max_workers=4)
     assert paused.crawler_paused is True
     assert paused.max_workers == 4
-    active = paused.active_kinds(ALL_WORKER_KINDS)
+    active = paused.active_kinds(available)
     assert "rescore" in active
     assert "apply" in active
     assert "inbox" in active
     assert "crawl" not in active
     assert "crawl_company" not in active
     assert "discover_company" not in active
+    assert VERIFY_CAREERS_CORRECTION_TASK_KIND not in active
 
     subset = save_worker_controls(
         crawler_paused=False,
@@ -44,7 +48,7 @@ def test_worker_controls_persist_and_filter_active_kinds(tmp_path: Path, monkeyp
     assert subset.crawler_paused is False
     assert subset.enabled_kinds == ["rescore"]
     assert subset.max_workers == 8
-    assert subset.active_kinds(ALL_WORKER_KINDS) == ["rescore"]
+    assert subset.active_kinds(available) == ["rescore"]
 
 
 async def test_worker_run_once_respects_enabled_kinds_and_pause(

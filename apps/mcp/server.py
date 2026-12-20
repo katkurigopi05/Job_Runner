@@ -48,6 +48,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field, create_model
 
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable, JobrunnerClient
+from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.labels import RELEVANCE_SCALE
 
 INSTRUCTIONS = """
@@ -283,6 +284,9 @@ async def my_matches(
     keywords: str = "",
     locations: str = "",
     remote: bool | None = None,
+    work_arrangement: WorkArrangement | None = None,
+    employment_type: EmploymentType | None = None,
+    source: PostingSource | None = None,
     posted_within_days: int | None = None,
     min_salary: float | None = None,
     wanted_skills: str = "",
@@ -328,6 +332,9 @@ async def my_matches(
         "rank": rank,
         # These two can be given as false, which is an answer.
         "remote": remote,
+        "work_arrangement": work_arrangement,
+        "employment_type": employment_type,
+        "source": source,
         "include_applied": include_applied,
     }
     asked.update({name: value for name, value in when_set.items() if value not in (None, "")})

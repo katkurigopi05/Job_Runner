@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
+import { EVIDENCE_LABELS, EVIDENCE_OPTIONS, updateMatchFilter } from "./filter-query";
 import { saveDefaultSearch } from "./search-actions";
 
 /* Filter state lives in the URL, not in component state. A search worth
@@ -84,10 +85,7 @@ export function FilterBar({
         return;
       }
       setFilterNote(null);
-      const next = new URLSearchParams(params.toString());
-      if (value) next.set(key, value);
-      else next.delete(key);
-      replace(next);
+      replace(updateMatchFilter(params, key, value));
     },
     [params, replace],
   );
@@ -189,6 +187,18 @@ export function FilterBar({
             <option value="false">on-site only</option>
           </select>
         </label>
+
+        {(Object.keys(EVIDENCE_OPTIONS) as Array<keyof typeof EVIDENCE_OPTIONS>).map((key) => (
+          <label key={key} className="flex flex-col gap-1">
+            <span className={LABEL}>{EVIDENCE_LABELS[key]}</span>
+            <select value={value(key)} onChange={(event) => set(key, event.target.value)} className={FIELD}>
+              <option value="">Any</option>
+              {Object.entries(EVIDENCE_OPTIONS[key]).map(([option, label]) => (
+                <option key={option} value={option}>{label}</option>
+              ))}
+            </select>
+          </label>
+        ))}
 
         <label className="flex flex-col gap-1">
           <span className={LABEL}>At least</span>

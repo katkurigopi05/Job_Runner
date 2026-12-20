@@ -38,12 +38,15 @@ def office_facts(
     )
 
 
+def has_work_arrangement_conflict(locations: list[dict[str, Any]] | None) -> bool:
+    return any(office.get("work_arrangement_conflict") is True for office in locations or [])
+
+
 def wholly_foreign(reading: dict[str, Any]) -> bool:
-    offices = reading["locations_json"]
+    offices = office_facts(reading["locations_json"])
     return bool(offices) and all(
-        office["country_code"] != "US"
-        and (office["country_code"] is not None or wholly_abroad(office["raw"]))
-        for office in offices
+        country != "US" and (country is not None or wholly_abroad(raw))
+        for raw, country, _, _ in offices
     )
 
 
@@ -185,6 +188,7 @@ def normalize(
     description: str | None = None,
     source_locations: list[dict[str, Any]] | None = None,
     source_remote: bool | None = None,
+    work_arrangement_conflict: bool = False,
 ) -> dict[str, Any]:
     offices = source_locations or [{"raw": part} for part in locations_in(location)]
     if not source_locations and _canada_by_its_parts(locations_in(location)):
@@ -222,6 +226,11 @@ def normalize(
             remote = False
         elif reads_as_remote(title=title, location=location, description=description):
             remote = True
+    if work_arrangement_conflict:
+        # Preserve posting-level evidence even when the board provides no office names.
+        if not normalized:
+            normalized.append({})
+        normalized[0]["work_arrangement_conflict"] = True
     return {
         "country_code": next(iter(countries)) if len(countries) == 1 else None,
         "state_code": next(iter(states)) if len(states) == 1 else None,

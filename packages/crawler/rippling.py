@@ -28,7 +28,14 @@ from urllib.parse import urlparse
 import structlog
 
 from packages.crawler.details import BoardPages, hydrate
-from packages.crawler.extract import ExtractedPosting, parse_timestamp, posting_hash, strip_html
+from packages.crawler.extract import (
+    ExtractedPosting,
+    employment_label,
+    parse_timestamp,
+    posting_hash,
+    strip_html,
+    workplace_label,
+)
 from packages.crawler.fetch import PoliteFetcher
 
 log = structlog.get_logger(__name__)
@@ -122,6 +129,15 @@ def merge_rows(rows: list[ExtractedPosting]) -> list[ExtractedPosting]:
             if place not in places:
                 places.append(place)
         held.location = "; ".join(places) or None
+        if (
+            held.work_arrangement_conflict
+            or row.work_arrangement_conflict
+            or held.work_arrangement != row.work_arrangement
+        ):
+            held.work_arrangement = None
+            held.work_arrangement_conflict = True
+        if held.employment_type != row.employment_type:
+            held.employment_type = None
     for posting in merged.values():
         posting.content_hash = posting_hash(posting)
     return list(merged.values())
@@ -142,12 +158,26 @@ def parse_page(
             continue
         job_id = str(item["id"])
         url = f"https://{HOST}/{slug}/jobs/{job_id}"
+        location_modes = {
+            workplace_label(location.get("workplaceType") if isinstance(location, dict) else None)
+            for location in item.get("locations") or []
+        }
+        posting_mode = workplace_label(item.get("workplaceType"))
         posting = ExtractedPosting(
             external_id=job_id,
             url=url,
             title=(item.get("name") or "").strip() or None,
             location=_location(item),
             ats_type="rippling",
+            work_arrangement=(
+                posting_mode
+                if "workplaceType" in item
+                else next(iter(location_modes))
+                if len(location_modes) == 1
+                else None
+            ),
+            work_arrangement_conflict=posting_mode is None and len(location_modes) > 1,
+            employment_type=employment_label(item.get("employmentType")),
         )
         posting.content_hash = posting_hash(posting)
         postings.append(posting)

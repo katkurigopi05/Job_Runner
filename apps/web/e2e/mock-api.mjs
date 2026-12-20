@@ -37,6 +37,7 @@ let crawlPaused = false;
 const defaultWorkerKinds = ["rescore", "apply", "crawl", "crawl_company", "discover_company", "deep_dive_company", "discover", "inbox"];
 let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
 let calls = [];
+let savedMatchFilters = {};
 // A recurring-gap answer (`ChatReply.graph_gaps`): 37 jobs counted, the first
 // ten carried in full, the rest read again by id through POST /chat/gap-jobs.
 const gapSha = "0123456789abcdef0123456789abcdef01234567";
@@ -101,6 +102,7 @@ const server = createServer(async (req, res) => {
     liveInterview.reset();
     interviewInsights.reset();
     calls = [];
+    savedMatchFilters = {};
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
@@ -132,10 +134,20 @@ const server = createServer(async (req, res) => {
     const app = { ...body, id: "synthetic-application", status: "queued", updated_at: now, created_at: now, outcome: null, questions_json: [], review_json: {}, failure_reason: null };
     applications.push(app); return json(app, 201);
   }
-  if (key === "GET /matches") return json(url.searchParams.get("keywords") === "no-such-role" ? [] : [match]);
+  if (key === "GET /matches") {
+    if (url.searchParams.get("keywords") === "no-such-role") return json([]);
+    const evidence = { work_arrangement: "remote", employment_type: "full_time", source: "greenhouse" };
+    const excluded = Object.entries(evidence).some(([key, value]) =>
+      url.searchParams.has(key) && url.searchParams.get(key) !== value
+    );
+    return json(excluded ? [] : [match]);
+  }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
-  if (key === "GET /search-preferences/default") return json({ name: "default", filters: {} });
+  if (key === "PUT /search-preferences/default") savedMatchFilters = body.filters;
+  if (["GET /search-preferences/default", "PUT /search-preferences/default"].includes(key)) {
+    return json({ name: "default", filters: savedMatchFilters });
+  }
   if (key === "GET /analytics/digest") return json({ window_days: 7, postings_seen: 1, applications_created: 0, applications_submitted: 0, replies_received: 0, awaiting_review: 0, follow_ups_due: 0, quiet_week: true });
   if (["GET /inbox", "GET /inbox/unrouted", "GET /tasks"].includes(key)) return json([]);
   if (key === "GET /companies/status") return json({ companies_total: 0 });

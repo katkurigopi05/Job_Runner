@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
-from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for
+from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher, content_hash
 
 if TYPE_CHECKING:
@@ -131,10 +131,14 @@ class CrawlReport:
 
 async def upsert_company(session: AsyncSession, seed: CompanySeed) -> Company:
     """Find or create the Company row for a seed entry."""
-    company = await session.scalar(select(Company).where(Company.name == seed.name))
+    company = await session.scalar(
+        select(Company).where(Company.name == seed.name).with_for_update()
+    )
     if company is None:
         company = Company(name=seed.name)
         session.add(company)
+    elif company.source_evidence.get("method") == "careers_correction":
+        return company
 
     company.domain = seed.domain
     company.careers_url = seed.careers_url
@@ -239,6 +243,7 @@ async def _store(
     now: datetime | None = None,
     max_age_days: int | None = None,
     us_only: bool | None = None,
+    partial: bool = False,
 ) -> StoreResult:
     """Upsert a board's postings in one statement, returning what changed.
 
@@ -258,7 +263,8 @@ async def _store(
 
     **The read is narrow.** Classifying used to load whole `Posting` objects
     for the company, including `description_raw` and a 384-dimension vector
-    per row, to compare a hash. Only four small columns are needed.
+    per row, to compare a hash. The posting identifiers and small change-tracking
+    fields suffice.
     """
     current = now or datetime.now(UTC)
     result = StoreResult()
@@ -281,14 +287,38 @@ async def _store(
         )
     extracted = list(deduped.values())
 
-    # Four columns, on the new `company_id` index. The embeddings and
+    # The lookup uses the `company_id` index. The embeddings and
     # descriptions this used to pull back were never looked at.
+    from packages.matching.location_fields import has_work_arrangement_conflict
+
     rows = await session.execute(
-        select(Posting.id, Posting.external_id, Posting.content_hash, Posting.closed_at).where(
-            Posting.company_id == company.id
-        )
+        select(
+            Posting.id,
+            Posting.external_id,
+            Posting.content_hash,
+            Posting.closed_at,
+            Posting.work_arrangement,
+            Posting.locations_json,
+            Posting.employment_type,
+        ).where(Posting.company_id == company.id)
     )
     existing = {row.external_id: row for row in rows if row.external_id}
+    if partial:
+        for index, item in enumerate(extracted):
+            if (held_row := existing.get(item.external_id)) is None:
+                continue
+            updates: dict[str, Any] = {}
+            if item.work_arrangement is None and not item.work_arrangement_conflict:
+                if held_row.work_arrangement is not None:
+                    updates["work_arrangement"] = held_row.work_arrangement
+                elif has_work_arrangement_conflict(held_row.locations_json):
+                    updates["work_arrangement_conflict"] = True
+            if item.employment_type is None and held_row.employment_type is not None:
+                updates["employment_type"] = held_row.employment_type
+            if updates:
+                carried = item.model_copy(update=updates)
+                carried.content_hash = posting_hash(carried)
+                extracted[index] = carried
 
     # A listing recorded as another listing of a posting is not stored again
     # (owner, 2026-12-07: one row per post). It is noted as still listed, so the
@@ -351,6 +381,7 @@ async def _store(
             title=item.title,
             description=item.description_raw,
             source_locations=item.source_locations,
+            work_arrangement_conflict=item.work_arrangement_conflict,
         )
         for item in extracted
     }
@@ -419,6 +450,8 @@ async def _store(
         {
             "company_id": company.id,
             "ats_type": item.ats_type,
+            "work_arrangement": item.work_arrangement,
+            "employment_type": item.employment_type,
             "external_id": item.external_id,
             "url": item.url,
             "title": item.title,
@@ -602,6 +635,8 @@ def _upsert_statement(values: list[dict[str, object]]) -> Any:
                     "location_version",
                 )
             },
+            "work_arrangement": statement.excluded.work_arrangement,
+            "employment_type": statement.excluded.employment_type,
             "content_hash": statement.excluded.content_hash,
             # A board that stops reporting a date must not erase the one we
             # already have; `published_at` is the only evidence that
@@ -788,22 +823,33 @@ async def _close_missing(
     return cast("CursorResult[Any]", closed).rowcount or 0, False
 
 
+class CrawlBoardChanged(Exception):
+    """The registry changed while this worker fetched the old board."""
+
+
 async def _poll_company(
     session: AsyncSession,
     seed: CompanySeed,
     fetcher: PoliteFetcher,
     *,
     force: bool = False,
+    company: Company | None = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """Poll one company. Does not commit."""
     result = CompanyResult(company=seed.name)
+    if company is None:
+        if extractor_for(seed.ats) is None:
+            result.skipped_reason = f"no extractor for {seed.ats}"
+            return result
+        company = await upsert_company(session, seed)
+        if company.source_evidence.get("method") == "careers_correction":
+            seed = seed.model_copy(update={"ats": company.ats_type, "slug": company.slug})
 
     extractor = extractor_for(seed.ats)
     if extractor is None:
         result.skipped_reason = f"no extractor for {seed.ats}"
         return result
-
-    company = await upsert_company(session, seed)
 
     if not force and not is_due(company):
         result.skipped_reason = "not due yet"
@@ -823,7 +869,9 @@ async def _poll_company(
         hydrate = getattr(extractor, "hydrate", None)
         if getattr(extractor, "reads_it_families", False):
             collect = await _with_held_it(session, company, collect)
-        return await _poll_paged(session, seed, fetcher, company, result, collect, hydrate)
+        return await _poll_paged(
+            session, seed, fetcher, company, result, collect, hydrate, before_write
+        )
 
     try:
         response = await fetcher.fetch(url)
@@ -838,6 +886,8 @@ async def _poll_company(
         result.error = f"fetch failed: {type(exc).__name__}"
         return result
 
+    if before_write is not None:
+        await before_write()
     result.fetched = True
     result.waited_seconds = response.waited
     company.last_polled_at = datetime.now(UTC)
@@ -907,6 +957,7 @@ async def _poll_paged(
     result: CompanyResult,
     collect: Any,
     hydrate: Any = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """A board that takes several requests to read — see `crawler.details`.
 
@@ -916,11 +967,13 @@ async def _poll_paged(
     exactly what `_close_missing` would read as "these postings have closed".
     So nothing here is stored unless every page arrived.
     """
+    state = None
     try:
         pages = await collect(fetcher, seed.slug)
         if hydrate is not None:
             from packages.core.config import get_settings
             from packages.core.models import CompanyCrawlState
+            from packages.matching.location_fields import has_work_arrangement_conflict
 
             # The listing itself has no description revision. Read our
             # current text once, reuse it, then spend a bounded detail budget.
@@ -933,6 +986,8 @@ async def _poll_paged(
                         Posting.location,
                         Posting.listed_location,
                         Posting.locations_json,
+                        Posting.work_arrangement,
+                        Posting.employment_type,
                         Posting.description_raw,
                         Posting.published_at,
                     ).where(Posting.company_id == company.id)
@@ -949,6 +1004,9 @@ async def _poll_paged(
                     description_raw=row.description_raw,
                     published_at=row.published_at,
                     ats_type=seed.ats,
+                    work_arrangement=row.work_arrangement,
+                    work_arrangement_conflict=has_work_arrangement_conflict(row.locations_json),
+                    employment_type=row.employment_type,
                 )
                 for row in rows
                 if row.external_id is not None
@@ -967,11 +1025,6 @@ async def _poll_paged(
                 state.workday_pending_cursor if state else None,
                 max_age_days=get_settings().posting_max_age_days,
             )
-            if state is None:
-                state = CompanyCrawlState(company_id=company.id)
-                session.add(state)
-            state.workday_detail_cursor = cursor
-            state.workday_pending_cursor = pending_cursor
     except Blocked as exc:
         log.info("crawl_blocked", company=seed.name, reason=str(exc))
         result.skipped_reason = str(exc)
@@ -982,6 +1035,14 @@ async def _poll_paged(
         result.error = f"fetch failed: {type(exc).__name__}"
         return result
 
+    if before_write is not None:
+        await before_write()
+    if hydrate is not None:
+        if state is None:
+            state = CompanyCrawlState(company_id=company.id)
+            session.add(state)
+        state.workday_detail_cursor = cursor
+        state.workday_pending_cursor = pending_cursor
     result.fetched = True
     result.waited_seconds = pages.waited_seconds
     company.last_polled_at = datetime.now(UTC)
@@ -993,7 +1054,9 @@ async def _poll_paged(
         return result
 
     seen_at = datetime.now(UTC)
-    stored = await _store(session, company, pages.postings, now=seen_at)
+    stored = await _store(
+        session, company, pages.postings, now=seen_at, partial=pages.partial or pages.truncated
+    )
     result.new_postings = len(stored.new)
     result.updated_postings = len(stored.updated)
     result.reopened_postings = len(stored.reopened)
@@ -1034,6 +1097,8 @@ async def crawl_company(
     *,
     force: bool = False,
     on_result: ResultHook | None = None,
+    company: Company | None = None,
+    before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """Poll one company, and hand the outcome to `on_result` if given.
 
@@ -1048,7 +1113,9 @@ async def crawl_company(
     happens when the seed names an ATS we have no extractor for and nothing
     was ever upserted.
     """
-    result = await _poll_company(session, seed, fetcher, force=force)
+    result = await _poll_company(
+        session, seed, fetcher, force=force, company=company, before_write=before_write
+    )
     if on_result is not None:
         company = await session.scalar(select(Company).where(Company.name == seed.name))
         await on_result(company, result)

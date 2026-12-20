@@ -11,6 +11,7 @@ import { ErrorPanel } from "@/components/error-panel";
 import { QueueApplicationButton } from "@/components/queue-application-button";
 import { RefreshButton } from "@/components/refresh-button";
 import { FilterBar } from "./filter-bar";
+import { matchFeedQuery } from "./filter-query";
 import { MatchControls } from "./match-controls";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
@@ -59,30 +60,6 @@ function verdict(rank: number, total: number) {
   return { label: "Further down", tone: "text-ink-faint" };
 }
 
-const FILTER_KEYS = [
-  "keywords",
-  "role",
-  "locations",
-  "remote",
-  "min_seniority",
-  "max_seniority",
-  "posted_within_days",
-  "min_salary",
-  "salary_currency",
-  "salary_period",
-  "include_unknown_salary",
-  "salary_unstated_period_as_year",
-  "wanted_skills",
-  "lacking_skills",
-  "include_unknown_skills",
-  "max_education",
-  "include_unknown_education",
-  "sponsorship",
-  "include_unknown_sponsorship",
-  "exclude_citizenship_restricted",
-  "rank",
-] as const;
-
 export default async function MatchesPage({
   searchParams,
 }: {
@@ -97,11 +74,7 @@ export default async function MatchesPage({
   // where it was typed.
   let filterError: string | null = null;
   try {
-    const query = new URLSearchParams({ include_applied: "false" });
-    for (const key of FILTER_KEYS) {
-      const value = params[key];
-      if (typeof value === "string" && value) query.set(key, value);
-    }
+    const query = matchFeedQuery(params);
     const [feed, profileList, saved] = await Promise.all([
       api.matchesFiltered(query).catch((error: unknown) => {
         if (error instanceof ApiError && error.code === "invalid_request") {

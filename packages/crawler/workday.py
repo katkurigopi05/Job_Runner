@@ -32,7 +32,13 @@ from urllib.parse import urlparse
 import structlog
 
 from packages.crawler.details import DETAIL_REQUESTS_PER_CRAWL, BoardPages, hydrate
-from packages.crawler.extract import ExtractedPosting, posting_hash, strip_html
+from packages.crawler.extract import (
+    ExtractedPosting,
+    employment_label,
+    posting_hash,
+    strip_html,
+    workplace_label,
+)
 from packages.crawler.fetch import Blocked, FetchResult, PoliteFetcher
 
 log = structlog.get_logger(__name__)
@@ -257,6 +263,8 @@ def read_detail(body: str, listing: ExtractedPosting) -> ExtractedPosting:
         update={
             "description_raw": strip_html(description),
             "published_at": published or listing.published_at,
+            "work_arrangement": workplace_label(remote_label),
+            "employment_type": employment_label(label(info.get("timeType"))),
             **updates,
         }
     )
