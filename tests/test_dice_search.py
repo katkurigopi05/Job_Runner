@@ -381,6 +381,56 @@ async def test_dice_and_crawler_share_exact_identity(
         )
 
 
+@pytest.mark.parametrize("dice_first", [True, False])
+async def test_dice_merges_once_when_two_companies_list_the_same_job(
+    client, committing_sessionmaker, monkeypatch, dice_first
+):
+    employer_url = "https://boards.greenhouse.io/example/jobs/12345"
+    shared_job = JOB | {"applyUrl": employer_url}
+    monkeypatch.setattr(dice, "_call_search", AsyncMock(return_value={"data": [shared_job]}))
+    body = {"mode": "search", "search": {"keyword": "data", "page": 1}}
+    async with committing_sessionmaker() as session:
+        companies = [Company(name=name, ats_type="greenhouse") for name in ("Example", "Globex")]
+        session.add_all(companies)
+        await session.commit()
+        company_ids = [company.id for company in companies]
+
+    async def crawl(company_id: uuid.UUID) -> int:
+        async with committing_sessionmaker() as session:
+            result = await _store(
+                session,
+                await session.get_one(Company, company_id),
+                [
+                    ExtractedPosting(
+                        external_id="12345",
+                        url=employer_url,
+                        ats_type="greenhouse",
+                        title=JOB["title"],
+                        content_hash="f" * 64,
+                    )
+                ],
+            )
+            await session.commit()
+            return len(result.new)
+
+    if dice_first:
+        assert (await client.post("/postings/dice/import", json=body)).json()["created"] == 1
+    await crawl(company_ids[0])
+    assert await crawl(company_ids[1]) == 1
+    # A repeat crawl of either company adds nothing.
+    assert [await crawl(company_id) for company_id in company_ids] == [0, 0]
+    response = (await client.post("/postings/dice/import", json=body)).json()
+
+    assert response["already_imported" if dice_first else "matched_existing"] == 1
+    async with committing_sessionmaker() as session:
+        postings = (await session.scalars(select(Posting))).all()
+        assert {posting.company_id for posting in postings} == set(company_ids)
+        assert len(postings) == 2
+        keyed = [posting for posting in postings if posting.employer_job_key is not None]
+        assert [posting.company_id for posting in keyed] == [company_ids[0]]
+        assert response["jobs"][0]["posting_id"] == str(keyed[0].id)
+
+
 async def test_dice_overlapping_imports_and_collision(client, committing_sessionmaker, monkeypatch):
     employer = "https://jobs.lever.co/example/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     key = employer_job_key(employer)

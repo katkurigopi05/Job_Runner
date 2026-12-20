@@ -347,6 +347,10 @@ async def _store(
             owner.external_id = item.external_id
             accepted.append(item)
             adopted = True
+        elif owner is not None and owner.company_id != company.id:
+            # A posting is unique per company, so a row held elsewhere never
+            # hides this one. That row keeps the key; this one is stored without.
+            accepted.append(item)
     if adopted:
         await session.flush()
     extracted = accepted

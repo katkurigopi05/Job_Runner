@@ -66,7 +66,7 @@ def _stale(cutoff: datetime) -> ColumnElement[bool]:
 def _owned() -> ColumnElement[bool]:
     """The owner did something with this posting. See the module docstring."""
     return or_(
-        Posting.ats_type == "dice",
+        Posting.ats_type.is_not_distinct_from("dice"),
         exists().where(PostingSourceRef.posting_id == Posting.id),
         exists().where(Application.posting_id == Posting.id),
         exists().where(Resume.tailored_for_posting_id == Posting.id),
