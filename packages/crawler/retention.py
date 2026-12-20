@@ -43,7 +43,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import ColumnElement, and_, delete, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Application, Match, Posting, PostingLabel, Resume
+from packages.core.models import Application, Match, Posting, PostingLabel, PostingSourceRef, Resume
 from packages.core.models_judgments import RetrievalJudgment
 
 
@@ -66,6 +66,8 @@ def _stale(cutoff: datetime) -> ColumnElement[bool]:
 def _owned() -> ColumnElement[bool]:
     """The owner did something with this posting. See the module docstring."""
     return or_(
+        Posting.ats_type == "dice",
+        exists().where(PostingSourceRef.posting_id == Posting.id),
         exists().where(Application.posting_id == Posting.id),
         exists().where(Resume.tailored_for_posting_id == Posting.id),
         exists().where(PostingLabel.posting_id == Posting.id),

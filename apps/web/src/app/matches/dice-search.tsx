@@ -1,19 +1,14 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError, request } from "@/lib/api";
 import { APPLY_LINK } from "@/lib/external";
 
-type DiceQuery = {
-  keyword: string;
-  location?: string;
-  workplace?: string;
-  employment?: string;
-  posted_date?: string;
-  willing_to_sponsor?: true;
-};
+import { diceImportRequest, type DiceQuery } from "./dice-import-request";
 
 type DiceResults = {
+  result_set_id: string;
   jobs: {
     id: string;
     title: string;
@@ -31,16 +26,26 @@ type DiceResults = {
   total: number | null;
 };
 
+type DiceImportResult = {
+  created: number;
+  already_imported: number;
+  matched_existing: number;
+};
+
 const field = "mt-1 block w-full rounded-[var(--radius)] border border-rule bg-paper px-3 py-2 text-sm text-ink";
 const button = "rounded-[var(--radius)] border border-rule px-3 py-2 text-sm font-medium hover:bg-paper disabled:opacity-50";
 
 export function DiceSearch() {
+  const router = useRouter();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<DiceImportResult | null>(null);
   const [search, setSearch] = useState<{ query: DiceQuery; results: DiceResults } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function run(query: DiceQuery, page: number) {
-    if (pending) return;
+    if (pending || importing) return;
     setPending(true);
     setError(null);
     try {
@@ -49,12 +54,41 @@ export function DiceSearch() {
         body: JSON.stringify({ ...query, page }),
       });
       setSearch({ query, results });
+      setSelected([]);
+      setImportResult(null);
     } catch (err) {
       setError(err instanceof ApiError && err.code === "invalid_request"
         ? "Check your search terms and filters."
-        : "Dice search is unavailable. Try again in a moment.");
+        : err instanceof ApiError && err.code === "rate_limited"
+          ? "Dice is rate limited. Wait a moment and try again."
+          : "Dice search is unavailable. Try again in a moment.");
     } finally {
       setPending(false);
+    }
+  }
+
+  async function importJobs(mode: "selection" | "search") {
+    if (!search || pending || importing || (mode === "selection" && selected.length === 0)) return;
+    const body = diceImportRequest(mode, search.query, search.results, selected);
+    setImporting(true);
+    setError(null);
+    setImportResult(null);
+    try {
+      const result = await request<DiceImportResult>("/postings/dice/import", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setImportResult(result);
+      setSelected([]);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === "not_found"
+        ? "These Dice results expired. Search again to import them."
+        : err instanceof ApiError && err.code === "rate_limited"
+          ? "Dice is rate limited. Wait a moment and try again."
+          : "Dice import failed. Try again in a moment.");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -80,7 +114,7 @@ export function DiceSearch() {
   return (
     <details className="rounded-[var(--radius-lg)] border border-rule bg-paper-raised px-5 py-4">
       <summary className="cursor-pointer font-medium text-ink">Search Dice</summary>
-      <p className="mt-2 text-sm text-ink-soft">Search terms and filters are sent to Dice.</p>
+      <p className="mt-2 text-sm text-ink-soft">Dice receives your keyword and location. Other filters are applied locally.</p>
       <form onSubmit={submit} className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <label>
           Job title or keyword
@@ -122,14 +156,20 @@ export function DiceSearch() {
           <input type="checkbox" name="willing_to_sponsor" />
           Willing to sponsor only
         </label>
-        <button type="submit" className={`${button} justify-self-start`} disabled={pending}>
+        <button type="submit" className={`${button} justify-self-start`} disabled={pending || importing}>
           Search Dice
         </button>
       </form>
 
       {error && <p className="mt-4 text-sm text-stop" role="alert">{error}</p>}
-      <div className="mt-4" aria-busy={pending}>
+      <div className="mt-4" aria-busy={pending || importing}>
         {pending && <p className="text-sm text-ink-soft" role="status">Searching Dice…</p>}
+        {importing && <p className="text-sm text-ink-soft" role="status">Importing Dice jobs…</p>}
+        {importResult && (
+          <p className="text-sm text-ink-soft" role="status">
+            {importResult.created} queued for scoring · {importResult.already_imported} already imported · {importResult.matched_existing} linked to existing postings
+          </p>
+        )}
         {search && (
           <>
             <p className="text-sm text-ink-soft" role="status">
@@ -144,7 +184,18 @@ export function DiceSearch() {
                 return (
                   <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <div className="min-w-0 break-words">
-                      <p className="font-medium text-ink">{job.title}</p>
+                      <label className="flex items-center gap-2 font-medium text-ink">
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(job.id)}
+                          disabled={pending || importing}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setSelected((ids) => checked ? [...ids, job.id] : ids.filter((id) => id !== job.id));
+                          }}
+                        />
+                        {job.title}
+                      </label>
                       {details && <p className="text-sm text-ink-soft">{details}</p>}
                       {job.posted_date && (
                         <p className="text-xs text-ink-faint">
@@ -159,9 +210,15 @@ export function DiceSearch() {
                 );
               })}
             </ul>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <button type="button" className={button} disabled={pending || importing || selected.length === 0}
+                onClick={() => void importJobs("selection")}>Import selected</button>
+              <button type="button" className={button} disabled={pending || importing}
+                onClick={() => void importJobs("search")}>Search and import page {search.results.page}</button>
+            </div>
             {(search.results.page > 1 || search.results.has_more) && (
               <div className="mt-3 flex items-center gap-3 text-sm">
-                <button type="button" className={button} disabled={pending || search.results.page <= 1}
+                <button type="button" className={button} disabled={pending || importing || search.results.page <= 1}
                   onClick={() => void run(search.query, search.results.page - 1)}>Previous</button>
                 <span>Page {search.results.page}</span>
                 <button type="button" className={button} disabled={pending || !search.results.has_more}
