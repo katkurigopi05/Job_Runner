@@ -14,12 +14,12 @@ and robots evidence under Listing surfaces and admission.
 
 | Detected ATS | Companies | Admission decision |
 |---|---:|---|
-| BambooHR | 21 | Withheld. No recorded registry board response showing jobs or a positive empty state, and no matching robots allow decision. |
-| Gem | 10 | Withheld. The inspected hosted board did not establish a readable public listing, and no matching robots allow decision is recorded. |
-| Teamtailor | 9 | Withheld. No qualifying employer-linked registry board and host robots allow decision are recorded. |
-| JazzHR | 9 | Withheld. The detection domain does not verify the employer's published listing path, and no matching robots allow decision is recorded. |
-| Jobvite | 8 | Withheld. The vendor example points to a replacement. No working employer-published registry listing and matching robots allow decision are recorded. |
-| Dover | 7 | Withheld. No employer-published registry listing URL and matching robots allow decision are recorded. |
+| BambooHR | 21 | Excluded. The recorded Authlete and Skedulo listings are JavaScript shells. |
+| Gem | 10 | Excluded. The recorded Apartment List and Wonolo listings are JavaScript shells. |
+| Teamtailor | 9 | Admitted per board. GetAccept lists two jobs and Zignal Labs has a positive empty state. Both hosts allow `/jobs`. |
+| JazzHR | 9 | Admitted per board. Sendoso lists seven jobs and Angaza has an explicit inactive state. Their hosts allow `/apply`. |
+| Jobvite | 8 | Admitted per board. Egnyte lists 24 jobs. The host’s robots.txt returns HTTP 404, which is allowed by the crawler. |
+| Dover | 7 | Excluded. The recorded Aptly and Parade listings are JavaScript shells. |
 | SuccessFactors | 23 | Excluded from the initial build. |
 | Eightfold | 12 | Excluded from the initial build. |
 
@@ -47,14 +47,14 @@ allow decision for an actual registry board.
 
 | System / proposed reader | Listing decision |
 |---|---|
-| BambooHR / `bamboohr.py` | Candidate `GET https://{tenant}.bamboohr.com/careers` if the employer publishes that public board and the list is present in the first-party response. Check `https://{tenant}.bamboohr.com/robots.txt`. The [Job Summaries API](https://documentation.bamboohr.com/reference/get-job-summaries) requires ATS permissions. Exclude that API and undocumented `/careers/list` calls. |
-| Jobvite / `jobvite.py` | Candidate `GET https://jobs.jobvite.com/{tenant}/jobs` when the employer publishes a working listing. The [Jobvite-hosted Employ example](https://jobs.jobvite.com/jobvite/jobs) points to a replacement. Verify the actual registry path and `https://jobs.jobvite.com/robots.txt`, plus any destination host. Exclude retired routes, credentialed feeds and undocumented requests. |
+| BambooHR / `bamboohr.py` | Excluded. The recorded public `/careers` pages are JavaScript shells. The credentialed Job Summaries API and undocumented `/careers/list` are outside this contract. |
+| Jobvite / `jobvite.py` | Read the employer-published `https://jobs.jobvite.com/{tenant}/jobs` HTML and its `jv-job-list` entries. A redirect to `search.jobvite.com` marks the board as retired. The crawler’s existing HTTP 404 robots behavior applies. |
 | SuccessFactors | Excluded from the initial build. The [SAP OData API](https://help.sap.com/docs/successfactors-platform/sap-successfactors-api-reference-guide-odata-v2) is an authenticated tenant interface. Employer-branded postings alone do not establish a documented, reusable list surface for the detected tenants. Reopen on a verified employer-linked public listing with its own host's robots decision. |
 | Eightfold | Excluded from the initial build. The [vendor docs](https://docs.eightfold.ai/) did not establish an unauthenticated, documented listing route for the detected tenants. Exclude undocumented portal RPCs and challenge-protected boards. Reopen on a qualifying public list with its actual host's robots decision. |
-| Teamtailor / `teamtailor.py` | Candidate `GET https://{board-host}/jobs`, as published by [Teamtailor's own candidate board](https://career.teamtailor.com/jobs). Check `https://{board-host}/robots.txt` for each tenant or custom host. Use public HTML. The [Teamtailor API](https://docs.teamtailor.com/) “Public Read” scope is an API token scope. |
-| JazzHR / `jazzhr.py` | Provisional candidate `GET https://{tenant}.applytojob.com/apply`, with `https://{tenant}.applytojob.com/robots.txt`. Exclude from implementation until a first-party reference or employer-published board confirms the listing path and robots allows it. The detection domain alone is insufficient. |
-| Gem / `gem.py` | Candidate `GET https://jobs.gem.com/{tenant}` on an employer-confirmed board. Gem documents [hosted career sites](https://help.gem.com/databases/guides/getting-started-for-talent-marketers) and publishes [its own board](https://jobs.gem.com/gem). The response inspected did not prove a readable list. Check `https://jobs.gem.com/robots.txt` and require recorded listing evidence before scheduling a reader. |
-| Dover / `dover.py` | Candidate `GET` of the employer-published URL from Dover's [public careers-page Link flow](https://docs.dover.com/getting-started/careers-page/), with `https://{published-host}/robots.txt`. Resolve the listing by the stored link and verify employer ownership. An `app.dover.com` apply link is insufficient. The documented [`GET /api/v1/external/job-postings` API](https://docs.dover.com/api/) requires a Bearer key and ATS Premium and is excluded. |
+| Teamtailor / `teamtailor.py` | Read the employer-published `https://{board-host}/jobs` HTML on the tenant or verified custom host. Check that host’s robots rules. A positive “No open positions right now” state is a successful empty read. |
+| JazzHR / `jazzhr.py` | Read the employer-published `https://{tenant}.applytojob.com/apply` HTML. Check that host’s robots rules. An explicit inactive page is a successful empty read. |
+| Gem / `gem.py` | Excluded. The recorded public `jobs.gem.com` pages are JavaScript shells. |
+| Dover / `dover.py` | Excluded. The recorded public careers pages are JavaScript shells. The credentialed external postings API is outside this contract. |
 
 No robots result from an inaccessible fetch is permission or evidence of
 blocking. Exclude any required path disallowed by robots, any listing that

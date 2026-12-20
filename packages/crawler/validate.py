@@ -174,6 +174,9 @@ def _rendered_is_board(response: FetchResult) -> bool:
 
 async def validate_seeds(seeds: list[CompanySeed], fetcher: PoliteFetcher) -> list[SeedValidation]:
     """Check seeds in order; never delete or rewrite an entry."""
+    from packages.crawler.find_boards import fetch_board
+    from packages.crawler.html_board import HtmlBoardExtractor
+
     results: list[SeedValidation] = []
 
     for seed in seeds:
@@ -182,6 +185,18 @@ async def validate_seeds(seeds: list[CompanySeed], fetcher: PoliteFetcher) -> li
             # OTHER_ATS means "we cannot check it", not "it is wrong". The
             # entry is reported and left exactly as the owner wrote it.
             results.append(SeedValidation(seed.name, seed.slug, seed.ats, SeedState.OTHER_ATS))
+            continue
+
+        if isinstance(extractor, HtmlBoardExtractor):
+            jobs, _, blocked = await fetch_board(fetcher, seed.ats, seed.slug)
+            state = (
+                SeedState.BLOCKED
+                if blocked
+                else SeedState.MISSING
+                if jobs is None
+                else SeedState.API
+            )
+            results.append(SeedValidation(seed.name, seed.slug, seed.ats, state))
             continue
 
         try:
