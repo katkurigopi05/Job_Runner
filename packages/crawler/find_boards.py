@@ -360,8 +360,14 @@ async def fetch_board(
     if extractor is None:
         return None, "", None
 
-    url = extractor.board_url(slug)
+    from packages.crawler.html_board import HtmlBoardExtractor
+
+    url = ""
     try:
+        url = extractor.board_url(slug)
+        if isinstance(extractor, HtmlBoardExtractor):
+            pages = await extractor.collect(fetcher, slug)
+            return pages.postings, url, None
         response = await fetcher.fetch(url)
     except Blocked as exc:
         return None, url, str(exc)
@@ -435,7 +441,7 @@ def board_root(url: str) -> tuple[str, str] | None:
     """`(vendor, slug)` when the URL is a board's front page."""
     # Read-only board recognition is deliberately independent of ATS form
     # detection: no Workday URL becomes supported by the apply path.
-    from packages.crawler import breezy, oracle, rippling
+    from packages.crawler import breezy, jazzhr, jobvite, oracle, rippling, teamtailor
     from packages.crawler.workday import slug_for
 
     workday_slug = slug_for(url)
@@ -447,6 +453,9 @@ def board_root(url: str) -> tuple[str, str] | None:
         ("breezy", breezy.slug_for),
         ("rippling", rippling.slug_for),
         ("oracle", oracle.slug_for),
+        ("jazzhr", jazzhr.slug_for),
+        ("jobvite", jobvite.slug_for),
+        ("teamtailor", teamtailor.slug_for),
     ):
         slug = read(url)
         if slug:
@@ -769,6 +778,9 @@ _ATS_URL_IN_PAGE_RE = re.compile(
         |[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com
         |[a-z0-9-]+\.breezy\.hr
         |ats\.rippling\.com
+        |[a-z0-9-]+\.applytojob\.com
+        |jobs\.jobvite\.com
+        |[a-z0-9.-]+\.teamtailor\.com
         |[a-z0-9.-]+\.oraclecloud\.com(?::443)?
     )/[^\s"'<>\\)\]]*""",
     re.I | re.X,
@@ -858,8 +870,11 @@ def _read_page(html: str, site_url: str) -> _Page:
     may show one company's jobs and still be a portfolio.
     """
     from packages.crawler.icims import from_page
+    from packages.crawler.teamtailor import custom_board_from_page
 
     boards = _boards_in(html)
+    if host := custom_board_from_page(html, site_url):
+        boards.append(("teamtailor", host))
     if origin := from_page(html, site_url):
         boards.append(("icims", origin))
     named = tuple(f"{vendor}/{slug}" for vendor, slug in boards)
@@ -945,6 +960,8 @@ async def resolve_site(
             if blocked:
                 blocked_reason = blocked
                 reading = replace(reading, blocked=blocked)
+                if vendor in {"jazzhr", "jobvite", "teamtailor"}:
+                    return (name, f"blocked: {blocked}"), reading
             # A board named by the company's own page but listing nothing is
             # the clearest "not hiring" this tool can produce. Reported as
             # such rather than sending the name-guesser looking for a

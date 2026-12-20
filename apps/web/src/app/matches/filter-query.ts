@@ -6,7 +6,8 @@ export const EVIDENCE_OPTIONS = {
   },
   source: {
     ashby: "Ashby", breezy: "Breezy", greenhouse: "Greenhouse", icims: "iCIMS",
-    jsonld: "JSON-LD", lever: "Lever", oracle: "Oracle", rippling: "Rippling",
+    jazzhr: "JazzHR", jobvite: "Jobvite", jsonld: "JSON-LD", lever: "Lever",
+    oracle: "Oracle", rippling: "Rippling", teamtailor: "Teamtailor",
     workable: "Workable", workday: "Workday",
   },
 } as const;

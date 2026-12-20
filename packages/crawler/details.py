@@ -55,6 +55,8 @@ class BoardPages:
     #: board read for its IT families only (`workday_it`). Nothing closes, as
     #: for `truncated`, but it is not a fault and does not back the board off.
     partial: bool = False
+    #: The board explicitly displayed its empty state.
+    confirmed_empty: bool = False
 
     @property
     def body(self) -> str:
