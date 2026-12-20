@@ -21,6 +21,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
@@ -36,7 +37,22 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from packages.core.models import Application, Base, Candidate, Match, Posting, Profile, User
+# Set the controls path before importing application code or running session fixtures.
+_session_controls = TemporaryDirectory(prefix="jobrunner-pytest-controls-")
+os.environ["JOBRUNNER_WORKER_CONTROLS_TEST_DIR"] = _session_controls.name
+os.environ["JOBRUNNER_WORKER_CONTROLS_FILE"] = str(
+    Path(_session_controls.name) / "worker-controls.json"
+)
+
+from packages.core.models import (  # noqa: E402
+    Application,
+    Base,
+    Candidate,
+    Match,
+    Posting,
+    Profile,
+    User,
+)
 
 # Several tests assert on the text of a log line. Nothing configures structlog,
 # so it falls back to its default ConsoleRenderer — which colorizes whenever it
@@ -450,8 +466,10 @@ async def score_application(committing_sessionmaker):
 
 
 @pytest.fixture(autouse=True)
-def _tmp_storage(tmp_path):
-    """Every test writes to its own storage root, never the repo's."""
+def _tmp_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give each test its own storage root and worker controls."""
+    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_TEST_DIR", str(tmp_path))
+    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_FILE", str(tmp_path / "worker-controls.json"))
     from packages.core.storage import LocalStorage, set_storage
 
     set_storage(LocalStorage(tmp_path / "storage"))

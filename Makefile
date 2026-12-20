@@ -53,9 +53,17 @@ typecheck:
 		packages/crawler packages/matching packages/inbox packages/llm packages/interview \
 		apps/api apps/worker
 
+# Isolate gate commands that run outside pytest's conftest.
+define with-test-controls
+	test_controls_dir=$$(mktemp -d) || exit; \
+	trap 'rm -rf "$$test_controls_dir"' EXIT; \
+	JOBRUNNER_WORKER_CONTROLS_TEST_DIR="$$test_controls_dir" \
+	JOBRUNNER_WORKER_CONTROLS_FILE="$$test_controls_dir/worker-controls.json" $(1)
+endef
+
 # Schema drift: the migrations must fully describe the models.
 check-migrations:
-	$(PY)/alembic check
+	$(call with-test-controls,$(PY)/alembic check)
 
 check: lint typecheck test
 
@@ -265,7 +273,7 @@ gate-2: gate-0
 # >=80%.
 gate-2-live:
 	@test -n "$(URL)" || (echo "set URL=<greenhouse posting url>" && exit 1)
-	$(PY)/python -m scripts.live_check "$(URL)"
+	$(call with-test-controls,$(PY)/python -m scripts.live_check "$(URL)")
 
 # Gate 3 — CLAUDE.md §9 Phase 3. The fabrication merge gate: 20 job descriptions
 # crossed with 3 resumes, plus the two deliverables the gate's own wording asks
@@ -330,7 +338,7 @@ gate-6-only:
 # make gate-1-live URL=https://boards.greenhouse.io/<company>/jobs/<id>
 gate-1-live:
 	@test -n "$(URL)" || (echo "set URL=<greenhouse posting url>" && exit 1)
-	$(PY)/python -m scripts.live_check "$(URL)"
+	$(call with-test-controls,$(PY)/python -m scripts.live_check "$(URL)")
 
 # make discover — one aggregator sweep, then promote what resolved into
 # seeds/companies.yaml. Broad and slow; the crawl is narrow and fast.
