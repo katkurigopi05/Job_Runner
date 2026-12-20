@@ -46,6 +46,18 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.
 
+To avoid re-downloading 32 GB in every new Kaggle session, upload
+`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` and
+`Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` from
+`unsloth/Qwen4-35B-A3B-GGUF` (`UD-IQ4_XS/`, revision
+`252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c`) as a Kaggle Dataset or Model and
+attach it to the notebook as an input (under `/kaggle/input`). Setup searches
+`/kaggle/input` by exact filename and size, verifies each file's pinned SHA-256
+once per session (writing the marker in `/kaggle/tmp/jobrunner-qwen4`),
+symlinks it into `/kaggle/tmp/jobrunner-qwen4`, and skips the scratch-space
+check for those files; `llama.cpp` b13024 is still downloaded as usual, and any
+input file with a mismatched checksum falls back to downloading.
+
 Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
 owner's flags: 4,096 used 10.1/9.5 GB; 16,384 used 150 MiB a GPU more, left
 4.6/5.2 GiB free and answered a 15,554-token prompt correctly in 26 s; 32,768

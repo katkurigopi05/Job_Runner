@@ -529,3 +529,24 @@ def test_a_pasted_link_on_another_host_is_refused(tmp_path, monkeypatch, capsys)
     assert fakes.command.main() == 1
     assert fakes.setup_calls == []
     assert "example.net" not in capsys.readouterr().out
+
+
+async def test_qwen4_fetch_step_label_is_neutral(monkeypatch):
+    labels: list[str] = []
+
+    async def fake_step(connection, cell, label, timeout, say):
+        labels.append(label)
+
+    monkeypatch.setattr(kaggle_setup, "_step", fake_step)
+    session = FakeSession({SAVED: {}})
+    connection = session.connection(SAVED)
+    await kaggle_setup._start_qwen4(
+        session,
+        session.kernels(),
+        {SAVED: {"qwen38_model": False}},
+        connection,
+        lambda line: None,
+    )
+    assert labels[0].startswith("Getting Qwen4's files")
+    assert "Kaggle input" in labels[0]
+    assert not labels[0].startswith("Downloading")
