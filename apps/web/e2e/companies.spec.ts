@@ -17,7 +17,7 @@ test("owner selects a company, reloads a pending edit, and retries a rejected li
       id: String(attempt),
       candidate_url: candidate,
       status: outcome,
-      error: outcome === "failed" ? { code: "invalid_state", message: "Use the official careers page." } : null,
+      error: outcome === "failed" ? { code: "invalid_state", message: "<strong>Use the official careers page.</strong>" } : null,
     } : null,
   });
   await page.route(/\/api\/companies(?:\?.*)?$/, (route) =>
@@ -53,4 +53,29 @@ test("owner selects a company, reloads a pending edit, and retries a rejected li
   await expect(page.getByRole("link", { name: replacement })).toBeVisible();
   await expect(url).toBeEnabled();
   expect(attempt).toBe(2);
+});
+
+test("a non-JSON search error replaces the loading message", async ({ page }) => {
+  await page.route(/\/api\/companies(?:\?.*)?$/, (route) =>
+    route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Upstream error</h1>" }),
+  );
+
+  await page.goto("/companies");
+  const search = page.getByRole("region", { name: "Company search" });
+  await expect(search.getByRole("alert")).toHaveText(/\S/);
+  await expect(search.getByText("Loading companies…")).toHaveCount(0);
+  await expect(search.getByText("Upstream error")).toHaveCount(0);
+});
+
+test("an empty company error replaces the editor loading message", async ({ page }) => {
+  await page.route(/\/api\/companies(?:\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: [], next_offset: null } }),
+  );
+  await page.route("**/api/companies/2%2Fdetails", (route) =>
+    route.fulfill({ status: 422, json: { error: { code: "invalid_state", message: "" } } }),
+  );
+
+  await page.goto("/companies?company=2%2Fdetails");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("HTTP 422");
+  await expect(page.getByText("Loading company…")).toHaveCount(0);
 });
