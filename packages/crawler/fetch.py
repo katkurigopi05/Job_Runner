@@ -204,6 +204,7 @@ class PoliteFetcher:
         client: httpx.AsyncClient,
         url: str,
         host: str,
+        redirect_allowed: Callable[[str], bool] | None = None,
     ) -> tuple[int, str, str, str]:
         """Follow the chain and read the final body. Returns (status, text, host, final URL).
 
@@ -248,9 +249,11 @@ class PoliteFetcher:
                 # Relative Locations are legal and common; resolve against the
                 # URL that issued them rather than guessing.
                 next_url = str(response.url.join(target))
+                if redirect_allowed is not None and not redirect_allowed(next_url):
+                    return response.status_code, "", host, next_url
                 next_host = host_key(next_url)
 
-            if self.check_redirect_paths:
+            if self.check_redirect_paths or redirect_allowed is not None:
                 await self._admit(next_url, next_host)
                 host = next_host
             elif next_host != host:
@@ -273,7 +276,12 @@ class PoliteFetcher:
         raise Blocked(f"{url}: more than {self._MAX_REDIRECTS} redirects")
 
     async def fetch(
-        self, url: str, *, method: str = "GET", json: object | None = None
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        json: object | None = None,
+        redirect_allowed: Callable[[str], bool] | None = None,
     ) -> FetchResult:
         """Fetch `url`, waiting as long as politeness requires.
 
@@ -289,6 +297,9 @@ class PoliteFetcher:
         here needs made for it: an API that answers a redirect to a POST has
         changed shape, and a 3xx returned plainly says so.
 
+        A redirect declined by the caller is returned with its status and target.
+        Accepted redirects are admitted individually when a policy is supplied.
+
         Raises:
             Blocked: robots.txt says no, or could not be read.
         """
@@ -300,7 +311,7 @@ class PoliteFetcher:
         started = time.monotonic()
         final_url = url
         if method.upper() == "GET":
-            status, text, host, final_url = await self._walk(client, url, host)
+            status, text, host, final_url = await self._walk(client, url, host, redirect_allowed)
         else:
             status, text = await self._send(client, method, url, host, json)
         network = time.monotonic() - started
