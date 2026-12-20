@@ -402,6 +402,12 @@ async def test_stale_verification_does_not_overwrite_newer_state(
             if change == "attempt":
                 correction = await other.get(CompanyCareersCorrection, company.id)
                 correction.id = newer
+                # PATCH commits every new attempt together with its task.
+                await enqueue(
+                    other,
+                    "verify_careers_correction",
+                    {"company_id": str(company.id), "attempt_id": str(newer)},
+                )
             else:
                 current.careers_url = "https://jobs.lever.co/newer"
                 current.slug = "newer"
@@ -418,7 +424,8 @@ async def test_stale_verification_does_not_overwrite_newer_state(
     else:
         assert result["careers_url"] == "https://jobs.lever.co/newer"
         assert result["correction"]["error"]["code"] == "invalid_state"
-    assert await worker_session.scalar(select(func.count()).select_from(QueueTask)) == 1
+    kinds = (await worker_session.scalars(select(QueueTask.kind))).all()
+    assert kinds == ["verify_careers_correction"] * (2 if change == "attempt" else 1)
     assert (
         await worker_session.scalars(
             select(CompanyCrawlState).where(CompanyCrawlState.company_id == company.id)
@@ -598,6 +605,8 @@ async def test_temporary_careers_fetch_failure_retries(
     )
     company, _ = await existing_company(worker_session)
     await submit(client, company, "https://acme.com/careers")
+    # `_process` rolls back on failure, which expires every object in this session.
+    company_id = company.id
 
     for expected in ("pending", "failed"):
         claim = await claim_task(worker_session, worker_id="verification-test")
@@ -606,7 +615,7 @@ async def test_temporary_careers_fetch_failure_retries(
         await run._process(worker_session, claim)
         await worker_session.refresh(claim.task)
         assert claim.task.status == expected
-        detail = await client.get(f"/companies/{company.id}")
+        detail = await client.get(f"/companies/{company_id}")
         correction = detail.json()["correction"]
         assert correction["status"] == expected
         if expected == "pending":
