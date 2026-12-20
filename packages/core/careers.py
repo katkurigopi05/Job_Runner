@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from ipaddress import IPv6Address, ip_address
+from ipaddress import IPv6Address, IPv6Network, ip_address
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -13,11 +13,15 @@ from packages.core.schemas import ErrorDetail
 
 VERIFY_CAREERS_CORRECTION_TASK_KIND = "verify_careers_correction"
 
+_NAT64 = IPv6Network("64:ff9b::/96")
+
 
 def public_address(address: str) -> bool:
     parsed = ip_address(address)
     if isinstance(parsed, IPv6Address) and parsed.ipv4_mapped is not None:
         parsed = parsed.ipv4_mapped
+    if isinstance(parsed, IPv6Address) and parsed in _NAT64:
+        return False
     return parsed.is_global and not parsed.is_multicast
 
 
