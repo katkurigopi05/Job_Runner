@@ -50,7 +50,7 @@ test("refresh reloads the server route", async ({ page, request }) => {
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
 });
 
-test("crawl and rescore show worker feedback and completion", async ({ page }) => {
+test("crawl and rescore show worker feedback and completion", async ({ page, request }) => {
   await page.goto("/matches");
   await page.getByRole("button", { name: "Run Crawl", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "No live worker" })).toBeVisible();
@@ -60,11 +60,22 @@ test("crawl and rescore show worker feedback and completion", async ({ page }) =
   await expect(page.getByRole("status").filter({ hasText: "Crawler resumed" })).toBeVisible();
   await page.getByRole("button", { name: "Stop Crawl", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Crawler stopped (2 pending tasks cancelled)." })).toBeVisible();
-  await page.getByRole("button", { name: /Workers \(/ }).click();
+  await page.getByRole("button", { name: "Workers: 3", exact: true }).click();
   const region = page.getByRole("region", { name: "Worker controls" });
   await expect(region).toBeVisible();
-  await region.getByRole("combobox", { name: "Max workers" }).selectOption("4");
-  await expect(page.getByRole("status").filter({ hasText: "max 4 workers" })).toBeVisible();
+  await expect(region.getByRole("combobox", { name: "Max workers" })).toHaveCount(0);
+  await expect(region.getByText("make workers n=…", { exact: true })).toBeVisible();
+  const applyQueue = region.getByRole("checkbox", { name: "Apply", exact: true });
+  await expect(applyQueue).toBeChecked();
+  // The box follows the saved controls, so it clears only after the save returns.
+  await applyQueue.click();
+  await expect(page.getByRole("status").filter({ hasText: "Worker controls saved" })).toHaveText(
+    "Worker controls saved (7 task kinds active).",
+  );
+  await expect(applyQueue).not.toBeChecked();
+  const savedControls = await request.get(`${apiOrigin}/crawl/controls`);
+  expect(savedControls.ok()).toBeTruthy();
+  expect((await savedControls.json()).enabled_kinds).not.toContain("apply");
   await page.getByRole("button", { name: "Rescore Matches", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Worker is alive" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Rescore complete" })).toBeVisible();

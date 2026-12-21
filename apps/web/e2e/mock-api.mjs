@@ -36,7 +36,7 @@ let rescorePending = false;
 let crawlPending = false;
 let crawlPaused = false;
 const defaultWorkerKinds = ["rescore", "apply", "crawl", "crawl_company", "discover_company", "deep_dive_company", "discover", "inbox"];
-let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
+let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
 let calls = [];
 let savedMatchFilters = {};
 // A recurring-gap answer (`ChatReply.graph_gaps`): 37 jobs counted, the first
@@ -101,7 +101,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__reset") {
     applications = []; evidence = emptyEvidence();
     rescorePending = false; crawlPending = false; crawlPaused = false;
-    workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 1 };
+    workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
     liveInterview.reset();
     interviewInsights.reset();
     resumeReview.reset();

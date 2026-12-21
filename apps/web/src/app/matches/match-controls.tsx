@@ -113,7 +113,7 @@ export function MatchControls() {
     onSuccess: (updated: WorkerControls) => {
       cache.setQueryData(["worker-controls"], updated);
       setNotice(
-        `Worker controls saved (max ${updated.max_workers} worker${updated.max_workers === 1 ? "" : "s"}, ${updated.enabled_kinds.length} task kinds active).`,
+        `Worker controls saved (${updated.enabled_kinds.length} task kinds active).`,
       );
       refresh();
     },
@@ -187,7 +187,7 @@ export function MatchControls() {
           aria-expanded={showWorkers}
           onClick={() => setShowWorkers((prev) => !prev)}
         >
-          Workers ({controls.data?.alive_workers ?? 0}/{controls.data?.max_workers ?? 1})
+          Workers: {controls.data?.alive_workers ?? 0}
         </Button>
       </div>
 
@@ -197,27 +197,9 @@ export function MatchControls() {
           aria-label="Worker controls"
           className="rounded-lg border border-rule bg-paper-raised p-3 text-xs space-y-2"
         >
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor="max-workers-select" className="text-ink-soft font-medium">
-              Max workers
-            </label>
-            <select
-              id="max-workers-select"
-              aria-label="Max workers"
-              value={controls.data?.max_workers ?? 1}
-              disabled={saveControls.isPending}
-              onChange={(e) =>
-                saveControls.mutate({ max_workers: Number(e.target.value) })
-              }
-              className="rounded border border-rule bg-paper px-2 py-1 text-xs tabular-nums"
-            >
-              {[1, 2, 3, 4, 6, 8].map((n) => (
-                <option key={n} value={n}>
-                  {n} {n === 1 ? "worker" : "workers"}
-                </option>
-              ))}
-            </select>
-          </div>
+          <p className="text-ink-faint">
+            Set the number of workers at startup with <code>make workers n=…</code>.
+          </p>
           <div className="space-y-1">
             <p className="text-ink-faint">Active worker queues:</p>
             <div className="flex flex-wrap gap-3">
