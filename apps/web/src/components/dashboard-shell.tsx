@@ -25,6 +25,7 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/interview/questions", label: "Questions", icon: "notes" },
   { href: "/interview/coding", label: "Coding", icon: "monitor" },
   { href: "/interview/learning", label: "Learning", icon: "compass" },
+  { href: "/interview/system-design", label: "Whiteboard", icon: "monitor" },
   { href: "/coach", label: "Coach", icon: "coach" },
   { href: "/chat", label: "Assistant", icon: "assistant", separator: true },
   { href: "/profile", label: "Profile", icon: "profile" },

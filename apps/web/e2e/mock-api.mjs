@@ -83,6 +83,28 @@ liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const coding = createCodingHandler(now);
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
+const designPrompts = [
+  {
+    id: "url-shortener",
+    title: "URL Shortener",
+    prompt: "Design a globally replicated URL shortener supporting custom aliases, read-heavy redirects, and click analytics.",
+    focus: ["hashing", "caching", "read scaling"],
+  },
+  {
+    id: "rate-limiter",
+    title: "Distributed Rate Limiter",
+    prompt: "Design an API gateway rate limiter enforcing per-tenant burst and sustained quotas across multiple regions.",
+    focus: ["token bucket", "redis", "consistency"],
+  },
+  {
+    id: "notification-fanout",
+    title: "Notification Fanout",
+    prompt: "Design an event-driven notification pipeline delivering email, push, and in-app alerts with deduplication and retries.",
+    focus: ["queues", "idempotency", "backpressure"],
+  },
+];
+let designSessions = [];
+let designSessionSeq = 0;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -108,6 +130,8 @@ const server = createServer(async (req, res) => {
     interviewInsights.reset();
     resumeReview.reset();
     coding.reset();
+    designSessions = [];
+    designSessionSeq = 0;
     calls = [];
     savedMatchFilters = {};
     return json({ ok: true });
@@ -229,6 +253,47 @@ const server = createServer(async (req, res) => {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
   if (coding.handle(req, url, body, json)) return;
+  if (key === "GET /interview/design/prompts") {
+    return json(designPrompts);
+  }
+  if (key === "GET /interview/design/sessions") {
+    return json(designSessions);
+  }
+  if (key === "POST /interview/design/sessions") {
+    const id = `00000000-0000-4000-8500-${String(++designSessionSeq).padStart(12, "0")}`;
+    const created = {
+      id,
+      prompt_id: body?.prompt_id ?? null,
+      scene: body?.scene && typeof body.scene === "object" ? body.scene : {},
+      notes: typeof body?.notes === "string" ? body.notes : "",
+      created_at: now,
+      updated_at: now,
+    };
+    designSessions = [created, ...designSessions];
+    return json(created, 201);
+  }
+  const designSessionMatch = url.pathname.match(/^\/interview\/design\/sessions\/([^/]+)$/);
+  if (designSessionMatch) {
+    const sessionId = decodeURIComponent(designSessionMatch[1]);
+    const index = designSessions.findIndex((item) => item.id === sessionId);
+    if (index === -1) {
+      return json({ error: { code: "not_found", message: `Unknown design session ${sessionId}` } }, 404);
+    }
+    if (req.method === "GET") {
+      return json(designSessions[index]);
+    }
+    if (req.method === "PATCH") {
+      const current = designSessions[index];
+      const updated = {
+        ...current,
+        ...(body?.scene !== undefined ? { scene: body.scene } : {}),
+        ...(body?.notes !== undefined ? { notes: body.notes } : {}),
+        updated_at: "2026-01-15T12:01:00Z",
+      };
+      designSessions = [updated, ...designSessions.filter((item) => item.id !== sessionId)];
+      return json(updated);
+    }
+  }
   if (resumeReview.handle(req, url, body, json)) return;
   if (interviewInsights.handle(req, url, body, json)) return;
   if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
