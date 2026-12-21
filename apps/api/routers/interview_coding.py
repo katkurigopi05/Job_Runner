@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, status
@@ -15,6 +16,7 @@ from packages.core.enums import ErrorCode
 from packages.core.models_interview_coding import InterviewCodingAttempt, InterviewDesignSession
 from packages.interview.coding.contracts import (
     MAX_SCENE_BYTES,
+    AttemptOut,
     CaseResult,
     DesignPrompt,
     DesignSessionIn,
@@ -35,6 +37,10 @@ from packages.interview.coding.runner import get_runner
 
 router = APIRouter(prefix="/interview", tags=["interview-coding"])
 _RUNNERS: tuple[RunnerName, ...] = ("docker", "local")
+
+
+class _StoredRunResult(RunResult):
+    mode: Literal["run", "submit"] = "run"  # Older attempts have no recorded mode.
 
 
 def _public_problem(problem: Problem) -> ProblemOut:
@@ -114,12 +120,48 @@ async def run_code(payload: RunRequest, session: SessionDep) -> RunResult:
             problem_id=payload.problem_id,
             language=payload.language,
             code=payload.code,
-            result_json=result.model_dump_json(),
+            result_json=_StoredRunResult(
+                **result.model_dump(), mode=payload.mode
+            ).model_dump_json(),
             runner=result.runner,
         )
     )
     await session.commit()
     return result
+
+
+@router.get("/coding/attempts")
+async def list_coding_attempts(
+    session: SessionDep, problem_id: str | None = None
+) -> list[AttemptOut]:
+    query = select(InterviewCodingAttempt)
+    if problem_id is not None:
+        query = query.where(InterviewCodingAttempt.problem_id == problem_id)
+    rows = await session.scalars(
+        query.order_by(InterviewCodingAttempt.created_at.desc(), InterviewCodingAttempt.id).limit(
+            50
+        )
+    )
+
+    attempts: list[AttemptOut] = []
+    for row in rows:
+        result = _StoredRunResult.model_validate_json(row.result_json)
+        tests = result.tests
+        attempts.append(
+            AttemptOut.model_validate(
+                {
+                    "id": row.id,
+                    "problem_id": row.problem_id,
+                    "language": row.language,
+                    "mode": result.mode,
+                    "runner": row.runner,
+                    "passed": sum(case.passed for case in tests) if tests is not None else None,
+                    "total": len(tests) if tests is not None else None,
+                    "created_at": row.created_at,
+                }
+            )
+        )
+    return attempts
 
 
 def _scene_json(scene: dict[str, object]) -> str:

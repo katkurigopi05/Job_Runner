@@ -1,6 +1,10 @@
 """Coding and design routes use the guarded app and real test database."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
@@ -9,8 +13,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.api.routers import interview_coding
+from packages.core.models_interview_coding import InterviewCodingAttempt
 from packages.interview.coding import problems
 from packages.interview.coding.contracts import (
+    AttemptOut,
     CaseResult,
     CaseSpec,
     Language,
@@ -111,6 +117,92 @@ async def test_run_and_submit_persist_results_without_hidden_content(
         ).all()
     assert len(rows) == 2
     assert all(code == "code" and "private-" not in result for code, result in rows)
+
+
+async def test_coding_attempts_report_only_metadata_from_runs_and_submissions(
+    client: AsyncClient, monkeypatch: MonkeyPatch
+) -> None:
+    result = RunResult(
+        stdout="output",
+        stderr="diagnostic",
+        exit_code=0,
+        timed_out=False,
+        truncated=False,
+        runner="local",
+        duration_ms=5,
+    )
+    runner = SimpleNamespace(
+        run=AsyncMock(
+            side_effect=[
+                result,
+                result.model_copy(
+                    update={
+                        "tests": [
+                            CaseResult(name="sample", passed=True),
+                            CaseResult(
+                                name="private-case", passed=False, message="private-diagnostic"
+                            ),
+                        ]
+                    }
+                ),
+            ]
+        ),
+    )
+    monkeypatch.setattr(interview_coding, "get_runner", lambda _: runner)
+    payload = {"language": "python", "code": "source code"}
+    plain = await client.post("/interview/coding/run", json=payload)
+    submitted = await client.post(
+        "/interview/coding/run", json={**payload, "problem_id": "double-number", "mode": "submit"}
+    )
+    assert plain.status_code == submitted.status_code == 200
+
+    response = await client.get("/interview/coding/attempts")
+    assert response.status_code == 200
+    attempts = [AttemptOut.model_validate(item) for item in response.json()[:2]]
+    assert [
+        (attempt.mode, attempt.problem_id, attempt.passed, attempt.total) for attempt in attempts
+    ] == [("submit", "double-number", 1, 2), ("run", None, None, None)]
+    assert all((attempt.language, attempt.runner) == ("python", "local") for attempt in attempts)
+
+
+async def test_coding_attempts_limit_applies_after_problem_filter(
+    client: AsyncClient, committing_sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    result = RunResult(
+        stdout="output",
+        stderr="",
+        exit_code=0,
+        timed_out=False,
+        truncated=False,
+        runner="docker",
+        duration_ms=5,
+    )
+    start = datetime.now(UTC) + timedelta(days=1)
+    async with committing_sessionmaker() as session:
+        session.add_all(
+            [
+                InterviewCodingAttempt(
+                    id=UUID(int=index),
+                    problem_id="history-first" if index <= 51 else "history-second",
+                    language="python",
+                    code="source code",
+                    result_json=result.model_dump_json(),
+                    runner="docker",
+                    created_at=start + timedelta(seconds=index),
+                )
+                for index in range(1, 53)
+            ]
+        )
+        await session.commit()
+
+    for params, newest in (({}, 52), ({"problem_id": "history-first"}, 51)):
+        response = await client.get("/interview/coding/attempts", params=params)
+        assert response.status_code == 200
+        attempts = [AttemptOut.model_validate(item) for item in response.json()]
+        assert [attempt.id for attempt in attempts] == [
+            UUID(int=index) for index in range(newest, newest - 50, -1)
+        ]
+        assert all(attempt.mode == "run" for attempt in attempts)
 
 
 async def test_unavailable_runner_returns_503_without_fallback(
