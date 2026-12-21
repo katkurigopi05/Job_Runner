@@ -721,3 +721,8 @@ nltk-data:
 .PHONY: demo
 demo:
 	bash scripts/demo.sh
+
+.PHONY: coding-images
+coding-images:
+	@images="$$(PYTHONPATH="$(CURDIR)" $(PY)/python -m packages.interview.coding.runner)" || exit; \
+	for image in $$images; do docker pull "$$image" || exit; done
