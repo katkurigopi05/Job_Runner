@@ -48,13 +48,17 @@ _RUNTIMES: dict[Language, tuple[str, ...]] = {
 }
 _HARNESSES = {"python": _harness.PYTHON, "javascript": _harness.JAVASCRIPT}
 _SANDBOX = "/usr/bin/sandbox-exec"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _PROFILE = """
 (version 1)
 (allow default)
 (deny network*)
 (deny process-fork)
+(deny signal)
+(allow signal (target self))
 (deny file-write*)
-(allow file-write* (subpath (param "RUN_DIR")))
+(allow file-write* (subpath (param "RUN_DIR")) (literal "/dev/null"))
+(deny file-read* (subpath (param "OWNER_HOME")) (subpath (param "REPO_ROOT")))
 """
 _LIMITS = """
 import os
@@ -79,11 +83,21 @@ for key in list(os.environ):
 _PYTHON_SOURCE = (
     _PYTHON_ENV
     + """
-source = sys.argv[1]
+with open(sys.argv[1], encoding="utf-8") as submission:
+    source = submission.read()
 sys.argv[:] = ["-c"]
 exec(compile(source, "<submission>", "exec"), {"__name__": "__main__"})
 """
 )
+_LOCAL_SOURCES = {
+    "python": _PYTHON_SOURCE,
+    "javascript": """
+require("node:vm").runInThisContext(
+    require("node:fs").readFileSync(process.argv.pop(), "utf8"), { filename: "[eval]" }
+)
+""",
+}
+_DOCKER_REMOVE_TIMEOUT_S = 10.0
 _SLOT = asyncio.Semaphore(1)
 _MARKER = b"\n[truncated]\n"
 _LOG = structlog.get_logger(__name__)
@@ -100,15 +114,17 @@ class _Capture:
             self.data.extend(chunk[:remaining])
             self.truncated |= len(chunk) > remaining
 
-    def output(self) -> str:
+    def output(self, note: str = "") -> str:
         encoded = self.data.decode("utf-8", "replace").encode("utf-8")
-        self.truncated |= len(encoded) > MAX_STREAM_BYTES
+        separator = "\n" if note and encoded and not encoded.endswith(b"\n") else ""
+        suffix = (separator + note).encode()
+        limit = MAX_STREAM_BYTES - len(suffix)
+        self.truncated |= len(encoded) > limit
         if self.truncated:
             return (
-                encoded[: MAX_STREAM_BYTES - len(_MARKER)].decode("utf-8", "ignore")
-                + _MARKER.decode()
+                encoded[: limit - len(_MARKER)].decode("utf-8", "ignore") + _MARKER.decode() + note
             )
-        return encoded.decode()
+        return (encoded + suffix).decode()
 
 
 async def _feed(writer: asyncio.StreamWriter, data: bytes) -> None:
@@ -126,7 +142,7 @@ def _kill(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
-async def _probe(*command: str) -> bool:
+async def _probe(*command: str, timeout: float = 3) -> bool:
     try:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -138,7 +154,7 @@ async def _probe(*command: str) -> bool:
     except OSError:
         return False
     try:
-        return await asyncio.wait_for(process.wait(), 3) == 0
+        return await asyncio.wait_for(process.wait(), timeout) == 0
     except TimeoutError:
         return False
     finally:
@@ -216,7 +232,7 @@ async def _execute(
     *,
     cwd: str | None = None,
     env: dict[str, str] | None = None,
-    cleanup: Callable[[], Awaitable[None]] | None = None,
+    cleanup: Callable[[], Awaitable[str]] | None = None,
 ) -> RunResult:
     started = monotonic()
     try:
@@ -241,21 +257,24 @@ async def _execute(
         process.wait(),
     )
     timed_out = False
+    cleanup_note = ""
     try:
         remaining = max(0, WALL_TIMEOUT_S - (monotonic() - started))
         await asyncio.wait_for(asyncio.shield(io), remaining)
     except TimeoutError:
         timed_out = True
     finally:
+        needs_cleanup = timed_out or not io.done()
         if not io.done():
             _kill(process)
-            if cleanup is not None:
-                await cleanup()
+        if needs_cleanup and cleanup is not None:
+            cleanup_note = await cleanup()
+        if not io.done():
             with suppress(TimeoutError):
                 await asyncio.wait_for(io, 3)
 
     duration_ms = int((monotonic() - started) * 1000)
-    out, err = stdout.output(), stderr.output()
+    out, err = stdout.output(), stderr.output(cleanup_note)
     truncated = stdout.truncated or stderr.truncated
     timed_out |= process.returncode == -signal.SIGXCPU
     results = None
@@ -318,6 +337,8 @@ class DockerRunner:
             "never",
             "--network",
             "none",
+            "--log-driver",
+            "none",
             "--read-only",
             "--tmpfs",
             "/tmp:rw,size=64m",
@@ -359,8 +380,14 @@ class DockerRunner:
 
             container = f"jobrunner-coding-{uuid.uuid4().hex}"
 
-            async def remove_container() -> None:
-                await _probe("docker", "rm", "--force", container)
+            async def remove_container() -> str:
+                for _ in range(2):
+                    if await _probe(
+                        "docker", "rm", "--force", container, timeout=_DOCKER_REMOVE_TIMEOUT_S
+                    ):
+                        return ""
+                _LOG.error("interview_coding_container_cleanup_failed", container=container)
+                return "Docker container removal could not be confirmed."
 
             result = await _execute(
                 self.command(language, container),
@@ -382,8 +409,42 @@ class LocalRunner:
     name: RunnerName = "local"
 
     @staticmethod
-    def _sandbox(directory: str) -> list[str]:
-        return [_SANDBOX, "-D", f"RUN_DIR={directory}", "-p", _PROFILE]
+    def _sandbox(directory: str, runtimes: dict[Language, Path]) -> list[str]:
+        home = Path.home().resolve()
+        repo = _REPO_ROOT.resolve()
+        command = [_SANDBOX, "-D", f"RUN_DIR={directory}", "-D", f"OWNER_HOME={home}"]
+        command += ["-D", f"REPO_ROOT={repo}"]
+        profile = _PROFILE
+
+        def read_rule(action: str, scope: str, path: Path) -> None:
+            nonlocal profile
+            path = path.resolve()
+            if path.is_relative_to(home) or path.is_relative_to(repo):
+                parameter = f"RUNTIME_{len(command)}"
+                command.extend(["-D", f"{parameter}={path}"])
+                profile += f'({action} file-read* ({scope} (param "{parameter}")))\n'
+
+        pythons = {Path(sys.executable).resolve()}
+        if "python" in runtimes:
+            pythons.add(runtimes["python"])
+        for executable in pythons:
+            read_rule("allow", "literal", executable)
+            prefix = executable.parent.parent
+            # Python installations can use either a macOS framework or a Unix layout.
+            read_rule("allow", "literal", prefix / "Python")
+            for library in prefix.glob("lib/libpython*.dylib"):
+                read_rule("allow", "literal", library)
+            for stdlib in prefix.glob("lib/python3.*"):
+                if stdlib.is_dir():
+                    read_rule("allow", "subpath", stdlib)
+                    read_rule("deny", "subpath", stdlib / "site-packages")
+        if node := runtimes.get("javascript"):
+            read_rule("allow", "literal", node)
+            for library in node.parent.parent.glob("lib/libnode*.dylib"):
+                read_rule("allow", "literal", library)
+
+        profile += '(allow file-read* (subpath (param "RUN_DIR")))\n'
+        return [*command, "-p", profile]
 
     async def available(self) -> tuple[bool, str]:
         return await self._available(*_RUNTIMES)
@@ -391,12 +452,15 @@ class LocalRunner:
     async def _available(self, *languages: Language) -> tuple[bool, str]:
         if sys.platform != "darwin" or not Path(_SANDBOX).is_file():
             return False, "The local runner requires macOS sandbox-exec."
+        runtimes: dict[Language, Path] = {}
         for language in languages:
             program = _RUNTIMES[language][0]
-            if not shutil.which(program):
+            executable = shutil.which(program)
+            if not executable:
                 return False, f"The local runner could not find {program} on PATH."
+            runtimes[language] = Path(executable).resolve()
         with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as directory:
-            command = self._sandbox(os.path.realpath(directory))
+            command = self._sandbox(os.path.realpath(directory), runtimes)
             if not await _probe(*command, "/usr/bin/true"):
                 return False, "macOS sandbox-exec could not apply the local isolation profile."
         return True, ""
@@ -422,9 +486,10 @@ class LocalRunner:
 
             with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as temp:
                 directory = os.path.realpath(temp)
+                executable = os.path.realpath(executable)
                 command = [
-                    *self._sandbox(directory),
-                    sys.executable,
+                    *self._sandbox(directory, {language: Path(executable)}),
+                    os.path.realpath(sys.executable),
                     "-I",
                     "-S",
                     "-c",
@@ -434,7 +499,9 @@ class LocalRunner:
                 ]
                 if tests is None:
                     # Read raw stdin normally in both runtimes.
-                    command += [_PYTHON_SOURCE, code] if language == "python" else [code]
+                    source = Path(directory, "submission")
+                    source.write_text(code, encoding="utf-8")
+                    command += [_LOCAL_SOURCES[language], str(source)]
                     input_data = stdin.encode()
                 else:
                     harness = _HARNESSES[language]
