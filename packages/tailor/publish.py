@@ -36,9 +36,10 @@ from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
-from packages.tailor.rewrite import TailorResult
+from packages.tailor.rewrite import TailorResult, guard_enforced
 from packages.tailor.skills import reorder_skills
 from packages.tailor.style import COMPACT_STYLE, ResumeFont, ResumeStyle, letter_css, uses_face
 
@@ -246,6 +247,7 @@ async def publish_tailored(
     posting_id: uuid.UUID | None = None,
     answered_by: str | None = None,
     mode: str = "rewrite",
+    source_resume_id: uuid.UUID | None = None,
 ) -> Resume | None:
     """Render the tailored résumé to PDF, store it, and return its row.
 
@@ -302,6 +304,11 @@ async def publish_tailored(
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
     stored_json[STYLE_STAMP] = rendered.stamp()
+    if source_resume_id is not None:
+        stored_json[REVIEW_BASIS_KEY] = ReviewBasis(
+            source_resume_id=source_resume_id,
+            guard="on" if guard_enforced(None) else "off",
+        ).model_dump(mode="json")
 
     resume = Resume(
         candidate_id=candidate_id,

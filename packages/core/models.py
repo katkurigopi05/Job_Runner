@@ -1012,6 +1012,29 @@ class AppliedPosting(Base):
     )
 
 
+class ResumeFindingAcknowledgment(Base):
+    """An owner's acknowledgment of one finding on one tailored version."""
+
+    __tablename__ = "resume_finding_acknowledgments"
+
+    id: Mapped[uuid.UUID] = _pk()
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=False
+    )
+    tailored_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("resumes.id", ondelete="CASCADE"), nullable=False
+    )
+    finding_id: Mapped[str] = mapped_column(Text, nullable=False)
+    insight_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    acknowledged_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tailored_version_id", "finding_id", name="uq_resume_finding_ack_version_finding"
+        ),
+    )
+
+
 class ApplicationEvent(Base):
     """Append-only audit log. Rows are never updated or deleted."""
 

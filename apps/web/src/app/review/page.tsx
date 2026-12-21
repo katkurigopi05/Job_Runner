@@ -7,6 +7,7 @@ import {
   type Profile,
   type ResumeParsed,
 } from "@/lib/api";
+import type { ResumeInsights } from "@/lib/resume-insights";
 import { ReviewCard } from "./review-card";
 import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
@@ -60,6 +61,22 @@ export default async function ReviewPage() {
     }),
   );
 
+  const insights = new Map<string, ResumeInsights | ApiError>();
+  await Promise.all(
+    waiting
+      .filter((application) => application.tailored_resume_id)
+      .map(async ({ id }) => {
+        try {
+          insights.set(id, await api.resumeInsights(id));
+        } catch (error) {
+          // Shown on its own card: one résumé that cannot be checked must not
+          // hide the queue, and the API still refuses to approve past a hold.
+          if (!(error instanceof ApiError)) throw error;
+          insights.set(id, error);
+        }
+      }),
+  );
+
   return (
     <div className="space-y-10">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -82,6 +99,7 @@ export default async function ReviewPage() {
         <div className="space-y-8">
           {waiting.map((application, index) => {
             const resumeId = attachedResumeId(application, profiles);
+            const checked = insights.get(application.id);
             return (
               <ReviewCard
                 key={application.id}
@@ -89,6 +107,8 @@ export default async function ReviewPage() {
                 application={application}
                 resume={resumeId ? (parsed.get(resumeId) ?? null) : null}
                 tailored={Boolean(application.tailored_resume_id)}
+                insights={checked instanceof ApiError ? null : (checked ?? null)}
+                insightsError={checked instanceof ApiError ? checked.message : null}
               />
             );
           })}

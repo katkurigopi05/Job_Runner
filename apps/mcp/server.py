@@ -39,7 +39,7 @@ Two things to know about the tool surface:
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, cast
 
 from mcp.server import MCPServer
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
@@ -754,7 +754,14 @@ async def inspect_application_resume(application_id: str) -> dict[str, Any]:
     Call this before `edit_application_resume`: sections are replaced whole, so
     an edit has to be built from the current set rather than guessed.
     """
-    return await _call("GET", f"/applications/{_id(application_id)}/resume")
+    path = f"/applications/{_id(application_id)}/resume"
+    resume = cast(dict[str, Any], await _call("GET", path))
+    resume["insights"] = (
+        await _call("GET", f"{path}/insights", params={"version_id": resume["resume_id"]})
+        if resume["is_tailored"]
+        else None
+    )
+    return resume
 
 
 @server.tool()

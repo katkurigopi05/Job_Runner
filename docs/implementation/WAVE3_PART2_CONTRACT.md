@@ -198,15 +198,17 @@ apply: nothing here calls out.
   acceptance 1 and 2.
 - Claude reviews the guard and §2.1 boundaries before merge.
 
-## Owner's open questions
+## Owner's decisions (2026-12-20)
 
-1. **Blocking findings.** Should a blocking finding withhold approval until
-   acknowledged (proposed), or only warn?
-2. **Transferable table.** Who seeds it, and how large to start? Proposed:
-   about 50 pairs drafted from the owner's skill gaps, owner-approved in the PR.
-3. **Guard off and D2.** Keep the table out of the guard-off rewrite prompt
-   (proposed), or let the prompt offer a related term with its backed skill?
-4. **Seniority years.** Count internships and academic research positions
-   toward `years_dated`, or show them separately (proposed)?
-5. **Profile mismatch.** A warning (proposed), or blocking, since §2.2 answers
-   carry legal weight?
+1. **Blocking findings withhold approval** until the owner acknowledges them,
+   on the dashboard and over MCP's `approve_application`.
+2. **The transferable table starts with about 50 pairs.** kaggle-1 drafts them
+   from the 2026-12-10 skill gaps and the role bases' backed skills, and the
+   owner approves or strikes each one in the PR.
+3. **The guard-off rewrite prompt never reads the table.** D2 is shown at review only.
+4. **Internships and academic research positions are shown separately** and
+   are not counted in `years_dated`.
+5. **A profile mismatch on a §2.2 answer** (work authorization, sponsorship,
+   employment history) **is blocking, and it cannot be acknowledged away.**
+   Approval is refused until the tailored résumé or the profile is fixed so
+   that they agree. Other blocking findings can be acknowledged.

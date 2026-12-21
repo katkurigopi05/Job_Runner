@@ -1,3 +1,5 @@
+import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
+
 /**
  * Shared client for the FastAPI app.
  *
@@ -1621,6 +1623,15 @@ export const api = {
     request<Application>(`/applications/${id}/resume/edit`, {
       method: "POST",
       body: JSON.stringify({ adopt: false, ...body }),
+    }),
+
+  resumeInsights: (id: string) =>
+    request<ResumeInsights>(`/applications/${id}/resume/insights`),
+
+  acknowledgeFinding: (id: string, versionId: string, findingId: string) =>
+    request<ResumeFinding>(`/applications/${id}/resume/insights/acknowledgments`, {
+      method: "POST",
+      body: JSON.stringify({ tailored_version_id: versionId, finding_id: findingId }),
     }),
 
   /** Send this one. Restricted server-side to the versions that were compared. */

@@ -110,6 +110,13 @@ _TRAILING_DATE_RE = re.compile(rf"\s+({_ANY})\s*$", re.IGNORECASE)
 
 #: Anywhere in a passage. Used to answer "is this section dated at all".
 _ANY_DATE_RE = re.compile(_ANY, re.IGNORECASE)
+_CLOSED_RANGE_RE = re.compile(rf"\b(?P<start>{_START}){_SEP}(?P<end>{_END})\b", re.I)
+
+
+def date_range(text: str) -> re.Match[str] | None:
+    """Find the two endpoints of an explicit range in a résumé line."""
+    return _CLOSED_RANGE_RE.search(text)
+
 
 _OPEN_ONLY_RE = re.compile(rf"^\s*{_OPEN}\s*$", re.IGNORECASE)
 

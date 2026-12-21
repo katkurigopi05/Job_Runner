@@ -207,6 +207,7 @@ async def tailor_with(
     published = await publish_tailored(
         session,
         candidate_id=resume.candidate_id,
+        source_resume_id=resume.id,
         parsed=parsed,
         result=result,
         projects=projects,
@@ -349,6 +350,7 @@ async def _targeted_side(
     published = await publish_tailored(
         session,
         candidate_id=resume.candidate_id,
+        source_resume_id=resume.id,
         parsed=parsed,
         result=tailored.result,
         projects=projects,
