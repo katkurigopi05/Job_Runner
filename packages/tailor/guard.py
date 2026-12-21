@@ -873,7 +873,16 @@ class SourceCorpus:
             tokens |= item.tokens | item.evidence
 
         evidence_texts = list(dict.fromkeys(i.evidence_text for i in items if i.evidence_text))
-        full = "\n".join([*resume.raw_lines, *extra_texts, *evidence_texts])
+        # `raw_lines` is the authority. A résumé built from sections alone has
+        # none, and then its own lines stand in, or a skill of several words
+        # reads as missing from the line that lists it. Only when there are
+        # none: a tailored résumé keeps its source's, and its rewritten
+        # sections must not back themselves.
+        own_lines = resume.raw_lines or [
+            *shared_texts,
+            *(item.text for item in items if item.source_kind == "resume"),
+        ]
+        full = "\n".join([*own_lines, *extra_texts, *evidence_texts])
         return cls(
             tokens=tokens,
             text=full.lower(),
