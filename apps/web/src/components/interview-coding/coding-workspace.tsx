@@ -7,10 +7,12 @@ import { ATTEMPTS_KEY, AttemptHistory } from "@/components/interview-coding/atte
 import { ProblemStatement } from "@/components/interview-coding/problem-statement";
 import { RunOutput } from "@/components/interview-coding/run-output";
 import { RunnerPicker } from "@/components/interview-coding/runner-picker";
+import { AiReviewPanel } from "@/components/interview-review/ai-review-panel";
 import { Button } from "@/components/ui/button";
 import {
   LANGUAGES,
   LANGUAGE_LABELS,
+  MAX_CODE_BYTES,
   PROBLEM_DIFFICULTIES,
   PROBLEM_DIFFICULTY_LABELS,
   codeFor,
@@ -29,6 +31,7 @@ import {
   type RunMode,
   type RunnerName,
 } from "@/lib/interview-coding";
+import { codeReviewBlocker } from "@/lib/interview-review";
 
 const CodeEditor = dynamic(
   () => import("@/components/code-editor").then((module) => module.CodeEditor),
@@ -135,6 +138,7 @@ function ProblemWorkspace({ problem }: { problem: ProblemOut | undefined }) {
   // A result belongs to the problem and language that were sent, not to whatever is open now.
   const sent = run.variables;
   const isShown = sent?.problem_id === problem.id && sent.language === language;
+  const reviewBlocker = codeReviewBlocker(code, MAX_CODE_BYTES);
 
   function start(mode: RunMode) {
     if (!problem || !runner) return;
@@ -195,6 +199,12 @@ function ProblemWorkspace({ problem }: { problem: ProblemOut | undefined }) {
               </p>
             ) : null}
           </section>
+          <AiReviewPanel
+            kind="coding"
+            request={reviewBlocker ? null : { problem_id: problem.id, language, code }}
+            blocker={reviewBlocker}
+            contextKey={draftKey(problem.id, language)}
+          />
           <AttemptHistory problemId={problem.id} />
         </div>
       </div>

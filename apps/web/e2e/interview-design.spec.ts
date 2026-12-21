@@ -301,3 +301,44 @@ test("guards late saves, guards stale loads, saves dirty boards before switch, a
   await expect(page.getByTestId("design-session-id")).toHaveCount(0);
   await page.unroute("**/api/interview/design/sessions/*");
 });
+
+test("AI review is off on load, sends nothing while off, shows the disclosure first, then feedback", async ({
+  page,
+  request,
+}) => {
+  type Call = { method: string; path: string; body?: Record<string, unknown> };
+  const reviewCalls = async () =>
+    ((await (await request.get(`${apiOrigin}/__calls`)).json()) as Call[]).filter((call) =>
+      call.path.startsWith("/interview/design/review"),
+    );
+  await page.goto("/interview/system-design");
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+  const reviewSwitch = page.getByRole("switch", { name: "AI review" });
+  await expect(reviewSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
+  await page.getByLabel("System-design prompt").selectOption("url-shortener");
+  await page.getByLabel("Architecture notes").fill("API gateway -> Redis cache");
+  expect(await reviewCalls()).toEqual([]);
+
+  await reviewSwitch.click();
+  const disclosure = page.getByRole("region", { name: "What the review sends" });
+  await expect(disclosure).toContainText("the board as a picture, its colours or positions");
+  await expect(disclosure).toContainText("stays here");
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
+  expect((await reviewCalls()).filter((call) => call.method === "POST")).toEqual([]);
+
+  await disclosure.getByRole("button", { name: "Use Local model for board reviews" }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const feedback = page.getByRole("region", { name: "Review feedback" });
+  await expect(feedback).toContainText("Trade-offs");
+  await expect(feedback).toContainText("Consistency against latency.");
+  await expect(feedback.getByText("Data flow")).toHaveCount(0);
+
+  const posts = (await reviewCalls()).filter((call) => call.method === "POST");
+  expect(posts).toHaveLength(1);
+  const body = posts[0].body ?? {};
+  expect(body.prompt_id).toBe("url-shortener");
+  expect(body.notes).toBe("API gateway -> Redis cache");
+  expect(body.provider).toBe("local");
+  expect(Object.keys((body.scene ?? {}) as object)).toEqual(["elements"]);
+});

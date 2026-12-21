@@ -2,6 +2,7 @@
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
 import { createCodingHandler } from "./mock-api-coding.mjs";
+import { createAiReviewHandler } from "./mock-api-ai-review.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
 import { createResumeReviewHandler } from "./mock-api-review.mjs";
@@ -82,6 +83,7 @@ const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const coding = createCodingHandler(now);
+const aiReview = createAiReviewHandler();
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
 const designPrompts = [
   {
@@ -252,6 +254,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
+  if (aiReview.handle(req, url, body, json)) return;
   if (coding.handle(req, url, body, json)) return;
   if (key === "GET /interview/design/prompts") {
     return json(designPrompts);

@@ -192,3 +192,41 @@ test("switching language or problem keeps each one's code", async ({ page, reque
     expect.objectContaining({ language: "javascript", code: "const jsDraft = 1;" }),
   ]);
 });
+
+test("AI review is off on load, sends nothing while off, shows the disclosure first, then feedback", async ({ page, request }) => {
+  const reviewSwitch = page.getByRole("switch", { name: "AI review" });
+  const reviewCalls = async () => [
+    ...(await callsTo(request, "/review")),
+    ...(await callsTo(request, "/review/disclosure")),
+  ];
+  await openCoding(page);
+  await expect(reviewSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("Off. Nothing is sent to any model.")).toBeVisible();
+  await expect(button(page, "Review")).toHaveCount(0);
+  await editor(page, "Python").fill("total = sum(values)");
+  await button(page, "Run").click();
+  await expect(result(page).getByRole("status")).toContainText("1 of 1 test passed");
+  expect(await reviewCalls()).toEqual([]);
+
+  await reviewSwitch.click();
+  const disclosure = page.getByRole("region", { name: "What the review sends" });
+  await expect(disclosure).toContainText("the problem's tests and reference solution");
+  await expect(disclosure).toContainText("stays here");
+  await page.getByRole("radio", { name: /^Kaggle/ }).check();
+  await expect(disclosure).toContainText("off this machine");
+  await expect(button(page, "Review")).toHaveCount(0);
+  expect(await callsTo(request, "/review")).toEqual([]);
+
+  await disclosure.getByRole("button", { name: "Use Kaggle for code reviews" }).click();
+  await button(page, "Review").click();
+  const feedback = page.getByRole("region", { name: "Review feedback" });
+  await expect(feedback).toContainText("Edge cases missed");
+  await expect(feedback).toContainText("An empty list.");
+  expect((await callsTo(request, "/review")).map((call) => call.body)).toEqual([{
+    problem_id: "running-total", language: "python", code: "total = sum(values)", provider: "kaggle",
+  }]);
+
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "AI review" })).toHaveAttribute("aria-checked", "false");
+  await expect(button(page, "Review")).toHaveCount(0);
+});

@@ -194,7 +194,7 @@ export interface SessionReport {
 }
 
 export interface RemoteDisclosure {
-  provider: "kaggle";
+  provider: "kaggle" | "local";
   sends: string[];
   never_sends: string[];
 }

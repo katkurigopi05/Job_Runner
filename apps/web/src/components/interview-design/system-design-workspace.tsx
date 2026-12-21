@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { BoardControls } from "@/components/interview-design/excalidraw-board";
+import { AiReviewPanel } from "@/components/interview-review/ai-review-panel";
 import {
   AUTOSAVE_INTERVAL_MS,
   EXCALIDRAW_LOCAL_ASSET_PATH,
@@ -12,8 +13,10 @@ import {
   buildExportFilename,
   createDesignSession,
   createDesignWorkspaceController,
+  extractInitialScene,
   fetchDesignPrompts,
   fetchDesignSession,
+  isSceneWithinLimit,
   listDesignSessions,
   patchDesignSession,
   type DesignPrompt,
@@ -22,6 +25,7 @@ import {
   type DesignWorkspaceController,
   type DesignWorkspaceSnapshot,
 } from "@/lib/interview-design";
+import { designReviewBlocker } from "@/lib/interview-review";
 import { deskDateTime } from "@/lib/text";
 
 const ExcalidrawBoard = dynamic(
@@ -193,6 +197,17 @@ export function SystemDesignWorkspace() {
     return "Local board · autosaves every 10 s when changed";
   })();
 
+  const reviewBlocker = designReviewBlocker(snapshot.selectedPromptId, isSceneWithinLimit(snapshot.scene));
+  // Only the live elements go; image files never do (the API reduces them to text).
+  const reviewRequest =
+    reviewBlocker || !snapshot.selectedPromptId
+      ? null
+      : {
+          prompt_id: snapshot.selectedPromptId,
+          scene: { elements: extractInitialScene(snapshot.scene).elements },
+          notes: snapshot.notes,
+        };
+
   return (
     <div className="space-y-5">
       {loadError ? (
@@ -349,6 +364,13 @@ export function SystemDesignWorkspace() {
           </p>
         </aside>
       </div>
+
+      <AiReviewPanel
+        kind="design"
+        request={reviewRequest}
+        blocker={reviewBlocker}
+        contextKey={`${snapshot.selectedPromptId ?? ""}:${snapshot.boardKey}`}
+      />
     </div>
   );
 }
