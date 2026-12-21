@@ -23,6 +23,7 @@ from packages.crawler.extract import extractor_for
 from packages.crawler.fetch import TRANSIENT_FETCH_ERRORS, Blocked, FetchResult, build_fetcher
 from packages.crawler.find_boards import Resolved, _probe, board_root, from_url
 from packages.crawler.public_transport import PublicTransport
+from packages.crawler.rippling import RipplingBoardError, _job_posts, _next_data
 from packages.crawler.runs import ensure_state
 
 
@@ -84,14 +85,59 @@ async def fail_careers_task(
             )
 
 
-def _board_json(response: FetchResult) -> object:
+def _board_json(vendor: str, response: FetchResult) -> object:
     if not response.ok or (response.final_url or response.url) != response.url:
         # A redirect to an unrelated page cannot establish this ATS board.
         return None
     try:
+        if vendor == "rippling":
+            # Rippling embeds its listing in the board's HTML page.
+            return _job_posts(_next_data(response.text))
         return json.loads(response.text)
-    except ValueError:
+    except (ValueError, RipplingBoardError):
         return None
+
+
+def _is_total(value: object, jobs: list[object]) -> bool:
+    """An empty listing counts only when the vendor also reports no jobs."""
+    return type(value) is int and value >= 0 and (bool(jobs) or value == 0)
+
+
+def _all_have_id(jobs: list[object], key: str) -> bool:
+    return all(isinstance(job, dict) and isinstance(job.get(key), str) and job[key] for job in jobs)
+
+
+def _credible_icims(payload: dict[str, object]) -> bool:
+    jobs = payload.get("jobs")
+    if not isinstance(jobs, list) or not _is_total(payload.get("totalCount"), jobs):
+        return False
+    return _all_have_id(
+        [job.get("data") if isinstance(job, dict) else None for job in jobs], "req_id"
+    )
+
+
+def _credible_oracle(payload: dict[str, object]) -> bool:
+    envelopes = payload.get("items")
+    if not isinstance(envelopes, list) or len(envelopes) != 1:
+        return False
+    envelope = envelopes[0]
+    if not isinstance(envelope, dict):
+        return False
+    jobs = envelope.get("requisitionList")
+    return (
+        isinstance(jobs, list)
+        and _is_total(envelope.get("TotalJobsCount"), jobs)
+        and _all_have_id(jobs, "Id")
+    )
+
+
+def _credible_rippling(payload: dict[str, object]) -> bool:
+    jobs = payload.get("items")
+    return (
+        isinstance(jobs, list)
+        and _is_total(payload.get("totalItems"), jobs)
+        and _all_have_id(jobs, "id")
+    )
 
 
 def _credible_listing(vendor: str, payload: object) -> bool:
@@ -101,13 +147,20 @@ def _credible_listing(vendor: str, payload: object) -> bool:
         return isinstance(payload, list) and all(
             isinstance(job, dict) and isinstance(job.get("id"), str) for job in payload
         )
+    if vendor == "breezy":
+        return isinstance(payload, list) and _all_have_id(payload, "id")
     if not isinstance(payload, dict):
         return False
+    if vendor == "icims":
+        return _credible_icims(payload)
+    if vendor == "oracle":
+        return _credible_oracle(payload)
+    if vendor == "rippling":
+        return _credible_rippling(payload)
     field = {
         "greenhouse": "jobs",
         "ashby": "jobs",
         "workday": "jobPostings",
-        "rippling": "items",
         "workable": "jobs",
     }.get(vendor)
     jobs = payload.get(field) if field else None
@@ -194,7 +247,7 @@ async def _resolve(
                 return None, "The proposed job board could not be verified."
 
             response = responses.get(canonical) or responses.get(board)
-            payload = _board_json(response) if response is not None else None
+            payload = _board_json(vendor, response) if response is not None else None
             trusted_domain = registrable_domain(domain)
             # A link observed on the company's own site establishes identity,
             # provided every HTML source was on that site or the same board.

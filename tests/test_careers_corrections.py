@@ -1,9 +1,11 @@
 """Owner careers-link edits through the API and verification worker."""
 
 import asyncio
+import json
 import socket
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -631,3 +633,151 @@ def test_public_address_rejects_nat64() -> None:
 
     assert not public_address("64:ff9b::7f00:1")
     assert public_address("2606:4700::1111")
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture_json(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def oracle_envelope(**changes):
+    envelope = fixture_json("oracle/camden-list.json")["items"][0]
+    return {"items": [{**envelope, **changes}]}
+
+
+@pytest.mark.parametrize(
+    "vendor, fixture",
+    [
+        ("breezy", "breezy/gozem-list.json"),
+        ("icims", "icims/aon-list.json"),
+        ("icims", "icims/aon-multiple.json"),
+        ("oracle", "oracle/camden-list.json"),
+    ],
+)
+def test_real_listing_payload_is_credible(vendor, fixture):
+    from apps.worker.careers_correction_job import _credible_listing
+
+    assert _credible_listing(vendor, fixture_json(fixture))
+
+
+@pytest.mark.parametrize(
+    "vendor, payload",
+    [
+        ("breezy", []),
+        ("icims", {"jobs": [], "totalCount": 0}),
+        ("oracle", oracle_envelope(requisitionList=[], TotalJobsCount=0)),
+    ],
+)
+def test_empty_listing_with_the_vendor_shape_is_credible(vendor, payload):
+    from apps.worker.careers_correction_job import _credible_listing
+
+    assert _credible_listing(vendor, payload)
+
+
+@pytest.mark.parametrize(
+    "vendor, payload",
+    [
+        ("breezy", None),
+        ("breezy", {"error": "not found"}),
+        ("breezy", ["job"]),
+        ("breezy", [{"name": "No id"}]),
+        ("breezy", [{"id": ""}]),
+        ("icims", None),
+        ("icims", []),
+        ("icims", {"jobs": []}),
+        ("icims", {"jobs": [], "totalCount": 12}),
+        ("icims", {"jobs": [], "totalCount": False}),
+        ("icims", {"jobs": None, "totalCount": 0}),
+        ("icims", {"jobs": [{"title": "No data"}], "totalCount": 1}),
+        ("icims", {"jobs": [{"data": {"title": "No id"}}], "totalCount": 1}),
+        ("oracle", None),
+        ("oracle", {"items": []}),
+        ("oracle", {"items": ["envelope"]}),
+        ("oracle", {"items": oracle_envelope()["items"] * 2}),
+        ("oracle", oracle_envelope(requisitionList=None)),
+        ("oracle", oracle_envelope(requisitionList=[])),
+        ("oracle", oracle_envelope(requisitionList=[{"Title": "No id"}])),
+        ("oracle", oracle_envelope(TotalJobsCount=None)),
+        ("rippling", None),
+        ("rippling", {"items": None}),
+        ("rippling", {"items": ["job"], "totalItems": 1}),
+        ("rippling", {"items": [], "totalItems": 3}),
+        ("teamtailor", {"jobs": []}),
+    ],
+)
+def test_malformed_listing_payload_is_not_credible(vendor, payload):
+    from apps.worker.careers_correction_job import _credible_listing
+
+    assert not _credible_listing(vendor, payload)
+
+
+@pytest.mark.parametrize(
+    "vendor, slug, lead, listing",
+    [
+        ("breezy", "gozem", "https://gozem.breezy.hr/", "breezy/gozem-list.json"),
+        (
+            "rippling",
+            "branch",
+            "https://ats.rippling.com/branch/jobs",
+            "rippling/branch-page-0.html",
+        ),
+    ],
+)
+async def test_direct_board_lead_is_verified_from_its_listing(
+    client, worker_session, monkeypatch, vendor, slug, lead, listing
+):
+    body = (FIXTURES / listing).read_text()
+
+    def respond(host, path):
+        if path == "/robots.txt":
+            return httpx.Response(404)
+        if path == "/json" or vendor == "rippling":
+            return httpx.Response(200, text=body)
+        return httpx.Response(200, text=f"<title>{slug.title()}</title>")
+
+    fixture_fetcher(monkeypatch, respond)
+    company, _ = await existing_company(worker_session)
+    company.name, company.domain = slug.title(), f"{slug}.com"
+    await worker_session.commit()
+    await submit(client, company, lead)
+    await deliver(worker_session)
+    result = (await client.get(f"/companies/{company.id}")).json()
+    assert result["correction"]["status"] == "verified", result["correction"]
+    await worker_session.refresh(company)
+    assert (company.ats_type, company.slug) == (vendor, slug)
+    assert company.source_evidence["confirmed_by"] == "slug is the website's .com name"
+
+
+@pytest.mark.parametrize("vendor", ["icims", "oracle"])
+@pytest.mark.parametrize("total, status", [(0, "verified"), (3, "failed")])
+async def test_empty_board_linked_from_company_site_needs_a_zero_total(
+    client, worker_session, monkeypatch, vendor, total, status
+):
+    # Synthetic empty listings in the recorded vendors' shapes.
+    oracle_board = "https://ehap.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX"
+    page = {
+        "icims": (FIXTURES / "icims/aon-page.html").read_text(),
+        "oracle": f'<a href="{oracle_board}">Open roles</a>',
+    }[vendor]
+    listing = {
+        "icims": {"jobs": [], "totalCount": total},
+        "oracle": oracle_envelope(requisitionList=[], TotalJobsCount=total),
+    }[vendor]
+
+    def respond(host, path):
+        if path == "/robots.txt":
+            return httpx.Response(404)
+        if path.startswith(("/api/jobs", "/hcmRestApi/")):
+            return httpx.Response(200, json=listing)
+        return httpx.Response(200, text=page)
+
+    fixture_fetcher(monkeypatch, respond)
+    company, _ = await existing_company(worker_session)
+    await submit(client, company, "https://acme.com/careers")
+    await deliver(worker_session)
+    result = (await client.get(f"/companies/{company.id}")).json()
+    assert result["correction"]["status"] == status, result["correction"]
+    await worker_session.refresh(company)
+    assert company.ats_type == (vendor if status == "verified" else "lever")
