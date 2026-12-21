@@ -1,6 +1,7 @@
 // Deterministic loopback-only API for browser and Next Server Component requests.
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
+import { createCodingHandler } from "./mock-api-coding.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
 import { createResumeReviewHandler } from "./mock-api-review.mjs";
@@ -80,6 +81,7 @@ const liveInterview = createLiveInterviewHandler(now);
 const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
+const coding = createCodingHandler(now);
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
 
 const server = createServer(async (req, res) => {
@@ -105,6 +107,7 @@ const server = createServer(async (req, res) => {
     liveInterview.reset();
     interviewInsights.reset();
     resumeReview.reset();
+    coding.reset();
     calls = [];
     savedMatchFilters = {};
     return json({ ok: true });
@@ -127,6 +130,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__live-insights-mode") {
     return json(interviewInsights.setMode(body));
   }
+  if (key === "POST /__coding-mode") return json(coding.setMode(body));
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
   if (key === "GET /chat/defaults") return json({ provider: "ollama" });
@@ -224,6 +228,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /chat/gap-jobs") {
     return json({ skill: body.skill, jobs: body.posting_ids.map((id) => gapJob(id, id === gapIds[12] ? "closed" : "current")) });
   }
+  if (coding.handle(req, url, body, json)) return;
   if (resumeReview.handle(req, url, body, json)) return;
   if (interviewInsights.handle(req, url, body, json)) return;
   if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
