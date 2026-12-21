@@ -435,11 +435,13 @@ export default async function MatchesPage({
 
                 {/* Actions, set apart from the reasoning above them. */}
                 <div className="mt-6 flex flex-wrap items-center gap-5 border-t border-rule-soft pt-4">
-                  <QueueApplicationButton
-                    postingUrl={match.url}
-                    profileId={match.profile_id}
-                    ats={match.ats_type}
-                  />
+                  {match.ats_type !== "dice" && (
+                    <QueueApplicationButton
+                      postingUrl={match.url}
+                      profileId={match.profile_id}
+                      ats={match.ats_type}
+                    />
+                  )}
                   <Link
                     href={`/postings/${match.posting_id}`}
                     className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"
@@ -451,7 +453,7 @@ export default async function MatchesPage({
                     {...POSTING_LINK}
                     className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"
                   >
-                    Open posting ↗
+                    {match.ats_type === "dice" ? "Complete application externally ↗" : "Open posting ↗"}
                   </a>
                   <Link
                     href="/review"

@@ -63,6 +63,7 @@ from packages.core.state import WorkClaim, begin_work, transition
 from packages.core.storage import get_storage, receipt_key
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
+from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
@@ -156,6 +157,8 @@ async def _run_pipeline(
     candidate: Candidate,
     profile: Profile,
 ) -> None:
+    if await requires_manual_application(session, application.url, application.posting_id):
+        raise ManualCompletionRequired(MANUAL_APPLICATION_MESSAGE)
     adapter = adapter_for(application.url)
     application.ats = adapter.name
 
@@ -1327,6 +1330,9 @@ async def _submit(
     # may still hold the RUNNING object from before the owner's rejection.
     if application.status != ApplicationStatus.RUNNING.value:
         return
+
+    if await requires_manual_application(session, application.url, application.posting_id):
+        raise ManualCompletionRequired(MANUAL_APPLICATION_MESSAGE)
 
     # 2. find_existing fence for this candidate and job
     fence = await submissions.find_existing(

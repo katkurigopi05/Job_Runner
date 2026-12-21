@@ -377,6 +377,9 @@ class Posting(Base):
     ats_type: Mapped[str | None] = mapped_column(String(50))
     external_id: Mapped[str | None] = mapped_column(String(200))
     url: Mapped[str] = mapped_column(Text, nullable=False)
+    employer_job_key: Mapped[str | None] = mapped_column(String(64))
+    employer_job_collision_key: Mapped[str | None] = mapped_column(String(64))
+    willing_to_sponsor: Mapped[bool | None] = mapped_column(Boolean)
     #: Text, not String(n). Both are typed by an employer into a form with no
     #: length limit, and the first real crawl proved the guess wrong: a
     #: Greenhouse posting at SumUp lists every US state it hires in, 561
@@ -467,6 +470,8 @@ class Posting(Base):
     # an ivfflat index built on an empty table cannot cluster at all. Add one
     # (HNSW, not ivfflat) once the row count actually justifies it.
     __table_args__ = (
+        UniqueConstraint("employer_job_key", name="uq_postings_employer_job_key"),
+        Index("ix_postings_employer_job_collision_key", "employer_job_collision_key"),
         Index("ix_postings_first_seen_at", text("first_seen_at DESC")),
         Index("ix_postings_published_at", text("published_at DESC")),
         Index("ix_postings_content_hash", "content_hash"),
@@ -496,6 +501,25 @@ class Posting(Base):
         Index("ix_postings_requirements_version", "requirements_version"),
         Index("ix_postings_canonical_job_id", "canonical_job_id"),
         *(CheckConstraint(sql, name=name) for name, sql in LOCATION_CONSTRAINTS),
+    )
+
+
+class PostingSourceRef(Base):
+    """An external listing identity attached to the posting it represents."""
+
+    __tablename__ = "posting_source_refs"
+
+    source: Mapped[str] = mapped_column(String(50), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    posting_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("postings.id", ondelete="CASCADE"))
+    detail_url: Mapped[str] = mapped_column(Text)
+    detail_key: Mapped[str] = mapped_column(String(64))
+    company_name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        Index("ix_posting_source_refs_posting_id", "posting_id"),
+        Index("ix_posting_source_refs_detail", "source", "detail_key"),
     )
 
 

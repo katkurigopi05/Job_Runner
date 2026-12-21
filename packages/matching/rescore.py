@@ -13,6 +13,7 @@ does not have to be a crawl that happened to find something.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 
 import structlog
@@ -97,6 +98,7 @@ async def rescore(
     label: str | None = None,
     embedder: Embedder | None = None,
     re_embed: bool = False,
+    posting_ids: list[uuid.UUID] | None = None,
 ) -> RescoreReport:
     """Re-score open postings for every profile, or just the one named.
 
@@ -107,9 +109,10 @@ async def rescore(
     stored one. Needed after an `EMBEDDING_BACKEND` change, and pointless
     otherwise: it is the slow half of this function.
     """
-    postings = list(
-        (await session.scalars(select(Posting).where(Posting.closed_at.is_(None)))).all()
-    )
+    posting_query = select(Posting).where(Posting.closed_at.is_(None))
+    if posting_ids is not None:
+        posting_query = posting_query.where(Posting.id.in_(posting_ids))
+    postings = list(await session.scalars(posting_query))
     report = RescoreReport(postings=len(postings))
     if not postings:
         return report

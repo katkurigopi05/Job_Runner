@@ -16,6 +16,7 @@ EmploymentType = Literal["full_time", "part_time", "contract", "internship"]
 PostingSource = Literal[
     "ashby",
     "breezy",
+    "dice",
     "greenhouse",
     "icims",
     "jazzhr",

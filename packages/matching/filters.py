@@ -12,13 +12,14 @@ can be explained rather than just stared at.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from packages.core.config import get_settings
 from packages.core.enums import CitizenshipStatus
 from packages.core.models import Posting, Profile
 from packages.matching.eligibility import (
     Citizenship,
+    Evidence,
     PostingEligibility,
     Sponsorship,
     read_posting,
@@ -212,7 +213,23 @@ def eligibility_of(posting: Posting) -> PostingEligibility:
     owner sees on the card would stop being the one that decided whether the
     card is there at all.
     """
-    return read_posting(posting.description_raw)
+    reading = read_posting(posting.description_raw)
+    if posting.ats_type != "dice":
+        return reading
+    evidence = tuple(item for item in reading.evidence if not item.claim.startswith("sponsorship_"))
+    if posting.willing_to_sponsor is None:
+        return replace(reading, sponsorship=Sponsorship.UNSTATED, evidence=evidence)
+    sponsorship = Sponsorship.AVAILABLE if posting.willing_to_sponsor else Sponsorship.UNAVAILABLE
+    hint = (
+        "Dice lists sponsorship as available."
+        if posting.willing_to_sponsor
+        else "Dice lists sponsorship as unavailable."
+    )
+    return replace(
+        reading,
+        sponsorship=sponsorship,
+        evidence=(*evidence, Evidence.of(f"sponsorship_{sponsorship.value}", hint)),
+    )
 
 
 def sponsorship_ok(

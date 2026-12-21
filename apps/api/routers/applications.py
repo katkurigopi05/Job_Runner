@@ -48,6 +48,7 @@ from packages.core.schemas import (
 )
 from packages.core.state import transition
 from packages.core.storage import get_storage
+from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -70,8 +71,33 @@ def _announce() -> None:
     stream.wake()
 
 
+async def _reject_dice_application(
+    session: SessionDep, url: str, application: Application | None = None
+) -> None:
+    posting_id = application.posting_id if application is not None else None
+    if not await requires_manual_application(session, url, posting_id):
+        return
+    if application is not None:
+        if application.status in (
+            ApplicationStatus.NEEDS_REVIEW.value,
+            ApplicationStatus.NEEDS_OTP.value,
+        ):
+            await transition(session, application, ApplicationStatus.RUNNING)
+        await transition(
+            session,
+            application,
+            ApplicationStatus.FAILED,
+            failure_reason=FailureReason.MANUAL_COMPLETION_REQUIRED,
+            payload={"message": MANUAL_APPLICATION_MESSAGE},
+        )
+        await session.commit()
+        _announce()
+    raise ApiError(ErrorCode.INVALID_STATE, MANUAL_APPLICATION_MESSAGE)
+
+
 @router.post("", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
 async def create_application(body: ApplicationCreate, session: SessionDep) -> Application:
+    await _reject_dice_application(session, body.url)
     candidate = await session.get(Candidate, body.candidate_id)
     if candidate is None:
         raise ApiError(ErrorCode.INVALID_REQUEST, "candidate_id does not exist")
@@ -217,6 +243,7 @@ async def review_application(
         )
 
     if body.approve:
+        await _reject_dice_application(session, application.url, application)
         # The ledger as it is now, not what the park saved (defect #16). Only a
         # new run clears what a park saved, and a new run is what is being
         # refused, so a split that ended a conflict was refused for ever.
@@ -646,6 +673,7 @@ async def submit_otp(
             f"application is {application.status}, not needs_otp",
         )
 
+    await _reject_dice_application(session, application.url, application)
     application.review_json = {**(application.review_json or {}), "otp": body.code}
 
     await transition(

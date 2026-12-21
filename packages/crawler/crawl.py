@@ -26,6 +26,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
+from packages.core.posting_identity import (
+    DICE_SOURCE,
+    dice_detail_key,
+    employer_job_key,
+    lock_posting_identities,
+    postings_by_dice_detail_key,
+    postings_by_employer_key,
+)
 from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher, content_hash
 
@@ -286,6 +294,68 @@ async def _store(
             distinct=len(deduped),
         )
     extracted = list(deduped.values())
+    employer_keys = {item.external_id: employer_job_key(item.url) for item in extracted}
+    dice_keys = {item.external_id: dice_detail_key(item.url) for item in extracted}
+    identity_keys = {
+        external_id: employer_keys[external_id] or dice_key
+        for external_id, dice_key in dice_keys.items()
+    }
+    if any(identity_keys.values()):
+        await lock_posting_identities(session)
+    owners = await postings_by_employer_key(session, {key for key in employer_keys.values() if key})
+    owners.update(
+        await postings_by_dice_detail_key(session, {key for key in dice_keys.values() if key})
+    )
+
+    # Adopt Dice-first rows before the normal upsert reads the board's rows.
+    # The employer identity takes over the board bookkeeping and the Dice
+    # reference and ats_type continue to identify where the job first arrived.
+    existing_ids = (
+        set(
+            await session.scalars(
+                select(Posting.external_id).where(
+                    Posting.company_id == company.id,
+                    Posting.external_id.in_(
+                        [
+                            external_id
+                            for external_id, key in identity_keys.items()
+                            if key is not None
+                        ]
+                    ),
+                )
+            )
+        )
+        if any(identity_keys.values())
+        else set()
+    )
+    accepted = []
+    key_writers: dict[str, str] = {}
+    for external_id in sorted(value for value in existing_ids if value is not None):
+        if external_id and (key := identity_keys[external_id]) is not None and key not in owners:
+            key_writers.setdefault(key, external_id)
+    adopted = False
+    for item in extracted:
+        key = identity_keys[item.external_id]
+        owner = owners.get(key) if key is not None else None
+        if item.external_id in existing_ids or key is None:
+            accepted.append(item)
+        elif owner is None and key not in key_writers:
+            accepted.append(item)
+            key_writers[key] = item.external_id
+        elif owner is not None and owner.ats_type == DICE_SOURCE and owner.company_id is None:
+            owner.company_id = company.id
+            owner.external_id = item.external_id
+            accepted.append(item)
+            adopted = True
+        elif owner is not None and owner.company_id != company.id:
+            # A posting is unique per company, so a row held elsewhere never
+            # hides this one. That row keeps the key; this one is stored without.
+            accepted.append(item)
+    if adopted:
+        await session.flush()
+    extracted = accepted
+    if not extracted:
+        return result
 
     # The lookup uses the `company_id` index. The embeddings and
     # descriptions this used to pull back were never looked at.
@@ -453,6 +523,12 @@ async def _store(
             "work_arrangement": item.work_arrangement,
             "employment_type": item.employment_type,
             "external_id": item.external_id,
+            "employer_job_key": (
+                key
+                if (key := employer_keys[item.external_id]) is not None
+                and key_writers.get(key) == item.external_id
+                else None
+            ),
             "url": item.url,
             "title": item.title,
             "location": item.location,
@@ -622,6 +698,9 @@ def _upsert_statement(values: list[dict[str, object]]) -> Any:
             # indefinitely — the apply pipeline would follow a dead link and
             # report the posting closed.
             "url": statement.excluded.url,
+            "employer_job_key": func.coalesce(
+                statement.excluded.employer_job_key, Posting.employer_job_key
+            ),
             "title": statement.excluded.title,
             "location": statement.excluded.location,
             "listed_location": statement.excluded.listed_location,

@@ -384,7 +384,11 @@ def matches(posting: Posting, filters: SearchFilters) -> FilterVerdict:
     ):
         reasons.append(reason)
 
-    if filters.remote is not None and is_remote(posting) is not filters.remote:
+    if (
+        filters.remote is not None
+        and (posting.is_remote if posting.ats_type == "dice" else is_remote(posting))
+        is not filters.remote
+    ):
         reasons.append("remote only" if filters.remote else "on-site only")
 
     if filters.work_arrangement is not None:
@@ -555,7 +559,7 @@ def authorization_reasons(posting: Posting, filters: SearchFilters) -> list[str]
             unknown = "mentions sponsorship without resolving it"
         elif reading.sponsorship is not Sponsorship.AVAILABLE:
             unknown = "does not say whether it sponsors"
-        if unknown and not filters.include_unknown_sponsorship:
+        if unknown and (posting.ats_type == "dice" or not filters.include_unknown_sponsorship):
             reasons.append(unknown)
 
     if filters.exclude_citizenship_restricted and (restricted := reading.restriction()):
