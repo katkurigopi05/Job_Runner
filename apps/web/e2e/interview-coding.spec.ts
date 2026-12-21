@@ -224,6 +224,7 @@ test("AI review is off on load, sends nothing while off, shows the disclosure fi
   await expect(feedback).toContainText("An empty list.");
   expect((await callsTo(request, "/review")).map((call) => call.body)).toEqual([{
     problem_id: "running-total", language: "python", code: "total = sum(values)", provider: "kaggle",
+    acknowledged: true,
   }]);
 
   await page.reload();

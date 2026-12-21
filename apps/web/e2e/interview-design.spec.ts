@@ -340,5 +340,6 @@ test("AI review is off on load, sends nothing while off, shows the disclosure fi
   expect(body.prompt_id).toBe("url-shortener");
   expect(body.notes).toBe("API gateway -> Redis cache");
   expect(body.provider).toBe("local");
+  expect(body.acknowledged).toBe(true);
   expect(Object.keys((body.scene ?? {}) as object)).toEqual(["elements"]);
 });

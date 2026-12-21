@@ -60,13 +60,13 @@ describe("blockers", () => {
 });
 
 describe("fetchers", () => {
-  test("requestReview posts the body with the chosen provider", async () => {
+  test("requestReview posts the body with the chosen provider and the acknowledgement", async () => {
     const calls = stubFetch(200, { provider: "local", feedback: {} });
     await requestReview("coding", { problem_id: "p-1", language: "python", code: "x" }, "local");
     assert.equal(calls[0].url, "/api/interview/coding/review");
     assert.equal(calls[0].init.method, "POST");
     assert.deepEqual(JSON.parse(calls[0].init.body), {
-      problem_id: "p-1", language: "python", code: "x", provider: "local",
+      problem_id: "p-1", language: "python", code: "x", provider: "local", acknowledged: true,
     });
   });
 

@@ -89,6 +89,11 @@ export function fetchReviewDisclosure(kind: ReviewKind, signal?: AbortSignal): P
   return reviewFetch<ReviewDisclosures>(`/${kind}/review/disclosure`, { signal });
 }
 
+/**
+ * Asks for a review. Call it only after the owner acknowledged `provider`'s
+ * disclosure: it tells the API so (`acknowledged: true`), and the API refuses
+ * any request without that.
+ */
 export function requestReview(
   kind: ReviewKind,
   body: Readonly<Record<string, unknown>>,
@@ -97,7 +102,7 @@ export function requestReview(
   return reviewFetch<ReviewOut>(`/${kind}/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, provider }),
+    body: JSON.stringify({ ...body, provider, acknowledged: true }),
   });
 }
 

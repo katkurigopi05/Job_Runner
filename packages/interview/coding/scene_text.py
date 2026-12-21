@@ -19,8 +19,9 @@ MAX_LABEL_CHARS = 200
 MAX_SCENE_ELEMENTS = 2_000
 
 CONNECTOR_TYPES = frozenset({"arrow", "line"})
-#: Elements that carry no text and whose content is never sent.
-SKIPPED_TYPES = frozenset({"image", "freedraw", "embeddable", "iframe", "magicframe"})
+#: The only element types rendered. Anything else (images, freehand strokes,
+#: embeds, unknown strings, non-string values) is skipped unread.
+RENDERED_TYPES = frozenset({"rectangle", "ellipse", "diamond", "frame", "text", *CONNECTOR_TYPES})
 EMPTY_BOARD = "(the board is empty)"
 
 
@@ -33,6 +34,10 @@ def _clean(value: object) -> str:
     return text
 
 
+def _is_rendered_type(kind: object) -> bool:
+    return isinstance(kind, str) and kind in RENDERED_TYPES
+
+
 def _live_elements(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
     elements = scene.get("elements")
     if not isinstance(elements, list):
@@ -42,7 +47,7 @@ def _live_elements(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
         for element in elements[:MAX_SCENE_ELEMENTS]
         if isinstance(element, dict)
         and not element.get("isDeleted")
-        and element.get("type") not in SKIPPED_TYPES
+        and _is_rendered_type(element.get("type"))
     ]
 
 
@@ -109,16 +114,25 @@ def _connections(
     return lines
 
 
+def _notice(dropped: int) -> str:
+    return f"[{dropped} more lines not sent]"
+
+
 def _capped(lines: list[str]) -> str:
+    """The lines, cut so the text and any truncation notice fit the budget."""
+    whole = "\n".join(lines)
+    if len(whole) <= MAX_SCENE_TEXT_CHARS:
+        return whole
+    # Room for the longest notice this scene could need, and its newline.
+    budget = MAX_SCENE_TEXT_CHARS - len(_notice(len(lines))) - 1
     kept: list[str] = []
     used = 0
-    for index, line in enumerate(lines):
-        if used + len(line) + 1 > MAX_SCENE_TEXT_CHARS:
-            kept.append(f"[{len(lines) - index} more lines not sent]")
+    for line in lines:
+        if used + len(line) + 1 > budget:
             break
         kept.append(line)
         used += len(line) + 1
-    return "\n".join(kept)
+    return "\n".join([*kept, _notice(len(lines) - len(kept))])
 
 
 def scene_to_text(scene: Mapping[str, Any]) -> str:

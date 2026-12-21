@@ -1,7 +1,8 @@
 """Opt-in AI review for the coding page and the whiteboard (WAVE4_CONTRACT D, E).
 
 The page sends a request only after the owner turned the review on and saw
-the disclosure; this router builds what leaves from server-side data
+the disclosure, and says so with `acknowledged: true`; a request without it
+is refused before anything is sent; this router builds what leaves from server-side data
 (`packages.interview.coding.review`), never from anything the page claims a
 problem says. The provider is the owner's choice for that request, with no
 fallback. Logs carry sizes and timings, never text.
@@ -78,8 +79,18 @@ async def _reviewed[T: BaseModel](
     return feedback
 
 
+def _require_consent(body: CodingReviewRequest | DesignReviewRequest) -> None:
+    """Every caller, not only the page, must confirm the provider's disclosure."""
+    if body.acknowledged is not True:
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST,
+            f"Acknowledge what the {body.provider} review sends before asking for one.",
+        )
+
+
 @router.post("/coding/review", response_model=CodingReviewOut)
 async def review_code(body: CodingReviewRequest) -> CodingReviewOut:
+    _require_consent(body)
     if len(body.code.encode("utf-8", "surrogatepass")) > MAX_CODE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Code exceeds 64 KiB.")
     problem = load_problems().get(body.problem_id)
@@ -100,6 +111,7 @@ def _scene_size(scene: dict[str, Any]) -> int:
 
 @router.post("/design/review", response_model=DesignReviewOut)
 async def review_design(body: DesignReviewRequest) -> DesignReviewOut:
+    _require_consent(body)
     if _scene_size(body.scene) > MAX_SCENE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Scene exceeds 2 MiB.")
     prompt = next((p for p in load_design_prompts() if p.id == body.prompt_id), None)
