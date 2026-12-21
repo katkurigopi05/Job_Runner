@@ -13,6 +13,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-python": "6.2.1",
+    "@excalidraw/excalidraw": "0.18.1",
     "@hookform/resolvers": "7.0.13",
     "@radix-ui/react-slot": "1.5.3",
     "@tanstack/react-query": "5.108.7",
@@ -20,6 +23,7 @@
     "border-beam": "1.4.1",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "codemirror": "6.0.2",
     "lucide-react": "1.90.0",
     "next": "15.5.29",
     "react": "19.3.1",
