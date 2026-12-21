@@ -18,12 +18,17 @@ const test = base.extend<{ runtimeErrors: string[] }>({
   ],
 });
 
-async function runRequests(request: APIRequestContext) {
+async function callsTo(request: APIRequestContext, path: string) {
   const calls = (await (await request.get(`${apiOrigin}/__calls`)).json()) as {
     path: string;
+    query: string;
     body: Record<string, unknown>;
   }[];
-  return calls.filter((call) => call.path === "/interview/coding/run").map((call) => call.body);
+  return calls.filter((call) => call.path === `/interview/coding${path}`);
+}
+
+async function runRequests(request: APIRequestContext) {
+  return (await callsTo(request, "/run")).map((call) => call.body);
 }
 
 async function setMode(request: APIRequestContext, mode: Record<string, unknown>) {
@@ -107,6 +112,40 @@ test("an unavailable default runner blocks the run until the owner chooses anoth
   await button(page, "Check again").click();
   await expect(docker).toBeEnabled();
   await expect(local).toBeChecked();
+});
+
+test("a new server default does not change the selected runner", async ({ page, request }) => {
+  await setMode(request, { dockerReason: "Docker is not running" });
+  await openCoding(page);
+  const docker = page.getByRole("radio", { name: /^Docker/ });
+  await expect(docker).toBeChecked();
+
+  await setMode(request, { defaultRunner: "local" });
+  await button(page, "Check again").click();
+
+  await expect(page.getByRole("radio", { name: /^Local \(default\)/ })).not.toBeChecked();
+  await expect(docker).toBeEnabled();
+  await expect(docker).toBeChecked();
+  await button(page, "Run").click();
+  await expect(result(page).getByRole("status")).toContainText("Docker");
+  expect((await runRequests(request)).map((body) => body.runner)).toEqual(["docker"]);
+});
+
+test("attempts are listed for the open problem only", async ({ page, request }) => {
+  await openCoding(page);
+  await button(page, "Run").click();
+  await expect(attempts(page)).toHaveText([/Run: 1 of 1 passed/]);
+
+  const problem = page.getByLabel("Problem", { exact: true });
+  await problem.selectOption("bracket-depth");
+  await expect(page.getByText("No attempts at this problem yet.")).toBeVisible();
+  await button(page, "Submit").click();
+  await expect(attempts(page)).toHaveText([/Submit: 1 of 2 passed/]);
+
+  await problem.selectOption("running-total");
+  await expect(attempts(page)).toHaveText([/Run: 1 of 1 passed/]);
+  const queries = (await callsTo(request, "/attempts")).map((call) => call.query);
+  expect(new Set(queries)).toEqual(new Set(["?problem_id=running-total", "?problem_id=bracket-depth"]));
 });
 
 test("a runner that stops mid-session says so and does not fall back", async ({ page, request, runtimeErrors }) => {

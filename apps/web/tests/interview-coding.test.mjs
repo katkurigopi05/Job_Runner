@@ -26,7 +26,7 @@ const result = (overrides = {}) => ({
   stdout: "", stderr: "", exit_code: 0, timed_out: false, truncated: false,
   runner: "docker", duration_ms: 12, tests: null, ...overrides,
 });
-const check = (name, passed) => ({ name, passed, message: "" });
+const check = (name, passed) => ({ name, passed });
 
 describe("drafts", () => {
   test("starts from the signature and keeps one draft per problem and language", () => {
@@ -50,8 +50,10 @@ describe("runner choice", () => {
     assert.equal(selectedRunner([docker, local], null), docker);
   });
 
-  test("uses the runner the owner chose", () => {
+  test("uses the chosen runner, whatever the default is now", () => {
     assert.equal(selectedRunner([docker, local], "local"), local);
+    const movedDefault = [{ ...docker, default: false }, { ...local, default: true }];
+    assert.equal(selectedRunner(movedDefault, "docker"), movedDefault[0]);
   });
 });
 

@@ -123,10 +123,13 @@ function ProblemWorkspace({ problem }: { problem: ProblemOut | undefined }) {
     onError: () => queryClient.invalidateQueries({ queryKey: RUNNERS_KEY }),
   });
 
+  const runner = selectedRunner(runners.data?.runners ?? [], chosenRunner);
+  // Keep the first default: a later status refresh must not move the selection.
+  if (chosenRunner === null && runner) setChosenRunner(runner.name);
+
   if (!problem) return null;
 
   const code = codeFor(drafts, problem, language);
-  const runner = selectedRunner(runners.data?.runners ?? [], chosenRunner);
   const blocker = runners.data ? runBlocker(code, runner) : null;
   const disabled = run.isPending || !runner || blocker !== null;
   // A result belongs to the problem and language that were sent, not to whatever is open now.

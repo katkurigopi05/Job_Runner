@@ -18,7 +18,8 @@ export interface CaseSpec {
 export interface CaseResult {
   name: string;
   passed: boolean;
-  message: string;
+  /** Absent on a submit: the API reports only which tests passed. */
+  message?: string;
 }
 
 export interface RunResult {
@@ -110,7 +111,7 @@ export function codeFor(drafts: Drafts, problem: ProblemOut, language: Language)
   return drafts[draftKey(problem.id, language)] ?? problem.signatures[language];
 }
 
-/** The owner's choice, else the default, even when it is down: there is no fallback. */
+/** The chosen runner, else the default, even when it is down: there is no fallback. */
 export function selectedRunner(
   runners: readonly RunnerStatus[],
   chosen: RunnerName | null,
@@ -172,8 +173,8 @@ async function codingFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function fetchProblems(signal?: AbortSignal): Promise<ProblemSummary[]> {
-  return codingFetch<ProblemSummary[]>("/problems", { signal });
+export function fetchProblems(signal?: AbortSignal): Promise<ProblemOut[]> {
+  return codingFetch<ProblemOut[]>("/problems", { signal });
 }
 
 export function fetchProblem(id: string, signal?: AbortSignal): Promise<ProblemOut> {
