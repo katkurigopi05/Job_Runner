@@ -48,6 +48,18 @@ def importers(package: str) -> list[str]:
 def test_the_dashboard_depends_on_exactly_these_five() -> None:
     """Approved runtime packages: adding a UI/effect dependency is an explicit decision."""
     assert set(PACKAGE["dependencies"]) == {
+        # Wave 4 (owner, 2026-12-21: "choose best and optimized"): the coding
+        # page's editor and the system-design whiteboard, each loaded only on
+        # its own page (docs/implementation/WAVE4_CONTRACT.md).
+        "@codemirror/commands",
+        "@codemirror/lang-javascript",
+        "@codemirror/lang-python",
+        "@codemirror/language",
+        "@codemirror/state",
+        "@codemirror/view",
+        "@excalidraw/excalidraw",
+        "@lezer/highlight",
+        "codemirror",
         "@hookform/resolvers",
         "@radix-ui/react-slot",
         "@tanstack/react-query",

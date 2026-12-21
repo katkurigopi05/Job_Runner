@@ -17,7 +17,7 @@ results and scenes, never audio or video.
 - **`docker` runner (the default):** `docker run --rm --network none
   --read-only --tmpfs /tmp:rw,size=64m --memory 256m --memory-swap 256m
   --cpus 1 --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges
-  --user 65534:65534`, with the code passed on stdin, never mounted from the
+  --user 65534:65534 --pull never --log-driver none`, with the code passed on stdin, never mounted from the
   repo. Images `python:3.12-slim` and `node:22-alpine`, pinned by digest in
   one constant; `make coding-images` pulls them, and the runner never pulls
   one itself. On a missing image or a stopped Docker, it answers
@@ -26,7 +26,10 @@ results and scenes, never audio or video.
   empty environment except `PATH`. Python runs as `python3 -I -S`. Limits are
   set through `resource.setrlimit` (CPU seconds, open files, file size), and
   on macOS it runs under `sandbox-exec` with a profile that denies network
-  access and writes outside its temporary directory. The page says plainly
+  access, writes outside its temporary directory, signals to other processes,
+  and reads under the owner's home folder and the repo (only the runtimes and
+  its temporary directory are readable). Code goes in on stdin or a file in
+  that directory, never as a process argument (review 142, 2026-12-21). The page says plainly
   that this runner runs the code as you, on this Mac.
 - **Choosing the runner:** `CODING_RUNNER=docker|local`, shipped as
   `docker`, and the page can override it for one run. **There is no fallback

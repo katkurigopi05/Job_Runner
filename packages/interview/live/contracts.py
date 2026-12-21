@@ -278,7 +278,8 @@ class SessionReport(_Model):
 class RemoteDisclosure(_Model):
     """Shown before the owner turns remote AI on: what would leave the machine."""
 
-    provider: Literal["kaggle"] = "kaggle"
+    #: "local" is the Ollama model on this machine (Wave 4 coding and design reviews).
+    provider: Literal["kaggle", "local"] = "kaggle"
     sends: tuple[str, ...]
     never_sends: tuple[str, ...]
 
