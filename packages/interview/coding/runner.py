@@ -1,0 +1,468 @@
+"""Bounded Docker and macOS subprocesses for the interview workspace."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from time import monotonic
+from typing import Any
+
+import structlog
+
+from packages.interview.coding import _harness
+from packages.interview.coding.contracts import (
+    MAX_CODE_BYTES,
+    MAX_STDIN_BYTES,
+    MAX_STREAM_BYTES,
+    WALL_TIMEOUT_S,
+    CaseResult,
+    CaseSpec,
+    CodeRunner,
+    Language,
+    RunnerName,
+    RunnerUnavailable,
+    RunResult,
+)
+
+IMAGES: dict[Language, str] = {
+    "python": (
+        "python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+    ),
+    "javascript": (
+        "node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+    ),
+}
+_RUNTIMES: dict[Language, tuple[str, ...]] = {
+    "python": ("python3", "-I", "-S", "-c"),
+    "javascript": ("node", "-e"),
+}
+_HARNESSES = {"python": _harness.PYTHON, "javascript": _harness.JAVASCRIPT}
+_SANDBOX = "/usr/bin/sandbox-exec"
+_PROFILE = """
+(version 1)
+(allow default)
+(deny network*)
+(deny process-fork)
+(deny file-write*)
+(allow file-write* (subpath (param "RUN_DIR")))
+"""
+_LIMITS = """
+import os
+import resource
+import sys
+
+resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
+resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+os.execve(sys.argv[1], sys.argv[1:], {"PATH": os.environ["PATH"]})
+"""
+_PYTHON_ENV = """
+import os
+import sys
+
+# CPython may populate LC_CTYPE while starting on macOS.
+for key in list(os.environ):
+    if key != "PATH":
+        del os.environ[key]
+"""
+_PYTHON_SOURCE = (
+    _PYTHON_ENV
+    + """
+source = sys.argv[1]
+sys.argv[:] = ["-c"]
+exec(compile(source, "<submission>", "exec"), {"__name__": "__main__"})
+"""
+)
+_SLOT = asyncio.Semaphore(1)
+_MARKER = b"\n[truncated]\n"
+_LOG = structlog.get_logger(__name__)
+
+
+@dataclass
+class _Capture:
+    data: bytearray = field(default_factory=bytearray)
+    truncated: bool = False
+
+    async def drain(self, stream: asyncio.StreamReader) -> None:
+        while chunk := await stream.read(8192):
+            remaining = MAX_STREAM_BYTES - len(self.data)
+            self.data.extend(chunk[:remaining])
+            self.truncated |= len(chunk) > remaining
+
+    def output(self) -> str:
+        encoded = self.data.decode("utf-8", "replace").encode("utf-8")
+        self.truncated |= len(encoded) > MAX_STREAM_BYTES
+        if self.truncated:
+            return (
+                encoded[: MAX_STREAM_BYTES - len(_MARKER)].decode("utf-8", "ignore")
+                + _MARKER.decode()
+            )
+        return encoded.decode()
+
+
+async def _feed(writer: asyncio.StreamWriter, data: bytes) -> None:
+    try:
+        writer.write(data)
+        await writer.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        writer.close()
+
+
+def _kill(process: asyncio.subprocess.Process) -> None:
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+async def _probe(*command: str) -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    try:
+        return await asyncio.wait_for(process.wait(), 3) == 0
+    except TimeoutError:
+        return False
+    finally:
+        if process.returncode is None:
+            _kill(process)
+            await process.wait()
+
+
+def _validate(
+    language: Language, code: str, stdin: str, entrypoint: str | None, tests: list[CaseSpec] | None
+) -> None:
+    if language not in _RUNTIMES:
+        raise ValueError("Unsupported coding language.")
+    if "\x00" in code:
+        raise ValueError("Code cannot contain NUL characters.")
+    if len(code.encode("utf-8")) > MAX_CODE_BYTES:
+        raise ValueError("Code exceeds 64 KiB.")
+    if len(stdin.encode("utf-8")) > MAX_STDIN_BYTES:
+        raise ValueError("Standard input exceeds 16 KiB.")
+    if tests is not None and (
+        entrypoint is None or not entrypoint.isascii() or not entrypoint.isidentifier()
+    ):
+        raise ValueError("Tests require a valid entrypoint.")
+
+
+def _payload(code: str, stdin: str, entrypoint: str | None, tests: list[CaseSpec] | None) -> bytes:
+    data: dict[str, Any] = {"code": code, "stdin": stdin}
+    if tests is not None:
+        # The expected values and case names stay outside the submitted program.
+        data.update(entrypoint=entrypoint, cases=[case.args for case in tests])
+    return json.dumps(data, allow_nan=False).encode("utf-8")
+
+
+def _json_equal(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _json_equal(value, expected[key]) for key, value in actual.items()
+        )
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _json_equal(left, right) for left, right in zip(actual, expected, strict=True)
+        )
+    return bool(actual == expected)
+
+
+def _case_results(output: str, tests: list[CaseSpec], completed: bool) -> list[CaseResult]:
+    actual: list[Any] = []
+    if completed:
+        with suppress(ValueError, RecursionError):
+            parsed = json.loads(output)
+            if isinstance(parsed, list) and len(parsed) == len(tests):
+                actual = parsed
+
+    results = []
+    for index, case in enumerate(tests):
+        result = actual[index] if actual else None
+        if isinstance(result, dict) and "value" in result:
+            passed = _json_equal(result["value"], case.expected)
+            message = "" if passed else "Unexpected result."
+        else:
+            passed = False
+            message = "The function did not return a test result."
+        results.append(CaseResult(name=case.name, passed=passed, message=message))
+    return results
+
+
+async def _execute(
+    command: list[str],
+    input_data: bytes,
+    language: Language,
+    name: RunnerName,
+    tests: list[CaseSpec] | None,
+    *,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    cleanup: Callable[[], Awaitable[None]] | None = None,
+) -> RunResult:
+    started = monotonic()
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
+            env=env,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise RunnerUnavailable(name, "The runner process could not start.") from exc
+
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    stdout, stderr = _Capture(), _Capture()
+    io = asyncio.gather(
+        _feed(process.stdin, input_data),
+        stdout.drain(process.stdout),
+        stderr.drain(process.stderr),
+        process.wait(),
+    )
+    timed_out = False
+    try:
+        remaining = max(0, WALL_TIMEOUT_S - (monotonic() - started))
+        await asyncio.wait_for(asyncio.shield(io), remaining)
+    except TimeoutError:
+        timed_out = True
+    finally:
+        if not io.done():
+            _kill(process)
+            if cleanup is not None:
+                await cleanup()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(io, 3)
+
+    duration_ms = int((monotonic() - started) * 1000)
+    out, err = stdout.output(), stderr.output()
+    truncated = stdout.truncated or stderr.truncated
+    timed_out |= process.returncode == -signal.SIGXCPU
+    results = None
+    if tests is not None:
+        results = _case_results(
+            out, tests, process.returncode == 0 and not timed_out and not truncated
+        )
+        out = ""
+
+    _LOG.info(
+        "interview_coding_run",
+        language=language,
+        runner=name,
+        duration_ms=duration_ms,
+        exit_code=process.returncode,
+    )
+    result = RunResult(
+        stdout=out,
+        stderr=err,
+        exit_code=process.returncode,
+        timed_out=timed_out,
+        truncated=truncated,
+        runner=name,
+        duration_ms=duration_ms,
+    )
+    return result if results is None else result.model_copy(update={"tests": results})
+
+
+class DockerRunner:
+    name: RunnerName = "docker"
+
+    async def _daemon_available(self) -> bool:
+        return await _probe("docker", "info", "--format", "{{.ServerVersion}}")
+
+    async def _inspect_image(self, language: Language) -> tuple[bool, str]:
+        if not await _probe("docker", "image", "inspect", IMAGES[language]):
+            return False, f"{IMAGES[language]} is unavailable locally. Run make coding-images."
+        return True, ""
+
+    async def image_available(self, language: Language) -> tuple[bool, str]:
+        if not await self._daemon_available():
+            return False, "Docker is unavailable. Check that Docker is installed and running."
+        return await self._inspect_image(language)
+
+    async def available(self) -> tuple[bool, str]:
+        available, reason = await self.image_available("python")
+        if not available:
+            return available, reason
+        return await self._inspect_image("javascript")
+
+    def command(self, language: Language, container: str) -> list[str]:
+        return [
+            "docker",
+            "run",
+            "--rm",
+            "--interactive",
+            "--name",
+            container,
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,size=64m",
+            "--workdir",
+            "/tmp",
+            "--memory",
+            "256m",
+            "--memory-swap",
+            "256m",
+            "--cpus",
+            "1",
+            "--pids-limit",
+            "64",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--user",
+            "65534:65534",
+            IMAGES[language],
+            *_RUNTIMES[language],
+            _HARNESSES[language],
+        ]
+
+    async def run(
+        self,
+        language: Language,
+        code: str,
+        stdin: str = "",
+        entrypoint: str | None = None,
+        tests: list[CaseSpec] | None = None,
+    ) -> RunResult:
+        _validate(language, code, stdin, entrypoint, tests)
+        payload = _payload(code, stdin, entrypoint, tests)
+        async with _SLOT:
+            available, reason = await self.image_available(language)
+            if not available:
+                raise RunnerUnavailable(self.name, reason)
+
+            container = f"jobrunner-coding-{uuid.uuid4().hex}"
+
+            async def remove_container() -> None:
+                await _probe("docker", "rm", "--force", container)
+
+            result = await _execute(
+                self.command(language, container),
+                payload,
+                language,
+                self.name,
+                tests,
+                cleanup=remove_container,
+            )
+            if result.exit_code == 125 and result.stderr.startswith("docker:"):
+                available, reason = await self.image_available(language)
+                raise RunnerUnavailable(
+                    self.name, reason or "Docker could not start the selected image."
+                )
+            return result
+
+
+class LocalRunner:
+    name: RunnerName = "local"
+
+    @staticmethod
+    def _sandbox(directory: str) -> list[str]:
+        return [_SANDBOX, "-D", f"RUN_DIR={directory}", "-p", _PROFILE]
+
+    async def available(self) -> tuple[bool, str]:
+        return await self._available(*_RUNTIMES)
+
+    async def _available(self, *languages: Language) -> tuple[bool, str]:
+        if sys.platform != "darwin" or not Path(_SANDBOX).is_file():
+            return False, "The local runner requires macOS sandbox-exec."
+        for language in languages:
+            program = _RUNTIMES[language][0]
+            if not shutil.which(program):
+                return False, f"The local runner could not find {program} on PATH."
+        with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as directory:
+            command = self._sandbox(os.path.realpath(directory))
+            if not await _probe(*command, "/usr/bin/true"):
+                return False, "macOS sandbox-exec could not apply the local isolation profile."
+        return True, ""
+
+    async def run(
+        self,
+        language: Language,
+        code: str,
+        stdin: str = "",
+        entrypoint: str | None = None,
+        tests: list[CaseSpec] | None = None,
+    ) -> RunResult:
+        _validate(language, code, stdin, entrypoint, tests)
+        async with _SLOT:
+            available, reason = await self._available(language)
+            if not available:
+                raise RunnerUnavailable(self.name, reason)
+
+            runtime, *flags = _RUNTIMES[language]
+            executable = shutil.which(runtime)
+            if executable is None:
+                raise RunnerUnavailable(self.name, f"{runtime} is unavailable on PATH.")
+
+            with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as temp:
+                directory = os.path.realpath(temp)
+                command = [
+                    *self._sandbox(directory),
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-c",
+                    _LIMITS,
+                    executable,
+                    *flags,
+                ]
+                if tests is None:
+                    # Read raw stdin normally in both runtimes.
+                    command += [_PYTHON_SOURCE, code] if language == "python" else [code]
+                    input_data = stdin.encode()
+                else:
+                    harness = _HARNESSES[language]
+                    command += [_PYTHON_ENV + harness if language == "python" else harness]
+                    input_data = _payload(code, stdin, entrypoint, tests)
+
+                result = await _execute(
+                    command,
+                    input_data,
+                    language,
+                    self.name,
+                    tests,
+                    cwd=directory,
+                    env={"PATH": os.environ.get("PATH", os.defpath)},
+                )
+                if result.exit_code == 71 and result.stderr.startswith("sandbox-exec:"):
+                    raise RunnerUnavailable(self.name, "macOS sandbox-exec could not start.")
+                return result
+
+
+def get_runner(name: RunnerName | None = None) -> CodeRunner:
+    chosen = name if name is not None else os.environ.get("CODING_RUNNER", "docker")
+    if chosen == "docker":
+        return DockerRunner()
+    if chosen == "local":
+        return LocalRunner()
+    raise ValueError("CODING_RUNNER must be docker or local.")
+
+
+if __name__ == "__main__":
+    print(*IMAGES.values())
