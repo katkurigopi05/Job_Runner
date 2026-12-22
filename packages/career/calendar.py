@@ -21,17 +21,19 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sys
 import threading
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+import traceback
+from collections.abc import Iterable, Iterator, MutableMapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
+import structlog
 from dateutil.rrule import rrule, rrulestr  # type: ignore[import-untyped]  # no stubs installed
 from icalendar import Calendar
 
@@ -298,6 +300,7 @@ class RefreshSlot:
     url: str | None
     wait_seconds: int
     generation: int = 0
+    reservation: int | None = None
 
 
 def _generation(stored: dict[str, str]) -> int:
@@ -305,13 +308,21 @@ def _generation(stored: dict[str, str]) -> int:
     return int(stored.get("generation") or 0)
 
 
+def _reservation(stored: dict[str, str]) -> int:
+    """Bumped on every refresh reserve, so only the latest fetch can write results."""
+    return int(stored.get("reservation") or 0)
+
+
 def read_state(vault: Vault) -> SourceState:
     with _SOURCE_LOCK:
         if not vault.exists(SOURCE_REF):
             return SourceState(False, None, None, None)
         stored = vault.get(SOURCE_REF)
+    url = stored.get("url")
+    if url:
+        _install_log_redaction(url)
     return SourceState(
-        configured=bool(stored.get("url")),
+        configured=bool(url),
         last_refreshed_at=_when(stored.get("last_refreshed_at")),
         last_attempt_at=_when(stored.get("last_attempt_at")),
         last_error=stored.get("last_error") or None,
@@ -320,11 +331,14 @@ def read_state(vault: Vault) -> SourceState:
 
 def save_url(vault: Vault, url: str) -> None:
     """Store an address, keeping the refresh cooldown across edits."""
+    _install_log_redaction(url)
     with _SOURCE_LOCK:
         existing = vault.get(SOURCE_REF) if vault.exists(SOURCE_REF) else {}
         updated: dict[str, str] = {"url": url, "generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             updated["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("reservation"):
+            updated["reservation"] = existing["reservation"]
         if existing.get("url") == url:
             if existing.get("last_refreshed_at"):
                 updated["last_refreshed_at"] = existing["last_refreshed_at"]
@@ -342,6 +356,8 @@ def clear_url(vault: Vault) -> None:
         kept: dict[str, str] = {"generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             kept["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("reservation"):
+            kept["reservation"] = existing["reservation"]
         vault.put(SOURCE_REF, kept)
 
 
@@ -363,6 +379,7 @@ def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
         url = stored.get("url")
         if not url:
             return RefreshSlot(configured=False, url=None, wait_seconds=0)
+        _install_log_redaction(url)
         state = SourceState(
             configured=True,
             last_refreshed_at=_when(stored.get("last_refreshed_at")),
@@ -372,21 +389,41 @@ def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
         wait = seconds_until_refresh(state, now)
         if wait > 0:
             return RefreshSlot(configured=True, url=None, wait_seconds=wait)
-        vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
-        return RefreshSlot(configured=True, url=url, wait_seconds=0, generation=_generation(stored))
+        reservation = _reservation(stored) + 1
+        vault.put(
+            SOURCE_REF,
+            {**stored, "last_attempt_at": now.isoformat(), "reservation": str(reservation)},
+        )
+        return RefreshSlot(
+            configured=True,
+            url=url,
+            wait_seconds=0,
+            generation=_generation(stored),
+            reservation=reservation,
+        )
 
 
-def _is_current(stored: dict[str, str], generation: int | None) -> bool:
-    return bool(stored.get("url")) and (generation is None or _generation(stored) == generation)
+def _is_current(
+    stored: dict[str, str],
+    generation: int | None,
+    reservation: int | None = None,
+) -> bool:
+    if not stored.get("url"):
+        return False
+    if generation is not None and _generation(stored) != generation:
+        return False
+    return reservation is None or _reservation(stored) == reservation
 
 
 def slot_is_current(vault: Vault, slot: RefreshSlot) -> bool:
-    """True while the reserved source has not been saved over or deleted since."""
+    """True while the reserved source and reservation have not been superseded."""
     with _SOURCE_LOCK:
         if slot.url is None or not vault.exists(SOURCE_REF):
             return False
         stored = vault.get(SOURCE_REF)
-        return stored.get("url") == slot.url and _is_current(stored, slot.generation)
+        return stored.get("url") == slot.url and _is_current(
+            stored, slot.generation, slot.reservation
+        )
 
 
 def record_attempt(
@@ -396,13 +433,14 @@ def record_attempt(
     ok: bool,
     error: str | None = None,
     generation: int | None = None,
+    reservation: int | None = None,
 ) -> bool:
-    """Record a fetch outcome; with `generation`, only on the source that was reserved."""
+    """Record a fetch outcome only if the reserved source and reservation still stand."""
     with _SOURCE_LOCK:
         if not vault.exists(SOURCE_REF):
             return False
         stored = vault.get(SOURCE_REF)
-        if not _is_current(stored, generation):
+        if not _is_current(stored, generation, reservation):
             return False
         updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
         if ok:
@@ -411,60 +449,209 @@ def record_attempt(
         return True
 
 
+def snapshot_source(vault: Vault) -> dict[str, str] | None:
+    """Capture the raw source entry so a failed DB commit can roll it back."""
+    with _SOURCE_LOCK:
+        return dict(vault.get(SOURCE_REF)) if vault.exists(SOURCE_REF) else None
+
+
+def restore_source_if_unchanged(
+    vault: Vault, snapshot: dict[str, str] | None, written: dict[str, str] | None
+) -> bool:
+    """Undo this refresh's vault write, unless a newer save already replaced it.
+
+    `written` is the entry this refresh wrote. A save that landed after it
+    (a new address, a delete) is left alone (review 178).
+    """
+    with _SOURCE_LOCK:
+        current = dict(vault.get(SOURCE_REF)) if vault.exists(SOURCE_REF) else None
+        if current != written:
+            return False
+        if snapshot is None:
+            vault.delete(SOURCE_REF)
+        else:
+            vault.put(SOURCE_REF, snapshot)
+        return True
+
+
 def stored_url(vault: Vault) -> str:
     """The address, for the fetcher only. Never log or return it."""
-    return vault.get(SOURCE_REF)["url"]
+    url = vault.get(SOURCE_REF)["url"]
+    _install_log_redaction(url)
+    return url
 
 
-_IN_CALENDAR_FETCH: ContextVar[bool] = ContextVar("_in_calendar_fetch", default=False)
-_HTTP_LOG_LOCK = threading.Lock()
-_HTTP_LOGGERS = (
-    "httpx",
-    "httpcore",
-    "httpcore.connection",
-    "httpcore.http11",
-    "httpcore.http2",
-    "httpcore.proxy",
-    "httpcore.socks",
-)
+_REDACTED_PLACEHOLDER = "[calendar-url]"
+_LOG_REDACT_LOCK = threading.Lock()
+_REDACTED_TOKENS: set[str] = set()
+_REDACTED_PATTERN: re.Pattern[str] | None = None
 
 
-class _SilenceCalendarHttpFilter(logging.Filter):
-    """Drops httpx/httpcore records only in the context of a calendar fetch."""
+def _url_redaction_tokens(url: str) -> tuple[str, ...]:
+    tokens: set[str] = set()
+    cleaned = url.strip()
+    if cleaned:
+        tokens.add(cleaned)
+    parts = urlsplit(cleaned)
+    if parts.netloc:
+        # The secret sits in the path or the query. With a query, only the
+        # whole target is a token, so another query on the same path is left
+        # readable (review 178).
+        host_path = f"{parts.netloc}{parts.path}"
+        target = f"{parts.path}?{parts.query}" if parts.query else parts.path
+        tokens.add(f"{host_path}?{parts.query}" if parts.query else host_path)
+        if len(target) > 1:
+            tokens.add(target)
+    return tuple(sorted(tokens, key=len, reverse=True))
+
+
+def _redact_value(value: Any, pattern: re.Pattern[str]) -> tuple[Any, bool]:
+    if isinstance(value, str):
+        redacted, count = pattern.subn(_REDACTED_PLACEHOLDER, value)
+        return (redacted, True) if count else (value, False)
+    if isinstance(value, tuple):
+        items = [_redact_value(item, pattern) for item in value]
+        if any(changed for _, changed in items):
+            return tuple(item for item, _ in items), True
+        return value, False
+    if isinstance(value, list):
+        items = [_redact_value(item, pattern) for item in value]
+        if any(changed for _, changed in items):
+            return [item for item, _ in items], True
+        return value, False
+    if isinstance(value, dict):
+        changed_any = False
+        out: dict[Any, Any] = {}
+        for key, item in value.items():
+            rk, ck = _redact_value(key, pattern)
+            rv, cv = _redact_value(item, pattern)
+            changed_any = changed_any or ck or cv
+            out[rk] = rv
+        return (out, True) if changed_any else (value, False)
+    if isinstance(value, (int, float, bool, type(None))):
+        return value, False
+    text = str(value)
+    redacted, count = pattern.subn(_REDACTED_PLACEHOLDER, text)
+    if count:
+        return redacted, True
+    rep = repr(value)
+    if rep != text:
+        redacted_rep, rep_count = pattern.subn(_REDACTED_PLACEHOLDER, rep)
+        if rep_count:
+            return redacted_rep, True
+    return value, False
+
+
+class _CalendarUrlRedactionFilter(logging.Filter):
+    """Replaces configured calendar URLs and host+path on handler records."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return not _IN_CALENDAR_FETCH.get()
+        pattern = _REDACTED_PATTERN
+        if pattern is None:
+            return True
+        new_msg, msg_changed = _redact_value(record.msg, pattern)
+        if msg_changed:
+            record.msg = new_msg
+        if record.args:
+            new_args, args_changed = _redact_value(record.args, pattern)
+            if args_changed:
+                record.args = new_args
+        try:
+            formatted = record.getMessage()
+        except Exception:
+            formatted = ""
+        if formatted and pattern.search(formatted):
+            record.msg = pattern.sub(_REDACTED_PLACEHOLDER, formatted)
+            record.args = None
+        cached_message = getattr(record, "message", None)
+        if isinstance(cached_message, str) and pattern.search(cached_message):
+            record.message = pattern.sub(_REDACTED_PLACEHOLDER, cached_message)
+        if record.exc_text and pattern.search(record.exc_text):
+            record.exc_text = pattern.sub(_REDACTED_PLACEHOLDER, record.exc_text)
+        if record.exc_info and isinstance(record.exc_info, tuple) and len(record.exc_info) == 3:
+            exc_formatted = "".join(traceback.format_exception(*record.exc_info))
+            if pattern.search(exc_formatted):
+                record.exc_text = pattern.sub(_REDACTED_PLACEHOLDER, exc_formatted).rstrip("\n")
+                record.exc_info = None
+        return True
 
 
-_CALENDAR_HTTP_FILTER = _SilenceCalendarHttpFilter()
+_CALENDAR_URL_FILTER = _CalendarUrlRedactionFilter()
 
 
-def _install_http_filter() -> None:
-    """Attach the filter to every httpx/httpcore logger; levels are never touched."""
-    with _HTTP_LOG_LOCK:
-        names = set(_HTTP_LOGGERS) | {
-            name
-            for name, candidate in list(logging.root.manager.loggerDict.items())
-            if isinstance(candidate, logging.Logger) and name.startswith(("httpx.", "httpcore."))
-        }
-        for name in names:
-            logger = logging.getLogger(name)
-            if _CALENDAR_HTTP_FILTER not in logger.filters:
-                logger.addFilter(_CALENDAR_HTTP_FILTER)
+def _redact_structlog_event(
+    _logger: Any, _method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    pattern = _REDACTED_PATTERN
+    if pattern is None:
+        return event_dict
+    exc_info = event_dict.get("exc_info")
+    if exc_info:
+        exc_tuple: Any
+        if exc_info is True:
+            exc_tuple = sys.exc_info()
+        elif isinstance(exc_info, BaseException):
+            exc_tuple = (type(exc_info), exc_info, exc_info.__traceback__)
+        else:
+            exc_tuple = exc_info
+        if isinstance(exc_tuple, tuple) and len(exc_tuple) == 3 and exc_tuple[0] is not None:
+            exc_formatted = "".join(traceback.format_exception(*exc_tuple))
+            if pattern.search(exc_formatted):
+                event_dict.pop("exc_info", None)
+                event_dict["exception"] = pattern.sub(_REDACTED_PLACEHOLDER, exc_formatted).rstrip(
+                    "\n"
+                )
+    updates: dict[str, Any] = {}
+    for key, value in event_dict.items():
+        if key == "exc_info":
+            continue
+        redacted, changed = _redact_value(value, pattern)
+        if changed:
+            updates[key] = redacted
+    if updates:
+        event_dict.update(updates)
+    return event_dict
 
 
-@contextmanager
-def _silence_http_logging() -> Iterator[None]:
-    """Suppress this task's httpx/httpcore logs so the private URL never logs.
+_BASE_RECORD_FACTORY = logging.getLogRecordFactory()
 
-    The flag is a ContextVar, so requests running alongside keep their logs.
+
+def _redacting_record_factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+    record = _BASE_RECORD_FACTORY(*args, **kwargs)
+    _CALENDAR_URL_FILTER.filter(record)
+    return record
+
+
+def _install_log_redaction(url: str) -> None:
+    """Register a configured URL and redact it from every log record and structlog event.
+
+    Redaction runs in the log-record factory, so it happens once, when a
+    record is made, before any logger's or handler's filters: a child logger
+    or a handler attached later sees the redacted record too (review 178).
     """
-    _install_http_filter()
-    token = _IN_CALENDAR_FETCH.set(True)
-    try:
-        yield
-    finally:
-        _IN_CALENDAR_FETCH.reset(token)
+    global _REDACTED_PATTERN, _BASE_RECORD_FACTORY
+    tokens = _url_redaction_tokens(url)
+    with _LOG_REDACT_LOCK:
+        before = len(_REDACTED_TOKENS)
+        _REDACTED_TOKENS.update(tokens)
+        if len(_REDACTED_TOKENS) != before or (_REDACTED_TOKENS and _REDACTED_PATTERN is None):
+            ordered = sorted(_REDACTED_TOKENS, key=len, reverse=True)
+            _REDACTED_PATTERN = re.compile("|".join(re.escape(t) for t in ordered))
+
+        if logging.getLogRecordFactory() is not _redacting_record_factory:
+            _BASE_RECORD_FACTORY = logging.getLogRecordFactory()
+            logging.setLogRecordFactory(_redacting_record_factory)
+
+        processors = structlog.get_config().get("processors")
+        if processors is not None and _redact_structlog_event not in processors:
+            insert_at = max(len(processors) - 1, 0)
+            if isinstance(processors, list):
+                processors.insert(insert_at, _redact_structlog_event)
+                structlog.configure(processors=processors)
+            else:
+                updated_procs = list(processors)
+                updated_procs.insert(insert_at, _redact_structlog_event)
+                structlog.configure(processors=updated_procs)
 
 
 class IcalFetcher:
@@ -474,23 +661,23 @@ class IcalFetcher:
         self._transport = transport
 
     async def fetch(self, url: str) -> bytes:
+        _install_log_redaction(url)
         transport = self._transport or httpx.AsyncHTTPTransport()
-        with _silence_http_logging():
-            try:
-                async with (
-                    httpx.AsyncClient(
-                        transport=transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
-                    ) as client,
-                    client.stream("GET", url) as response,
-                ):
-                    if response.status_code != httpx.codes.OK:
-                        raise CalendarFetchError(
-                            f"The calendar address answered HTTP {response.status_code}."
-                        )
-                    return await _capped(response)
-            except httpx.HTTPError:
-                # httpx messages carry the URL; this one must not.
-                raise CalendarFetchError("Could not reach the calendar address.") from None
+        try:
+            async with (
+                httpx.AsyncClient(
+                    transport=transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
+                ) as client,
+                client.stream("GET", url) as response,
+            ):
+                if response.status_code != httpx.codes.OK:
+                    raise CalendarFetchError(
+                        f"The calendar address answered HTTP {response.status_code}."
+                    )
+                return await _capped(response)
+        except httpx.HTTPError:
+            # httpx messages carry the URL; this one must not.
+            raise CalendarFetchError("Could not reach the calendar address.") from None
 
 
 async def _capped(response: httpx.Response) -> bytes:

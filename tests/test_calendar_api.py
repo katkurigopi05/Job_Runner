@@ -369,6 +369,134 @@ async def test_refresh_half_second_early_and_save_keep_cooldown(
     assert fetcher.urls == [SECRET, other]
 
 
+@pytest.mark.parametrize("stale_outcome", ["success", "failure"])
+async def test_stale_reservation_finishing_after_newer_refresh_changes_nothing(
+    client: AsyncClient,
+    vault: Vault,
+    monkeypatch: pytest.MonkeyPatch,
+    stale_outcome: str,
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    stale_ics = ics(
+        "UID:stale-a\r\nSUMMARY:Stale Event A\r\nDTSTART;TZID=America/Los_Angeles:20270316T100000"
+    )
+    fresh_ics = ics(
+        "UID:fresh-b\r\nSUMMARY:Fresh Event B\r\nDTSTART;TZID=America/Los_Angeles:20270317T100000"
+    )
+
+    a_started = asyncio.Event()
+    a_release = asyncio.Event()
+    call_num = 0
+
+    class SequencedFetcher:
+        async def fetch(self, url: str) -> bytes:
+            nonlocal call_num
+            call_num += 1
+            if call_num == 1:
+                a_started.set()
+                await a_release.wait()
+                if stale_outcome == "failure":
+                    raise cal.CalendarFetchError("Stale fetch failed.")
+                return stale_ics
+            return fresh_ics
+
+    monkeypatch.setattr(calendar_router, "get_fetcher", lambda: SequencedFetcher())
+
+    # Refresh A reserves at NOW and blocks mid-fetch.
+    refresh_a = asyncio.create_task(client.post("/calendar/refresh"))
+    await asyncio.wait_for(a_started.wait(), timeout=2.0)
+
+    # Cooldown elapses; Refresh B reserves and completes first.
+    later = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: later)
+    resp_b = await client.post("/calendar/refresh")
+    assert resp_b.status_code == 200
+    assert resp_b.json()["last_error"] is None
+    b_refreshed_at = resp_b.json()["last_refreshed_at"]
+    assert b_refreshed_at is not None
+
+    # Refresh A finishes afterwards and must discard everything.
+    a_release.set()
+    resp_a = await refresh_a
+    assert resp_a.status_code == 200
+
+    events = (await client.get("/calendar/events")).json()
+    assert [e["summary"] for e in events] == ["Fresh Event B"]
+    state = (await client.get("/calendar/source")).json()
+    assert state["last_refreshed_at"] == b_refreshed_at
+    assert state["last_error"] is None
+
+    # Cooldown from B still stands immediately after A finishes.
+    too_soon = await client.post("/calendar/refresh")
+    assert too_soon.status_code == 429
+
+
+async def test_same_url_save_before_commit_discards_refresh_result(
+    client: AsyncClient, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+
+    async def save_same() -> None:
+        resp = await client.put("/calendar/source", json={"url": SECRET})
+        assert resp.status_code == 200
+
+    assert await _refresh_while(client, monkeypatch, save_same) == 200
+    assert (await client.get("/calendar/events")).json() == []
+    state = (await client.get("/calendar/source")).json()
+    assert state["configured"] is True and state["last_refreshed_at"] is None
+
+
+async def test_same_url_save_during_commit_is_serialized_and_preserves_success(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    original_replace = calendar_router._replace
+    put_task: asyncio.Task[httpx.Response] | None = None
+    put_done_before_commit: bool | None = None
+
+    async def racing_replace(*args, **kwargs):
+        nonlocal put_task, put_done_before_commit
+        stored = await original_replace(*args, **kwargs)
+        put_task = asyncio.create_task(client.put("/calendar/source", json={"url": SECRET}))
+        await asyncio.sleep(0.05)
+        put_done_before_commit = put_task.done()
+        return stored
+
+    monkeypatch.setattr(calendar_router, "_replace", racing_replace)
+    refreshed = await client.post("/calendar/refresh")
+    assert refreshed.status_code == 200
+    assert put_task is not None
+    saved = await asyncio.wait_for(put_task, timeout=2.0)
+    assert saved.status_code == 200
+
+    assert put_done_before_commit is False
+    assert len((await client.get("/calendar/events")).json()) == 3
+    state = (await client.get("/calendar/source")).json()
+    assert state["last_refreshed_at"] is not None
+    assert saved.json()["last_refreshed_at"] == state["last_refreshed_at"]
+
+
+async def test_save_after_commit_preserves_same_url_and_resets_different_url(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    refreshed = await client.post("/calendar/refresh")
+    assert refreshed.status_code == 200
+    refreshed_at = refreshed.json()["last_refreshed_at"]
+    assert refreshed_at is not None
+
+    same = await client.put("/calendar/source", json={"url": SECRET})
+    assert same.status_code == 200
+    assert same.json()["last_refreshed_at"] == refreshed_at
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    other = "https://calendar.example/private-other999/basic.ics"
+    different = await client.put("/calendar/source", json={"url": other})
+    assert different.status_code == 200
+    assert different.json()["last_refreshed_at"] is None
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+
 async def test_address_must_be_https_and_is_not_echoed(client: AsyncClient, vault) -> None:
     plain = await client.put("/calendar/source", json={"url": "http://calendar.example/abc123def"})
     assert plain.status_code == 400 and "abc123def" not in plain.text
@@ -391,3 +519,60 @@ def test_router_has_no_calendar_write_route() -> None:
         ("POST", "/calendar/refresh"),
         ("PUT", "/calendar/events/{event_id}/link"),
     }
+
+
+async def _refresh_with_failing_commit(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+    before_fail: Callable[[], None] | None = None,
+) -> None:
+    """Refresh while the commit that stores the events fails once (review 178)."""
+    original_replace = calendar_router._replace
+
+    async def replace_then_break_commit(session, *args, **kwargs):
+        stored = await original_replace(session, *args, **kwargs)
+        real_commit = session.commit
+
+        async def failing_commit() -> None:
+            session.commit = real_commit
+            await session.rollback()
+            if before_fail is not None:
+                before_fail()
+            raise error
+
+        session.commit = failing_commit
+        return stored
+
+    monkeypatch.setattr(calendar_router, "_replace", replace_then_break_commit)
+    # Starlette's middleware turns a cancelled handler into "No response returned."
+    with pytest.raises((type(error), RuntimeError)):
+        await client.post("/calendar/refresh")
+    monkeypatch.setattr(calendar_router, "_replace", original_replace)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("commit failed"), asyncio.CancelledError()])
+async def test_failed_or_cancelled_commit_records_no_success(
+    client: AsyncClient,
+    vault: Vault,
+    fetcher: FakeFetcher,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    await _refresh_with_failing_commit(client, monkeypatch, error)
+    assert (await client.get("/calendar/events")).json() == []
+    assert (await client.get("/calendar/source")).json()["last_refreshed_at"] is None
+
+
+async def test_failed_commit_does_not_undo_a_newer_save(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    other = "https://calendar.example/private-newer555/basic.ics"
+    await _refresh_with_failing_commit(
+        client, monkeypatch, RuntimeError("commit failed"), lambda: cal.save_url(vault, other)
+    )
+    state = (await client.get("/calendar/source")).json()
+    assert state["configured"] is True and state["last_refreshed_at"] is None
+    assert cal.stored_url(vault) == other

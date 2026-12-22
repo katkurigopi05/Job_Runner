@@ -93,7 +93,13 @@ async def _open_companies(session: SessionDep) -> list[tuple[UUID, str]]:
     return [(application_id, name) for application_id, name in rows.all()]
 
 
-async def _replace(session: SessionDep, source: Source, events: list[cal.ParsedEvent]) -> int:
+async def _replace(
+    session: SessionDep,
+    source: Source,
+    events: list[cal.ParsedEvent],
+    *,
+    commit: bool = True,
+) -> int:
     """Swap one source's events for these, keeping links the owner confirmed."""
     kept = await session.execute(
         select(CalendarEvent.uid, CalendarEvent.starts_at, CalendarEvent.application_id)
@@ -122,7 +128,10 @@ async def _replace(session: SessionDep, source: Source, events: list[cal.ParsedE
         )
         for e in fresh
     )
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return len(fresh)
 
 
@@ -180,13 +189,34 @@ async def refresh(session: SessionDep) -> CalendarSourceOut:
         events = cal.parse_ics(data, now)
     except (cal.CalendarFetchError, cal.CalendarParseError) as exc:
         await _lock_source(session)
-        cal.record_attempt(vault, now, ok=False, error=str(exc), generation=slot.generation)
+        cal.record_attempt(
+            vault,
+            now,
+            ok=False,
+            error=str(exc),
+            generation=slot.generation,
+            reservation=slot.reservation,
+        )
         await session.commit()
         return _source_out(cal.read_state(vault))
     await _lock_source(session)
     if cal.slot_is_current(vault, slot):
-        await _replace(session, "ical_url", events)
-        cal.record_attempt(vault, now, ok=True, generation=slot.generation)
+        await _replace(session, "ical_url", events, commit=False)
+        before = cal.snapshot_source(vault)
+        cal.record_attempt(
+            vault,
+            now,
+            ok=True,
+            generation=slot.generation,
+            reservation=slot.reservation,
+        )
+        written = cal.snapshot_source(vault)
+        try:
+            await session.commit()
+        except BaseException:
+            # Cancellation too: the events rolled back, so the success goes.
+            cal.restore_source_if_unchanged(vault, before, written)
+            raise
     else:
         await session.commit()
     return _source_out(cal.read_state(vault))

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+import structlog
 
 from packages.career import calendar as cal
 from packages.career.contracts import CALENDAR_MIN_REFRESH_S, MAX_ICS_BYTES
@@ -373,3 +374,151 @@ def test_stale_generation_cannot_write_and_delete_keeps_cooldown(tmp_path: Path)
     cal.save_url(vault, url)
     later = now + timedelta(seconds=60)
     assert cal.reserve_refresh(vault, later).wait_seconds == CALENDAR_MIN_REFRESH_S - 60
+
+
+async def test_redaction_covers_child_loggers_spawned_tasks_and_structlog(
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    secret = "https://calendar.example/private-redact-777/basic.ics"
+    host_path = "calendar.example/private-redact-777/basic.ics"
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+
+    spawned_ran_during = asyncio.Event()
+    fetch_finished = asyncio.Event()
+    spawned_task: asyncio.Task[None] | None = None
+    child_logger_name = f"httpcore.xyz_{uuid4().hex[:6]}"
+
+    async def spawned() -> None:
+        logging.getLogger("httpx").info("HTTP Request: GET https://other.example/spawned-during")
+        logging.getLogger(child_logger_name).debug("spawned leak %s %s", secret, host_path)
+        spawned_ran_during.set()
+        await fetch_finished.wait()
+        logging.getLogger("httpcore.http11").debug("https://other.example/spawned-after")
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal spawned_task
+        spawned_task = asyncio.create_task(spawned())
+        await spawned_ran_during.wait()
+        logging.getLogger(child_logger_name).debug(
+            "send_request_headers.started request=%r host=%s", request.url, host_path
+        )
+        return httpx.Response(200, content=ics(ev("UID:r", "DTSTART:20270320T170000Z")))
+
+    with caplog.at_level(logging.DEBUG):
+        cal.save_url(vault, secret)
+        await cal.IcalFetcher(httpx.MockTransport(handle)).fetch(secret)
+        fetch_finished.set()
+        assert spawned_task is not None
+        await asyncio.wait_for(spawned_task, timeout=2.0)
+
+        # Newly created httpcore child logger outside fetch must also be redacted.
+        late_child = logging.getLogger(f"httpcore.xyz_late_{uuid4().hex[:6]}")
+        late_child.debug("late %s and %s", httpx.URL(secret), host_path)
+
+        # Unrelated request logs remain completely unchanged.
+        unrelated_url = "https://other.example/unrelated-keep"
+        logging.getLogger("httpx").info("HTTP Request: GET %s", unrelated_url)
+        logging.getLogger(child_logger_name).debug("unrelated child %s", unrelated_url)
+
+        # Structlog output must redact the configured URL and host+path, leaving others intact.
+        slog = structlog.get_logger("test.calendar.redaction")
+        slog.info("reading calendar", url=secret, host_path=host_path, note=f"url={secret}")
+        slog.info("unrelated structlog", url=unrelated_url)
+
+    out = capsys.readouterr().out
+    logged = "\n".join(
+        [
+            caplog.text,
+            *(r.getMessage() for r in caplog.records),
+            *(repr(r.args) for r in caplog.records),
+            out,
+        ]
+    )
+    assert secret not in logged
+    assert host_path not in logged
+    assert "private-redact-777" not in logged
+    assert "[calendar-url]" in caplog.text
+    assert "[calendar-url]" in out
+
+    # Unrelated logs (including from a task spawned during fetch) are untouched.
+    assert "https://other.example/spawned-during" in caplog.text
+    assert "https://other.example/spawned-after" in caplog.text
+    assert "https://other.example/unrelated-keep" in caplog.text
+    assert "https://other.example/unrelated-keep" in out
+    unrelated_records = [r for r in caplog.records if "unrelated child" in r.getMessage()]
+    assert len(unrelated_records) == 1
+    assert unrelated_records[0].args == (unrelated_url,)
+
+
+def test_stale_reservation_cannot_write_success_or_failure(tmp_path: Path) -> None:
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    t0 = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=CALENDAR_MIN_REFRESH_S)
+    url = "https://calendar.example/private-res/basic.ics"
+    cal.save_url(vault, url)
+
+    slot_a = cal.reserve_refresh(vault, t0)
+    assert slot_a.url == url and cal.slot_is_current(vault, slot_a)
+
+    slot_b = cal.reserve_refresh(vault, t1)
+    assert slot_b.url == url and slot_b.reservation != slot_a.reservation
+    assert cal.slot_is_current(vault, slot_b)
+    assert not cal.slot_is_current(vault, slot_a)
+
+    # B finishes first.
+    assert cal.record_attempt(
+        vault, t1, ok=True, generation=slot_b.generation, reservation=slot_b.reservation
+    )
+    # A finishes later (success or failure) and must change nothing.
+    assert (
+        cal.record_attempt(
+            vault, t0, ok=True, generation=slot_a.generation, reservation=slot_a.reservation
+        )
+        is False
+    )
+    assert (
+        cal.record_attempt(
+            vault,
+            t0,
+            ok=False,
+            error="stale timeout",
+            generation=slot_a.generation,
+            reservation=slot_a.reservation,
+        )
+        is False
+    )
+    state = cal.read_state(vault)
+    assert state.last_refreshed_at == t1
+    assert state.last_attempt_at == t1
+    assert state.last_error is None
+    assert cal.seconds_until_refresh(state, t1 + timedelta(seconds=60)) > 0
+
+
+async def test_redaction_reaches_handlers_attached_during_the_fetch(tmp_path: Path) -> None:
+    secret = "https://calendar.example/private-late-handler-42/basic.ics?token=s3cr3t"
+    seen: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(self.format(record))
+
+    child = logging.getLogger(f"httpcore.late_{uuid4().hex[:6]}")
+    child.setLevel(logging.DEBUG)
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        child.addHandler(Collect())
+        child.debug("request %s", request.url)
+        child.debug(
+            "unrelated %s", "https://calendar.example/private-late-handler-42/basic.ics?x=1"
+        )
+        return httpx.Response(200, content=ics(ev("UID:h", "DTSTART:20270320T170000Z")))
+
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    cal.save_url(vault, secret)
+    await cal.IcalFetcher(httpx.MockTransport(handle)).fetch(secret)
+    joined = "\n".join(seen)
+    assert "s3cr3t" not in joined and secret not in joined
+    # Another query on the same path is not the configured address and stays readable.
+    assert "basic.ics?x=1" in joined
