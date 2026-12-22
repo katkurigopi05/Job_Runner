@@ -266,11 +266,16 @@ def _invention_reasons(
     corpus: SourceCorpus,
     forbidden: tuple[str, ...],
     report: GuardReport,
+    *,
+    section: str | None = None,
 ) -> Iterator[str]:
     """Why the rewrite says something the source does not, in `vet`'s order.
 
     A generator, so an enforcing `vet` stops at the first reason and runs
     exactly the checks it ran before the guard could be turned off.
+
+    `section` is where `original` sits, so the entry is the bullet's own and
+    not the first line that happens to contain it (`SourceCorpus.locate`).
     """
     borrowed = borrowed_terms(original, candidate, forbidden)
     if borrowed:
@@ -297,7 +302,9 @@ def _invention_reasons(
     #
     # Same scope as the check above, for the same reason: the question is
     # whether these words stood together *in this entry*.
-    recombined = find_recombinations(candidate, corpus, scope=corpus.locate(original))
+    recombined = find_recombinations(
+        candidate, corpus, scope=corpus.locate(original, section=section)
+    )
     if recombined:
         joined = "; ".join(
             f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
@@ -312,6 +319,7 @@ def vet(
     forbidden: tuple[str, ...] = (),
     *,
     fabrication_guard: bool | None = None,
+    section: str | None = None,
 ) -> tuple[bool, str | None, GuardReport]:
     """Decide whether a rewrite may be used.
 
@@ -344,7 +352,7 @@ def vet(
     and overlap bounds still refuse: those protect what the résumé already
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
-    report = check(candidate, corpus, scope=corpus.locate(original))
+    report = check(candidate, corpus, scope=corpus.locate(original, section=section))
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -358,7 +366,9 @@ def vet(
         return False, blank, report
 
     waived: list[str] = []
-    for reason in _invention_reasons(original, candidate, corpus, forbidden, report):
+    for reason in _invention_reasons(
+        original, candidate, corpus, forbidden, report, section=section
+    ):
         if enforce:
             return False, reason, report
         waived.append(reason)
@@ -440,13 +450,24 @@ async def tailor_bullet(
     job_description: str,
     corpus: SourceCorpus,
     terms: TermReport | None = None,
+    *,
+    section: str | None = None,
 ) -> BulletRewrite:
-    """Rewrite one bullet, falling back to the original if it does not vet."""
+    """Rewrite one bullet, falling back to the original if it does not vet.
+
+    `section` is the section `bullet` sits in, when the caller knows it. The
+    prompt's term split and `vet` then use that section's entry, so the same
+    words in another section never lend the bullet their scope (review 170).
+    """
     enforced = guard_enforced()
     # Held to what this bullet's own entry backs, not the whole résumé: a
     # phrase only a project or a certification holds is still off-limits here
     # (`scoped_terms`; with the guard off it is offered and kept unverified).
-    own_terms = scoped_terms(terms, corpus, corpus.locate(bullet)) if terms is not None else None
+    own_terms = (
+        scoped_terms(terms, corpus, corpus.locate(bullet, section=section))
+        if terms is not None
+        else None
+    )
     try:
         raw = await provider.complete(
             system_prompt(enforced),
@@ -469,7 +490,9 @@ async def tailor_bullet(
 
     candidate = _clean(raw, bullet)
     forbidden = tuple(own_terms.missing) if own_terms is not None else ()
-    accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
+    accepted, reason, report = vet(
+        bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+    )
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A

@@ -539,6 +539,11 @@ class CorpusItem:
         return self.evidence if may_back(self.evidence_kind, self.section) else frozenset()
 
 
+def _flat(text: str) -> str:
+    """`text` lowercased with its whitespace runs as single spaces (`locate`)."""
+    return " ".join(text.split()).lower()
+
+
 def _index(text: str) -> set[str]:
     """Every form a token in `text` should be findable under."""
     tokens: set[str] = set()
@@ -912,21 +917,34 @@ class SourceCorpus:
             ),
         )
 
-    def locate(self, snippet: str) -> CorpusItem | None:
+    def locate(self, snippet: str, *, section: str | None = None) -> CorpusItem | None:
         """The item a piece of source text came from, or None if unknown.
 
         None is not a failure to report on its own — flat corpora have no
         items — but it does mean the caller gets a document-wide check, and
         `GuardReport.scope_ref` records that so a wide check is never mistaken
         for a narrow one.
+
+        `section` is the section the snippet sits in, when the caller knows
+        it; only that section's items are candidates. An item that is the
+        snippet, whole, wins over one that merely contains it, and among those
+        that contain it the closest (shortest) wins. The first item to contain
+        it used to win, so a Projects line that quoted an employer's bullet
+        lent that bullet the project's scope, and only when Projects came
+        first (review 170).
         """
-        needle = " ".join(snippet.split()).lower()
+        needle = _flat(snippet)
         if not needle:
             return None
-        for item in self.items:
-            if needle in " ".join(item.text.split()).lower():
-                return item
-        return None
+        found = [
+            (len(text), item)
+            for item in self.items
+            if (section is None or item.section == section) and needle in (text := _flat(item.text))
+        ]
+        exact = [item for size, item in found if size == len(needle)]
+        if exact:
+            return exact[0]
+        return min(found, key=lambda pair: pair[0])[1] if found else None
 
     def supports(
         self, entity: Entity, scope: CorpusItem | None = None, *, section: str | None = None

@@ -495,10 +495,10 @@ def build_insights(
         key = line.section, line.before, line.after
         line_origin: Origin = "rewrite" if key in inherited else origin
         rewrite = line_origin == "rewrite"
-        scope = corpus.locate(line.before)
-        if scope is not None and scope.section != line.section:
-            scope = None
         section = line.section if line.section != "unknown" else None
+        # The line's own section picks its entry: the first line to contain
+        # `before` elsewhere would lend it that line's scope (review 170).
+        scope = corpus.locate(line.before, section=section) if section is not None else None
         explained: list[ExplainedTerm] = []
         for term in terms:
             if not _has(term, line.after) or (_has(term, line.before) and not line.reordered):
@@ -521,6 +521,7 @@ def build_insights(
                         corpus,
                         tuple(keywords.scoped_terms(split, corpus, scope).missing),
                         report,
+                        section=section,
                     )
                 )
                 if strength := guard.claim_strength_refusal(line.before, line.after):
