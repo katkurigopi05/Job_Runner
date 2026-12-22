@@ -28,7 +28,7 @@ import structlog
 from packages.core.config import get_settings
 from packages.core.enums import TailorMode
 from packages.core.storage import get_storage
-from packages.tailor.bullets import tailorable_bullets
+from packages.tailor.bullets import tailorable_bullets, tailorable_lines
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
 from packages.tailor.publish import apply_rewrites
@@ -209,14 +209,15 @@ async def _tailor_bullets(
             calls=revision.calls,
         )
 
-    _, bullets = tailorable_bullets(parsed)
+    lines = tailorable_lines(parsed)
     result = await tailor_bullets(
         provider(),
-        bullets,
+        [line for _, line in lines],
         posting_text,
         corpus or SourceCorpus.from_resume(parsed, linked=linked),
+        [section for section, _ in lines],
     )
-    return Tailored(result=result, mode=chosen, calls=len(bullets))
+    return Tailored(result=result, mode=chosen, calls=len(lines))
 
 
 @dataclass(frozen=True)

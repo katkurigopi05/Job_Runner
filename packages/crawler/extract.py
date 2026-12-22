@@ -605,6 +605,10 @@ def _detail_board(ats: str) -> PostingExtractor | None:
             from packages.crawler.icims import IcimsExtractor
 
             _DETAIL_BOARDS[ats] = IcimsExtractor()
+        elif ats == "phenom":
+            from packages.crawler.phenom import PhenomExtractor
+
+            _DETAIL_BOARDS[ats] = PhenomExtractor()
         elif ats == "oracle":
             from packages.crawler.oracle import OracleExtractor
 
@@ -644,6 +648,7 @@ def extractor_for(ats: str) -> PostingExtractor | None:
         "paylocity",
         "icims",
         "oracle",
+        "phenom",
         "jazzhr",
         "jobvite",
         "teamtailor",

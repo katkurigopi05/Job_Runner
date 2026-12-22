@@ -8,6 +8,8 @@ requires-python = ">=3.12"
 # with the phase that needs them. No paid service belongs in here.
 dependencies = [
     "fastapi>=0.115",
+    # Wave 5 calendar, read-only (owner approved 2026-12-21). BSD-2.
+    "icalendar>=7.3",
     "uvicorn[standard]>=0.32",
     # Never imported directly — FastAPI reaches for it at runtime to parse the
     # multipart body on the résumé upload route.

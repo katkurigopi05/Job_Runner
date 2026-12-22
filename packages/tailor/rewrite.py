@@ -13,7 +13,7 @@ prompts are advisory and models disregard them.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 import structlog
@@ -33,7 +33,7 @@ from packages.tailor.guard import (
     normalize,
     slash_members,
 )
-from packages.tailor.keywords import TermReport, analyze, borrowed_terms
+from packages.tailor.keywords import TermReport, analyze, borrowed_terms, scoped_terms
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.technologies import dropped as dropped_technologies
 
@@ -266,11 +266,16 @@ def _invention_reasons(
     corpus: SourceCorpus,
     forbidden: tuple[str, ...],
     report: GuardReport,
+    *,
+    section: str | None = None,
 ) -> Iterator[str]:
     """Why the rewrite says something the source does not, in `vet`'s order.
 
     A generator, so an enforcing `vet` stops at the first reason and runs
     exactly the checks it ran before the guard could be turned off.
+
+    `section` is where `original` sits, so the entry is the bullet's own and
+    not the first line that happens to contain it (`SourceCorpus.locate`).
     """
     borrowed = borrowed_terms(original, candidate, forbidden)
     if borrowed:
@@ -297,7 +302,9 @@ def _invention_reasons(
     #
     # Same scope as the check above, for the same reason: the question is
     # whether these words stood together *in this entry*.
-    recombined = find_recombinations(candidate, corpus, scope=corpus.locate(original))
+    recombined = find_recombinations(
+        candidate, corpus, scope=corpus.locate(original, section=section)
+    )
     if recombined:
         joined = "; ".join(
             f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
@@ -312,6 +319,7 @@ def vet(
     forbidden: tuple[str, ...] = (),
     *,
     fabrication_guard: bool | None = None,
+    section: str | None = None,
 ) -> tuple[bool, str | None, GuardReport]:
     """Decide whether a rewrite may be used.
 
@@ -344,7 +352,7 @@ def vet(
     and overlap bounds still refuse: those protect what the résumé already
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
-    report = check(candidate, corpus, scope=corpus.locate(original))
+    report = check(candidate, corpus, scope=corpus.locate(original, section=section))
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -358,7 +366,9 @@ def vet(
         return False, blank, report
 
     waived: list[str] = []
-    for reason in _invention_reasons(original, candidate, corpus, forbidden, report):
+    for reason in _invention_reasons(
+        original, candidate, corpus, forbidden, report, section=section
+    ):
         if enforce:
             return False, reason, report
         waived.append(reason)
@@ -440,9 +450,24 @@ async def tailor_bullet(
     job_description: str,
     corpus: SourceCorpus,
     terms: TermReport | None = None,
+    *,
+    section: str | None = None,
 ) -> BulletRewrite:
-    """Rewrite one bullet, falling back to the original if it does not vet."""
+    """Rewrite one bullet, falling back to the original if it does not vet.
+
+    `section` is the section `bullet` sits in, when the caller knows it. The
+    prompt's term split and `vet` then use that section's entry, so the same
+    words in another section never lend the bullet their scope (review 170).
+    """
     enforced = guard_enforced()
+    # Held to what this bullet's own entry backs, not the whole résumé: a
+    # phrase only a project or a certification holds is still off-limits here
+    # (`scoped_terms`; with the guard off it is offered and kept unverified).
+    own_terms = (
+        scoped_terms(terms, corpus, corpus.locate(bullet, section=section))
+        if terms is not None
+        else None
+    )
     try:
         raw = await provider.complete(
             system_prompt(enforced),
@@ -450,7 +475,7 @@ async def tailor_bullet(
             # main's work. `temperature` is the per-task setting — mobile's.
             # Both belong: one shapes what the model may say, the other how
             # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, terms, enforced=enforced),
+            _user_prompt(bullet, job_description, own_terms, enforced=enforced),
             max_tokens=300,
             temperature=temperature_for("tailor_resume"),
         )
@@ -464,8 +489,10 @@ async def tailor_bullet(
         )
 
     candidate = _clean(raw, bullet)
-    forbidden = tuple(terms.missing) if terms else ()
-    accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
+    forbidden = tuple(own_terms.missing) if own_terms is not None else ()
+    accepted, reason, report = vet(
+        bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+    )
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A
@@ -514,14 +541,26 @@ async def tailor_bullets(
     bullets: list[str],
     job_description: str,
     corpus: SourceCorpus,
+    sections: Sequence[str | None] | None = None,
 ) -> TailorResult:
-    """Rewrite a list of bullets. Every output is guard-checked."""
+    """Rewrite a list of bullets. Every output is guard-checked.
+
+    `sections` names the section each bullet sits in, one per bullet, when
+    the caller knows it (`bullets.tailorable_lines`). Each bullet's prompt and
+    vet then use its own section's entry, so identical text in Experience and
+    Projects is judged by its own scope whichever comes first (review 181).
+    """
+    if sections is not None and len(sections) != len(bullets):
+        raise ValueError(
+            f"one section per bullet: {len(sections)} sections for {len(bullets)} bullets"
+        )
     # Computed once for the whole posting rather than per bullet: the split is
     # a property of the résumé and the job, not of any one line.
     terms = analyze(job_description, corpus)
+    placed = zip(bullets, sections if sections is not None else [None] * len(bullets), strict=True)
     rewrites = [
-        await tailor_bullet(provider, bullet, job_description, corpus, terms)
-        for bullet in bullets
+        await tailor_bullet(provider, bullet, job_description, corpus, terms, section=section)
+        for bullet, section in placed
         if bullet.strip()
     ]
     return TailorResult(

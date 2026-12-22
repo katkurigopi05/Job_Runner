@@ -17,6 +17,7 @@ from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from packages.core.enums import ErrorCode
 from packages.core.models import Application
+from packages.core.models_career import Offer
 from packages.core.models_tracking import ApplicationContact, ApplicationTask, Contact
 from packages.core.schemas_tracking import (
     ContactIn,
@@ -252,8 +253,26 @@ async def application_calendar(application_id: uuid.UUID, session: SessionDep) -
             select(ApplicationTask).where(ApplicationTask.application_id == application_id)
         )
     ).all()
+    offers = (
+        await session.scalars(
+            select(Offer)
+            .where(Offer.application_id == application_id, Offer.deadline.is_not(None))
+            .order_by(Offer.deadline, Offer.created_at)
+        )
+    ).all()
+    deadlines = [
+        ics.OfferDeadline(
+            id=offer.id,
+            company=offer.company,
+            title=offer.title,
+            deadline=offer.deadline,
+            url=application.url,
+        )
+        for offer in offers
+        if offer.deadline is not None
+    ]
     return Response(
-        ics.render([(task, application.url) for task in tasks]),
+        ics.render([(task, application.url) for task in tasks], offers=deadlines),
         media_type=CALENDAR,
         headers={"Content-Disposition": f'attachment; filename="application-{application_id}.ics"'},
     )
@@ -268,8 +287,27 @@ async def all_open_tasks_calendar(session: SessionDep) -> Response:
             .where(ApplicationTask.completed_at.is_(None), ApplicationTask.due_at.is_not(None))
         )
     ).all()
+    offer_rows = (
+        await session.execute(
+            select(Offer, Application.url)
+            .outerjoin(Application, Application.id == Offer.application_id)
+            .where(Offer.deadline.is_not(None))
+            .order_by(Offer.deadline, Offer.created_at)
+        )
+    ).all()
+    deadlines = [
+        ics.OfferDeadline(
+            id=offer.id,
+            company=offer.company,
+            title=offer.title,
+            deadline=offer.deadline,
+            url=url,
+        )
+        for offer, url in offer_rows
+        if offer.deadline is not None
+    ]
     return Response(
-        ics.render([(task, url) for task, url in rows]),
+        ics.render([(task, url) for task, url in rows], offers=deadlines),
         media_type=CALENDAR,
         headers={"Content-Disposition": 'attachment; filename="jobrunner-tasks.ics"'},
     )

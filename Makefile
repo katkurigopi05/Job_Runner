@@ -1,4 +1,4 @@
-.PHONY: regression install rust lock up down migrate revision test lint fmt typecheck check \
+.PHONY: regression worktree install rust lock up down migrate revision test lint fmt typecheck check \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
         bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
@@ -50,7 +50,7 @@ fmt:
 
 typecheck:
 	$(PY)/mypy packages/core packages/ats packages/github packages/tailor \
-		packages/crawler packages/matching packages/inbox packages/llm packages/interview \
+		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career \
 		apps/api apps/worker
 
 # Isolate gate commands that run outside pytest's conftest.
@@ -183,6 +183,7 @@ validate-seeds-write:
 worktree:
 	@test -n "$(NAME)" || (echo "set NAME=<short-name>" && exit 1)
 	@test -n "$(BRANCH)" || (echo "set BRANCH=<branch-name>" && exit 1)
+	git fetch origin main
 	git worktree add /private/tmp/Job_Runner_$(NAME) -b $(BRANCH) origin/main
 	ln -sfn $(CURDIR)/.venv /private/tmp/Job_Runner_$(NAME)/.venv
 	@echo
@@ -233,6 +234,7 @@ GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_o
   tests/test_crawl_store.py tests/test_crawl_runs.py tests/test_crawl_dispatch.py \
   tests/test_crawl_scheduler.py tests/test_shared_ratelimit.py \
   tests/test_incremental_matching.py tests/test_scoring_backlog.py tests/test_workday.py \
+  tests/test_phenom_reader.py \
   tests/test_migration_posting_dedupe.py \
   tests/test_registry_sync.py tests/test_worker_host_blocking.py \
   tests/test_matching_threshold.py tests/test_csv_to_match_e2e.py \

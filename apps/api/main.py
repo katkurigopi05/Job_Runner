@@ -11,6 +11,7 @@ from apps.api.routers import (
     analytics,
     applications,
     audit,
+    calendar,
     candidates,
     chat,
     chat_gaps,
@@ -20,6 +21,7 @@ from apps.api.routers import (
     crawl,
     detect,
     events,
+    followups,
     inbox,
     interview,
     interview_coach,
@@ -33,6 +35,7 @@ from apps.api.routers import (
     kaggle,
     labels,
     matches,
+    offers,
     postings,
     profiles,
     projects,
@@ -71,6 +74,7 @@ app.include_router(detect.router)
 app.include_router(candidates.router)
 app.include_router(profiles.router)
 app.include_router(applications.router)
+app.include_router(followups.router)
 app.include_router(projects.router)
 app.include_router(resumes.router)
 app.include_router(resume_studio.router)
@@ -100,6 +104,8 @@ app.include_router(setup.router)
 app.include_router(search_preferences.router)
 app.include_router(ranking.router)
 app.include_router(tracking.router)
+app.include_router(offers.router)
+app.include_router(calendar.router)
 app.include_router(events.router)
 app.include_router(submissions.router)
 app.include_router(system.router)

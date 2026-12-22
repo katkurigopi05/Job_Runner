@@ -38,6 +38,7 @@ BOARDS = {
     "teamtailor": "Teamtailor",
     "icims": "iCIMS/Jibe public careers",
     "oracle": "Oracle Recruiting",
+    "phenom": "Phenom",
 }
 MISSING_SHEET = "Not on a job board we read"
 
