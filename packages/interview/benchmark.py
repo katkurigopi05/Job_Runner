@@ -1397,7 +1397,7 @@ def write_review_queue(path: Path = QUEUE_PATH) -> Path:
 
 def load_review_queue(path: Path = QUEUE_PATH) -> list[dict[str, Any]]:
     if not path.exists():
-        write_review_queue(path)
+        return build_review_queue()
     loaded = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(loaded, list):
         raise ValueError("Review queue file must contain a JSON array.")
