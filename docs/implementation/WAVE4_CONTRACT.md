@@ -27,10 +27,18 @@ results and scenes, never audio or video.
   set through `resource.setrlimit` (CPU seconds, open files, file size), and
   on macOS it runs under `sandbox-exec` with a profile that denies network
   access, writes outside its temporary directory, signals to other processes,
-  and reads under the owner's home folder and the repo (only the runtimes and
-  its temporary directory are readable). Code goes in on stdin or a file in
-  that directory, never as a process argument (review 142, 2026-12-21). The page says plainly
-  that this runner runs the code as you, on this Mac.
+  and fork. It **denies reads by default**: only the runtime's executable,
+  standard library and the dylibs it loads (under the system or the runtime's
+  own prefix) and its temporary directory are readable; ancestor folders can be
+  stat'ed but not listed, except `/`, which macOS needs to start any process
+  (review 194, 2026-12-22). Memory is capped at 256 MiB and the temporary
+  directory at 64 MiB by **sampling every 50 ms**: these are not hard limits,
+  and a run can overshoot between samples. A breach, or a sample that cannot be
+  taken, kills the process group; a breach found by the final scan after exit
+  still fails the run ("Disk limit exceeded"). Docker's limits are hard. Code
+  goes in on stdin or a file in that directory, never as a process argument
+  (review 142, 2026-12-21). The page says plainly that this runner runs the
+  code as you, on this Mac, and that its limits are sampled.
 - **Choosing the runner:** `CODING_RUNNER=docker|local`, shipped as
   `docker`, and the page can override it for one run. **There is no fallback
   either way:** if Docker is down, the run fails and says so; it never moves
