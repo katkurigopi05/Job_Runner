@@ -28,12 +28,25 @@ class GpuMetrics(BaseModel):
     temperature_c: int | None = Field(default=None, ge=0, le=200)
 
 
+class HostMetrics(BaseModel):
+    """The Kaggle session's own machine, read from its /proc."""
+
+    model_config = ConfigDict(strict=True)
+
+    cpu_pct: int | None = Field(default=None, ge=0, le=100)
+    ram_used_mib: int | None = Field(default=None, ge=0)
+    ram_total_mib: int | None = Field(default=None, gt=0)
+    uptime_s: int | None = Field(default=None, ge=0)
+
+
 class KaggleMetrics(BaseModel):
     model: str
     shared_context: bool
     sampled_at: datetime
     queue: QueueMetrics | None = None
     gpus: list[GpuMetrics] = Field(default_factory=list, max_length=32)
+    #: None from a notebook older than wave 6, or where /proc cannot be read.
+    host: HostMetrics | None = None
 
 
 @cache

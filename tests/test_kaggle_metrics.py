@@ -68,6 +68,9 @@ def test_kernel_expression_reads_gpu_values_even_without_a_known_queue(monkeypat
     notebook = {}
     snapshot = json.loads(eval(metrics_expression("configured_helper"), notebook))
 
+    # /proc exists on Linux CI and not on a Mac; either way only these numbers.
+    host = snapshot.pop("host")
+    assert host is None or set(host) == {"cpu_pct", "ram_used_mib", "ram_total_mib", "uptime_s"}
     assert snapshot == {
         "queue": None,
         "gpus": [
