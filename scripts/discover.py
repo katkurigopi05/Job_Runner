@@ -22,6 +22,8 @@ async def main() -> None:
         for result in report.sources:
             if not result.ok:
                 print(f"  {result.source}: {result.failure}")
+            if result.sent:
+                print(f"  {result.sent}")
 
         added = await promote(session)
         for seed in added:
