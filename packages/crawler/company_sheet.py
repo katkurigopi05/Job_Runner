@@ -32,6 +32,7 @@ BOARDS = {
     "workday": "Workday",
     "breezy": "Breezy",
     "rippling": "Rippling",
+    "paylocity": "Paylocity",
     "jazzhr": "JazzHR",
     "jobvite": "Jobvite",
     "teamtailor": "Teamtailor",

@@ -124,6 +124,6 @@ def test_reading_a_detail_board_leaves_the_board_apis_alone() -> None:
     from packages.crawler.extract import extractor_for
 
     before = set(EXTRACTORS)
-    for ats in ("workday", "breezy", "rippling"):
+    for ats in ("workday", "breezy", "rippling", "paylocity"):
         assert extractor_for(ats) is not None
     assert set(EXTRACTORS) == before
