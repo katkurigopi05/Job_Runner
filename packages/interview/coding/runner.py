@@ -54,6 +54,8 @@ _HARNESSES = {"python": _harness.PYTHON, "javascript": _harness.JAVASCRIPT}
 _SANDBOX = "/usr/bin/sandbox-exec"
 # Reads are denied unless listed: system libraries, three devices, the run's own
 # directory, and each runtime's executable, standard library and loaded dylibs.
+# Other ancestor folders may be stat'ed but never listed. "/" alone also keeps
+# read-data: without it macOS aborts every process at startup, even /usr/bin/true.
 _PROFILE = """
 (version 1)
 (allow default)
@@ -64,7 +66,8 @@ _PROFILE = """
 (deny file-write*)
 (allow file-write* (subpath (param "RUN_DIR")) (literal "/dev/null"))
 (deny file-read*)
-(allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/System/Library"))
+(allow file-read-metadata file-read-data (literal "/"))
+(allow file-read* (subpath "/usr/lib") (subpath "/System/Library"))
 (allow file-read* (subpath "/System/Cryptexes"))
 (allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
 (allow file-read* (subpath (param "RUN_DIR")))
@@ -77,7 +80,9 @@ _RUNTIME_PROBES: dict[Language, tuple[str, ...]] = {
 # Homebrew's Node reads an OpenSSL config outside its prefix when it starts.
 _LOCAL_FLAGS: dict[Language, tuple[str, ...]] = {"javascript": ("--openssl-config=/dev/null",)}
 _DYLD_FOUND = re.compile(r'found: dylib-from-disk: "(/[^"]+)"')
-_LIBRARIES: dict[Path, tuple[Path, ...]] = {}
+# Readable dylib files, and symlinked folders on their paths (metadata only).
+_Grants = tuple[tuple[Path, ...], tuple[Path, ...]]
+_LIBRARIES: dict[Path, _Grants] = {}
 _LIMITS = """
 import os
 import resource
@@ -282,8 +287,45 @@ async def _probe(*command: str, timeout: float = 3) -> bool:
             await process.wait()
 
 
-async def _loaded_libraries(executable: Path, language: Language) -> tuple[Path, ...]:
-    """Return the non-system dylibs a runtime opens, as dyld reports them."""
+def _trusted_roots(executable: Path) -> tuple[Path, ...]:
+    """System libraries plus the runtime's own install prefix (Homebrew's, or above bin/)."""
+    parts = executable.parts
+    prefix = (
+        Path(*parts[: parts.index("Cellar")]) if "Cellar" in parts else executable.parent.parent
+    )
+    return _SYSTEM_LIBRARIES if prefix == Path("/") else (*_SYSTEM_LIBRARIES, prefix)
+
+
+def _is_system(path: Path) -> bool:
+    return any(path.is_relative_to(root) for root in _SYSTEM_LIBRARIES)
+
+
+def _library_grants(executable: Path, found: list[str]) -> _Grants:
+    """Keep the dylib files dyld opened under trusted roots; their symlinked folders get stat only.
+
+    The sandbox checks the path dyld opens, its symlinked folders and the real file.
+    """
+    roots = _trusted_roots(executable)
+    reads: set[Path] = set()
+    links: set[Path] = set()
+    for raw in found:
+        opened = Path(os.path.normpath(raw))
+        real = opened.resolve()
+        names = {opened, opened.parent.resolve() / opened.name, real}
+        if not real.is_file() or not all(
+            any(name.is_relative_to(root) for root in roots) for name in names
+        ):
+            continue
+        reads |= names
+        links |= {parent for parent in opened.parents if parent.is_symlink()}
+    return (
+        tuple(sorted(path for path in reads if path != executable and not _is_system(path))),
+        tuple(sorted(path for path in links if not _is_system(path))),
+    )
+
+
+async def _loaded_libraries(executable: Path, language: Language) -> _Grants:
+    """Return the trusted non-system dylibs a runtime opens, as dyld reports them."""
     if executable in _LIBRARIES:
         return _LIBRARIES[executable]
     environment = {"PATH": os.environ.get("PATH", os.defpath), "DYLD_PRINT_SEARCHING": "1"}
@@ -298,29 +340,17 @@ async def _loaded_libraries(executable: Path, language: Language) -> tuple[Path,
             start_new_session=True,
         )
     except OSError:
-        return ()
+        return (), ()
     try:
         _, report = await asyncio.wait_for(process.communicate(), 5)
     except TimeoutError:
         _kill(process)
         await process.wait()
-        return ()
-    # The sandbox checks the path dyld opens, its symlinked folders and the real file.
+        return (), ()
     found = _DYLD_FOUND.findall(report.decode("utf-8", "replace"))
-    opened = {Path(os.path.normpath(raw)) for raw in found}
-    links = {parent for path in opened for parent in path.parents if parent.is_symlink()}
-    linked = {path.parent.resolve() / path.name for path in opened}
-    paths = opened | links | linked | {path.resolve() for path in opened}
-    libraries = tuple(
-        sorted(
-            path
-            for path in paths
-            if path != executable
-            and not any(path.is_relative_to(root) for root in _SYSTEM_LIBRARIES)
-        )
-    )
-    _LIBRARIES[executable] = libraries
-    return libraries
+    grants = _library_grants(executable, found)
+    _LIBRARIES[executable] = grants
+    return grants
 
 
 def _validate(
@@ -591,13 +621,17 @@ class LocalRunner:
         executables.update({path: language for language, path in runtimes.items()})
         for executable, language in executables.items():
             allow("literal", executable)
-            for library in await _loaded_libraries(executable, language):
+            libraries, links = await _loaded_libraries(executable, language)
+            for library in libraries:
                 allow("literal", library)
+            folders.update(link for path in links for link in (path, *path.parents))
             if language == "python":
-                for stdlib in executable.parent.parent.glob("lib/python3.*"):
-                    if stdlib.is_dir():
-                        allow("subpath", stdlib.resolve())
-                        rule("deny", "file-read*", "subpath", stdlib.resolve() / "site-packages")
+                roots = _trusted_roots(executable)
+                for found in executable.parent.parent.glob("lib/python3.*"):
+                    stdlib = found.resolve()
+                    if stdlib.is_dir() and any(stdlib.is_relative_to(root) for root in roots):
+                        allow("subpath", stdlib)
+                        rule("deny", "file-read*", "subpath", stdlib / "site-packages")
         # Runtimes resolve their own paths: stat their folders, never list them.
         for folder in sorted(folders - {Path("/")}):
             rule("allow", "file-read-metadata", "literal", folder)

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -454,3 +455,116 @@ def test_runner_selection_has_no_fallback(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("CODING_RUNNER", "invalid")
     with pytest.raises(ValueError, match="CODING_RUNNER"):
         runner.get_runner()
+
+
+async def test_local_denies_a_symlink_to_a_sibling_temp_file(local: runner.LocalRunner) -> None:
+    sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
+    try:
+        secret = sibling / "secret.txt"
+        secret.write_text("sibling secret")
+        result = await local.run(
+            "python",
+            f"import os\nos.symlink({str(secret)!r}, 'link')\n"
+            "try:\n    print(open('link').read())\nexcept PermissionError:\n    print('denied')",
+        )
+    finally:
+        shutil.rmtree(sibling)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "denied\n"
+
+
+@pytest.mark.parametrize("language", ["python", "javascript"])
+async def test_local_cannot_list_any_ancestor(
+    local: runner.LocalRunner, language: Language
+) -> None:
+    # "/" is the one exception: macOS will not start a process without reading it.
+    if language == "python":
+        code = (
+            "import os, sys\nfrom pathlib import Path\n"
+            "roots = [Path.cwd(), Path(os.__file__).parent, Path(sys.executable)]\n"
+            "folders = sorted({str(p) for root in roots for p in root.parents} - {'/'})\n"
+            "listed = []\nfor folder in folders:\n"
+            "    try:\n        os.listdir(folder)\n        listed.append(folder)\n"
+            "    except PermissionError:\n        pass\n"
+            "print(len(folders) > 3, listed)"
+        )
+        expected = "True []\n"
+    else:
+        code = (
+            "const fs = require('node:fs'), path = require('node:path')\n"
+            "const folders = new Set()\n"
+            "for (let p of [process.cwd(), process.execPath]) {\n"
+            "  while (path.dirname(p) !== '/') { p = path.dirname(p); folders.add(p) } }\n"
+            "const listed = [...folders].filter(f => { try { fs.readdirSync(f); return true }"
+            " catch { return false } })\n"
+            "console.log(folders.size > 3, JSON.stringify(listed))"
+        )
+        expected = "true []\n"
+    result = await local.run(language, code)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == expected
+
+
+async def test_local_denies_reads_through_dev_fd(local: runner.LocalRunner) -> None:
+    result = await local.run(
+        "python",
+        "import os\nopen('own', 'w').write('own')\nheld = os.open('own', os.O_RDONLY)\n"
+        "for fd in range(3, 10):\n"
+        "    try:\n        open(f'/dev/fd/{fd}').read()\n        print('read', fd)\n"
+        "    except OSError:\n        pass\n"
+        "print('held', held)",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "held 3\n"
+
+
+def _trusted_install(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A fake Homebrew prefix: a runtime, a keg dylib behind an `opt` symlink."""
+    prefix = tmp_path / "brew"
+    runtime = prefix / "Cellar" / "node" / "1" / "bin" / "node"
+    keg = prefix / "Cellar" / "libuv" / "1" / "lib"
+    runtime.parent.mkdir(parents=True)
+    keg.mkdir(parents=True)
+    runtime.touch()
+    (keg / "libuv.1.0.dylib").touch()
+    (keg / "libuv.1.dylib").symlink_to("libuv.1.0.dylib")
+    (prefix / "opt").mkdir()
+    (prefix / "opt" / "libuv").symlink_to(keg.parent)
+    return runtime.resolve(), keg.resolve(), (prefix / "opt" / "libuv").absolute()
+
+
+def test_library_grants_keep_only_trusted_files(tmp_path: Path) -> None:
+    runtime, keg, opt_link = _trusted_install(tmp_path)
+    outside = tmp_path / "elsewhere" / "libevil.dylib"
+    outside.parent.mkdir()
+    outside.touch()
+    found = [str(opt_link / "lib" / "libuv.1.dylib"), str(outside), str(tmp_path), "/usr/lib/x"]
+
+    reads, metadata = runner._library_grants(runtime, found)
+
+    assert all(path.is_file() for path in reads)
+    assert keg / "libuv.1.0.dylib" in reads
+    assert opt_link / "lib" / "libuv.1.dylib" in reads
+    assert not any(path.is_relative_to(outside.parent) for path in reads)
+    assert opt_link in metadata and opt_link not in reads
+
+
+async def test_sandbox_grants_reads_only_to_files(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    runtime, keg, opt_link = _trusted_install(tmp_path)
+
+    async def fake_libraries(executable: Path, language: Language) -> Any:
+        return runner._library_grants(executable, [str(opt_link / "lib" / "libuv.1.dylib")])
+
+    monkeypatch.setattr(runner, "_loaded_libraries", fake_libraries)
+    command = await runner.LocalRunner._sandbox(str(tmp_path / "run"), {"javascript": runtime})
+
+    parameters = dict(arg.split("=", 1) for arg in command if arg.startswith("PATH_"))
+    profile = command[-1]
+    reads = re.findall(r'\(allow file-read\* \(literal \(param "(PATH_\d+)"\)\)\)', profile)
+    metadata = re.findall(
+        r'\(allow file-read-metadata \(literal \(param "(PATH_\d+)"\)\)\)', profile
+    )
+    assert reads and all(Path(parameters[name]).is_file() for name in reads)
+    assert str(opt_link) in {parameters[name] for name in metadata}
+    assert '(allow file-read* (literal "/")' not in profile
+    assert '(allow file-read-metadata file-read-data (literal "/"))' in profile
