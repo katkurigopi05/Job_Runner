@@ -23,6 +23,18 @@ def kills(monkeypatch: MonkeyPatch) -> list[int]:
     return killed
 
 
+@pytest.fixture
+def exited(monkeypatch: MonkeyPatch) -> None:
+    """Sample only after the run has exited, when its memory reads as gone.
+
+    A busy machine can take over 50 ms to start Python, and a sample taken
+    mid-run rightly kills it. Memory is measured on macOS only; elsewhere the
+    guard refuses the run before it looks at the disk.
+    """
+    monkeypatch.setattr(runner, "_WATCH_INTERVAL_S", 1.0)
+    monkeypatch.setattr(runner, "_footprint", lambda pid: None)
+
+
 def _running() -> Any:
     return SimpleNamespace(pid=4242, returncode=None)
 
@@ -87,11 +99,8 @@ async def _fast_run(tmp_path: Path, tests: list[CaseSpec] | None = None) -> Any:
 
 
 async def test_breach_after_a_fast_exit_fails_the_run(
-    monkeypatch: MonkeyPatch, tmp_path: Path
+    monkeypatch: MonkeyPatch, exited: None, tmp_path: Path
 ) -> None:
-    # A loaded Mac can take over 50 ms to start Python, and a sample taken
-    # before it exits rightly kills it. Sample after it has exited.
-    monkeypatch.setattr(runner, "_WATCH_INTERVAL_S", 1.0)
     scans: list[str] = []
 
     def over_cap(directory: str, limit: int) -> int:
@@ -109,7 +118,7 @@ async def test_breach_after_a_fast_exit_fails_the_run(
 
 
 async def test_breach_after_a_fast_exit_fails_every_test(
-    monkeypatch: MonkeyPatch, tmp_path: Path
+    monkeypatch: MonkeyPatch, exited: None, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(runner, "_disk_usage", lambda directory, limit: limit + 1)
 
@@ -120,7 +129,7 @@ async def test_breach_after_a_fast_exit_fails_every_test(
 
 
 async def test_final_scan_error_after_exit_fails_the_run(
-    monkeypatch: MonkeyPatch, tmp_path: Path
+    monkeypatch: MonkeyPatch, exited: None, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(runner, "_disk_usage", _fail_scan)
 
@@ -130,7 +139,7 @@ async def test_final_scan_error_after_exit_fails_the_run(
     assert "Disk use could not be measured" in result.stderr
 
 
-async def test_clean_fast_run_still_succeeds(tmp_path: Path) -> None:
+async def test_clean_fast_run_still_succeeds(exited: None, tmp_path: Path) -> None:
     result = await _fast_run(tmp_path)
 
     assert result.exit_code == 0

@@ -167,9 +167,9 @@ async def test_local_reads_only_runtimes_and_its_temp_directory(
 ) -> None:
     sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
     try:
-        secret = sibling / "secret.txt"
-        secret.write_text("sibling secret")
-        targets = [str(sibling), str(secret), str(Path.home()), "/etc/passwd", "/Users"]
+        outside = sibling / "secret.txt"
+        outside.write_text("sibling secret")
+        targets = [str(sibling), str(outside), str(Path.home()), "/etc/passwd", "/Users"]
         if language == "python":
             code = (
                 "import os\n"
@@ -461,11 +461,11 @@ def test_runner_selection_has_no_fallback(monkeypatch: MonkeyPatch) -> None:
 async def test_local_denies_a_symlink_to_a_sibling_temp_file(local: runner.LocalRunner) -> None:
     sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
     try:
-        secret = sibling / "secret.txt"
-        secret.write_text("sibling secret")
+        outside = sibling / "secret.txt"
+        outside.write_text("sibling secret")
         result = await local.run(
             "python",
-            f"import os\nos.symlink({str(secret)!r}, 'link')\n"
+            f"import os\nos.symlink({str(outside)!r}, 'link')\n"
             "try:\n    print(open('link').read())\nexcept PermissionError:\n    print('denied')",
         )
     finally:

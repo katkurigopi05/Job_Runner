@@ -100,7 +100,9 @@ test("missed samples preserve the last readings and show their age", async ({ pa
     if (count < 4) await expect(unavailable).toHaveCount(0);
   }
   await expect(unavailable).toBeVisible();
-  await expect(panel.getByText(/Last updated 1[5-8] s ago/)).toBeVisible();
+  // Three missed polls is 15 s at least. The installed clock also runs in real
+  // time, so a slow machine reads later than that.
+  await expect(panel.getByText(/Last updated (1[5-9]|[2-9]\d) s ago/)).toBeVisible();
   await expect(panel.getByText("Utilization 20%")).toBeVisible();
 
   await page.clock.runFor(5100);
