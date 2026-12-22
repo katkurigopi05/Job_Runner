@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -270,7 +269,7 @@ async def test_interruption_resumes_last_committed_batch(client, worker_session,
     await worker_session.execute(
         update(QueueTask)
         .where(QueueTask.kind == "interview_prep")
-        .values(run_after=datetime.now(UTC))
+        .values(run_after=func.clock_timestamp())
     )
     await worker_session.commit()
     assert await run_once(worker_id="interview-test")
