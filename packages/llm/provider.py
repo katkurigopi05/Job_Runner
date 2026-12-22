@@ -415,7 +415,7 @@ class OllamaProvider:
                             continue
                         part = json.loads(line)
                         if part.get("error"):
-                            raise LLMError(f"Ollama call failed: {_quoted(str(part['error']))}")
+                            raise LLMError("Ollama call failed: error in response stream")
                         piece = (part.get("message") or {}).get("content") or ""
                         if piece:
                             yield piece
@@ -465,28 +465,14 @@ def _scrub(text: str) -> str:
 #: What Ollama's runner calls a prompt longer than the context it was loaded with.
 _TOO_LONG = "exceed_context_size_error"
 
-#: How much of the daemon's own sentence is repeated. It goes into an exception
-#: that is logged and shown, and nothing promises it never echoes what it was
-#: sent. A reason fits in this; a prompt does not (§10).
-_REASON_QUOTED_CHARS = 300
-
-
 #: How the daemon says it does not have a model: "model '<tag>' not found".
 _MODEL_NOT_FOUND = re.compile(r"\bmodel\b.*\bnot found\b", re.IGNORECASE)
-
-
-def _quoted(said: str) -> str:
-    """The daemon's own words, scrubbed, and no more of them than a reason runs to."""
-    reason = _scrub(said)
-    if len(reason) > _REASON_QUOTED_CHARS:
-        return reason[:_REASON_QUOTED_CHARS].rstrip() + "…"
-    return reason
 
 
 def _ollama_failure(
     what: str, exc: Exception, *, base_url: str | None = None, model: str | None = None
 ) -> LLMError:
-    """The error for a failed Ollama call, saying why in the daemon's words.
+    """The error for a failed Ollama call, classified without copying the daemon's text.
 
     `raise_for_status` knows the status and the URL. The reason is in the
     body, and the body used to be thrown away, so every refusal read as
@@ -506,16 +492,16 @@ def _ollama_failure(
     # A connection that timed out was never taken, so it is the first kind
     # and not the second, whatever httpx's class tree says.
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        return ModelUnreachable(f"{what}: {_scrubbed(exc)}", base_url=base_url)
+        return ModelUnreachable(f"{what}: {type(exc).__name__}", base_url=base_url)
     if isinstance(exc, httpx.TimeoutException):
-        return ModelTimedOut(f"{what}: {_scrubbed(exc)}")
+        return ModelTimedOut(f"{what}: {type(exc).__name__}")
     response = getattr(exc, "response", None)
     if response is None:
-        return LLMError(f"{what}: {_scrubbed(exc)}")
+        return LLMError(f"{what}: {type(exc).__name__}")
     try:
         said = response.json().get("error")
-    except Exception:  # noqa: BLE001 - a body that is not JSON carries no reason
-        return LLMError(f"{what}: {_scrubbed(exc)}")
+    except (ValueError, AttributeError):
+        said = None
     if isinstance(said, str):
         # The daemon passes its runner's error on as a string of JSON.
         try:
@@ -537,13 +523,10 @@ def _ollama_failure(
                 "model's context"
             )
         said = said.get("message")
-    if isinstance(said, str) and said.strip():
-        # By its words as well as its status: a wrong address answers 404 too,
-        # and pulling a model would not fix that.
-        if response.status_code == 404 and _MODEL_NOT_FOUND.search(said):
-            return ModelMissing(f"{what}: {_quoted(said)}", model=model)
-        return LLMError(f"{what}: {_quoted(said)}")
-    return LLMError(f"{what}: {_scrubbed(exc)}")
+    # A wrong address also answers 404, so check the type of error in the body.
+    if response.status_code == 404 and isinstance(said, str) and _MODEL_NOT_FOUND.search(said):
+        return ModelMissing(f"{what}: model not found (HTTP 404)", model=model)
+    return LLMError(f"{what}: HTTP {response.status_code}")
 
 
 class OllamaCloudProvider(OllamaProvider):

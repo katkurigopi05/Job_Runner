@@ -1,4 +1,4 @@
-"""When Ollama refuses a call, the owner is told why, in the daemon's words.
+"""When Ollama refuses a call, its error is classified without quoting its body.
 
 Found on 2026-10-07 by sending the local model a prompt longer than its
 context. CLAUDE.md §14 said such a prompt "is cut by Ollama without an error".
@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from packages.llm import audit, timing
 from packages.llm import provider as provider_module
-from packages.llm.provider import LLMError, OllamaProvider, PromptTooLong
+from packages.llm.provider import LLMError, ModelMissing, OllamaProvider, PromptTooLong
 
 #: The body 0.40.0 sent, byte for byte: the daemon wraps its runner's JSON
 #: error in a string.
@@ -102,12 +102,12 @@ async def test_a_call_that_asks_for_json_is_told_the_same(refusing) -> None:
         await _local().complete_json("sys", "a very long prompt", _Answer)
 
 
-async def test_any_other_refusal_is_quoted(refusing) -> None:
-    """A model that was never pulled. The daemon's sentence names it; the status does not."""
+async def test_a_missing_model_is_classified_without_quoting_its_name(refusing) -> None:
     refusing(404, body={"error": "model 'some-local-model' not found"})
 
-    with pytest.raises(LLMError, match="model 'some-local-model' not found"):
+    with pytest.raises(ModelMissing, match="model not found") as refused:
         await _local().complete("sys", "usr")
+    assert "some-local-model" not in str(refused.value)
 
 
 async def test_a_refusal_with_nothing_readable_in_it_is_still_a_failure(refusing) -> None:
@@ -118,30 +118,23 @@ async def test_a_refusal_with_nothing_readable_in_it_is_still_a_failure(refusing
 
 
 async def test_a_key_in_the_daemons_words_is_not_repeated(refusing) -> None:
-    """§2.7. The reason is quoted, and a quoted reason is scrubbed like any other."""
     refusing(401, body={"error": "unauthorized for https://ollama.com/api/chat?key=sk-live-12345"})
 
     with pytest.raises(LLMError) as refused:
         await _local().complete("sys", "usr")
 
     assert "sk-live-12345" not in str(refused.value)
-    assert "unauthorized" in str(refused.value)
+    assert str(refused.value) == "Ollama call failed: HTTP 401"
 
 
-async def test_only_the_start_of_a_long_reason_is_quoted(refusing) -> None:
-    """Found in review. The daemon's words go into an exception that is logged
-    and shown, and nothing promises they never repeat what they were sent. A
-    reason is a sentence; whatever runs on past that is left behind (§10)."""
+async def test_a_refusal_that_echoes_a_prompt_only_reports_status(refusing) -> None:
     echoed = "could not parse the request: " + "the whole of a résumé, repeated back " * 40
     refusing(400, body={"error": echoed})
 
     with pytest.raises(LLMError) as refused:
         await _local().complete("sys", "usr")
 
-    message = str(refused.value)
-    assert "could not parse the request" in message
-    assert len(message) < 400
-    assert message.endswith("…")
+    assert str(refused.value) == "Ollama call failed: HTTP 400"
 
 
 async def test_a_refused_call_is_in_the_audit_trail_and_has_no_timing(refusing) -> None:

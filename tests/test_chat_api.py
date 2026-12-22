@@ -564,7 +564,8 @@ async def test_a_prompt_too_long_for_the_model_is_not_a_model_that_is_down(
 
     assert answered.status_code == 400
     message = answered.json()["error"]["message"]
-    assert "6,076 tokens" in message and "4,096" in message
+    assert "too long for the model's context" in message
+    assert "6,076" not in message and "4,096" not in message
     assert "OLLAMA_NUM_CTX" in message
     assert "ollama serve" not in message and "ollama pull" not in message
     assert "Nothing fell back to another model" in message
