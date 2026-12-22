@@ -59,5 +59,8 @@ def provider_error(
         message = "The requested model is unavailable. Try again later."
     else:
         message = "The model provider could not complete the request. Try again."
+    if not local and not isinstance(exc, PromptTooLong):
+        # No fallback in either direction (§14): say so, as the old messages did.
+        message += " Nothing fell back to another model."
     log.warning("model_request_failed", error=type(exc).__name__, status=STATUS_BY_CODE[code])
     return ApiError(code, message)
