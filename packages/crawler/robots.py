@@ -92,7 +92,7 @@ async def _read_capped(client: httpx.AsyncClient, url: str) -> tuple[httpx.Respo
             chunks.append(chunk)
             total += len(chunk)
             if total >= ROBOTS_PARSE_LIMIT_BYTES:
-                log.info("robots_truncated", url=url, limit=ROBOTS_PARSE_LIMIT_BYTES)
+                log.info("robots_truncated", host=response.url.host, limit=ROBOTS_PARSE_LIMIT_BYTES)
                 break
     return response, b"".join(chunks)[:ROBOTS_PARSE_LIMIT_BYTES]
 

@@ -63,7 +63,7 @@ import structlog
 from packages.ats.registry import detect_ats
 from packages.crawler.discover import slug_from_ats_url
 from packages.crawler.extract import ExtractedPosting, extractor_for
-from packages.crawler.fetch import Blocked, PoliteFetcher
+from packages.crawler.fetch import Blocked, PoliteFetcher, fetch_log_host
 from packages.crawler.job_systems import network_board, other_job_system
 from packages.crawler.jsonld import job_postings
 from packages.crawler.resolve import find_embedded
@@ -693,10 +693,10 @@ async def from_url(
     try:
         response = await fetcher.fetch(url)
     except Blocked as exc:
-        log.info("careers_page_blocked", url=url, reason=str(exc))
+        log.info("careers_page_blocked", host=fetch_log_host(url))
         return SiteReading(blocked=str(exc))
     except Exception as exc:  # noqa: BLE001 - a careers page is a hint, not a dependency
-        log.debug("careers_page_failed", url=url, error=type(exc).__name__)
+        log.debug("careers_page_failed", host=fetch_log_host(url), reason=type(exc).__name__)
         return SiteReading(unreachable=type(exc).__name__)
 
     if not response.ok:
@@ -733,13 +733,13 @@ async def from_url(
         try:
             page = await fetcher.fetch(link)
         except Blocked as exc:
-            log.info("careers_page_blocked", url=link, reason=str(exc))
+            log.info("careers_page_blocked", host=fetch_log_host(link))
             # The careers page is where the board would be, so a refusal there
             # is a refusal of the answer, not a page that named nothing.
             hop_blocked = hop_blocked or str(exc)
             continue
         except Exception as exc:  # noqa: BLE001 - a careers page is a hint
-            log.debug("careers_page_failed", url=link, error=type(exc).__name__)
+            log.debug("careers_page_failed", host=fetch_log_host(link), reason=type(exc).__name__)
             continue
         if not page.ok:
             continue
@@ -749,7 +749,7 @@ async def from_url(
             return SiteReading(board=linked_board, read=True, careers_page=page_url)
         said = _read_page(page.text, page_url)
         if said.board:
-            log.info("board_found_via_careers_link", company_page=url, careers_page=link)
+            log.info("board_found_via_careers_link", host=fetch_log_host(link))
             return SiteReading(board=said.board, read=True, careers_page=page.url)
         # The first careers page that exists is the company's. Its own links
         # outrank the home page's, which may be a footer to a sister company.
