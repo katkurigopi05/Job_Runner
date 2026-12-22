@@ -187,6 +187,10 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
         return
 
     run = await start_run(session, trigger=trigger, companies_total=len(seeds))
+    run_id = run.id
+    # Commit the run row before polling so per-company commits/rollbacks inside
+    # `crawl_all` cannot undo it and observers see the cycle as `running`.
+    await session.commit()
     # Held by the caller so a cycle that dies partway still reports what it
     # managed to poll.
     report = CrawlReport()
@@ -202,6 +206,7 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
                 force=force,
                 on_result=state_recorder(session, run),
                 report=report,
+                commit_each=True,
             )
     except Exception:
         # The run row is the only record that a cycle was attempted at all, so
@@ -213,11 +218,14 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
         # much smaller loss than replacing the real traceback with whatever
         # error this raises on the way past.
         try:
+            await session.rollback()
             await finish_run(session, run, report, status="aborted")
+            await session.commit()
         except Exception:  # noqa: BLE001 - never mask the original failure
-            log.warning("crawl_run_abort_unrecorded", run_id=str(run.id))
+            log.warning("crawl_run_abort_unrecorded", run_id=str(run_id))
         raise
     await finish_run(session, run, report)
+    await session.commit()
     log.info("crawl_done", summary=report.summary())
 
     if not report.emitted:

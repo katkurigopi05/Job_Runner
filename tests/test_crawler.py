@@ -16,6 +16,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -917,6 +918,343 @@ async def test_changed_seed_values_are_applied_when_the_poll_is_skipped(
     company = await db_session.scalar(select(Company).where(Company.name == "Acme"))
     assert company is not None
     assert (company.domain, company.poll_interval_s) == ("acme.com", 90000)
+
+
+# --------------------------------------------------------------------------
+# Per-company commits in a crawl cycle (brief 172)
+# --------------------------------------------------------------------------
+
+
+async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """After Alpha is polled and while Beta is mid-fetch, Alpha's row is unlocked."""
+    from apps.worker import crawl_job
+    from packages.core.models import Company, CrawlRun, Posting
+    from packages.core.queue import ClaimedTask, enqueue
+
+    alpha = Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0)
+    beta = Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0)
+    worker_session.add_all([alpha, beta])
+    await worker_session.flush()
+    alpha_id = alpha.id
+
+    seed_file = tmp_path / "companies.yaml"
+    seed_file.write_text(
+        "companies:\n"
+        '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+        '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+    )
+    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await worker_session.commit()
+
+    beta_started = asyncio.Event()
+    beta_release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if "/alpha/" in request.url.path:
+            return httpx.Response(200, json={"jobs": [_job(1, title="Alpha Engineer")]})
+        beta_started.set()
+        await beta_release.wait()
+        return httpx.Response(200, json={"jobs": [_job(2, title="Beta Engineer")]})
+
+    fetcher = PoliteFetcher(
+        transport=httpx.MockTransport(handler), rate_limiter=limiter(), record_metrics=False
+    )
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda *a, **k: fetcher)
+
+    cycle = asyncio.create_task(
+        crawl_job.handle_crawl(
+            worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
+        )
+    )
+    try:
+        await asyncio.wait_for(beta_started.wait(), timeout=5)
+        async with committing_sessionmaker() as other:
+            locked = await other.scalar(
+                select(Company).where(Company.id == alpha_id).with_for_update(nowait=True)
+            )
+            assert locked is not None
+            assert locked.last_polled_at is not None
+            alpha_postings = (
+                await other.scalars(select(Posting).where(Posting.company_id == alpha_id))
+            ).all()
+            assert len(alpha_postings) == 1
+            await other.rollback()
+    finally:
+        beta_release.set()
+        await asyncio.wait_for(cycle, timeout=5)
+        await worker_session.commit()
+
+    async with committing_sessionmaker() as check:
+        run = (await check.scalars(select(CrawlRun))).one()
+        assert run.status == "completed"
+        assert run.companies_total == 2
+        assert run.companies_fetched == 2
+        assert run.companies_failed == 0
+        assert run.postings_new == 2
+
+
+async def test_crawl_cycle_rolls_back_one_raising_company_and_keeps_others(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """One company raising mid-write rolls back alone; others commit and run counts match."""
+    from apps.worker import crawl_job
+    from packages.core.models import Company, CompanyCrawlState, CrawlRun, Posting
+    from packages.core.queue import ClaimedTask, enqueue
+    from packages.crawler import crawl as crawl_mod
+
+    alpha = Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0)
+    beta = Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0)
+    gamma = Company(name="Gamma", ats_type="greenhouse", slug="gamma", poll_interval_s=0)
+    worker_session.add_all([alpha, beta, gamma])
+    await worker_session.flush()
+    beta_id = beta.id
+
+    seed_file = tmp_path / "companies.yaml"
+    seed_file.write_text(
+        "companies:\n"
+        '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+        '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+        '  - name: "Gamma"\n    slug: "gamma"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+    )
+    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await worker_session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        slug = request.url.path.split("/")[3]
+        return httpx.Response(200, json={"jobs": [_job(1, title=f"{slug} engineer")]})
+
+    fetcher = PoliteFetcher(
+        transport=httpx.MockTransport(handler), rate_limiter=limiter(), record_metrics=False
+    )
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda *a, **k: fetcher)
+
+    real_close_missing = crawl_mod._close_missing
+
+    async def boom_on_beta(session: AsyncSession, company: Any, *args: Any, **kwargs: Any) -> Any:
+        if company.name == "Beta":
+            raise RuntimeError("boom during write")
+        return await real_close_missing(session, company, *args, **kwargs)
+
+    monkeypatch.setattr(crawl_mod, "_close_missing", boom_on_beta)
+
+    await crawl_job.handle_crawl(
+        worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
+    )
+    await worker_session.commit()
+
+    async with committing_sessionmaker() as check:
+        postings = list((await check.scalars(select(Posting))).all())
+        assert sorted(p.title or "" for p in postings) == ["alpha engineer", "gamma engineer"]
+
+        beta_row = await check.get(Company, beta_id)
+        assert beta_row is not None
+        assert beta_row.last_polled_at is None, "Beta's partial writes must be rolled back"
+
+        run = (await check.scalars(select(CrawlRun))).one()
+        assert run.status == "completed"
+        assert run.companies_total == 3
+        assert run.companies_fetched == 2
+        assert run.companies_failed == 1
+        assert run.postings_new == 2
+
+        beta_state = await check.scalar(
+            select(CompanyCrawlState).where(CompanyCrawlState.company_id == beta_id)
+        )
+        assert beta_state is not None
+        assert beta_state.last_status == "error"
+        assert beta_state.consecutive_failures == 1
+        assert beta_state.last_run_id == run.id
+        assert beta_state.last_error is not None and "RuntimeError" in beta_state.last_error
+
+
+async def test_first_company_raising_preserves_run_row_and_continues(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the very first company raises under commit_each, the run row survives."""
+    from packages.core.models import Company, CrawlRun, Posting
+    from packages.crawler import crawl as crawl_mod
+    from packages.crawler.crawl import CrawlReport
+    from packages.crawler.runs import finish_run, start_run, state_recorder
+
+    worker_session.add_all(
+        [
+            Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0),
+            Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0),
+        ]
+    )
+    await worker_session.commit()
+
+    seeds = [
+        CompanySeed(name="Alpha", slug="alpha", poll_interval_s=0),
+        CompanySeed(name="Beta", slug="beta", poll_interval_s=0),
+    ]
+    fetcher = PoliteFetcher(
+        transport=_board_transport({"jobs": [_job(1, title="Role")]}),
+        rate_limiter=limiter(),
+        record_metrics=False,
+    )
+
+    real_close_missing = crawl_mod._close_missing
+
+    async def boom_on_alpha(session: AsyncSession, company: Any, *args: Any, **kwargs: Any) -> Any:
+        if company.name == "Alpha":
+            raise RuntimeError("first company blew up")
+        return await real_close_missing(session, company, *args, **kwargs)
+
+    monkeypatch.setattr(crawl_mod, "_close_missing", boom_on_alpha)
+
+    # Deliberately do not commit `start_run` before calling `crawl_all`.
+    run = await start_run(worker_session, trigger="manual", companies_total=2)
+    report = CrawlReport()
+    await crawl_all(
+        worker_session,
+        seeds,
+        fetcher,
+        force=True,
+        on_result=state_recorder(worker_session, run),
+        report=report,
+        commit_each=True,
+    )
+    await finish_run(worker_session, run, report)
+    await worker_session.commit()
+
+    async with committing_sessionmaker() as check:
+        stored = await check.get(CrawlRun, run.id)
+        assert stored is not None
+        assert stored.status == "completed"
+        assert stored.companies_total == 2
+        assert stored.companies_fetched == 1
+        assert stored.companies_failed == 1
+        assert stored.postings_new == 1
+        postings = list((await check.scalars(select(Posting))).all())
+        assert len(postings) == 1
+
+
+async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """An aborting cycle still closes and commits the run as `aborted` with partial counts."""
+    from apps.worker import crawl_job
+    from packages.core.models import CrawlRun
+    from packages.core.queue import ClaimedTask, enqueue
+
+    seed_file = tmp_path / "companies.yaml"
+    seed_file.write_text(
+        "companies:\n"
+        '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+        '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
+    )
+    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await worker_session.commit()
+
+    fetcher = PoliteFetcher(
+        transport=_board_transport({"jobs": [_job(1, title="Role")]}),
+        rate_limiter=limiter(),
+        record_metrics=False,
+    )
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda *a, **k: fetcher)
+
+    async def abort_after_first(
+        session: AsyncSession,
+        seeds: list[CompanySeed],
+        f: PoliteFetcher,
+        *,
+        report: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        await crawl_all(session, seeds[:1], f, report=report, **kwargs)
+        raise RuntimeError("cycle aborted")
+
+    monkeypatch.setattr(crawl_job, "crawl_all", abort_after_first)
+
+    with pytest.raises(RuntimeError, match="cycle aborted"):
+        await crawl_job.handle_crawl(
+            worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
+        )
+    # Mirror `apps/worker/run.py`, which rolls back the session when a handler raises.
+    await worker_session.rollback()
+
+    async with committing_sessionmaker() as check:
+        run = (await check.scalars(select(CrawlRun))).one()
+        assert run.status == "aborted"
+        assert run.companies_total == 2
+        assert run.companies_fetched == 1
+        assert run.postings_new == 1
+
+
+async def test_crawl_all_default_does_not_commit_and_isolates_raising_company(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default `commit_each=False` stays inside caller's transaction via savepoints."""
+    from packages.core.models import Company, CrawlRun, Posting
+    from packages.crawler import crawl as crawl_mod
+    from packages.crawler.crawl import CrawlReport
+    from packages.crawler.runs import finish_run, start_run, state_recorder
+
+    db_session.add_all(
+        [
+            Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0),
+            Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0),
+        ]
+    )
+    await db_session.flush()
+
+    seeds = [
+        CompanySeed(name="Alpha", slug="alpha", poll_interval_s=0),
+        CompanySeed(name="Beta", slug="beta", poll_interval_s=0),
+    ]
+    fetcher = PoliteFetcher(
+        transport=_board_transport({"jobs": [_job(1, title="Role")]}),
+        rate_limiter=limiter(),
+        record_metrics=False,
+    )
+
+    real_close_missing = crawl_mod._close_missing
+
+    async def boom_on_alpha(session: AsyncSession, company: Any, *args: Any, **kwargs: Any) -> Any:
+        if company.name == "Alpha":
+            raise RuntimeError("savepoint test")
+        return await real_close_missing(session, company, *args, **kwargs)
+
+    monkeypatch.setattr(crawl_mod, "_close_missing", boom_on_alpha)
+
+    run = await start_run(db_session, trigger="manual", companies_total=2)
+    report = CrawlReport()
+    await crawl_all(
+        db_session,
+        seeds,
+        fetcher,
+        force=True,
+        on_result=state_recorder(db_session, run),
+        report=report,
+    )
+    await finish_run(db_session, run, report)
+
+    stored = await db_session.get(CrawlRun, run.id)
+    assert stored is not None
+    assert stored.companies_total == 2
+    assert stored.companies_fetched == 1
+    assert stored.companies_failed == 1
+    assert stored.postings_new == 1
+    assert len((await db_session.scalars(select(Posting))).all()) == 1
 
 
 # --------------------------------------------------------------------------
