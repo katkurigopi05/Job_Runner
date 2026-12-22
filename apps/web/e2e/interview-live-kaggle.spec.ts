@@ -148,7 +148,12 @@ test("setup checkbox covers posting questions only, shows readiness disclosure, 
 
   await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
   await expect(
-    page.getByText(/Answers are never sent during the interview; follow-ups stay on this machine/i),
+    // The page can hold two copies while it settles; a bare getByText is then
+    // a strict-mode race (wave 6 run, 2026-12-22).
+    page
+      .getByText(/Answers are never sent during the interview; follow-ups stay on this machine/i)
+      .filter({ visible: true })
+      .first(),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Review remote AI disclosure" }).click();

@@ -596,8 +596,10 @@ def test_the_disk_scan_fails_on_a_missing_run_folder(tmp_path) -> None:
         runner._disk_usage(str(tmp_path / "gone"), 1 << 30)
 
 
-def test_the_disk_scan_stops_at_its_deadline(tmp_path, monkeypatch) -> None:
-    (tmp_path / "a").write_text("x")
+@pytest.mark.parametrize("empty", [True, False])
+def test_the_disk_scan_stops_at_its_deadline(tmp_path, monkeypatch, empty: bool) -> None:
+    if not empty:
+        (tmp_path / "a").write_text("x")
     monkeypatch.setattr(runner, "_SCAN_DEADLINE_S", -1.0)
     with pytest.raises(OSError):
         runner._disk_usage(str(tmp_path), 1 << 30)

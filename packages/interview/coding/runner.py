@@ -229,6 +229,8 @@ def _disk_usage(directory: str, limit: int) -> int:
     root = os.path.realpath(directory)
     total, pending = 0, [root]
     while pending:
+        if monotonic() > deadline:
+            raise TimeoutError("disk scan passed its deadline")
         path = pending.pop()
         try:
             folder = os.open(path, _SCAN_FLAGS)

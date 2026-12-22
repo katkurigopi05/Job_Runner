@@ -89,6 +89,9 @@ async def _fast_run(tmp_path: Path, tests: list[CaseSpec] | None = None) -> Any:
 async def test_breach_after_a_fast_exit_fails_the_run(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
+    # A loaded Mac can take over 50 ms to start Python, and a sample taken
+    # before it exits rightly kills it. Sample after it has exited.
+    monkeypatch.setattr(runner, "_WATCH_INTERVAL_S", 1.0)
     scans: list[str] = []
 
     def over_cap(directory: str, limit: int) -> int:
