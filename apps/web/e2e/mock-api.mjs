@@ -9,6 +9,7 @@ import { createAiReviewHandler } from "./mock-api-ai-review.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
 import { createResumeReviewHandler } from "./mock-api-review.mjs";
+import { createSystemHandler } from "./mock-api-system.mjs";
 
 const now = "2026-01-15T12:00:00Z";
 const candidateId = "00000000-0000-4000-8000-000000000001";
@@ -86,6 +87,7 @@ const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const coding = createCodingHandler(now);
+const system = createSystemHandler(now);
 const careerInsights = createCareerInsightsHandler();
 const followups = createFollowupsHandler();
 const career = createCareerHandler(now);
@@ -113,6 +115,8 @@ const designPrompts = [
 ];
 let designSessions = [];
 let designSessionSeq = 0;
+
+const failures = [];
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -145,10 +149,12 @@ const server = createServer(async (req, res) => {
     designSessions = [];
     designSessionSeq = 0;
     calls = [];
+    failures.length = 0;
     savedMatchFilters = {};
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
+  if (key === "GET /__failures") return json(failures);
   if (key === "POST /__table-fixtures") {
     applications = [
       { id: "synthetic-application", candidate_id: candidateId, profile_id: profileId, url: match.url, ats: "greenhouse", status: "submitted", outcome: "interview", created_at: "2026-01-12T00:00:00Z", updated_at: "2026-01-14T00:00:00Z", failure_reason: null },
@@ -170,6 +176,10 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__career-insights-mode") return json(careerInsights.setMode(body));
   if (key === "POST /__followups-mode") return json(followups.setMode(body));
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
+  res.once("finish", () => {
+    if (res.statusCode >= 400) failures.push(`${res.statusCode} ${key}${url.search}`);
+  });
+  if (system.handle(req, url, json)) return;
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
   if (key === "GET /chat/defaults") return json({ provider: "ollama" });
   if (key === "GET /candidates") return json([{ id: candidateId, full_name: "Alex Rivera", email: "alex@example.com" }]);
@@ -180,6 +190,7 @@ const server = createServer(async (req, res) => {
   if (key === "GET /projects") return json([]);
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
   if (key === "GET /applications") return json(applications);
+  if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);
   if (key === "POST /applications") {
     const app = { ...body, id: "synthetic-application", status: "queued", updated_at: now, created_at: now, outcome: null, questions_json: [], review_json: {}, failure_reason: null };
     applications.push(app); return json(app, 201);
@@ -201,7 +212,31 @@ const server = createServer(async (req, res) => {
   if (key === "GET /analytics/digest") return json({ window_days: 7, postings_seen: 1, applications_created: 0, applications_submitted: 0, replies_received: 0, awaiting_review: 0, follow_ups_due: 0, quiet_week: true });
   if (["GET /inbox", "GET /inbox/unrouted", "GET /tasks"].includes(key)) return json([]);
   if (key === "GET /companies/status") return json({ companies_total: 0 });
+  if (key === "GET /companies") return json({ items: [], next_offset: null });
+  if (["GET /labels/next", "GET /ranking/preferences", "GET /ranking/suggestions"].includes(key)) return json([]);
+  if (key === "GET /labels/summary") {
+    return json({
+      profile_id: profileId, profile: profile.label, total: 0, by_grade: {}, by_stream: {},
+      target: 100, remaining: 100, usable: false, notes: [],
+    });
+  }
+  if (key === "GET /ranking/evaluation") {
+    return json({
+      owner_labels: 0, streams: {}, held_out: 0, preferences: 0, status: "insufficient_labels",
+      message: "No labels recorded.", k: 10, learned_model: "", base_ndcg: null, base_interval: null,
+      personalized_ndcg: null, personalized_interval: null, promotable: false, blockers: [],
+    });
+  }
   if (key === "GET /setup/status") return json({ overall: "ok", generated_at: now, items: [] });
+  if (key === "GET /interview-coach/context") {
+    return json({
+      kaggle_35b: { state: "unchecked", ready: false, label: "Qwen4 35B", detail: "" },
+      capabilities: {},
+      applications: [],
+      resumes: [],
+    });
+  }
+  if (key === "GET /interview-coach/attempts") return json([]);
   if (key === "GET /crawl/status") return json({ running: false, pending: crawlPending ? 1 : 0, stalled: crawlPending && !crawlPaused, paused: crawlPaused, last_finished_at: null, last_status: null, newest_posting_at: now, backlog: [] });
   if (key === "POST /crawl") { crawlPending = true; crawlPaused = false; workerControls.crawler_paused = false; return json({ queued: true, already_waiting: 0, worker_alive: false, paused: false }); }
   if (key === "POST /crawl/pause") { crawlPaused = true; workerControls.crawler_paused = true; return json({ paused: true, cancelled: 0, worker_alive: true }); }
