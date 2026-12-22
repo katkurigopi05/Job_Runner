@@ -180,13 +180,13 @@ async def refresh(session: SessionDep) -> CalendarSourceOut:
         events = cal.parse_ics(data, now)
     except (cal.CalendarFetchError, cal.CalendarParseError) as exc:
         await _lock_source(session)
-        cal.record_attempt(vault, now, ok=False, error=str(exc))
+        cal.record_attempt(vault, now, ok=False, error=str(exc), generation=slot.generation)
         await session.commit()
         return _source_out(cal.read_state(vault))
     await _lock_source(session)
-    if vault.exists(cal.SOURCE_REF):
+    if cal.slot_is_current(vault, slot):
         await _replace(session, "ical_url", events)
-        cal.record_attempt(vault, now, ok=True)
+        cal.record_attempt(vault, now, ok=True, generation=slot.generation)
     else:
         await session.commit()
     return _source_out(cal.read_state(vault))

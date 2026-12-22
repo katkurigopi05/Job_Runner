@@ -352,3 +352,24 @@ async def test_fetch_silences_only_its_own_http_logs(caplog: pytest.LogCaptureFi
     assert "other.example/during-debug" in logged
     assert "private-overlap-token" not in logged
     assert levels_during == levels_before
+
+
+def test_stale_generation_cannot_write_and_delete_keeps_cooldown(tmp_path: Path) -> None:
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    url = "https://calendar.example/private-gen/basic.ics"
+    cal.save_url(vault, url)
+    slot = cal.reserve_refresh(vault, now)
+    assert slot.url == url and cal.slot_is_current(vault, slot)
+
+    cal.save_url(vault, url)  # any save bumps the generation
+    assert not cal.slot_is_current(vault, slot)
+    assert cal.record_attempt(vault, now, ok=True, generation=slot.generation) is False
+    assert cal.read_state(vault).last_refreshed_at is None
+
+    cal.clear_url(vault)
+    assert cal.read_state(vault).configured is False
+    assert b"private-gen" not in next((tmp_path / "vault").iterdir()).read_bytes()
+    cal.save_url(vault, url)
+    later = now + timedelta(seconds=60)
+    assert cal.reserve_refresh(vault, later).wait_seconds == CALENDAR_MIN_REFRESH_S - 60

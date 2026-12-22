@@ -297,6 +297,12 @@ class RefreshSlot:
     configured: bool
     url: str | None
     wait_seconds: int
+    generation: int = 0
+
+
+def _generation(stored: dict[str, str]) -> int:
+    """Bumped on every save and delete, so a fetch can tell its source still stands."""
+    return int(stored.get("generation") or 0)
 
 
 def read_state(vault: Vault) -> SourceState:
@@ -316,7 +322,7 @@ def save_url(vault: Vault, url: str) -> None:
     """Store an address, keeping the refresh cooldown across edits."""
     with _SOURCE_LOCK:
         existing = vault.get(SOURCE_REF) if vault.exists(SOURCE_REF) else {}
-        updated: dict[str, str] = {"url": url}
+        updated: dict[str, str] = {"url": url, "generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             updated["last_attempt_at"] = existing["last_attempt_at"]
         if existing.get("url") == url:
@@ -328,8 +334,15 @@ def save_url(vault: Vault, url: str) -> None:
 
 
 def clear_url(vault: Vault) -> None:
+    """Forget the address but keep the cooldown, so delete and re-add cannot skip it."""
     with _SOURCE_LOCK:
-        vault.delete(SOURCE_REF)
+        if not vault.exists(SOURCE_REF):
+            return
+        existing = vault.get(SOURCE_REF)
+        kept: dict[str, str] = {"generation": str(_generation(existing) + 1)}
+        if existing.get("last_attempt_at"):
+            kept["last_attempt_at"] = existing["last_attempt_at"]
+        vault.put(SOURCE_REF, kept)
 
 
 def seconds_until_refresh(state: SourceState, now: datetime) -> int:
@@ -360,18 +373,42 @@ def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
         if wait > 0:
             return RefreshSlot(configured=True, url=None, wait_seconds=wait)
         vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
-        return RefreshSlot(configured=True, url=url, wait_seconds=0)
+        return RefreshSlot(configured=True, url=url, wait_seconds=0, generation=_generation(stored))
 
 
-def record_attempt(vault: Vault, now: datetime, *, ok: bool, error: str | None = None) -> None:
+def _is_current(stored: dict[str, str], generation: int | None) -> bool:
+    return bool(stored.get("url")) and (generation is None or _generation(stored) == generation)
+
+
+def slot_is_current(vault: Vault, slot: RefreshSlot) -> bool:
+    """True while the reserved source has not been saved over or deleted since."""
+    with _SOURCE_LOCK:
+        if slot.url is None or not vault.exists(SOURCE_REF):
+            return False
+        stored = vault.get(SOURCE_REF)
+        return stored.get("url") == slot.url and _is_current(stored, slot.generation)
+
+
+def record_attempt(
+    vault: Vault,
+    now: datetime,
+    *,
+    ok: bool,
+    error: str | None = None,
+    generation: int | None = None,
+) -> bool:
+    """Record a fetch outcome; with `generation`, only on the source that was reserved."""
     with _SOURCE_LOCK:
         if not vault.exists(SOURCE_REF):
-            return
+            return False
         stored = vault.get(SOURCE_REF)
+        if not _is_current(stored, generation):
+            return False
         updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
         if ok:
             updated["last_refreshed_at"] = now.isoformat()
         vault.put(SOURCE_REF, updated)
+        return True
 
 
 def stored_url(vault: Vault) -> str:
