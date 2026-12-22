@@ -1031,3 +1031,34 @@ postings, about 120 pages read every pass for nothing.
   board that starts posting IT roles is seen within the week.
 
 `tests/test_no_it_poll.py`.
+
+## career-ops' employer registry (2026-12-21)
+
+career-ops v2.0 ships a registry of about 60,000 employer boards
+(`employers/boards/<ats>/*.ndjson`, CC BY 4.0). `make import-career-ops
+src=<checkout>` keeps the boards on systems we read (Workday left out),
+drops the EU ones, and writes `storage/board_directories/career-ops-registry.csv`
+with its attribution beside it. Offline; 1.4 s over the real registry.
+
+One file, two readers. Discovery reads it as a third board directory, so a
+proposal still has to pass `confirms`. `register=1` adds the rest as
+`unverified` candidates through `register_candidates(create_only=True)`.
+
+What must not be undone:
+
+- **A held name is left alone, whatever its status.** Plain `register`
+  updates an unverified row of the same name: its ats, slug and
+  `source_file`. Here that would hand the owner's sheet row a same-named
+  employer's board, the Artemis case in `board_directory.confirms`.
+- **A held board is left alone too**, under any name (`held_boards`):
+  "Stripe, Inc." on greenhouse/stripe is the board our "Stripe" polls.
+- **Six hours, not the column's hour** (`POLL_INTERVAL_S`). About 6,000 of
+  the boards are on Greenhouse, over three hours a pass at the 2 s floor. A
+  board whose postings are all abroad stores nothing, so the weekly no-IT
+  interval never reaches it.
+
+Measured 2026-12-21 against the live table (read only): 18,681 kept, 770
+boards and 146 names already held, **17,478 would be created** (Greenhouse
+5,880, Ashby 3,714, Workable 3,135, Lever 1,965, Breezy 1,741, Oracle 706,
+Rippling 337). As a directory it gives 50 more of the 3,424 unresolved
+companies a board to probe (141 to 191).
