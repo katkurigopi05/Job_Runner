@@ -227,6 +227,51 @@ async def test_local_denies_fork(local: runner.LocalRunner) -> None:
 
 
 @pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        (
+            "python",
+            "chunks = []\nfor _ in range(64):\n    chunks.append(b'x' * (1 << 24))\n"
+            "print('survived')",
+        ),
+        (
+            "javascript",
+            "const chunks = []\n"
+            "for (let i = 0; i < 64; i++) chunks.push(Buffer.alloc(1 << 24, 1))\n"
+            "console.log('survived')",
+        ),
+    ],
+)
+async def test_local_kills_a_run_that_exceeds_its_memory(
+    local: runner.LocalRunner, monkeypatch: MonkeyPatch, language: Language, code: str
+) -> None:
+    # At most 1 GiB is touched even if the cap failed to hold.
+    monkeypatch.setattr(runner, "MAX_RUN_MEMORY_BYTES", 128 * 1024 * 1024)
+    result = await local.run(language, code)
+    assert "survived" not in result.stdout
+    assert result.exit_code == -9
+    assert not result.timed_out
+    assert "Memory limit exceeded" in result.stderr
+
+
+async def test_local_kills_a_run_that_writes_too_much(
+    local: runner.LocalRunner, monkeypatch: MonkeyPatch
+) -> None:
+    # At most 200 MiB is written even if the cap failed to hold.
+    monkeypatch.setattr(runner, "MAX_RUN_DIR_BYTES", 8 * 1024 * 1024)
+    result = await local.run(
+        "python",
+        "import time\nfor index in range(200):\n"
+        "    with open(f'file{index}', 'wb') as out:\n        out.write(b'x' * (1 << 20))\n"
+        "    time.sleep(0.01)\nprint('survived')",
+    )
+    assert "survived" not in result.stdout
+    assert result.exit_code == -9
+    assert not result.timed_out
+    assert "Disk limit exceeded" in result.stderr
+
+
+@pytest.mark.parametrize(
     ("code", "stdin", "entrypoint", "tests"),
     [
         ("é" * 32769, "", None, None),

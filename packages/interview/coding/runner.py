@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import errno
+import functools
 import json
 import os
 import re
@@ -11,7 +14,7 @@ import signal
 import sys
 import tempfile
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,7 +85,7 @@ import sys
 
 resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
+resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 os.execve(sys.argv[1], sys.argv[1:], {"PATH": os.environ["PATH"]})
 """
@@ -115,6 +118,13 @@ require("node:vm").runInThisContext(
 _DOCKER_REMOVE_TIMEOUT_S = 10.0
 _SLOT = asyncio.Semaphore(1)
 _MARKER = b"\n[truncated]\n"
+# Aggregate local limits, matching the Docker runner. macOS refuses to lower
+# RLIMIT_AS, so a watchdog samples the process footprint and the run folder.
+MAX_RUN_MEMORY_BYTES = 256 * 1024 * 1024
+MAX_RUN_DIR_BYTES = 64 * 1024 * 1024
+_WATCH_INTERVAL_S = 0.05
+_MIN_ENTRY_BYTES = 4096  # An empty file or folder still costs a block.
+_RUSAGE_INFO_V0 = 0
 _LOG = structlog.get_logger(__name__)
 
 
@@ -155,6 +165,100 @@ async def _feed(writer: asyncio.StreamWriter, data: bytes) -> None:
 def _kill(process: asyncio.subprocess.Process) -> None:
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
+
+
+class _RusageInfo(ctypes.Structure):
+    """`rusage_info_v0` from <sys/resource.h>."""
+
+    _fields_ = [
+        ("ri_uuid", ctypes.c_uint8 * 16),
+        *(
+            (name, ctypes.c_uint64)
+            for name in (
+                "ri_user_time",
+                "ri_system_time",
+                "ri_pkg_idle_wkups",
+                "ri_interrupt_wkups",
+                "ri_pageins",
+                "ri_wired_size",
+                "ri_resident_size",
+                "ri_phys_footprint",
+                "ri_proc_start_abstime",
+                "ri_proc_exit_abstime",
+            )
+        ),
+    ]
+
+
+@functools.cache
+def _libproc() -> ctypes.CDLL:
+    return ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+
+
+def _footprint(pid: int) -> int | None:
+    """Physical footprint (resident plus compressed), or None once the process is gone."""
+    info = _RusageInfo()
+    if _libproc().proc_pid_rusage(pid, _RUSAGE_INFO_V0, ctypes.byref(info)) == 0:
+        return int(info.ri_phys_footprint)
+    if ctypes.get_errno() == errno.ESRCH:
+        return None
+    raise OSError(ctypes.get_errno(), "proc_pid_rusage failed")
+
+
+def _disk_usage(directory: str, limit: int) -> int:
+    """Bytes held under a folder, counted until the limit is passed."""
+    total, pending = 0, [directory]
+    while pending and total <= limit:
+        with suppress(FileNotFoundError), os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                with suppress(FileNotFoundError):
+                    stat = entry.stat(follow_symlinks=False)
+                    total += max(stat.st_size, stat.st_blocks * 512, _MIN_ENTRY_BYTES)
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+    return total
+
+
+async def _breach(pid: int, directory: str) -> str | None:
+    """A limit note, "" when within limits, or None once the process is gone."""
+    try:
+        footprint = _footprint(pid)
+    except OSError:
+        _LOG.error("interview_coding_memory_unmeasured")
+        return "Memory use could not be measured; the run was stopped."
+    if footprint is None:
+        return None
+    if footprint > MAX_RUN_MEMORY_BYTES:
+        return f"Memory limit exceeded ({MAX_RUN_MEMORY_BYTES >> 20} MiB); the run was stopped."
+    if await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES) > MAX_RUN_DIR_BYTES:
+        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB); the run was stopped."
+    return ""
+
+
+async def _guard(directory: str, process: asyncio.subprocess.Process) -> str:
+    """Kill the process group as soon as it passes the memory or disk limit."""
+    while process.returncode is None:
+        await asyncio.sleep(_WATCH_INTERVAL_S)
+        note = await _breach(process.pid, directory)
+        if note is None:
+            break
+        if note:
+            _kill(process)
+            return note
+    # A run that wrote past the cap between two samples is still reported.
+    if await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES) > MAX_RUN_DIR_BYTES:
+        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB)."
+    return ""
+
+
+async def _guard_note(watch: asyncio.Task[str] | None) -> str:
+    if watch is None:
+        return ""
+    if not watch.done():
+        watch.cancel()
+    with suppress(asyncio.CancelledError):
+        return await watch
+    return ""
 
 
 async def _probe(*command: str, timeout: float = 3) -> bool:
@@ -289,6 +393,7 @@ async def _execute(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
     cleanup: Callable[[], Awaitable[str]] | None = None,
+    guard: Callable[[asyncio.subprocess.Process], Coroutine[Any, Any, str]] | None = None,
 ) -> RunResult:
     started = monotonic()
     try:
@@ -306,6 +411,7 @@ async def _execute(
 
     assert process.stdin is not None and process.stdout is not None and process.stderr is not None
     stdout, stderr = _Capture(), _Capture()
+    watch = asyncio.create_task(guard(process)) if guard is not None else None
     io = asyncio.gather(
         _feed(process.stdin, input_data),
         stdout.drain(process.stdout),
@@ -330,7 +436,8 @@ async def _execute(
                 await asyncio.wait_for(io, 3)
 
     duration_ms = int((monotonic() - started) * 1000)
-    out, err = stdout.output(), stderr.output(cleanup_note)
+    notes = (await _guard_note(watch), cleanup_note)
+    out, err = stdout.output(), stderr.output("\n".join(note for note in notes if note))
     truncated = stdout.truncated or stderr.truncated
     timed_out |= process.returncode == -signal.SIGXCPU
     results = None
@@ -546,7 +653,7 @@ class LocalRunner:
                     "-I",
                     "-S",
                     "-c",
-                    _LIMITS,
+                    _LIMITS.replace("FILE_LIMIT", str(MAX_RUN_DIR_BYTES)),
                     executable,
                     *_LOCAL_FLAGS.get(language, ()),
                     *flags,
@@ -570,6 +677,7 @@ class LocalRunner:
                     tests,
                     cwd=directory,
                     env={"PATH": os.environ.get("PATH", os.defpath)},
+                    guard=functools.partial(_guard, directory),
                 )
                 if result.exit_code == 71 and result.stderr.startswith("sandbox-exec:"):
                     raise RunnerUnavailable(self.name, "macOS sandbox-exec could not start.")
