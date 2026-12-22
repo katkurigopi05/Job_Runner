@@ -1,15 +1,29 @@
-# Parallel work split
+# Parallel work and pull requests
 
-Four streams that can run at the same time without stepping on each other.
+## Current workflow
 
-The split is by **file ownership, not by phase**. Phases are already built —
-what remains are gaps in different corners of the tree, and the only thing that
-makes parallel work painful is two agents editing the same file. So streams 1
-and 2 are drawn to touch *nothing* that streams 3 and 4 touch.
+- Start a new branch in its own worktree from freshly fetched `origin/main`.
+  Leave the interactive checkout and any uncommitted edits alone.
+- Group related changes that edit the same lists or registrations in one PR.
+  Keep separate commits for each feature. Independent changes can proceed
+  in separate PRs.
+- Give one person or agent responsibility for shared edits. For example,
+  each crawler reader can have its own module, fixtures and tests. The
+  integrator adds all readers to the source schema, dashboard filters,
+  discovery and extraction registries, shared test cases and Makefile once.
+- Let the agent handle fetches, check results and routine conflict resolution
+  within the authorized work. Ask the owner when the intended behavior is
+  unclear. Preserve both changes when they are compatible.
+- A branch falling behind is fine. If upstream touches the same behavior,
+  test the combined result before merging. Update the branch for a conflict,
+  dependency or integration failure. Avoid refreshing every open PR after
+  each merge.
+- Run `make gate-0` before pushing. Both GitHub checks (backend gates and
+  dashboard) remain required. For an authorized, reviewed PR, follow the
+  [merge steps](#merging-a-reviewed-pr) below.
 
-Read `CLAUDE.md` first. Everything in §2 is non-negotiable in every stream.
-
----
+Never commit directly to `main`. Keep the rules in `CLAUDE.md` §2 intact.
+If a change would violate one of them, stop and ask the owner.
 
 ## Before you start: a worktree of your own
 
@@ -21,7 +35,7 @@ cd /path/to/Job_Runner
 make worktree NAME=<short-name> BRANCH=<branch-name>
 ```
 
-That creates the worktree, links the venv, and prints the environment variables
+This fetches main, creates the worktree, links the venv and prints the variables
 to export. Three things break `make gate-0` in a fresh worktree and all three
 have already happened:
 
@@ -49,7 +63,7 @@ on this machine is 3.14; the project needs the 3.12 venv. An agent that checked
 missing when it is installed and working — and would also have failed to run
 the test suite, since `make gate-0` uses `.venv/bin`.
 
-## Ownership
+## Example ownership split from earlier work
 
 | Stream | Owns | Must not touch |
 |---|---|---|
@@ -87,7 +101,7 @@ reasoning is in the PRs and the value now is knowing what was tried.
 
 1. **react-select options** — Greenhouse renders dropdowns as `input
    role="combobox"` with no `<option>`. Options are read by opening the menu.
-   The follow-up fix (`0622cb7`) is the lost-commit story above.
+   The follow-up fix (`0622cb7`) prompted the merge checks below.
 2. **Seed slugs** — 21 of 50 registry entries were dead boards. Removed, with
    `make validate-seeds` to check the rest. A 404 board yields zero postings,
    which reads identically to "nothing new".
@@ -165,40 +179,29 @@ scores best on every metric and writes the worst output.
 
 ---
 
-## The failure mode that actually bit us
+## Merging a reviewed PR
 
-Not conflicts. Git surfaces those loudly and they get resolved.
-
-**Work that quietly does not land.** Commit `0622cb7` — a fix for a race in
-react-select option reading, with the regression test that proved it — was
-pushed to a branch whose PR had already merged the state before it. The PR
-showed as merged. The branch had the commit. `main` did not.
-
-Nobody noticed for days. It surfaced only when someone grepped `main` for a
-constant the fix introduced and got nothing back.
-
-**The cause, now that it has happened twice:** GitHub's PR object does not
-always reflect a push immediately. `gh pr merge` merges the head GitHub
-currently believes the branch is at. Push a commit, merge a minute later, and
-the merge can take the state *before* it — the PR reports merged, the branch
-has the commit, `main` does not.
-
-**So, two checks. Before merging:**
+A react-select PR landed without its final fix (`0622cb7`). The fix was on
+the branch but missing from main. Check the published head against
+the reviewed commit before requesting a merge. Run this from the reviewed
+branch, with `PR` set to the pull request number.
 
 ```bash
-gh pr view <n> --json headRefOid --jq .headRefOid   # must equal
-git rev-parse HEAD                                   # your local head
+reviewed=$(git rev-parse HEAD) &&
+  test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$reviewed" &&
+  gh pr merge "$PR" --auto --merge --match-head-commit "$reviewed"
 ```
 
-**And after merging, verify the artifact on `main`, not on your branch:**
+This can merge immediately if the checks already passed. If the branch
+changes, review the new head. Once GitHub reports the PR merged, verify the
+reviewed commit landed without switching the interactive checkout.
 
 ```bash
-git checkout main && git pull
-grep -r "<the thing you added>" <the file you added it to>
+git fetch origin main && git merge-base --is-ancestor "$reviewed" origin/main
 ```
 
-One grep. It is the only check that distinguishes "the PR merged" from "my work
-is in the product", and those are not the same statement.
+Check the intended behavior on the merged revision as well. Investigate a
+failure on main before merging another change to the same area.
 
 ## Sessions and context
 
@@ -218,25 +221,3 @@ left` on the same screen. The telemetry exists; the model has no access to it.
 - Size every task so it is **safe to abandon**. Small commits, each
   independently mergeable. No stream that only pays off if it runs to
   completion — because nobody can see the ceiling coming.
-
-## Rules for both agents
-
-1. **Branch per stream.** `stream-1-adapter`, `stream-2-seeds`, and so on. Never
-   commit to `main`.
-2. **Rebase before pushing**, every time. `git pull --rebase origin main`.
-3. **`make gate-0` must pass before every push.** It runs the whole suite; a
-   stream that breaks another stream's tests finds out locally rather than in
-   CI.
-4. **Small PRs, merged often.** A stream that runs for two days without merging
-   will conflict with everything.
-5. **Never weaken a §2 rule to make a test pass.** If a non-negotiable is in the
-   way, stop and ask — that is the one situation where blocking is correct.
-
-## Order of merge
-
-Streams 5 and 6 touch nothing in common and nothing the interactive session
-owns — no `apps/`, no `packages/core/schemas.py`, no routers. Either can merge
-whenever it is green.
-
-Whoever is driving interactively takes the shared surface, because conflicts
-there are the expensive kind and that context is already loaded.
