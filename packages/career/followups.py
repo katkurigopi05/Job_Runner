@@ -9,6 +9,7 @@ is no send path: the owner copies the text.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -45,31 +46,62 @@ SYSTEM_PROMPT = (
 
 # Stricter than the chat's topic check, because a draft is text the owner may
 # paste to an employer. A follow-up needs none of these, so any hit refuses it
-# (§2.2): immigration and authorization, pay, and past jobs or their dates.
-_DRAFT_PROTECTED = re.compile(
-    r"""
-    \b(?:visas?|h-?1b|h-?4|l-?1|o-?1|tn\b|opt\b|stem\s+opt|cpt\b|ead\b|green\s*card
-       |citizen(?:ship)?|immigra\w*|petition\w*|sponsor\w*|work\s+permit
-       |authori[sz](?:ed|ation)\s+to\s+work|work\s+authori[sz]ation|cleared\s+to
-       |eligible\s+to\s+work|right\s+to\s+work|clearance)\b
-    | \b(?:salary|salaries|compensation|comp\b|pay\b|paid|wage|bonus|equity|stock
-       |rsus?\b|offer\s+letter|per\s+(?:hour|year|annum)|hourly\s+rate)\b
-    | [$€£]\s?\d | \b\d{2,3}\s?k\b
-    | \b(?:worked|employed|working)\s+(?:at|for|with)\b
-    | \b(?:19|20)\d{2}\s*(?:-|–|to|until)\s*(?:(?:19|20)\d{2}|present|now)\b
-    | \b(?:previous|former|current|last)\s+(?:employer|job|role|position|company)\b
-    | \byears?\s+of\s+experience\b
-    """,
-    re.IGNORECASE | re.VERBOSE,
+# (§2.2): immigration and authorization, pay, and past jobs, tenure or dates.
+# Over-refusing costs one retry; under-refusing puts a legal answer in an email.
+_COUNT = (
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|fifteen|twenty|several|many|a\s+few|a\s+couple\s+of)"
 )
-_FENCE = re.compile(r"</?\s*recruiter_message\s*>", re.IGNORECASE)
+_PAST_JOB = r"(?:employer|job|role|position|company|team|manager)"
+_DRAFT_PROTECTED = re.compile(
+    "|".join(
+        (
+            # immigration and authorization
+            r"\b(?:visas?|h-?1-?b|h-?4|l-?1|o-?1|tn|opt|cpt|ead|green\s*card|citizen\w*"
+            r"|immigra\w*|petition\w*|sponsor\w*|work\s+permit|residen(?:t|cy)"
+            r"|authori[sz]\w*|eligib\w*|legal(?:ly)?|lawful\w*|cleared|clearance"
+            r"|right\s+to\s+work|status\s+in\s+the)\b",
+            # pay
+            r"\b(?:salar\w*|compensation|comp|pay|paid|paying|wages?|bonus\w*|equity|stock"
+            r"|rsus?|earn\w*|income|annual\w*|per\s+(?:hour|year|annum)|a\s+year|hourly"
+            r"|usd|dollars?|thousand|grand|six[-\s]figures?|offer\s+letter)\b",
+            r"[$€£¥]",
+            r"\b\d+(?:[.,]\d+)?\s?k\b",
+            # past jobs, tenure and their dates
+            r"\b(?:worked|employed|interned)\s+(?:at|for|with)\b",
+            r"\bworking\s+(?:at|for)\b",
+            r"\bmy\s+(?:time|tenure|years?|role|position|job|work)\s+(?:at|with)\b",
+            rf"\b(?:previous|former|current|prior|past|last)\s+{_PAST_JOB}\b",
+            rf"\b{_COUNT}\s+(?:years?|months?)\b",
+            r"\b(?:since|from|in)\s+(?:19|20)\d{2}\b",
+            r"\b(?:19|20)\d{2}\s*(?:-|to|until|through)\s*(?:(?:19|20)\d{2}|present|now|today)\b",
+        )
+    ),
+    re.IGNORECASE,
+)
+# Every dash and hyphen variant, so "H‑1B" (U+2011) reads as "H-1B".
+_DASHES = re.compile("[‐-―−﹘﹣－]")
+
+
+def _normalised(text: str) -> str:
+    return _DASHES.sub("-", unicodedata.normalize("NFKC", text))
 
 
 def mentions_a_protected_topic(text: str) -> bool:
     """Whether a draft, or mail quoted into one, touches a §2.2 topic."""
+    plain = _normalised(text)
     return bool(
-        _DRAFT_PROTECTED.search(text) or is_refused(text) or touches_a_protected_topic(text)
+        _DRAFT_PROTECTED.search(plain) or is_refused(plain) or touches_a_protected_topic(plain)
     )
+
+
+def _untrusted(text: str) -> str:
+    """Mail or posting text with no character that can form a tag.
+
+    Brackets are replaced, not tags removed: removing can join two fragments
+    into a new closing tag (review 166).
+    """
+    return _normalised(text).replace("<", "‹").replace(">", "›")
 
 
 class ApplicationNotFound(LookupError):
@@ -127,14 +159,14 @@ def build_prompt(
 ) -> str:
     """The user prompt. `last_message_body` is None whenever mail may not be shared."""
     lines = [
-        f"Draft a short follow-up email about my application to {company} for {title}.",
+        "Draft a short follow-up email about my application to "
+        f"{_untrusted(company)} for {_untrusted(title)}.",
         f"I applied on {applied_on}.",
     ]
     if last_message_on:
         lines.append(f"The recruiter last wrote on {last_message_on}.")
     if last_message_body:
-        # A literal tag in the mail would close the fence early.
-        quoted = _FENCE.sub("", last_message_body[:MAX_MESSAGE_CHARS])
+        quoted = _untrusted(last_message_body[:MAX_MESSAGE_CHARS])
         lines.append(f"<recruiter_message>\n{quoted}\n</recruiter_message>")
     lines.append("Keep it under 120 words.")
     return "\n".join(lines)
