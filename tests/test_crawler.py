@@ -1280,6 +1280,32 @@ async def test_crawl_all_default_leaves_transaction_and_errors_to_caller(
 # --------------------------------------------------------------------------
 
 
+async def test_crawl_cycle_matches_pending_postings_without_new_emissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from apps.worker import crawl_job
+    from packages.core.models import CrawlRun, QueueTask
+    from packages.core.queue import ClaimedTask
+    from packages.matching.incremental import MatchingReport
+
+    session = AsyncMock(spec=AsyncSession)
+    claimed = ClaimedTask(task=QueueTask(payload_json={}), reclaimed=False, previous_owner=None)
+    match_pending = AsyncMock(return_value=MatchingReport())
+    monkeypatch.setattr(crawl_job, "load_seed", lambda _: [CompanySeed(name="Alpha", slug="alpha")])
+    monkeypatch.setattr(crawl_job, "start_run", AsyncMock(return_value=CrawlRun(id=uuid.uuid4())))
+    monkeypatch.setattr(crawl_job, "state_recorder", lambda *args: None)
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda: AsyncMock())
+    monkeypatch.setattr(crawl_job, "crawl_all", AsyncMock())
+    monkeypatch.setattr(crawl_job, "finish_run", AsyncMock())
+    monkeypatch.setattr(crawl_job, "run_matching_pass", match_pending)
+
+    await crawl_job.handle_crawl(session, claimed)
+
+    match_pending.assert_awaited_once_with(session)
+
+
 async def test_crawl_handler_runs_a_cycle_and_scores(
     worker_session, committing_sessionmaker, monkeypatch, tmp_path
 ) -> None:

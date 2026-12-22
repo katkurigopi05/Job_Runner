@@ -131,7 +131,7 @@ async def _schedule_next_tick(session: AsyncSession, payload: dict[str, Any], se
 
 
 async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
-    """Run one crawl cycle and score the postings it produced.
+    """Run one crawl cycle and score outstanding postings.
 
     Idempotent: change detection means a repeat run emits nothing, and Match
     rows are upserted rather than appended.
@@ -229,8 +229,6 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
         raise
     log.info("crawl_done", summary=report.summary())
 
-    if not report.emitted:
-        return
-
+    # A previous attempt may have committed postings and failed before matching.
     matching = await run_matching_pass(session)
     log.info("crawl_matching", summary=matching.summary())
