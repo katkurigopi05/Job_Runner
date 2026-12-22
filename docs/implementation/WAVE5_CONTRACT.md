@@ -1,6 +1,7 @@
 # Wave 5 contract: career analytics, recruiter follow-ups, offers, calendar
 
-Draft for owner approval, 2026-12-21. Everything here reads data that is
+Approved by the owner, 2026-12-21, with the three recommendations in G and one
+rule: **the calendar is in Pacific Time**. Everything here reads data that is
 already on this machine, or that the owner types in. Nothing is sent to an
 employer or recruiter, nothing is written to a calendar, and no model makes up
 a figure.
@@ -80,6 +81,15 @@ stages, rates and response times.
 - **Parsing:** `icalendar` (BSD-2) with recurrence expanded over the next 60
   days. Events are stored as text (title, time, place, UID); descriptions and
   attendee lists are not stored.
+- **Pacific Time throughout (owner, 2026-12-21).** One constant,
+  `CALENDAR_TZ = "America/Los_Angeles"` in `packages/career/contracts.py`.
+  Times are stored as UTC (`timestamptz`) and always shown in PT with the
+  daylight-saving offset of that date (PST or PDT, labelled). An event with
+  a time but no zone ("floating") is read as PT. All-day events stay dates
+  in PT, never shifted to the day before. Recurrence is expanded, and the
+  60-day window measured, in PT, so a weekly 10:00 meeting stays at 10:00
+  across the March and November changes. Offer deadlines, reminders and the
+  `.ics` export of them use PT too. Tests cover both DST change days.
 - **Matching to applications is a suggestion.** An event whose title names a
   company with an open application is offered as "Interview with X?"; it
   links only when the owner confirms. Interview prep (`interview-autoprep`)
@@ -107,14 +117,13 @@ in-process cache.
   page goes to claude-2 or codex-3.
 - **Lead:** this contract, the shared models file, merges, full checks, PR.
 
-## G. Owner decisions needed
+## G. Owner decisions (2026-12-21)
 
-1. **Calendar source:** (a) `.ics` file upload only; or (b) also the private
-   iCal address, kept in the vault. Recommended: **(b)**, because a file goes
-   out of date the day it is exported.
-2. **Follow-up drafts' model:** local by default with a per-draft Kaggle
-   tick, as above. Recommended: **yes**.
-3. **New dependency:** `icalendar` (BSD-2, pure Python). Recommended: **yes**.
+1. **Calendar source:** an `.ics` upload **and** the private iCal address,
+   kept in the vault.
+2. **Follow-up drafts:** the local model, with a per-draft Kaggle tick.
+3. **New dependency:** `icalendar` (BSD-2) approved.
+4. **The calendar is in Pacific Time** (section D).
 
 ## H. Checks before the PR
 
