@@ -527,9 +527,9 @@ async def test_redaction_reaches_handlers_attached_during_the_fetch(tmp_path: Pa
 def test_redaction_survives_chained_factories_extra_fields_and_make_log_record(
     tmp_path: Path,
 ) -> None:
-    secret = "https://calendar.example/private-chain-77/basic.ics"
+    feed = "https://calendar.example/private-chain-77/basic.ics"
     vault = Vault(key=generate_key(), root=tmp_path / "vault")
-    cal.save_url(vault, secret)
+    cal.save_url(vault, feed)
     cal.stored_url(vault)  # registers the address and installs the factory
     seen: list[str] = []
 
@@ -548,10 +548,10 @@ def test_redaction_survives_chained_factories_extra_fields_and_make_log_record(
     root.addHandler(handler)
     try:
         cal.stored_url(vault)  # registering again must not loop
-        logging.getLogger("x.chain").warning("url %s", secret, extra={"target": secret})
-        handler.handle(logging.makeLogRecord({"msg": f"made {secret}"}))
+        logging.getLogger("x.chain").warning("url %s", feed, extra={"target": feed})
+        handler.handle(logging.makeLogRecord({"msg": f"made {feed}"}))
     finally:
         root.removeHandler(handler)
         logging.setLogRecordFactory(previous)
     assert len(seen) == 2
-    assert all(secret not in line for line in seen)
+    assert all(feed not in line for line in seen)
