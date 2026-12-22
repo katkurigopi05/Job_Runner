@@ -261,3 +261,55 @@ def test_other_remote_providers_keep_the_daily_cap(monkeypatch) -> None:
     with pytest.raises(QuotaExceeded):
         audit.record("gemini", "system", "resume-2")
     assert quota.remaining("gemini") == 0
+
+
+REMOTE_OLLAMA = "http://gpu.example.net:11434"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://localhost:11434", True),
+        ("http://127.0.0.1:11434", True),
+        ("http://127.8.9.10:11434", True),
+        ("http://[::1]:11434", True),
+        ("http://gpu.example.net:11434", False),
+        ("http://127.example.net:11434", False),
+        ("http://10.0.0.5:11434", False),
+        ("", False),
+    ],
+)
+def test_loopback_is_all_of_127_slash_8_and_ipv6_one(url: str, expected: bool) -> None:
+    assert audit.is_loopback(url) is expected
+
+
+def test_an_ollama_on_another_host_is_recorded_as_having_left() -> None:
+    entry = audit.record("ollama", "system", "mail", model="qwen3:8b", base_url=REMOTE_OLLAMA)
+
+    assert entry.left_machine is True
+
+
+def test_without_a_url_the_configured_ollama_address_decides(monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", REMOTE_OLLAMA)
+
+    assert audit.stays_on_machine("ollama", "qwen3:8b") is False
+    assert audit.record("ollama", "system", "mail", model="qwen3:8b").left_machine is True
+    assert audit.stays_on_machine("stub") is True
+
+
+async def test_the_ollama_provider_tells_the_audit_where_it_sent_the_call(monkeypatch) -> None:
+    from packages.llm.provider import OllamaProvider
+
+    seen: list[str | None] = []
+    real = audit.record
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("base_url"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("packages.llm.provider.record", spy)
+    provider = OllamaProvider(base_url=REMOTE_OLLAMA, model="qwen3:8b")
+    with pytest.raises(Exception):  # noqa: B017 - no daemon there; only the record matters
+        await provider.complete("system", "user")
+
+    assert seen == [REMOTE_OLLAMA]

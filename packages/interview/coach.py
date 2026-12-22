@@ -13,6 +13,7 @@ from uuid import UUID
 import structlog
 from pydantic import BaseModel, Field
 
+from apps.api.protected_questions import is_refused
 from packages.interview.coach_categories import (
     compute_progress,
     count_delivery_flags,
@@ -96,6 +97,14 @@ class CoachRunOutcome:
     model: str | None
     kaggle_notice: str | None
     guard: GuardCheckSummary
+
+
+#: Why a remote review was not requested. Nothing was sent (§2.2).
+PROTECTED_NOTICE = (
+    "Not sent to Kaggle (§2.2): work authorization, sponsorship, employment history "
+    "and salary answers come from your profile word for word, not from a model. "
+    "Local metrics only."
+)
 
 
 def question_key(question: str, application_id: UUID | None = None) -> str:
@@ -680,6 +689,18 @@ async def evaluate_answer(
             mode="offline_metrics",
             model=None,
             kaggle_notice=None,
+            guard=GuardCheckSummary(checked=0, ok=True),
+        )
+
+    # §2.2 before any provider is built or a rewrite requested: the rule chat
+    # applies, on the question and the transcript as the model would see it.
+    if is_refused(body.question) or is_refused(sig.transcript):
+        return CoachRunOutcome(
+            report=build_offline_report(body, sig, PROTECTED_NOTICE),
+            signals=sig,
+            mode="offline_metrics",
+            model=None,
+            kaggle_notice=PROTECTED_NOTICE,
             guard=GuardCheckSummary(checked=0, ok=True),
         )
 

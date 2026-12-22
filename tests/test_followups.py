@@ -286,3 +286,16 @@ async def test_drafting_opens_no_outbound_connection(db_session, application, mo
     draft = await draft_followup(db_session, application.id, FollowupRequest())
 
     assert draft.text == POLITE
+
+
+async def test_a_local_model_on_another_host_does_not_get_the_mail_unasked(
+    db_session, application, monkeypatch
+):
+    """Local means this machine. An Ollama elsewhere is remote (§14)."""
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://gpu.example.net:11434")
+    await _message(db_session, application, days_ago=9)
+    stub, _ = _use(monkeypatch, POLITE)
+
+    await draft_followup(db_session, application.id, FollowupRequest())
+
+    assert BODY not in stub.calls[0][1]

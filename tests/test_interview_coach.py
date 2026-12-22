@@ -584,3 +584,59 @@ async def test_a_provider_error_never_reaches_the_coach_response() -> None:
     assert outcome.mode == "offline_metrics"
     assert outcome.kaggle_notice and sentinel not in outcome.kaggle_notice
     assert sentinel not in outcome.report.model_dump_json()
+
+
+async def test_api_refuses_a_protected_question_before_any_provider(
+    client: Any, monkeypatch
+) -> None:
+    """§2.2: a salary question chat refuses is not sent to Coach's model either."""
+
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("A §2.2 question must be refused before a provider is built")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={
+            "question": "What salary should I ask for?",
+            "transcript": "I would aim for the middle of the posted band.",
+            "use_kaggle": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["mode"] == "offline_metrics"
+    assert response.json()["model"] is None
+    assert "§2.2" in response.json()["kaggle_notice"]
+
+
+SPONSORSHIP_WORDS = ["I", "would", "need", "sponsorship", "for", "an", "H-1B", "visa"]
+
+
+@pytest.mark.parametrize(
+    ("question", "transcript", "words"),
+    [
+        ("What salary should I ask for?", "I would aim for the posted band.", []),
+        ("Tell me about yourself.", "My salary expectation is 150k base.", []),
+        # Normalised: no transcript field, only the words it is built from.
+        (
+            "Tell me about yourself.",
+            "",
+            [
+                WordTiming(w=w, start=i * 0.4, end=i * 0.4 + 0.3)
+                for i, w in enumerate(SPONSORSHIP_WORDS)
+            ],
+        ),
+    ],
+)
+async def test_a_protected_question_or_answer_never_reaches_the_provider(
+    question: str, transcript: str, words: list[WordTiming]
+) -> None:
+    provider = ScriptedProvider([_sample_llm_report_json()])
+    body = CoachInput(question=question, transcript=transcript, words=words)
+
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
+
+    assert provider.calls == []
+    assert outcome.mode == "offline_metrics"
+    assert outcome.kaggle_notice is not None and "§2.2" in outcome.kaggle_notice

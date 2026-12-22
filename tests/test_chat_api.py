@@ -419,6 +419,29 @@ async def test_the_local_model_always_sees_recruiter_mail(
     assert "recruiter@bigco.example" in seen["user"]
 
 
+async def test_a_local_model_on_another_host_is_treated_as_remote(
+    client: AsyncClient, worker_session, monkeypatch
+) -> None:
+    """Local means loopback. An Ollama on another computer gets no mail unasked."""
+    import apps.api.routers.chat as chat_module
+
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://gpu.example.net:11434")
+    application_id = await _application_with_mail(worker_session)
+    recorder, seen = _recorder()
+    monkeypatch.setattr(chat_module.llm_router, "build_provider", lambda name=None: recorder())
+
+    answered = await client.post(
+        "/chat",
+        json={"message": "any replies?", "application_id": application_id, "share_mail": False},
+    )
+
+    assert answered.status_code == 200
+    body = answered.json()
+    assert body["shared_mail"] is False
+    assert body["local"] is False
+    assert "recruiter@bigco.example" not in seen["user"]
+
+
 @pytest.mark.parametrize("provider", ["gemini", "kaggle"])
 async def test_a_cloud_model_does_not_get_the_mail_unless_asked(
     client: AsyncClient, worker_session, monkeypatch, provider: str

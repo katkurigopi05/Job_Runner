@@ -27,6 +27,7 @@ from packages.career.contracts import (
 )
 from packages.core.models import Application, Company, InboundMessage, Posting
 from packages.core.models_career import ApplicationFollowup
+from packages.llm.audit import stays_on_machine
 from packages.llm.router import LOCAL_PROVIDER
 
 # The provider names `provider_for` understands, per draft choice.
@@ -196,7 +197,9 @@ async def draft_followup(
     # date alone is shared either way: it is when, not what. Mail that touches a
     # §2.2 topic is never quoted, so a model is not handed one to repeat.
     body = last.body if last and last.body else None
-    may_share = (request.provider == "local" or request.share_mail) and not (
+    # "Local" means this machine: an Ollama elsewhere gets the remote rule.
+    stays_here = request.provider == "local" and stays_on_machine(PROVIDER_NAMES["local"])
+    may_share = (stays_here or request.share_mail) and not (
         body and mentions_a_protected_topic(body)
     )
     prompt = build_prompt(

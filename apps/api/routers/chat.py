@@ -115,7 +115,7 @@ from packages.core.schemas import (
 from packages.core.schemas_graph import GapEvidenceOut
 from packages.crawler.discover import slug_from_ats_url
 from packages.llm import router as llm_router
-from packages.llm.audit import is_local
+from packages.llm.audit import is_local, stays_on_machine
 from packages.llm.prompts import CHAT_SELECTION_SYSTEM, CHAT_SYSTEM
 from packages.matching import chunk_search, crag
 from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, target_gaps
@@ -1179,7 +1179,10 @@ async def prepare(
     # so it can never reach the model with mail attached — and deciding this
     # after building the provider would put a network-dependent call between
     # the owner's choice and its effect.
-    include_mail = selected == LOCAL_PROVIDER or body.share_mail
+    #
+    # "Local" is where the call goes, not the provider's name: an Ollama at a
+    # non-loopback address is another computer and gets the remote rule.
+    include_mail = (selected == LOCAL_PROVIDER and stays_on_machine(selected)) or body.share_mail
 
     owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
     context = owner_facts.context
@@ -1553,9 +1556,9 @@ def reply_for(ready: Ready, model: str | None, answer: str) -> ChatReply:
         # What actually happened, not what was asked for — the two differ for
         # the local model, which always sees the mail whatever the toggle says.
         shared_mail=include_mail,
-        # Computed, never assumed from the provider name: `is_local` is what
-        # knows that an Ollama-served `:cloud` model is not local.
-        local=is_local(selected, model),
+        # Computed, never assumed from the provider name: `stays_on_machine`
+        # knows that a `:cloud` model or an Ollama on another host is not local.
+        local=stays_on_machine(selected, model),
         sources=[
             ChatSource(
                 label=passage.label,

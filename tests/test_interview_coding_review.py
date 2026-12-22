@@ -1,6 +1,7 @@
 """Opt-in AI review of a coding solution or a whiteboard. Stub provider only."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 from pytest import MonkeyPatch
 
 from packages.interview.coding import design_prompts, problems, review
+from packages.interview.coding.contracts import Language
 from packages.interview.coding.review import (
     CodingFeedback,
     DesignFeedback,
@@ -18,6 +20,7 @@ from packages.interview.coding.scene_text import (
     EMPTY_BOARD,
     MAX_LABEL_CHARS,
     MAX_SCENE_TEXT_CHARS,
+    scene_labels,
     scene_to_text,
 )
 from packages.llm.provider import LLMError, StubProvider
@@ -467,3 +470,149 @@ def test_design_disclosure_matches_what_the_prompt_sends() -> None:
     assert set(sent) == {"prompt", "board", "notes"}
     assert set(sent["prompt"]) == {"title", "text"}
     assert review.DESIGN_SENDS[0] == "the prompt's title and text"
+
+
+# --- §2.2 on free text ----------------------------------------------------------
+
+PROTECTED = "What salary should I ask for?"
+
+
+def _labelled(text: str) -> dict[str, object]:
+    return {"elements": [*SCENE["elements"], {"id": "t9", "type": "text", "text": text}]}
+
+
+@pytest.mark.parametrize("acknowledged", [True, False])
+@pytest.mark.parametrize(
+    "kind",
+    ["design-notes", "design-label", "coding"],
+)
+async def test_protected_free_text_is_refused_before_anything_is_sent(
+    client: AsyncClient, monkeypatch: MonkeyPatch, kind: str, acknowledged: bool
+) -> None:
+    """§2.2 on every free-text field, acknowledged or not: nothing reaches a provider."""
+    stub, chosen = use_stub(monkeypatch, CODING_REPLY if kind == "coding" else DESIGN_REPLY)
+    if kind == "coding":
+        path = "/interview/coding/review"
+        payload: dict[str, object] = {
+            "problem_id": "double-number",
+            "language": "python",
+            "code": f"# {PROTECTED}\ndef double(x):\n    return x * 2\n",
+        }
+    else:
+        path = "/interview/design/review"
+        payload = {
+            "prompt_id": "design-cache",
+            "scene": _labelled(PROTECTED) if kind == "design-label" else SCENE,
+            "notes": PROTECTED if kind == "design-notes" else "Read-heavy.",
+        }
+
+    response = await client.post(
+        path, json={**payload, "provider": "kaggle", "acknowledged": acknowledged}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+    assert "§2.2" in response.json()["error"]["message"]
+    assert chosen == [] and stub.calls == []
+
+
+def _boxed(text: str) -> dict[str, list[dict[str, str]]]:
+    """A single rectangle whose label is `text`, as Excalidraw binds one."""
+    return {
+        "elements": [
+            {"id": "r1", "type": "rectangle"},
+            {"id": "t1", "type": "text", "text": text, "containerId": "r1"},
+        ]
+    }
+
+
+def _loose(text: str) -> dict[str, list[dict[str, str]]]:
+    return {"elements": [{"id": "t1", "type": "text", "text": text}]}
+
+
+@pytest.mark.parametrize(
+    "label", ["salary_expectation", "work_authorization", "employment history"]
+)
+@pytest.mark.parametrize("shape", [_boxed, _loose])
+async def test_a_standalone_protected_label_is_refused_with_no_call(
+    client: AsyncClient,
+    monkeypatch: MonkeyPatch,
+    label: str,
+    shape: Callable[[str], dict[str, list[dict[str, str]]]],
+) -> None:
+    """Each label is checked as exported, before board formatting hides it (review 193)."""
+    stub, chosen = use_stub(monkeypatch, DESIGN_REPLY)
+    scene = shape(label)
+
+    response = await client.post(
+        "/interview/design/review",
+        json={
+            "prompt_id": "design-cache",
+            "scene": scene,
+            "notes": "Read-heavy.",
+            "provider": "kaggle",
+            "acknowledged": True,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "§2.2" in response.json()["error"]["message"]
+    assert chosen == [] and stub.calls == []
+
+
+def test_scene_labels_are_the_exported_label_texts() -> None:
+    long_label = "x" * (MAX_LABEL_CHARS + 50)
+    scene = {
+        "elements": [*_boxed("  salary_expectation ")["elements"], *_loose(long_label)["elements"]]
+    }
+
+    labels = scene_labels(scene)
+
+    assert labels[0] == "salary_expectation"
+    assert labels[1] in scene_to_text(scene) and len(labels[1]) == MAX_LABEL_CHARS
+
+
+# --- §2.2 on code: prose clauses only, never identifiers (review 193) ---------
+
+SALARIES_PY = '''def total_salary(employees):
+    """Return the sum of every employee's salary."""
+    # Each record is a dict with a "salary" key; we add them up.
+    return sum(e["salary"] for e in employees)
+'''
+SALARIES_JS = """// Return the sum of every employee's salary.
+function totalSalary(employees) {
+  return employees.reduce((sum, e) => sum + e["salary"], 0);
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        ("python", "salary = 0\nfor i in range(3):\n    salary += i\n"),
+        ("python", "my_salary_i = 0\nvisa_sponsor = None\n"),
+        ("python", SALARIES_PY),
+        ("python", "# I use a loop here. Each employee has a salary.\nx = 1\n"),
+        ("javascript", "let salary = 0;\nfor (let i = 0; i < 3; i++) { salary += i; }\n"),
+        ("javascript", SALARIES_JS),
+    ],
+)
+def test_code_without_a_protected_clause_is_sent(language: Language, code: str) -> None:
+    assert review.coding_touches_protected(code, language) is False
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        ("python", "# what is my expected salary?\ndef f():\n    return 1\n"),
+        ("python", 'msg = "I need visa sponsorship"\n'),
+        ("python", 'def f():\n    """My previous employer paid me 90k."""\n'),
+        ("python", 'name = "x"\nnote = f"{name}: am I authorized to work here?"\n'),
+        ("python", "# what is my expected salary?\ndef f(:\n"),
+        ("javascript", "// what is my expected salary?\nconst x = 1;\n"),
+        ("javascript", 'const msg = "I need visa sponsorship";\n'),
+        ("javascript", "/* When did I work at Globex? */\nconst x = `ok`;\n"),
+    ],
+)
+def test_a_protected_clause_in_code_prose_is_refused(language: Language, code: str) -> None:
+    assert review.coding_touches_protected(code, language) is True
