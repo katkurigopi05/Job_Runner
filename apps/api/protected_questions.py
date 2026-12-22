@@ -183,14 +183,35 @@ def names_a_protected_topic(text: str) -> bool:
 #: above. These phrasings name an offer the owner holds, in any voice: no
 #: posting is asked about as "my offer", "the Globex offer letter" or
 #: "comparing offers".
+_POSTING_SUBJECT = (
+    r"(?:postings?|roles?|jobs?|positions?|listings?|match(?:es)?|"
+    r"compan(?:y|ies)|employers?|firms?|teams?|startups?|orgs?|"
+    r"organi[sz]ations?|openings?)\b"
+)
+
 _OFFER_ANY_VOICE = re.compile(
     r"\b(?:job offers?|offer letters?|competing offers?|counter ?offers?|offer packages?)\b"
     r"|\bcompar\w* (?:\w+ ){0,4}offers\b"
-    r"|\b(?:take|accept|decline|reject|negotiat\w*|sign|weigh|choose|pick) "
-    r"(?:(?:the|an|this|that|my|our|their) )?(?:\w+ )?offers?\b"
+    r"|\b(?:take|accept|decline|reject|negotiat\w*|sign|weigh|choose|pick|"
+    r"review|summari[sz]e|evaluat\w*|assess|analy[sz]e|rank|rate|explain|describe|counter|"
+    r"break down) "
+    r"(?:(?:the|an|this|that|my|our|their) )?(?:\w+ ){0,2}offers?\b"
+    r"|\b(?:is|was|are|were) (?:the|this|that|my|our|their) offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    rf"|\b(?:the|this|that|my|our|their) (?:(?!{_POSTING_SUBJECT})\w+ ){{1,2}}offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    r"|\boffer(?:ed|ing|s)? (?:to )?(?:me|us)\b"
     r"|\b(?:which|whose) offer\b"
     r"|\b\w+'s offer\b"
     r"|\b(?:an|the|my|our|their|two|both|any) offers? from\b"
+)
+
+_COMP_PACKAGE = re.compile(
+    r"\b(?:compensation|comp|pay|salary|equity|rsu|stock|signing|sign[- ]?on) packages?\b"
+)
+_OWNER_RECEIPT = re.compile(
+    r"\b(?:i|i'm|im|my|mine|me|myself|we|we're|our|ours|us|ourselves|"
+    r"sent|gave|offered|extended)\b"
 )
 
 #: Only with the owner speaking ("I", "my", "we"): "the offer" alone could be a
@@ -210,6 +231,8 @@ def asks_about_an_offer(question: str) -> bool:
     """Whether the message asks about an offer the owner holds. Linear in its length."""
     text = " ".join(question.lower().split())
     if _OFFER_ANY_VOICE.search(text):
+        return True
+    if _COMP_PACKAGE.search(text) and _OWNER_RECEIPT.search(text):
         return True
     return bool(_FIRST_PERSON.search(text)) and _OFFER_FIRST_PERSON.search(text) is not None
 
