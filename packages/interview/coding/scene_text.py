@@ -149,3 +149,13 @@ def scene_to_text(scene: Mapping[str, Any]) -> str:
     if connections:
         lines += ["Connections:", *connections]
     return _capped(lines) if lines else EMPTY_BOARD
+
+
+def scene_labels(scene: Mapping[str, Any]) -> list[str]:
+    """Every label's text exactly as `scene_to_text` exports it, before formatting.
+
+    §2.2 reads these one by one: a protected label alone ("salary_expectation")
+    is a field name, and the quotes and bullets around it hide that.
+    """
+    labels, loose = _labels(_live_elements(scene))
+    return [*labels.values(), *loose]

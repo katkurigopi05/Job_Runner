@@ -30,7 +30,7 @@ from packages.interview.coding.contracts import (
     Language,
     Problem,
 )
-from packages.interview.coding.scene_text import scene_to_text
+from packages.interview.coding.scene_text import scene_labels, scene_to_text
 from packages.interview.live.contracts import RemoteDisclosure
 from packages.llm.provider import LLMError, LLMProvider
 from packages.llm.structured import complete_structured
@@ -222,8 +222,18 @@ def coding_touches_protected(code: str) -> bool:
 
 
 def design_touches_protected(scene: dict[str, Any], notes: str) -> bool:
-    """§2.2 on the design notes and the board's labels, exactly as they would be sent."""
-    return is_refused(notes) or is_refused(scene_to_text(scene))
+    """§2.2 on the design notes and the board's labels, exactly as they would be sent.
+
+    Each label is read alone first, as exported but before board formatting:
+    a standalone `salary_expectation` is a protected field, and inside
+    `- "salary_expectation"` it no longer reads as one (review 193). The board
+    as a whole is still read too, for a question split across labels.
+    """
+    return (
+        is_refused(notes)
+        or any(is_refused(label) for label in scene_labels(scene))
+        or is_refused(scene_to_text(scene))
+    )
 
 
 def review_provider(name: ReviewProviderName) -> LLMProvider:
