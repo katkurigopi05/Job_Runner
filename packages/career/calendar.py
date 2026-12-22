@@ -27,7 +27,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
-from dateutil.rrule import rrule, rrulestr
+from dateutil.rrule import rrule, rrulestr  # type: ignore[import-untyped]  # no stubs installed
 from icalendar import Calendar
 
 from packages.career.contracts import (
@@ -142,14 +142,14 @@ def _whole_day(value: date | datetime) -> timedelta:
 
 def _duration(component: Any, start: date | datetime) -> timedelta | None:
     if component.get("DTEND") is not None:
-        end = component.decoded("DTEND")
+        end: object = component.decoded("DTEND")
         if isinstance(start, datetime) and isinstance(end, datetime):
             return to_pt(end) - to_pt(start)
-        if not isinstance(start, datetime) and not isinstance(end, datetime):
-            return end - start
+        if not isinstance(start, datetime) and isinstance(end, date):
+            return None if isinstance(end, datetime) else end - start
         return None
     if component.get("DURATION") is not None:
-        duration = component.decoded("DURATION")
+        duration: object = component.decoded("DURATION")
         return duration if isinstance(duration, timedelta) else None
     return None
 
@@ -172,22 +172,34 @@ def _starts(component: Any, start: datetime, lo: datetime, hi: datetime) -> Iter
 
 
 def _occurrence(
-    uid: str, summary: str, location: str | None, start: datetime, length: timedelta | None,
+    uid: str,
+    summary: str,
+    location: str | None,
+    start: datetime,
+    length: timedelta | None,
     all_day: bool,
 ) -> ParsedEvent:
     if all_day:
         day = start.astimezone(PT).date()
         days = max(1, length.days) if length else 1
         return ParsedEvent(
-            uid=uid, summary=summary, location=location,
+            uid=uid,
+            summary=summary,
+            location=location,
             starts_at=pt_midnight(day).astimezone(UTC),
             ends_at=pt_midnight(day + timedelta(days=days)).astimezone(UTC),
-            all_day=True, all_day_date=day,
+            all_day=True,
+            all_day_date=day,
         )
     end = (start + length).astimezone(UTC) if length is not None else None
     return ParsedEvent(
-        uid=uid, summary=summary, location=location,
-        starts_at=start.astimezone(UTC), ends_at=end, all_day=False, all_day_date=None,
+        uid=uid,
+        summary=summary,
+        location=location,
+        starts_at=start.astimezone(UTC),
+        ends_at=end,
+        all_day=False,
+        all_day_date=None,
     )
 
 
@@ -296,9 +308,7 @@ def seconds_until_refresh(state: SourceState, now: datetime) -> int:
     return max(0, int(CALENDAR_MIN_REFRESH_S - waited))
 
 
-def record_attempt(
-    vault: Vault, now: datetime, *, ok: bool, error: str | None = None
-) -> None:
+def record_attempt(vault: Vault, now: datetime, *, ok: bool, error: str | None = None) -> None:
     stored = vault.get(SOURCE_REF)
     updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
     if ok:

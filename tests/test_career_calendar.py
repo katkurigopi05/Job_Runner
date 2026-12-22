@@ -2,6 +2,7 @@
 
 import re
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -17,7 +18,9 @@ PT = ZoneInfo("America/Los_Angeles")
 
 def ics(*events: str) -> bytes:
     body = "".join(f"BEGIN:VEVENT\r\n{e.strip()}\r\nEND:VEVENT\r\n" for e in events)
-    return f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\n{body}END:VCALENDAR\r\n".encode()
+    return (
+        f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\n{body}END:VCALENDAR\r\n".encode()
+    )
 
 
 def ev(*lines: str) -> str:
@@ -39,16 +42,24 @@ def test_weekly_ten_am_stays_ten_am_across_dst_change(
     now: datetime, first: str, change_day: date
 ) -> None:
     # Arrange: a weekly 10:00 PT meeting on the day of the change (both are Sundays).
-    data = ics(ev("UID:weekly", "SUMMARY:Standup", f"DTSTART;TZID=America/Los_Angeles:{first}",
-                  "DTEND;TZID=America/Los_Angeles:" + first[:9] + "103000", "RRULE:FREQ=DAILY"))
+    data = ics(
+        ev(
+            "UID:weekly",
+            "SUMMARY:Standup",
+            f"DTSTART;TZID=America/Los_Angeles:{first}",
+            "DTEND;TZID=America/Los_Angeles:" + first[:9] + "103000",
+            "RRULE:FREQ=DAILY",
+        )
+    )
 
     # Act
     events = cal.parse_ics(data, now)
 
     # Assert: every occurrence is 10:00-10:30 PT, the offset flips on the change day.
     assert all((local(e).hour, local(e).minute) == (10, 0) for e in events)
-    assert all(e.ends_at is not None and e.ends_at - e.starts_at == timedelta(minutes=30)
-               for e in events)
+    assert all(
+        e.ends_at is not None and e.ends_at - e.starts_at == timedelta(minutes=30) for e in events
+    )
     on_day = next(e for e in events if local(e).date() == change_day)
     before = next(e for e in events if local(e).date() == change_day - timedelta(days=1))
     assert on_day.starts_at.utcoffset() == timedelta(0)  # stored as UTC
@@ -71,8 +82,9 @@ def test_zoned_time_is_that_instant() -> None:
 
 def test_all_day_event_stays_its_pacific_date() -> None:
     # 2027-03-20 00:00 PT is 07:00 UTC; a naive UTC reading would show the 19th.
-    data = ics(ev("UID:a", "SUMMARY:Offsite", "DTSTART;VALUE=DATE:20270320",
-                  "DTEND;VALUE=DATE:20270322"))
+    data = ics(
+        ev("UID:a", "SUMMARY:Offsite", "DTSTART;VALUE=DATE:20270320", "DTEND;VALUE=DATE:20270322")
+    )
     [event] = cal.parse_ics(data, datetime(2027, 3, 10, tzinfo=UTC))
     assert event.all_day and event.all_day_date == date(2027, 3, 20)
     assert local(event) == datetime(2027, 3, 20, tzinfo=PT)
@@ -87,8 +99,14 @@ def test_all_day_on_dst_change_day_is_not_shifted() -> None:
 
 
 def test_window_is_sixty_days_from_today_in_pacific() -> None:
-    data = ics(ev("UID:w", "SUMMARY:Gym", "DTSTART;TZID=America/Los_Angeles:20270101T070000",
-                  "RRULE:FREQ=DAILY"))
+    data = ics(
+        ev(
+            "UID:w",
+            "SUMMARY:Gym",
+            "DTSTART;TZID=America/Los_Angeles:20270101T070000",
+            "RRULE:FREQ=DAILY",
+        )
+    )
     # 2027-01-10 03:00 UTC is still 2027-01-09 in PT.
     events = cal.parse_ics(data, datetime(2027, 1, 10, 3, tzinfo=UTC))
     days = [local(e).date() for e in events]
@@ -99,25 +117,50 @@ def test_window_is_sixty_days_from_today_in_pacific() -> None:
 
 def test_exdate_until_and_override_are_honoured() -> None:
     data = ics(
-        ev("UID:r", "SUMMARY:Sync", "DTSTART;TZID=America/Los_Angeles:20270301T090000",
-           "RRULE:FREQ=WEEKLY;UNTIL=20270330T000000Z",
-           "EXDATE;TZID=America/Los_Angeles:20270308T090000"),
-        ev("UID:r", "SUMMARY:Sync (moved)", "RECURRENCE-ID;TZID=America/Los_Angeles:20270315T090000",
-           "DTSTART;TZID=America/Los_Angeles:20270315T140000"),
+        ev(
+            "UID:r",
+            "SUMMARY:Sync",
+            "DTSTART;TZID=America/Los_Angeles:20270301T090000",
+            "RRULE:FREQ=WEEKLY;UNTIL=20270330T000000Z",
+            "EXDATE;TZID=America/Los_Angeles:20270308T090000",
+        ),
+        ev(
+            "UID:r",
+            "SUMMARY:Sync (moved)",
+            "RECURRENCE-ID;TZID=America/Los_Angeles:20270315T090000",
+            "DTSTART;TZID=America/Los_Angeles:20270315T140000",
+        ),
     )
     events = cal.parse_ics(data, datetime(2027, 2, 28, tzinfo=UTC))
     assert [(local(e).day, local(e).hour, e.summary) for e in events] == [
-        (1, 9, "Sync"), (15, 14, "Sync (moved)"), (22, 9, "Sync"), (29, 9, "Sync"),
+        (1, 9, "Sync"),
+        (15, 14, "Sync (moved)"),
+        (22, 9, "Sync"),
+        (29, 9, "Sync"),
     ]
 
 
 def test_descriptions_and_attendees_are_not_kept() -> None:
-    data = ics(ev("UID:p", "SUMMARY:Interview with Acme", "LOCATION:Zoom",
-                  "DESCRIPTION:secret dial-in 12345", "ATTENDEE:mailto:recruiter@acme.test",
-                  "DTSTART:20270320T170000Z"))
+    data = ics(
+        ev(
+            "UID:p",
+            "SUMMARY:Interview with Acme",
+            "LOCATION:Zoom",
+            "DESCRIPTION:secret dial-in 12345",
+            "ATTENDEE:mailto:recruiter@acme.test",
+            "DTSTART:20270320T170000Z",
+        )
+    )
     [event] = cal.parse_ics(data, datetime(2027, 3, 10, tzinfo=UTC))
-    assert set(vars(event)) == {"uid", "summary", "location", "starts_at", "ends_at", "all_day",
-                                "all_day_date"}
+    assert set(vars(event)) == {
+        "uid",
+        "summary",
+        "location",
+        "starts_at",
+        "ends_at",
+        "all_day",
+        "all_day_date",
+    }
     assert "secret" not in repr(event) and "recruiter" not in repr(event)
     assert event.location == "Zoom"
 
@@ -141,7 +184,7 @@ def test_suggestion_prefers_the_longest_whole_word_company() -> None:
 def test_fetcher_has_no_write_method() -> None:
     public = {name for name in dir(cal.IcalFetcher) if not name.startswith("_")}
     assert public == {"fetch"}
-    source = open(cal.__file__, encoding="utf-8").read()
+    source = Path(cal.__file__).read_text(encoding="utf-8")
     assert set(re.findall(r"client\.(\w+)\(", source)) == {"stream"}
     assert re.findall(r'client\.stream\("(\w+)"', source) == ["GET"]
     for verb in ('"POST"', '"PUT"', '"PATCH"', '"DELETE"'):
@@ -162,7 +205,9 @@ async def test_fetch_errors_never_name_the_address() -> None:
     with pytest.raises(cal.CalendarFetchError, match="HTTP 404"):
         await fetcher.fetch(secret)
 
-    big = cal.IcalFetcher(httpx.MockTransport(lambda r: httpx.Response(200, content=b"x" * (MAX_ICS_BYTES + 1))))
+    big = cal.IcalFetcher(
+        httpx.MockTransport(lambda r: httpx.Response(200, content=b"x" * (MAX_ICS_BYTES + 1)))
+    )
     with pytest.raises(cal.CalendarFetchError, match="2 MB"):
         await big.fetch(secret)
 
@@ -178,7 +223,9 @@ def test_source_state_lives_in_the_vault(tmp_path) -> None:
 
     state = cal.read_state(vault)
     assert state.configured and state.last_refreshed_at == now and state.last_error is None
-    assert cal.seconds_until_refresh(state, now + timedelta(seconds=60)) == CALENDAR_MIN_REFRESH_S - 60
+    assert (
+        cal.seconds_until_refresh(state, now + timedelta(seconds=60)) == CALENDAR_MIN_REFRESH_S - 60
+    )
     assert b"abc123" not in next((tmp_path / "vault").iterdir()).read_bytes()
 
     cal.record_attempt(vault, now + timedelta(hours=1), ok=False, error="HTTP 500")
