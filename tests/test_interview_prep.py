@@ -635,6 +635,15 @@ def test_benchmark_queue_company_holdout_and_shadow_reranker_comparison() -> Non
     assert result["disagreements"]
 
 
+def test_load_review_queue_does_not_write_file_when_absent(tmp_path) -> None:
+    from packages.interview.benchmark import load_review_queue
+
+    missing = tmp_path / "sub" / "queue.json"
+    queue = load_review_queue(missing)
+    assert len(queue) == 100
+    assert not missing.exists()
+
+
 async def test_mock_starts_from_selected_focus_and_saves_two_judgments(
     client, worker_session, monkeypatch
 ) -> None:
