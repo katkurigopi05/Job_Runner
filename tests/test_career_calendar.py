@@ -1,5 +1,6 @@
 """Calendar parsing in Pacific Time (contract §D): no DB, no network."""
 
+import asyncio
 import logging
 import re
 from datetime import UTC, date, datetime, timedelta
@@ -316,3 +317,38 @@ def test_save_url_preserves_refresh_cooldown(tmp_path) -> None:
     new_state = cal.read_state(vault)
     assert new_state.last_attempt_at == now
     assert cal.seconds_until_refresh(new_state, now + timedelta(seconds=60)) > 0
+
+
+async def test_fetch_silences_only_its_own_http_logs(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "https://calendar.example/private-overlap-token/basic.ics"
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    levels_before = {n: logging.getLogger(n).level for n in ("httpx", "httpcore")}
+    levels_during: dict[str, int] = {}
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        logging.getLogger("httpcore.http11").debug("request=%r", request.url)
+        entered.set()
+        await release.wait()
+        logging.getLogger("httpx").info("HTTP Request: GET %s", request.url)
+        return httpx.Response(200, content=ics(ev("UID:o", "DTSTART:20270320T170000Z")))
+
+    async def unrelated() -> None:
+        await entered.wait()
+        levels_during.update({n: logging.getLogger(n).level for n in levels_before})
+        logging.getLogger("httpx").info("HTTP Request: GET https://other.example/during")
+        logging.getLogger("httpcore.http11").debug("other.example/during-debug")
+        release.set()
+
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger("httpx").info("HTTP Request: GET https://other.example/before")
+        fetch = asyncio.create_task(cal.IcalFetcher(httpx.MockTransport(slow)).fetch(secret))
+        await asyncio.wait_for(asyncio.gather(fetch, asyncio.create_task(unrelated())), 2.0)
+        logging.getLogger("httpx").info("HTTP Request: GET https://other.example/after")
+
+    logged = caplog.text
+    for marker in ("other.example/before", "other.example/during", "other.example/after"):
+        assert marker in logged
+    assert "other.example/during-debug" in logged
+    assert "private-overlap-token" not in logged
+    assert levels_during == levels_before

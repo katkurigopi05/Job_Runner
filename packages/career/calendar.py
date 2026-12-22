@@ -381,8 +381,6 @@ def stored_url(vault: Vault) -> str:
 
 _IN_CALENDAR_FETCH: ContextVar[bool] = ContextVar("_in_calendar_fetch", default=False)
 _HTTP_LOG_LOCK = threading.Lock()
-_ACTIVE_FETCHES = 0
-_SAVED_LOG_LEVELS: dict[str, int] = {}
 _HTTP_LOGGERS = (
     "httpx",
     "httpcore",
@@ -395,6 +393,8 @@ _HTTP_LOGGERS = (
 
 
 class _SilenceCalendarHttpFilter(logging.Filter):
+    """Drops httpx/httpcore records only in the context of a calendar fetch."""
+
     def filter(self, record: logging.LogRecord) -> bool:
         return not _IN_CALENDAR_FETCH.get()
 
@@ -402,39 +402,31 @@ class _SilenceCalendarHttpFilter(logging.Filter):
 _CALENDAR_HTTP_FILTER = _SilenceCalendarHttpFilter()
 
 
-@contextmanager
-def _silence_http_logging() -> Iterator[None]:
-    """Suppress httpx/httpcore logs during a calendar fetch so the private URL never logs."""
-    global _ACTIVE_FETCHES
-    token = _IN_CALENDAR_FETCH.set(True)
+def _install_http_filter() -> None:
+    """Attach the filter to every httpx/httpcore logger; levels are never touched."""
     with _HTTP_LOG_LOCK:
-        for name in _HTTP_LOGGERS:
+        names = set(_HTTP_LOGGERS) | {
+            name
+            for name, candidate in list(logging.root.manager.loggerDict.items())
+            if isinstance(candidate, logging.Logger) and name.startswith(("httpx.", "httpcore."))
+        }
+        for name in names:
             logger = logging.getLogger(name)
             if _CALENDAR_HTTP_FILTER not in logger.filters:
                 logger.addFilter(_CALENDAR_HTTP_FILTER)
-        for name, candidate in list(logging.root.manager.loggerDict.items()):
-            if (
-                isinstance(candidate, logging.Logger)
-                and (name == "httpcore" or name.startswith("httpcore."))
-                and _CALENDAR_HTTP_FILTER not in candidate.filters
-            ):
-                candidate.addFilter(_CALENDAR_HTTP_FILTER)
-        if _ACTIVE_FETCHES == 0:
-            for name in ("httpx", "httpcore"):
-                logger = logging.getLogger(name)
-                _SAVED_LOG_LEVELS[name] = logger.level
-                if logger.level == logging.NOTSET or logger.level < logging.WARNING:
-                    logger.setLevel(logging.WARNING)
-        _ACTIVE_FETCHES += 1
+
+
+@contextmanager
+def _silence_http_logging() -> Iterator[None]:
+    """Suppress this task's httpx/httpcore logs so the private URL never logs.
+
+    The flag is a ContextVar, so requests running alongside keep their logs.
+    """
+    _install_http_filter()
+    token = _IN_CALENDAR_FETCH.set(True)
     try:
         yield
     finally:
-        with _HTTP_LOG_LOCK:
-            _ACTIVE_FETCHES -= 1
-            if _ACTIVE_FETCHES == 0:
-                for name, previous in _SAVED_LOG_LEVELS.items():
-                    logging.getLogger(name).setLevel(previous)
-                _SAVED_LOG_LEVELS.clear()
         _IN_CALENDAR_FETCH.reset(token)
 
 
