@@ -20,6 +20,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from time import monotonic
 from typing import Any, Literal, TypeVar
 from uuid import UUID, uuid4
 
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from websockets.asyncio.client import connect as WebSocketConnect
 from websockets.exceptions import InvalidStatus
 
+from packages.llm import timing
 from packages.llm.audit import record
 from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
 from packages.llm.prompts import identify
@@ -500,6 +502,7 @@ class KaggleProvider:
             )
         )
         record(self.name, system, user, model=self.model, task=self._audit_task)
+        started = monotonic()
         result = (
             await self._complete_with_agents(payload)
             if health.agent_slots
@@ -507,6 +510,7 @@ class KaggleProvider:
                 f"{self._helper}({payload!r})", timeout=self.REQUEST_TIMEOUT_S
             )
         )
+        finished = monotonic()
         if result.get("model") != self.model:
             raise LLMError("The Kaggle model changed during this request. Check the connection.")
         if result.get("status") == "too_long":
@@ -535,6 +539,16 @@ class KaggleProvider:
                 )
                 if type(result.get(name)) is int and result[name] >= 0
             }
+        )
+        # The helper answers whole, never streamed: time to first token is unknown.
+        timing.note_kaggle(
+            self.last_usage,
+            started=started,
+            first_token_at=None,
+            finished=finished,
+            model=self.model,
+            user=user,
+            context_limit=CONTEXT_TOKENS[self.model],
         )
         return text.strip()
 

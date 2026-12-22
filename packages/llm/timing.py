@@ -29,6 +29,7 @@ Counts, durations and that digest. Nothing of the prompt or the answer (§10).
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,10 +79,18 @@ class CallTiming:
     event_version: int = 1
     trace_id: str | None = None
     task_id: str | None = None
+    #: From sending the request to the first streamed chunk, measured here.
+    #: None for a reply that was not streamed, and on lines written before it.
+    first_token_ms: float | None = None
 
     @property
     def before_first_token_ms(self) -> float | None:
-        """Loading the model, if it had to, plus reading the prompt."""
+        """Loading the model, if it had to, plus reading the prompt.
+
+        For a remote provider, what was measured here up to the first chunk.
+        """
+        if self.first_token_ms is not None:
+            return self.first_token_ms
         if self.prompt_ms is None:
             return None
         return (self.load_ms or 0.0) + self.prompt_ms
@@ -153,6 +162,55 @@ def from_ollama(
     )
 
 
+def _seconds_to_ms(start: float, end: float) -> float:
+    return max(0.0, end - start) * _MS_PER_S
+
+
+def from_kaggle(
+    usage: Mapping[str, int],
+    *,
+    started: float,
+    first_token_at: float | None,
+    finished: float,
+    model: str | None,
+    user: str,
+    context_limit: int | None,
+) -> CallTiming:
+    """A Kaggle reply's counts with the durations measured on this machine.
+
+    `started`, `first_token_at` and `finished` are `time.monotonic()` readings.
+    `first_token_at` is the first streamed chunk; None when the reply was not
+    streamed, and then the time to first token is unknown, not the whole call.
+    The answer rate is read over the streamed part, or over the kernel's own
+    `generation_ms` when it sent one; otherwise it is unknown.
+    """
+    answer_tokens = _number(usage.get("completion_tokens"))
+    if first_token_at is not None:
+        answer_ms: float | None = _seconds_to_ms(first_token_at, finished)
+    else:
+        generation_ms = _number(usage.get("generation_ms"))
+        answer_ms = None if generation_ms is None else float(generation_ms)
+    return CallTiming(
+        at=datetime.now(UTC).isoformat(),
+        provider="kaggle",
+        model=model,
+        user_sha256=audit.digest_of(user),
+        prompt_tokens=_number(usage.get("prompt_tokens")),
+        answer_tokens=answer_tokens,
+        load_ms=None,
+        prompt_ms=None,
+        answer_ms=answer_ms,
+        total_ms=_seconds_to_ms(started, finished),
+        context_limit=context_limit,
+        event_version=audit.CURRENT_EVENT_VERSION,
+        trace_id=current_trace_id(),
+        task_id=current_task_id(),
+        first_token_ms=(
+            None if first_token_at is None else _seconds_to_ms(started, first_token_at)
+        ),
+    )
+
+
 def note(
     payload: dict[str, Any],
     *,
@@ -161,15 +219,46 @@ def note(
     user: str,
     context_limit: int | None,
 ) -> CallTiming | None:
-    """Keep a reply's measurements and say so if the context was full.
+    """Keep an Ollama reply's measurements and say so if the context was full."""
+    return _keep(
+        lambda: from_ollama(
+            payload, provider=provider, model=model, user=user, context_limit=context_limit
+        )
+    )
+
+
+def note_kaggle(
+    usage: Mapping[str, int],
+    *,
+    started: float,
+    first_token_at: float | None,
+    finished: float,
+    model: str | None,
+    user: str,
+    context_limit: int | None,
+) -> CallTiming | None:
+    """Keep a Kaggle reply's measurements; see `from_kaggle`."""
+    return _keep(
+        lambda: from_kaggle(
+            usage,
+            started=started,
+            first_token_at=first_token_at,
+            finished=finished,
+            model=model,
+            user=user,
+            context_limit=context_limit,
+        )
+    )
+
+
+def _keep(build: Callable[[], CallTiming | None]) -> CallTiming | None:
+    """Write one call's line and log it.
 
     Never raises. The answer has already arrived, and a line that cannot be
     written must not turn it into a failed call.
     """
     try:
-        kept = from_ollama(
-            payload, provider=provider, model=model, user=user, context_limit=context_limit
-        )
+        kept = build()
         if kept is None:
             return None
         _append(kept)
@@ -186,6 +275,7 @@ def note(
         answer_tokens=kept.answer_tokens,
         before_first_token_ms=kept.before_first_token_ms,
         answer_ms=kept.answer_ms,
+        answer_tokens_per_second=kept.answer_tokens_per_second,
         trace_id=kept.trace_id,
         task_id=kept.task_id,
     )
