@@ -47,6 +47,7 @@ def upgrade() -> None:
         sa.Column("pto_days", sa.Integer()),
         sa.Column("start_date", sa.Date()),
         sa.Column("deadline", sa.Date()),
+        sa.Column("deadline_reminded_at", sa.DateTime(timezone=True)),
         sa.Column("notes", sa.Text(), server_default="", nullable=False),
         sa.Column("scores", postgresql.JSONB(), server_default="{}", nullable=False),
         _created(),
