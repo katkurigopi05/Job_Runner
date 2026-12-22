@@ -970,9 +970,7 @@ async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
     )
     monkeypatch.setattr(crawl_job, "build_fetcher", lambda *a, **k: fetcher)
 
-    cycle = asyncio.create_task(
-        crawl_job.handle_crawl(worker_session, claimed)
-    )
+    cycle = asyncio.create_task(crawl_job.handle_crawl(worker_session, claimed))
     try:
         await asyncio.wait_for(beta_started.wait(), timeout=5)
         async with committing_sessionmaker() as other:
@@ -1195,6 +1193,90 @@ async def test_first_company_raising_preserves_run_row_and_continues(
         assert stored.postings_new == 1
         postings = list((await check.scalars(select(Posting))).all())
         assert len(postings) == 1
+
+
+async def test_raising_new_company_keeps_one_failed_attempt(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    from packages.core.models import Company, CompanyCrawlState, Posting
+    from packages.crawler.runs import start_run, state_recorder
+
+    seed = CompanySeed(name="Alpha", slug="alpha")
+    fetcher = PoliteFetcher(
+        transport=_board_transport({"jobs": [_job(1, title="Role")]}),
+        rate_limiter=limiter(),
+        record_metrics=False,
+    )
+    run = await start_run(worker_session, trigger="manual", companies_total=1)
+    run_id = run.id
+    record = state_recorder(worker_session, run)
+    rolled_back_id: uuid.UUID | None = None
+
+    async def fail_after_write(company: Company | None, result: CompanyResult) -> None:
+        nonlocal rolled_back_id
+        if result.fetched:
+            assert company is not None
+            rolled_back_id = company.id
+            await record(company, result)
+            await worker_session.flush()
+            raise RuntimeError("poll transaction failed")
+        await record(company, result)
+
+    report = await crawl_all(
+        worker_session, [seed], fetcher, on_result=fail_after_write, commit_each=True
+    )
+
+    assert report.failed == ["Alpha"]
+    assert rolled_back_id is not None
+    async with committing_sessionmaker() as check:
+        company = (await check.scalars(select(Company))).one()
+        assert company.id != rolled_back_id
+        assert company.last_polled_at is None
+        assert company.board_hash is None
+        assert (await check.scalars(select(Posting))).all() == []
+        state = (await check.scalars(select(CompanyCrawlState))).one()
+        assert state.company_id == company.id
+        assert state.last_status == "error"
+        assert state.consecutive_failures == 1
+        assert state.last_success_at is None
+        assert state.last_run_id == run_id
+
+
+async def test_crawl_all_recreates_missing_company_after_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    from packages.core.models import Company
+    from packages.crawler import crawl as crawl_mod
+
+    session = AsyncMock(spec=AsyncSession)
+    session.in_transaction = Mock(return_value=False)
+    session.scalar.return_value = None
+    seed = CompanySeed(name="Alpha", slug="alpha")
+    fetcher = PoliteFetcher(rate_limiter=limiter(), record_metrics=False)
+    monkeypatch.setattr(
+        crawl_mod, "crawl_company", AsyncMock(side_effect=RuntimeError("poll failed"))
+    )
+
+    async def record(company: Company | None, result: CompanyResult) -> None:
+        session.rollback.assert_awaited_once()
+        session.commit.assert_not_awaited()
+
+    on_result = AsyncMock(side_effect=record)
+    report = await crawl_all(session, [seed], fetcher, on_result=on_result, commit_each=True)
+
+    on_result.assert_awaited_once()
+    assert on_result.await_args is not None
+    company, result = on_result.await_args.args
+    assert isinstance(company, Company)
+    assert company.name == "Alpha"
+    assert company.slug == "alpha"
+    session.add.assert_called_once_with(company)
+    assert result is report.results[0]
+    assert report.failed == ["Alpha"]
+    session.commit.assert_awaited_once()
 
 
 async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(

@@ -423,9 +423,10 @@ async def lock_claim(session: AsyncSession, claimed: ClaimedTask) -> None:
     predicates = _claim_predicates(claimed)
     task = select(QueueTask.id).where(QueueTask.id == claimed.task_id)
     # Check the lease after obtaining the row lock, which can wait.
-    if await session.scalar(task.with_for_update()) is None or await session.scalar(
-        select(QueueTask.id).where(*predicates)
-    ) is None:
+    if (
+        await session.scalar(task.with_for_update()) is None
+        or await session.scalar(select(QueueTask.id).where(*predicates)) is None
+    ):
         raise ClaimOwnershipLost(str(claimed.task_id))
 
 

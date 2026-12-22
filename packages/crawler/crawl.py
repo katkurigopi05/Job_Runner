@@ -1294,6 +1294,9 @@ async def _record_company_failure(
         return
     try:
         company = await session.scalar(select(Company).where(Company.name == seed.name))
+        if company is None and extractor_for(seed.ats) is not None:
+            # The failed poll may have inserted the company before rolling back.
+            company = await upsert_company(session, seed)
         await on_result(company, result)
         if before_commit is not None:
             await before_commit()
@@ -1365,7 +1368,12 @@ async def crawl_all(
     for seed in seeds:
         if commit_each:
             result = await _crawl_one(
-                session, seed, fetcher, force=force, on_result=on_result, before_commit=before_commit
+                session,
+                seed,
+                fetcher,
+                force=force,
+                on_result=on_result,
+                before_commit=before_commit,
             )
         else:
             result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
