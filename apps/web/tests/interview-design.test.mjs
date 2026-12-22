@@ -110,6 +110,17 @@ describe("fingerprints and limits", () => {
     assert.notEqual(draftFingerprint(a, "notes"), draftFingerprint(a, "notes updated"));
   });
 
+  test("treats an absent, null or empty list on a shape as the same (Excalidraw restore)", () => {
+    const shape = { id: "r1", type: "rectangle", x: 0, y: 0, width: 10, height: 10 };
+    const saved = { elements: [{ ...shape, boundElements: null, groupIds: [] }], appState: {} };
+    const restored = { elements: [{ ...shape, boundElements: [], groupIds: [] }], appState: {} };
+    const bare = { elements: [{ ...shape }], appState: {} };
+    const bound = { elements: [{ ...shape, boundElements: [{ id: "t1", type: "text" }] }], appState: {} };
+    assert.equal(sceneFingerprint(saved), sceneFingerprint(restored));
+    assert.equal(sceneFingerprint(saved), sceneFingerprint(bare));
+    assert.notEqual(sceneFingerprint(saved), sceneFingerprint(bound));
+  });
+
   test("enforces the 2 MiB scene byte cap", () => {
     const small = { elements: [{ id: "1" }], appState: {} };
     assert.equal(isSceneWithinLimit(small), true);

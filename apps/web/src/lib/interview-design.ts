@@ -224,6 +224,12 @@ function canonicalizeForFingerprint(
       if (entry === undefined) {
         continue;
       }
+      // On a shape, "none" has three spellings that Excalidraw swaps on restore
+      // (`boundElements: null` comes back as `[]`), so absent, null and an empty
+      // list compare equal. Seen only in the production build, on CI first.
+      if (stripVolatileKeys && (entry === null || (Array.isArray(entry) && entry.length === 0))) {
+        continue;
+      }
       out[key] = canonicalizeForFingerprint(entry, seen, false);
     }
     return out;
