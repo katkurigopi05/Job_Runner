@@ -921,6 +921,36 @@ All requests go through PoliteFetcher, with no new shared-host exception.
 `tests/test_oracle_reader.py` and `tests/fixtures/oracle/README.md` contain the
 recorded public proof; the tests run in gate 5. Applying remains unsupported.
 
+## Paylocity public reader (2026-12-21)
+
+career-ops' registry names Paylocity boards, and the career-ops Map showed
+US postings on them that Jobrunner never saw. A board is
+`recruiting.paylocity.com/Recruiting/Jobs/All/<GUID>`: one page carries the
+whole list as `window.pageData.Jobs` (no paging, no description), and each
+job's page, `/Recruiting/Jobs/Details/<id>`, carries a schema.org JobPosting.
+
+- **Found from a link, never guessed.** The id is a GUID. A job link names
+  no board, so `job_systems` still names Paylocity for a careers page that
+  carries only job links; a board link is read.
+- **An id that is no one's board** redirects to `/Recruiting/Jobs/JobNotFound`
+  (200, no `pageData`). The page is refused, never read as an empty board.
+- **One host for every board**, not in `SHARED_API_HOSTS`: the 5 s floor of
+  §2.6 holds across all Paylocity boards. `robots.txt` is a 404 (allowed).
+- **Place:** the displayed `LocationName` plus the recorded country, because
+  one recorded structured city was misspelt beneath a correct display name.
+  `IsRemote` writes "Remote (...)"; a board told not to show a place gives
+  none; internal postings are left out.
+- Descriptions use `details.hydrate`, five job pages a crawl, and a bad job
+  page leaves its posting pending (`strict=False`, as Breezy).
+
+Not added to `backfill.READERS`: §2.6's backfill amendment names Workday,
+Rippling and Breezy. `tests/test_paylocity_reader.py`, in gate 5. Applying
+remains unsupported.
+
+SmartRecruiters was looked at the same day and not built:
+`api.smartrecruiters.com/robots.txt` disallows every agent but LinkedInBot,
+and its careers pages build their lists from that API in the browser.
+
 ## Companies that match the owner's projects are crawled first (2026-11-19)
 
 `runs.due_companies` orders due companies by how many of their open jobs directly require a
