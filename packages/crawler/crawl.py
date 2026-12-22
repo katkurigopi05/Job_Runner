@@ -1287,23 +1287,15 @@ async def _record_company_failure(
     seed: CompanySeed,
     result: CompanyResult,
     on_result: ResultHook | None,
-    *,
-    commit_each: bool,
 ) -> None:
     if on_result is None:
         return
     try:
-        if commit_each:
-            company = await session.scalar(select(Company).where(Company.name == seed.name))
-            await on_result(company, result)
-            await session.commit()
-        else:
-            async with session.begin_nested():
-                company = await session.scalar(select(Company).where(Company.name == seed.name))
-                await on_result(company, result)
+        company = await session.scalar(select(Company).where(Company.name == seed.name))
+        await on_result(company, result)
+        await session.commit()
     except Exception as exc:  # noqa: BLE001 - never lose the failed result
-        if commit_each:
-            await session.rollback()
+        await session.rollback()
         log.warning("crawl_failure_unrecorded", company=seed.name, error=type(exc).__name__)
 
 
@@ -1314,21 +1306,16 @@ async def _crawl_one(
     *,
     force: bool,
     on_result: ResultHook | None,
-    commit_each: bool,
 ) -> CompanyResult:
     try:
-        if commit_each:
-            result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
-            await session.commit()
-            return result
-        async with session.begin_nested():
-            return await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
+        result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
+        await session.commit()
+        return result
     except Exception as exc:  # noqa: BLE001 - one broken company must not stop the cycle
-        if commit_each:
-            await session.rollback()
+        await session.rollback()
         log.warning("crawl_company_failed", company=seed.name, error=type(exc).__name__)
         result = CompanyResult(company=seed.name, error=f"crawl failed: {type(exc).__name__}")
-        await _record_company_failure(session, seed, result, on_result, commit_each=commit_each)
+        await _record_company_failure(session, seed, result, on_result)
         return result
 
 
@@ -1346,9 +1333,9 @@ async def crawl_all(
 
     Does not commit unless `commit_each=True`, which the worker passes so each
     company's `FOR UPDATE` lock is released as soon as its poll finishes rather
-    than held for the whole cycle. A company that raises is rolled back alone
-    (via rollback under `commit_each`, or a savepoint otherwise), recorded as
-    failed, and the cycle moves on.
+    than held for the whole cycle. In that mode a company that raises is rolled
+    back and recorded as failed, and the cycle moves on. By default the caller
+    owns the transaction and exceptions propagate.
 
     A caller may pass the `report` in rather than take the returned one. That
     looks redundant until the cycle raises partway: the report built here is
@@ -1361,15 +1348,10 @@ async def crawl_all(
         # rollback on the first seed cannot erase it.
         await session.commit()
     for seed in seeds:
-        report.results.append(
-            await _crawl_one(
-                session,
-                seed,
-                fetcher,
-                force=force,
-                on_result=on_result,
-                commit_each=commit_each,
-            )
-        )
+        if commit_each:
+            result = await _crawl_one(session, seed, fetcher, force=force, on_result=on_result)
+        else:
+            result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
+        report.results.append(result)
     log.info("crawl_cycle_complete", summary=report.summary())
     return report

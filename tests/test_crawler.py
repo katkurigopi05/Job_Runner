@@ -1199,62 +1199,26 @@ async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
         assert run.postings_new == 1
 
 
-async def test_crawl_all_default_does_not_commit_and_isolates_raising_company(
-    db_session: AsyncSession,
+async def test_crawl_all_default_leaves_transaction_and_errors_to_caller(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default `commit_each=False` stays inside caller's transaction via savepoints."""
-    from packages.core.models import Company, CrawlRun, Posting
+    from unittest.mock import AsyncMock
+
     from packages.crawler import crawl as crawl_mod
-    from packages.crawler.crawl import CrawlReport
-    from packages.crawler.runs import finish_run, start_run, state_recorder
 
-    db_session.add_all(
-        [
-            Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0),
-            Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0),
-        ]
-    )
-    await db_session.flush()
+    session = AsyncMock(spec=AsyncSession)
+    seeds = [CompanySeed(name="Alpha", slug="alpha"), CompanySeed(name="Beta", slug="beta")]
+    fetcher = PoliteFetcher(rate_limiter=limiter(), record_metrics=False)
+    poll = AsyncMock(side_effect=RuntimeError("poll failed"))
+    monkeypatch.setattr(crawl_mod, "crawl_company", poll)
 
-    seeds = [
-        CompanySeed(name="Alpha", slug="alpha", poll_interval_s=0),
-        CompanySeed(name="Beta", slug="beta", poll_interval_s=0),
-    ]
-    fetcher = PoliteFetcher(
-        transport=_board_transport({"jobs": [_job(1, title="Role")]}),
-        rate_limiter=limiter(),
-        record_metrics=False,
-    )
+    with pytest.raises(RuntimeError, match="poll failed"):
+        await crawl_all(session, seeds, fetcher)
 
-    real_close_missing = crawl_mod._close_missing
-
-    async def boom_on_alpha(session: AsyncSession, company: Any, *args: Any, **kwargs: Any) -> Any:
-        if company.name == "Alpha":
-            raise RuntimeError("savepoint test")
-        return await real_close_missing(session, company, *args, **kwargs)
-
-    monkeypatch.setattr(crawl_mod, "_close_missing", boom_on_alpha)
-
-    run = await start_run(db_session, trigger="manual", companies_total=2)
-    report = CrawlReport()
-    await crawl_all(
-        db_session,
-        seeds,
-        fetcher,
-        force=True,
-        on_result=state_recorder(db_session, run),
-        report=report,
-    )
-    await finish_run(db_session, run, report)
-
-    stored = await db_session.get(CrawlRun, run.id)
-    assert stored is not None
-    assert stored.companies_total == 2
-    assert stored.companies_fetched == 1
-    assert stored.companies_failed == 1
-    assert stored.postings_new == 1
-    assert len((await db_session.scalars(select(Posting))).all()) == 1
+    poll.assert_awaited_once_with(session, seeds[0], fetcher, force=False, on_result=None)
+    session.begin_nested.assert_not_called()
+    session.commit.assert_not_awaited()
+    session.rollback.assert_not_awaited()
 
 
 # --------------------------------------------------------------------------
