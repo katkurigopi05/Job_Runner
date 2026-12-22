@@ -114,12 +114,12 @@ points are kept here.
 | Wave | Content | Status |
 |---|---|---|
 | 0 | audit, hardware, contracts, test databases, agents | INTEGRATED (this file, the contract) |
-| 1 | live interview MVP: engine, streaming transcription, voice, workspace, history, report | COMPLETE on `feat/live-interview` (`cda6513`), not pushed; waiting for the owner's PR approval |
-| 2 | live coaching, interview RAG, company questions, analytics, learning | IN_PROGRESS on `feat/interview-wave2` (contract `f05220f`) |
-| 3 | job discovery expansion, feed filters, careers URL edits, résumé intelligence | PENDING |
-| 4 | coding workspace (sandbox design first), system-design whiteboard | PENDING |
-| 5 | recruiter and career analytics, offers, calendar (read-only unless authorized) | PENDING |
-| 6 | Kaggle telemetry, ML evaluation, security review, regression, docs | PENDING |
+| 1 | live interview MVP: engine, streaming transcription, voice, workspace, history, report | MERGED, PR #432 |
+| 2 | live coaching, interview RAG, company questions, analytics, learning | MERGED, PR #434 |
+| 3 | job discovery expansion, feed filters, careers URL edits, résumé intelligence | MERGED, PRs #437-#441, #443 |
+| 4 | coding workspace (sandbox design first), system-design whiteboard | MERGED, PR #449; live DB `f8c4a2d7e9b1` |
+| 5 | recruiter and career analytics, offers, calendar (read-only unless authorized) | MERGED, PR #461; live DB `a3d5f7b9c1e2` (2026-12-22) |
+| 6 | Kaggle telemetry, ML evaluation, security review, regression, docs | IN_PROGRESS on `feat/wave6` (contract `WAVE6_CONTRACT.md`) |
 
 ## Hardware and test conditions (Wave 0)
 
@@ -163,3 +163,8 @@ points are kept here.
   - **codex-2:** out of usage. It takes personalization and company questions when it is back.
   - **Effort:** claude-3 runs at medium, at the owner's request.
 
+
+- 2026-12-22, lead: **Wave 5 merged (#461) and live**; the guard fix #462 merged. Owner said yes to the go-live: backup `jobrunner-20261222T092334Z` verified, root moved to `c910a4a2`, live DB migrated to `a3d5f7b9c1e2`.
+  - **Wave 6 decisions (owner):** WER ships as a tool and is recorded later from the owner's clips; the Kaggle Daily Quota panel is removed; the security review fixes Medium and above; the local code runner keeps sampled limits (Docker stays the default with hard ones); offer questions in chat are answered (G5).
+  - **Findings from waves 0-5, closed:** the Coach opt-in (`coach.py` `use_kaggle=False`); Brave and Tavily approved 2026-12-15 (PR #433).
+  - **Security review (codex-3, review 182):** findings 1-9 at Medium and above. 1, 2, 8 (Ollama off this Mac counts as remote; §2.2 before any Coach model; §2.2 on coding and design review) in `feat/wave6-sec-a`; 3, 4 (local runner: default-deny reads, sampled 256 MiB memory and 64 MiB disk caps) in `feat/wave6-sec-c`; 5, 6, 7, 9 (fixed provider error text, host-only fetch logs, upload caps before parsing, strict consent booleans) merged in `feat/wave6-sec-b`.

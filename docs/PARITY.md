@@ -96,9 +96,9 @@ Their surface was enumerated from `package.json` (57 scripts), `modes/`, and
 | **Follow-up cadence** | **HAVE** | `packages/analytics/cadence.py` — reports, never sends |
 | **Rejection latency** | **HAVE** | `cadence.latency()`, split by outcome kind |
 | **Weekly digest** | **HAVE** | `packages/analytics/digest.py` |
-| Recruiter contacts | **BUILD** | no contact record |
-| Interview prep / story bank | **BUILD** | answers are stored, never accumulated into reusable material |
-| Assessment log | **BUILD** | no record of take-homes |
+| Recruiter contacts | **HAVE** | `contacts` and `application_contacts` (`packages/core/models_tracking.py`), `/contacts` and per-application links |
+| Interview prep / story bank | **HAVE** | prep plans from an invitation, interview evidence retrieval, the Coach, the live mock interview and its history ([INTERVIEW_PREP.md](INTERVIEW_PREP.md)) |
+| Assessment log | **HAVE** | `application_tasks` of kind `assessment`, with a deadline and a checklist |
 | Negotiation ROI | **DECLINED** | past the point this tool is for |
 
 ## Infrastructure
@@ -156,4 +156,4 @@ half-features.
    role would attach a mismatched résumé. The safe unit is the posting, which
    is what `packages/tailor/batch.py` keys on. The §15 entry is worth
    rewording rather than implementing.
-6. **Interview material** — story bank, contacts, assessment log.
+6. **Interview material** — story bank, contacts, assessment log. Built in waves 1-5 (2026-12).
