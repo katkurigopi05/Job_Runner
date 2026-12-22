@@ -21,6 +21,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy import String, cast, func, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,10 +100,25 @@ async def start_run(session: AsyncSession, *, trigger: str, companies_total: int
     return run
 
 
+def _run_id(run: CrawlRun | None) -> uuid.UUID | None:
+    """Read a `CrawlRun`'s primary key without triggering a lazy load if expired."""
+    if run is None:
+        return None
+    identity = sa_inspect(run).identity
+    if identity and isinstance(identity[0], uuid.UUID):
+        return identity[0]
+    return run.id
+
+
 async def finish_run(
     session: AsyncSession, run: CrawlRun, report: CrawlReport, *, status: str = "completed"
 ) -> CrawlRun:
     """Close a run row with the totals from `report`. Does not commit."""
+    # A per-company rollback during the cycle expires every persistent object
+    # in the session, including `run`. Reload before reading `companies_total`.
+    state = sa_inspect(run)
+    if state.persistent and (state.expired or state.expired_attributes):
+        await session.refresh(run)
     run.status = status
     run.finished_at = datetime.now(UTC)
     run.companies_fetched = report.fetched
@@ -209,6 +225,7 @@ async def record_attempt(
     result: CompanyResult,
     *,
     run: CrawlRun | None = None,
+    run_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> AttemptOutcome:
     """Fold one `CompanyResult` into that company's crawl state.
@@ -232,8 +249,9 @@ async def record_attempt(
     state.last_attempt_at = current
     state.last_status = status
     state.last_error = result.error or (result.skipped_reason if result.blocked else None)
-    if run is not None:
-        state.last_run_id = run.id
+    resolved_run_id = run_id if run_id is not None else _run_id(run)
+    if resolved_run_id is not None:
+        state.last_run_id = resolved_run_id
 
     if status in FAILURE_STATUSES:
         state.consecutive_failures += 1
@@ -406,12 +424,14 @@ def state_recorder(session: AsyncSession, run: CrawlRun | None = None) -> Result
     way round.
     """
 
+    run_id = _run_id(run)
+
     async def record(company: Company | None, result: CompanyResult) -> None:
         if company is None:
             # The seed named an ATS with no extractor, so nothing was ever
             # upserted. There is no row to record health against, and the
             # missing extractor is a registry problem rather than a board one.
             return
-        await record_attempt(session, company, result, run=run)
+        await record_attempt(session, company, result, run=run, run_id=run_id)
 
     return record
