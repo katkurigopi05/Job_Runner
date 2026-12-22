@@ -539,6 +539,11 @@ class CorpusItem:
         return self.evidence if may_back(self.evidence_kind, self.section) else frozenset()
 
 
+def _flat(text: str) -> str:
+    """`text` lowercased with its whitespace runs as single spaces (`locate`)."""
+    return " ".join(text.split()).lower()
+
+
 def _index(text: str) -> set[str]:
     """Every form a token in `text` should be findable under."""
     tokens: set[str] = set()
@@ -690,6 +695,20 @@ class SourceCorpus:
     #: covers. Kept out of `shared`, which backs every line, because these may
     #: back only the sections `may_back` names (`shared_for`).
     shared_by_kind: Mapping[SourceKind, frozenset[str]] = field(default_factory=dict)
+    #: The shared sections' lines as lowercase text, by the kind they came
+    #: from, for a posting phrase that is never one token
+    #: (`keywords.scoped_terms`). Same split as `shared` and `shared_by_kind`.
+    shared_texts: Mapping[SourceKind, str] = field(default_factory=dict)
+
+    def shared_text_for(self, section: str) -> str:
+        """The shared lines a line in `section` may draw on, as text.
+
+        `shared_for` for phrases: an appended certification line backs Skills
+        and Certifications, never an employer's bullet (brief 169).
+        """
+        return "\n".join(
+            text for kind, text in self.shared_texts.items() if may_back(kind, section)
+        )
 
     def shared_for(self, section: str) -> frozenset[str]:
         """The shared tokens a line in `section` may draw on.
@@ -810,8 +829,12 @@ class SourceCorpus:
 
         for name, lines in resume.sections.items():
             if name not in _ATTRIBUTED_SECTIONS:
+                # A Certifications line the résumé itself holds is a
+                # certification too: it backs Skills and Certifications, never
+                # an employer's bullet, as an appended one does (review 170).
+                native: SourceKind = "certification" if name == "certifications" else "resume"
                 for line in lines:
-                    kind = kind_of.get(line_key(line), "resume")
+                    kind = kind_of.get(line_key(line), native)
                     if kind == "resume":
                         shared_texts.append(line)
                     else:
@@ -890,23 +913,42 @@ class SourceCorpus:
             shared=shared,
             technologies=listed,
             shared_by_kind=MappingProxyType(shared_by_kind),
+            shared_texts=MappingProxyType(
+                {
+                    "resume": "\n".join(shared_texts).lower(),
+                    **{kind: "\n".join(texts).lower() for kind, texts in by_kind.items()},
+                }
+            ),
         )
 
-    def locate(self, snippet: str) -> CorpusItem | None:
+    def locate(self, snippet: str, *, section: str | None = None) -> CorpusItem | None:
         """The item a piece of source text came from, or None if unknown.
 
         None is not a failure to report on its own — flat corpora have no
         items — but it does mean the caller gets a document-wide check, and
         `GuardReport.scope_ref` records that so a wide check is never mistaken
         for a narrow one.
+
+        `section` is the section the snippet sits in, when the caller knows
+        it; only that section's items are candidates. An item that is the
+        snippet, whole, wins over one that merely contains it, and among those
+        that contain it the closest (shortest) wins. The first item to contain
+        it used to win, so a Projects line that quoted an employer's bullet
+        lent that bullet the project's scope, and only when Projects came
+        first (review 170).
         """
-        needle = " ".join(snippet.split()).lower()
+        needle = _flat(snippet)
         if not needle:
             return None
-        for item in self.items:
-            if needle in " ".join(item.text.split()).lower():
-                return item
-        return None
+        found = [
+            (len(text), item)
+            for item in self.items
+            if (section is None or item.section == section) and needle in (text := _flat(item.text))
+        ]
+        exact = [item for size, item in found if size == len(needle)]
+        if exact:
+            return exact[0]
+        return min(found, key=lambda pair: pair[0])[1] if found else None
 
     def supports(
         self, entity: Entity, scope: CorpusItem | None = None, *, section: str | None = None

@@ -9,12 +9,25 @@ application link — never a contact's email or phone.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID
 
 from packages.core.models_tracking import ApplicationTask
 
 #: Default length of an event with only a due time.
 EVENT_MINUTES = 60
+
+
+@dataclass(frozen=True)
+class OfferDeadline:
+    """Owner-only offer decision deadline (Pacific Time date, no monetary figures)."""
+
+    id: UUID
+    company: str
+    title: str
+    deadline: date
+    url: str | None = None
 
 
 def _escape(value: str) -> str:
@@ -44,9 +57,12 @@ def _fold(line: str) -> list[str]:
 
 
 def render(
-    tasks: Iterable[tuple[ApplicationTask, str | None]], *, now: datetime | None = None
+    tasks: Iterable[tuple[ApplicationTask, str | None]],
+    *,
+    offers: Iterable[OfferDeadline] = (),
+    now: datetime | None = None,
 ) -> str:
-    """A VCALENDAR of every task with a due date. `(task, application_url)` pairs."""
+    """A VCALENDAR of every task with a due date and every offer deadline."""
     stamp = _stamp(now or datetime.now(UTC))
     lines = [
         "BEGIN:VCALENDAR",
@@ -86,8 +102,31 @@ def render(
             ]
         event.append("END:VEVENT")
         lines.extend(event)
+    for offer in offers:
+        summary = f"Offer deadline: {offer.company} ({offer.title})"
+        start_day = offer.deadline.strftime("%Y%m%d")
+        end_day = (offer.deadline + timedelta(days=1)).strftime("%Y%m%d")
+        event = [
+            "BEGIN:VEVENT",
+            f"UID:offer-{offer.id}@jobrunner.local",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{start_day}",
+            f"DTEND;VALUE=DATE:{end_day}",
+            f"SUMMARY:{_escape(summary)}",
+        ]
+        if offer.url:
+            event.append(f"DESCRIPTION:{_escape(f'Application: {offer.url}')}")
+        event += [
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            f"DESCRIPTION:{_escape(summary)}",
+            "TRIGGER:-P1D",
+            "END:VALARM",
+            "END:VEVENT",
+        ]
+        lines.extend(event)
     lines.append("END:VCALENDAR")
     return "\r\n".join(folded for line in lines for folded in _fold(line)) + "\r\n"
 
 
-__all__ = ["render"]
+__all__ = ["OfferDeadline", "render"]
