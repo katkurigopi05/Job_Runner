@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -216,7 +217,9 @@ async def test_address_is_kept_only_in_the_vault(
 
     cleared = await client.delete("/calendar/source")
     assert cleared.json()["configured"] is False
-    assert not vault.exists(cal.SOURCE_REF)
+    assert cal.read_state(vault).configured is False
+    for path in (tmp_path / "vault").iterdir():
+        assert b"abc123def" not in path.read_bytes()  # only the cooldown is kept
     assert (await client.get("/calendar/events")).json() == []
 
 
@@ -268,6 +271,70 @@ async def test_concurrent_refresh_only_fetches_once(
 
     assert {first_resp.status_code, second.status_code} == {200, 429}
     assert len(calls) == 1
+
+
+class GatedFetcher:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.urls: list[str] = []
+
+    async def fetch(self, url: str) -> bytes:
+        self.urls.append(url)
+        self.started.set()
+        await self.release.wait()
+        return INTERVIEW
+
+
+async def _refresh_while(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    *changes: Callable[[], Awaitable[None]],
+) -> int:
+    """Start a refresh, apply source changes mid-fetch, then let it finish."""
+    gated = GatedFetcher()
+    monkeypatch.setattr(calendar_router, "get_fetcher", lambda: gated)
+    pending = asyncio.create_task(client.post("/calendar/refresh"))
+    await asyncio.wait_for(gated.started.wait(), timeout=2.0)
+    for change in changes:
+        await change()
+    gated.release.set()
+    return (await pending).status_code
+
+
+@pytest.mark.parametrize("mid_fetch", ["new_url", "delete_readd"])
+async def test_refresh_discards_result_when_source_changed_mid_fetch(
+    client: AsyncClient, vault: Vault, monkeypatch: pytest.MonkeyPatch, mid_fetch: str
+) -> None:
+    other = "https://calendar.example/private-other999/basic.ics"
+    await client.put("/calendar/source", json={"url": SECRET})
+
+    async def put_other() -> None:
+        await client.put("/calendar/source", json={"url": other})
+
+    async def delete() -> None:
+        await client.delete("/calendar/source")
+
+    async def readd() -> None:
+        await client.put("/calendar/source", json={"url": SECRET})
+
+    changes = (put_other,) if mid_fetch == "new_url" else (delete, readd)
+    assert await _refresh_while(client, monkeypatch, *changes) == 200
+
+    assert (await client.get("/calendar/events")).json() == []
+    state = (await client.get("/calendar/source")).json()
+    assert state["configured"] is True and state["last_refreshed_at"] is None
+
+
+async def test_delete_and_readd_keeps_refresh_cooldown(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    assert (await client.post("/calendar/refresh")).status_code == 200
+    await client.delete("/calendar/source")
+    await client.put("/calendar/source", json={"url": SECRET})
+    assert (await client.post("/calendar/refresh")).status_code == 429
+    assert fetcher.urls == [SECRET]
 
 
 async def test_refresh_half_second_early_and_save_keep_cooldown(

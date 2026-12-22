@@ -297,6 +297,12 @@ class RefreshSlot:
     configured: bool
     url: str | None
     wait_seconds: int
+    generation: int = 0
+
+
+def _generation(stored: dict[str, str]) -> int:
+    """Bumped on every save and delete, so a fetch can tell its source still stands."""
+    return int(stored.get("generation") or 0)
 
 
 def read_state(vault: Vault) -> SourceState:
@@ -316,7 +322,7 @@ def save_url(vault: Vault, url: str) -> None:
     """Store an address, keeping the refresh cooldown across edits."""
     with _SOURCE_LOCK:
         existing = vault.get(SOURCE_REF) if vault.exists(SOURCE_REF) else {}
-        updated: dict[str, str] = {"url": url}
+        updated: dict[str, str] = {"url": url, "generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             updated["last_attempt_at"] = existing["last_attempt_at"]
         if existing.get("url") == url:
@@ -328,8 +334,15 @@ def save_url(vault: Vault, url: str) -> None:
 
 
 def clear_url(vault: Vault) -> None:
+    """Forget the address but keep the cooldown, so delete and re-add cannot skip it."""
     with _SOURCE_LOCK:
-        vault.delete(SOURCE_REF)
+        if not vault.exists(SOURCE_REF):
+            return
+        existing = vault.get(SOURCE_REF)
+        kept: dict[str, str] = {"generation": str(_generation(existing) + 1)}
+        if existing.get("last_attempt_at"):
+            kept["last_attempt_at"] = existing["last_attempt_at"]
+        vault.put(SOURCE_REF, kept)
 
 
 def seconds_until_refresh(state: SourceState, now: datetime) -> int:
@@ -360,18 +373,42 @@ def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
         if wait > 0:
             return RefreshSlot(configured=True, url=None, wait_seconds=wait)
         vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
-        return RefreshSlot(configured=True, url=url, wait_seconds=0)
+        return RefreshSlot(configured=True, url=url, wait_seconds=0, generation=_generation(stored))
 
 
-def record_attempt(vault: Vault, now: datetime, *, ok: bool, error: str | None = None) -> None:
+def _is_current(stored: dict[str, str], generation: int | None) -> bool:
+    return bool(stored.get("url")) and (generation is None or _generation(stored) == generation)
+
+
+def slot_is_current(vault: Vault, slot: RefreshSlot) -> bool:
+    """True while the reserved source has not been saved over or deleted since."""
+    with _SOURCE_LOCK:
+        if slot.url is None or not vault.exists(SOURCE_REF):
+            return False
+        stored = vault.get(SOURCE_REF)
+        return stored.get("url") == slot.url and _is_current(stored, slot.generation)
+
+
+def record_attempt(
+    vault: Vault,
+    now: datetime,
+    *,
+    ok: bool,
+    error: str | None = None,
+    generation: int | None = None,
+) -> bool:
+    """Record a fetch outcome; with `generation`, only on the source that was reserved."""
     with _SOURCE_LOCK:
         if not vault.exists(SOURCE_REF):
-            return
+            return False
         stored = vault.get(SOURCE_REF)
+        if not _is_current(stored, generation):
+            return False
         updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
         if ok:
             updated["last_refreshed_at"] = now.isoformat()
         vault.put(SOURCE_REF, updated)
+        return True
 
 
 def stored_url(vault: Vault) -> str:
@@ -381,8 +418,6 @@ def stored_url(vault: Vault) -> str:
 
 _IN_CALENDAR_FETCH: ContextVar[bool] = ContextVar("_in_calendar_fetch", default=False)
 _HTTP_LOG_LOCK = threading.Lock()
-_ACTIVE_FETCHES = 0
-_SAVED_LOG_LEVELS: dict[str, int] = {}
 _HTTP_LOGGERS = (
     "httpx",
     "httpcore",
@@ -395,6 +430,8 @@ _HTTP_LOGGERS = (
 
 
 class _SilenceCalendarHttpFilter(logging.Filter):
+    """Drops httpx/httpcore records only in the context of a calendar fetch."""
+
     def filter(self, record: logging.LogRecord) -> bool:
         return not _IN_CALENDAR_FETCH.get()
 
@@ -402,39 +439,31 @@ class _SilenceCalendarHttpFilter(logging.Filter):
 _CALENDAR_HTTP_FILTER = _SilenceCalendarHttpFilter()
 
 
-@contextmanager
-def _silence_http_logging() -> Iterator[None]:
-    """Suppress httpx/httpcore logs during a calendar fetch so the private URL never logs."""
-    global _ACTIVE_FETCHES
-    token = _IN_CALENDAR_FETCH.set(True)
+def _install_http_filter() -> None:
+    """Attach the filter to every httpx/httpcore logger; levels are never touched."""
     with _HTTP_LOG_LOCK:
-        for name in _HTTP_LOGGERS:
+        names = set(_HTTP_LOGGERS) | {
+            name
+            for name, candidate in list(logging.root.manager.loggerDict.items())
+            if isinstance(candidate, logging.Logger) and name.startswith(("httpx.", "httpcore."))
+        }
+        for name in names:
             logger = logging.getLogger(name)
             if _CALENDAR_HTTP_FILTER not in logger.filters:
                 logger.addFilter(_CALENDAR_HTTP_FILTER)
-        for name, candidate in list(logging.root.manager.loggerDict.items()):
-            if (
-                isinstance(candidate, logging.Logger)
-                and (name == "httpcore" or name.startswith("httpcore."))
-                and _CALENDAR_HTTP_FILTER not in candidate.filters
-            ):
-                candidate.addFilter(_CALENDAR_HTTP_FILTER)
-        if _ACTIVE_FETCHES == 0:
-            for name in ("httpx", "httpcore"):
-                logger = logging.getLogger(name)
-                _SAVED_LOG_LEVELS[name] = logger.level
-                if logger.level == logging.NOTSET or logger.level < logging.WARNING:
-                    logger.setLevel(logging.WARNING)
-        _ACTIVE_FETCHES += 1
+
+
+@contextmanager
+def _silence_http_logging() -> Iterator[None]:
+    """Suppress this task's httpx/httpcore logs so the private URL never logs.
+
+    The flag is a ContextVar, so requests running alongside keep their logs.
+    """
+    _install_http_filter()
+    token = _IN_CALENDAR_FETCH.set(True)
     try:
         yield
     finally:
-        with _HTTP_LOG_LOCK:
-            _ACTIVE_FETCHES -= 1
-            if _ACTIVE_FETCHES == 0:
-                for name, previous in _SAVED_LOG_LEVELS.items():
-                    logging.getLogger(name).setLevel(previous)
-                _SAVED_LOG_LEVELS.clear()
         _IN_CALENDAR_FETCH.reset(token)
 
 
