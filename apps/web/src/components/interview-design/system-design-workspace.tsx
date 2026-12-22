@@ -58,7 +58,14 @@ export function SystemDesignWorkspace() {
       createSession: createDesignSession,
       patchSession: patchDesignSession,
       fetchSession: fetchDesignSession,
-      getScene: () => (controlsRef.current ? controlsRef.current.getScene() : null),
+      getScene: (expectedBoardToken) => {
+        const controls = controlsRef.current;
+        if (!controls) return null;
+        if (expectedBoardToken !== undefined && controls.boardToken !== expectedBoardToken) {
+          return null;
+        }
+        return controls.getScene();
+      },
     }),
   );
   const [snapshot, setSnapshot] = useState<DesignWorkspaceSnapshot>(() => controller.getSnapshot());
@@ -112,22 +119,26 @@ export function SystemDesignWorkspace() {
   );
 
   const handleBoardHydrate = useCallback(
-    (scene: DesignSceneData) => {
-      controller.hydrateScene(scene);
+    (scene: DesignSceneData, boardToken: number) => {
+      controller.hydrateScene(scene, boardToken);
     },
     [controller],
   );
 
   const handleSceneChange = useCallback(
-    (scene: DesignSceneData) => {
+    (scene: DesignSceneData, boardToken: number) => {
       setExportMessage(null);
-      controller.updateScene(scene);
+      controller.updateScene(scene, boardToken);
     },
     [controller],
   );
 
-  const handleControlsReady = useCallback((controls: BoardControls | null) => {
-    controlsRef.current = controls;
+  const handleControlsReady = useCallback((controls: BoardControls | null, boardToken: number) => {
+    if (controls) {
+      controlsRef.current = controls;
+    } else if (controlsRef.current?.boardToken === boardToken) {
+      controlsRef.current = null;
+    }
   }, []);
 
   function handleNotesChange(nextNotes: string) {
@@ -334,6 +345,7 @@ export function SystemDesignWorkspace() {
         >
           <ExcalidrawBoard
             key={snapshot.boardKey}
+            boardToken={snapshot.boardToken}
             initialScene={snapshot.initialScene}
             onHydrate={handleBoardHydrate}
             onSceneChange={handleSceneChange}

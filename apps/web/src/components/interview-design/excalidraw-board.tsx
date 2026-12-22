@@ -24,15 +24,17 @@ if (typeof window !== "undefined") {
 }
 
 export interface BoardControls {
+  boardToken: number;
   exportPng: () => Promise<Blob | null>;
-  getScene: () => DesignSceneData;
+  getScene: () => DesignSceneData | null;
 }
 
 interface ExcalidrawBoardProps {
+  boardToken: number;
   initialScene: DesignSceneData;
-  onHydrate: (scene: DesignSceneData) => void;
-  onSceneChange: (scene: DesignSceneData) => void;
-  onControlsReady: (controls: BoardControls | null) => void;
+  onHydrate: (scene: DesignSceneData, boardToken: number) => void;
+  onSceneChange: (scene: DesignSceneData, boardToken: number) => void;
+  onControlsReady: (controls: BoardControls | null, boardToken: number) => void;
 }
 
 const LOCAL_ONLY_UI_OPTIONS: UIOptions = {
@@ -51,23 +53,29 @@ const LOCAL_ONLY_UI_OPTIONS: UIOptions = {
 };
 
 export default function ExcalidrawBoard({
+  boardToken,
   initialScene,
   onHydrate,
   onSceneChange,
   onControlsReady,
 }: ExcalidrawBoardProps) {
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  const unmountedRef = useRef(false);
   const hydratedRef = useRef(false);
   const lastFingerprintRef = useRef<string | null>(null);
+  const boardTokenRef = useRef(boardToken);
+  const expectedInitialCountRef = useRef(extractInitialScene(initialScene).elements.length);
   const onHydrateRef = useRef(onHydrate);
   const onSceneChangeRef = useRef(onSceneChange);
   const onControlsReadyRef = useRef(onControlsReady);
 
   useEffect(() => {
+    boardTokenRef.current = boardToken;
+    expectedInitialCountRef.current = extractInitialScene(initialScene).elements.length;
     onHydrateRef.current = onHydrate;
     onSceneChangeRef.current = onSceneChange;
     onControlsReadyRef.current = onControlsReady;
-  }, [onHydrate, onSceneChange, onControlsReady]);
+  }, [boardToken, initialScene, onHydrate, onSceneChange, onControlsReady]);
 
   const initialData = useMemo<ExcalidrawInitialDataState>(() => {
     const parsed = extractInitialScene(initialScene);
@@ -87,54 +95,77 @@ export default function ExcalidrawBoard({
 
   const handleApi = useCallback((api: ExcalidrawImperativeAPI) => {
     apiRef.current = api;
-    onControlsReadyRef.current({
-      exportPng: async () => {
-        const elements = api.getSceneElements();
-        if (elements.length === 0) {
-          return null;
-        }
-        const appState = api.getAppState();
-        return exportToBlob({
-          elements,
-          appState: {
-            ...appState,
-            exportBackground: true,
-            exportWithDarkMode: appState.theme === "dark",
-          },
-          files: api.getFiles(),
-          mimeType: "image/png",
-        });
+    const token = boardTokenRef.current;
+    onControlsReadyRef.current(
+      {
+        boardToken: token,
+        exportPng: async () => {
+          const elements = api.getSceneElements();
+          if (elements.length === 0) {
+            return null;
+          }
+          const appState = api.getAppState();
+          return exportToBlob({
+            elements,
+            appState: {
+              ...appState,
+              exportBackground: true,
+              exportWithDarkMode: appState.theme === "dark",
+            },
+            files: api.getFiles(),
+            mimeType: "image/png",
+          });
+        },
+        getScene: () => {
+          const sanitized = sanitizeSceneForSave(
+            api.getSceneElements() as unknown as readonly Record<string, unknown>[],
+            api.getAppState() as unknown as Record<string, unknown>,
+          );
+          if (
+            !hydratedRef.current &&
+            expectedInitialCountRef.current > 0 &&
+            (sanitized.elements?.length ?? 0) === 0
+          ) {
+            return null;
+          }
+          return sanitized;
+        },
       },
-      getScene: () =>
-        sanitizeSceneForSave(
-          api.getSceneElements() as unknown as readonly Record<string, unknown>[],
-          api.getAppState() as unknown as Record<string, unknown>,
-        ),
-    });
+      token,
+    );
   }, []);
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       apiRef.current = null;
-      onControlsReadyRef.current(null);
+      onControlsReadyRef.current(null, boardTokenRef.current);
     };
   }, []);
 
   const handleChange = useCallback(
     (elements: readonly Record<string, unknown>[], appState: Record<string, unknown>) => {
-      const sanitized = sanitizeSceneForSave(elements, appState);
-      const fp = sceneFingerprint(sanitized);
-      if (!hydratedRef.current) {
-        hydratedRef.current = true;
-        lastFingerprintRef.current = fp;
-        onHydrateRef.current(sanitized);
+      if (unmountedRef.current) {
         return;
       }
+      const sanitized = sanitizeSceneForSave(elements, appState);
+      if (!hydratedRef.current) {
+        if (expectedInitialCountRef.current > 0 && (sanitized.elements?.length ?? 0) === 0) {
+          return;
+        }
+        const fp = sceneFingerprint(sanitized);
+        hydratedRef.current = true;
+        lastFingerprintRef.current = fp;
+        onHydrateRef.current(sanitized, boardTokenRef.current);
+        return;
+      }
+      const fp = sceneFingerprint(sanitized);
       if (fp === lastFingerprintRef.current) {
         return;
       }
       lastFingerprintRef.current = fp;
-      onSceneChangeRef.current(sanitized);
+      onSceneChangeRef.current(sanitized, boardTokenRef.current);
     },
     [],
   );

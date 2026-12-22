@@ -39,10 +39,70 @@ describe("sanitizeSceneForSave", () => {
 });
 
 describe("fingerprints and limits", () => {
-  test("ignores transient appState fields and detects element or notes edits", () => {
-    const a = sanitizeSceneForSave([{ id: "r1", version: 1 }], { viewBackgroundColor: "#fff", scrollX: 0 });
-    const b = sanitizeSceneForSave([{ id: "r1", version: 1 }], { viewBackgroundColor: "#fff", scrollX: 500 });
-    const c = sanitizeSceneForSave([{ id: "r1", version: 2 }], { viewBackgroundColor: "#fff", scrollX: 500 });
+  test("ignores transient appState and volatile element bookkeeping keys while detecting real edits", () => {
+    const a = sanitizeSceneForSave(
+      [
+        {
+          id: "r1",
+          type: "rectangle",
+          x: 10,
+          y: 20,
+          width: 120,
+          height: 80,
+          version: 1,
+          versionNonce: 101,
+          updated: 1_700_000_000_000,
+          index: "a0",
+          seed: 42,
+          isDeleted: false,
+        },
+      ],
+      { viewBackgroundColor: "#fff", scrollX: 0 },
+    );
+    const b = sanitizeSceneForSave(
+      [
+        {
+          height: 80,
+          width: 120,
+          y: 20,
+          x: 10,
+          type: "rectangle",
+          id: "r1",
+          version: 7,
+          versionNonce: 99999,
+          updated: 1_700_000_999_999,
+          index: "a1",
+          seed: 777,
+          lastCommittedPoint: null,
+        },
+      ],
+      { viewBackgroundColor: "#fff", scrollX: 500 },
+    );
+    const c = sanitizeSceneForSave(
+      [
+        {
+          id: "r1",
+          type: "rectangle",
+          x: 40,
+          y: 20,
+          width: 120,
+          height: 80,
+          version: 1,
+          versionNonce: 101,
+          updated: 1_700_000_000_000,
+          index: "a0",
+          seed: 42,
+        },
+      ],
+      { viewBackgroundColor: "#fff", scrollX: 500 },
+    );
+
+    // Saved scene itself stays complete (volatile keys are preserved for persistence).
+    assert.equal(a.elements[0].version, 1);
+    assert.equal(a.elements[0].versionNonce, 101);
+    assert.equal(a.elements[0].updated, 1_700_000_000_000);
+    assert.equal(a.elements[0].index, "a0");
+    assert.equal(a.elements[0].seed, 42);
 
     assert.equal(sceneFingerprint(a), sceneFingerprint(b));
     assert.notEqual(sceneFingerprint(a), sceneFingerprint(c));
@@ -401,5 +461,110 @@ describe("createDesignWorkspaceController", () => {
     assert.equal(res2, false);
     assert.equal(controller.getSnapshot().saveState, "error");
     assert.ok(controller.getSnapshot().saveError);
+  });
+
+  test("loaded session stays Saved when Excalidraw re-stamps volatile element keys or delays restore onChange", async () => {
+    const patches = [];
+    const savedRect = {
+      id: "rect-1",
+      type: "rectangle",
+      x: 100,
+      y: 80,
+      width: 160,
+      height: 100,
+      strokeColor: "#1e1e1e",
+      version: 3,
+      versionNonce: 11111,
+      updated: 1_700_000_000_000,
+      index: "a0",
+      seed: 12345,
+      isDeleted: false,
+    };
+    const savedSession = makeSession("sess-loaded", {
+      prompt_id: "url-shortener",
+      scene: { elements: [savedRect], appState: { viewBackgroundColor: "#ffffff" } },
+      notes: "Persisted notes",
+    });
+
+    const controller = createDesignWorkspaceController({
+      createSession: async (p) => makeSession("unexpected", p),
+      patchSession: async (id, p) => {
+        patches.push({ id, p });
+        return makeSession(id, p);
+      },
+      fetchSession: async () => savedSession,
+    });
+
+    const prevToken = controller.getSnapshot().boardToken;
+    assert.equal(await controller.selectSession("sess-loaded"), true);
+    const loadedToken = controller.getSnapshot().boardToken;
+    assert.notEqual(loadedToken, prevToken);
+    assert.equal(controller.getSnapshot().saveState, "saved");
+
+    // Stale onChange from the previous board must be ignored.
+    controller.updateScene({ elements: [], appState: { viewBackgroundColor: "#ffffff" } }, prevToken);
+    assert.equal(controller.getSnapshot().saveState, "saved");
+    assert.equal(controller.getSnapshot().elementCount, 1);
+
+    // Premature empty onChange before Excalidraw finishes restoring initialData must not dirty the board.
+    controller.hydrateScene({ elements: [], appState: { viewBackgroundColor: "#ffffff", gridSize: 20 } }, loadedToken);
+    assert.equal(controller.getSnapshot().saveState, "saved");
+    assert.equal(controller.getSnapshot().elementCount, 1);
+
+    // Restored scene with bumped version/versionNonce/updated/index/seed + Excalidraw defaults stays Saved,
+    // even if it arrives via updateScene after an early mount tick.
+    const restoredRect = {
+      ...savedRect,
+      version: 9,
+      versionNonce: 99999,
+      updated: 1_700_000_555_555,
+      index: "a1",
+      seed: 54321,
+      opacity: 100,
+    };
+    controller.updateScene(
+      { elements: [restoredRect], appState: { viewBackgroundColor: "#ffffff", gridSize: 20 } },
+      loadedToken,
+    );
+    assert.equal(controller.getSnapshot().saveState, "saved");
+    assert.equal(controller.getSnapshot().elementCount, 1);
+    assert.equal(await controller.persistIfDirty(false), true);
+    assert.equal(patches.length, 0);
+
+    // A real edit after load marks the board dirty and preserves full element fields when saved.
+    controller.updateScene(
+      {
+        elements: [{ ...restoredRect, x: 240 }],
+        appState: { viewBackgroundColor: "#ffffff", gridSize: 20 },
+      },
+      loadedToken,
+    );
+    assert.equal(controller.getSnapshot().saveState, "dirty");
+    assert.equal(await controller.persistIfDirty(false), true);
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].p.scene.elements[0].version, 9);
+    assert.equal(patches[0].p.scene.elements[0].versionNonce, 99999);
+    assert.equal(patches[0].p.scene.elements[0].index, "a1");
+  });
+
+  test("New board stays idle when its first restore onChange populates default appState, then dirties on real edit", async () => {
+    const controller = createDesignWorkspaceController({
+      createSession: async (p) => makeSession("new-1", p),
+      patchSession: async (id, p) => makeSession(id, p),
+      fetchSession: async () => makeSession("new-1"),
+    });
+
+    assert.equal(await controller.startNewBoard("rate-limiter"), true);
+    const token = controller.getSnapshot().boardToken;
+    assert.equal(controller.getSnapshot().saveState, "idle");
+
+    // Even if the first restore onChange arrives via updateScene with Excalidraw default appState,
+    // it sets the baseline rather than counting as an edit.
+    controller.updateScene({ elements: [], appState: { viewBackgroundColor: "#ffffff", gridSize: 20 } }, token);
+    assert.equal(controller.getSnapshot().saveState, "idle");
+
+    // A subsequent real edit (background change or new element) marks dirty.
+    controller.updateScene({ elements: [], appState: { viewBackgroundColor: "#fff4e6", gridSize: 20 } }, token);
+    assert.equal(controller.getSnapshot().saveState, "dirty");
   });
 });

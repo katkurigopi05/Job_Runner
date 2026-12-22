@@ -343,3 +343,116 @@ test("AI review is off on load, sends nothing while off, shows the disclosure fi
   expect(body.acknowledged).toBe(true);
   expect(Object.keys((body.scene ?? {}) as object)).toEqual(["elements"]);
 });
+
+test("loaded session stays Saved under 6x CPU throttle and re-stamped restore metadata, then dirties on real edit", async ({
+  page,
+}) => {
+  await page.goto("/interview/system-design");
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+
+  const promptSelect = page.getByLabel("System-design prompt");
+  await promptSelect.selectOption("url-shortener");
+
+  const drawRectangle = async (x1: number, y1: number, x2: number, y2: number) => {
+    const canvas = page.locator(".excalidraw canvas.interactive");
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    const rectTool = page.locator('label[title*="Rectangle"], button[aria-label*="Rectangle"]').first();
+    if (await rectTool.isVisible()) {
+      await rectTool.click();
+    } else {
+      await page.keyboard.press("2");
+    }
+
+    await page.mouse.move(box!.x + x1, box!.y + y1);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + x2, box!.y + y2, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  await drawRectangle(140, 120, 280, 220);
+  await expect(page.getByTestId("design-element-count")).toHaveText("1 shape");
+  await page.getByLabel("Architecture notes").fill("Throttle restore check");
+  await page.getByRole("button", { name: "Save now", exact: true }).click();
+  await expect(page.getByTestId("design-save-status")).toContainText("Saved");
+
+  // Reload, then throttle CPU 6x via CDP right before selecting the saved session
+  // while also simulating stale/reordered Excalidraw bookkeeping keys on the loaded
+  // scene so restore re-stamps them under slow-CPU timing.
+  const cdp = await page.context().newCDPSession(page);
+  let interceptedGets = 0;
+  try {
+    await page.route("**/api/interview/design/sessions/*", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      interceptedGets += 1;
+      const response = await route.fetch();
+      const json = (await response.json()) as {
+        scene?: { elements?: Array<Record<string, unknown>>; appState?: Record<string, unknown> };
+      };
+      if (Array.isArray(json.scene?.elements)) {
+        json.scene.elements = json.scene.elements.map((el) => {
+          const rest = { ...el };
+          delete rest.version;
+          delete rest.versionNonce;
+          delete rest.updated;
+          delete rest.index;
+          delete rest.seed;
+          return Object.fromEntries(Object.entries(rest).reverse());
+        });
+      }
+      if (json.scene?.appState) {
+        delete json.scene.appState.gridSize;
+      }
+      await route.fulfill({ response, json });
+    });
+
+    await page.reload();
+    await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+    const sessionsSelect = page.getByLabel("Saved sessions");
+    await expect(sessionsSelect.locator("option")).toHaveCount(2);
+    const savedId = await sessionsSelect.locator("option").nth(1).getAttribute("value");
+    expect(savedId).toBeTruthy();
+
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+
+    await sessionsSelect.selectOption(savedId!);
+    await expect(page.getByTestId("design-element-count")).toHaveText("1 shape");
+    await expect(page.locator(".excalidraw canvas.interactive")).toBeVisible();
+    expect(interceptedGets).toBeGreaterThanOrEqual(1);
+    // Wait past Excalidraw's async initialization and trigger a non-editing pointer hover
+    // so any post-load onChange under 6x CPU throttle has definitely fired.
+    const loadedBox = await page.locator(".excalidraw canvas.interactive").boundingBox();
+    expect(loadedBox).not.toBeNull();
+    // Click empty canvas (non-editing focus/selection) so Excalidraw flushes onChange
+    // with the restored scene elements under 6x CPU throttle.
+    await page.mouse.click(loadedBox!.x + 20, loadedBox!.y + 20);
+    await page.waitForTimeout(1500);
+    await expect(page.getByTestId("design-save-status")).toContainText("Saved");
+    await expect(page.getByTestId("design-save-status")).not.toContainText("Unsaved changes");
+
+    // Clicking New board under throttle also stays clean ("Local board"), never dirty.
+    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await expect(page.getByTestId("design-element-count")).toHaveText("0 shapes");
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("design-save-status")).toContainText("Local board");
+    await expect(page.getByTestId("design-save-status")).not.toContainText("Unsaved changes");
+
+    // Reload the saved session again, confirm still Saved, then make a real canvas edit.
+    await sessionsSelect.selectOption(savedId!);
+    await expect(page.getByTestId("design-element-count")).toHaveText("1 shape");
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId("design-save-status")).toContainText("Saved");
+
+    await drawRectangle(340, 140, 480, 240);
+    await expect(page.getByTestId("design-element-count")).toHaveText("2 shapes");
+    await expect(page.getByTestId("design-save-status")).toContainText("Unsaved changes");
+  } finally {
+    await page.unroute("**/api/interview/design/sessions/*").catch(() => {});
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});
+  }
+});

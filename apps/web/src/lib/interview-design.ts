@@ -182,13 +182,73 @@ export function extractInitialScene(scene: DesignSceneData | null | undefined): 
   return { elements: rawElements, appState };
 }
 
+/**
+ * Excalidraw per-element bookkeeping fields that may be re-stamped on restore
+ * or reconciliation without any visible change to what the owner drew.
+ * Stripped from fingerprints only; persisted scenes remain complete.
+ */
+const VOLATILE_ELEMENT_KEYS = new Set([
+  "version",
+  "versionNonce",
+  "updated",
+  "index",
+  "seed",
+  "isDeleted",
+  "lastCommittedPoint",
+  "status",
+]);
+
+function canonicalizeForFingerprint(
+  value: unknown,
+  seen: WeakSet<object>,
+  stripVolatileKeys: boolean,
+): unknown {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) {
+    throw new TypeError("Converting circular structure to JSON");
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => canonicalizeForFingerprint(item, seen, false));
+    }
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      if (stripVolatileKeys && VOLATILE_ELEMENT_KEYS.has(key)) {
+        continue;
+      }
+      const entry = record[key];
+      if (entry === undefined) {
+        continue;
+      }
+      out[key] = canonicalizeForFingerprint(entry, seen, false);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function normalizeElementsForFingerprint(scene: DesignSceneData): Record<string, unknown>[] {
+  const seen = new WeakSet<object>();
+  return extractInitialScene(scene).elements.map(
+    (el) => canonicalizeForFingerprint(el, seen, true) as Record<string, unknown>,
+  );
+}
+
 export function sceneFingerprint(scene: DesignSceneData): string {
   const normalized = extractInitialScene(scene);
-  return JSON.stringify(normalized);
+  return JSON.stringify({
+    elements: normalizeElementsForFingerprint(scene),
+    appState: normalized.appState,
+  });
 }
 
 export function draftFingerprint(scene: DesignSceneData, notes: string): string {
-  return JSON.stringify({ scene: extractInitialScene(scene), notes });
+  return JSON.stringify({ scene: sceneFingerprint(scene), notes });
 }
 
 export function sceneByteLength(scene: DesignSceneData): number {
@@ -238,15 +298,15 @@ export interface DesignWorkspaceDeps {
   createSession: (payload: DesignSessionIn) => Promise<DesignSessionOut>;
   patchSession: (sessionId: string, payload: DesignSessionPatch) => Promise<DesignSessionOut>;
   fetchSession: (sessionId: string, signal?: AbortSignal) => Promise<DesignSessionOut>;
-  getScene?: () => DesignSceneData | null;
+  getScene?: (boardToken?: number) => DesignSceneData | null;
 }
 
 export interface DesignWorkspaceController {
   getSnapshot: () => DesignWorkspaceSnapshot;
   subscribe: (listener: (snapshot: DesignWorkspaceSnapshot) => void) => () => void;
   setSessions: (sessions: DesignSessionOut[]) => void;
-  hydrateScene: (scene: DesignSceneData) => void;
-  updateScene: (scene: DesignSceneData) => void;
+  hydrateScene: (scene: DesignSceneData, boardToken?: number) => void;
+  updateScene: (scene: DesignSceneData, boardToken?: number) => void;
   updateNotes: (nextNotes: string) => void;
   persistIfDirty: (force?: boolean) => Promise<boolean>;
   startNewBoard: (nextPromptId?: string | null) => Promise<boolean>;
@@ -267,8 +327,40 @@ interface InFlightSave {
   promise: Promise<boolean>;
 }
 
-function sameSceneElements(a: DesignSceneData, b: DesignSceneData): boolean {
-  return JSON.stringify(extractInitialScene(a).elements) === JSON.stringify(extractInitialScene(b).elements);
+function isRestoredFromInitialScene(restored: DesignSceneData, initial: DesignSceneData): boolean {
+  const restoredNorm = extractInitialScene(restored);
+  const initialNorm = extractInitialScene(initial);
+
+  if (
+    initialNorm.appState.viewBackgroundColor !== undefined &&
+    restoredNorm.appState.viewBackgroundColor !== undefined &&
+    restoredNorm.appState.viewBackgroundColor !== initialNorm.appState.viewBackgroundColor
+  ) {
+    return false;
+  }
+  if (
+    typeof initialNorm.appState.gridSize === "number" &&
+    typeof restoredNorm.appState.gridSize === "number" &&
+    restoredNorm.appState.gridSize !== initialNorm.appState.gridSize
+  ) {
+    return false;
+  }
+
+  const restoredEls = normalizeElementsForFingerprint(restored);
+  const initialEls = normalizeElementsForFingerprint(initial);
+  if (restoredEls.length !== initialEls.length) {
+    return false;
+  }
+  for (let i = 0; i < initialEls.length; i += 1) {
+    const initEl = initialEls[i];
+    const restEl = restoredEls[i];
+    for (const [key, initVal] of Object.entries(initEl)) {
+      if (!(key in restEl) || JSON.stringify(restEl[key]) !== JSON.stringify(initVal)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): DesignWorkspaceController {
@@ -295,6 +387,7 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
     sceneFp: sceneFingerprint(EMPTY_DESIGN_SCENE),
     notes: "",
   };
+  let hasHydratedOnBoard = false;
   let hasSavedOnBoard = false;
   let hasSceneEditedOnBoard = false;
   let inFlightSave: InFlightSave | null = null;
@@ -335,7 +428,7 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
   }
 
   function readCurrentScene(): DesignSceneData {
-    const liveScene = deps.getScene ? deps.getScene() : null;
+    const liveScene = deps.getScene ? deps.getScene(state.boardToken) : null;
     return liveScene ?? state.scene;
   }
 
@@ -363,13 +456,34 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
     emit();
   }
 
-  function hydrateScene(scene: DesignSceneData): void {
+  function hydrateScene(scene: DesignSceneData, boardToken?: number): void {
+    if (boardToken !== undefined && boardToken !== state.boardToken) {
+      return;
+    }
+    // Ignore a premature empty mount callback before Excalidraw finishes
+    // restoring a non-empty initial scene.
+    if (
+      !hasHydratedOnBoard &&
+      !hasSavedOnBoard &&
+      !hasSceneEditedOnBoard &&
+      countSceneElements(state.initialScene) > 0 &&
+      countSceneElements(scene) === 0
+    ) {
+      return;
+    }
     state.scene = scene;
     state.elementCount = countSceneElements(scene);
-    // Align only the initial scene baseline when Excalidraw populates default
-    // appState on mount for an unmodified board; never overwrite baseline.notes.
+    // Align only the initial scene baseline when Excalidraw restores the
+    // loaded/new board (default appState or re-stamped metadata); never
+    // overwrite baseline.notes.
     try {
-      if (!hasSavedOnBoard && !hasSceneEditedOnBoard && sameSceneElements(scene, state.initialScene)) {
+      if (
+        !hasHydratedOnBoard &&
+        !hasSavedOnBoard &&
+        !hasSceneEditedOnBoard &&
+        isRestoredFromInitialScene(scene, state.initialScene)
+      ) {
+        hasHydratedOnBoard = true;
         baseline = {
           ...baseline,
           sceneFp: sceneFingerprint(scene),
@@ -382,9 +496,29 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
     emit();
   }
 
-  function updateScene(scene: DesignSceneData): void {
+  function updateScene(scene: DesignSceneData, boardToken?: number): void {
+    if (boardToken !== undefined && boardToken !== state.boardToken) {
+      return;
+    }
+    // After a session load or New board, the first onChange that only restores
+    // the loaded scene sets the baseline instead of counting as an edit,
+    // regardless of whether it arrived via hydrateScene or updateScene.
+    if (!hasHydratedOnBoard && !hasSavedOnBoard && !hasSceneEditedOnBoard) {
+      try {
+        if (countSceneElements(state.initialScene) > 0 && countSceneElements(scene) === 0) {
+          return;
+        }
+        if (isRestoredFromInitialScene(scene, state.initialScene)) {
+          hydrateScene(scene, boardToken);
+          return;
+        }
+      } catch {
+        // Fall through to standard update handling.
+      }
+    }
     state.scene = scene;
     state.elementCount = countSceneElements(scene);
+    hasHydratedOnBoard = true;
     hasSceneEditedOnBoard = true;
     syncDirtySaveState();
     emit();
@@ -567,6 +701,7 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
       sceneFp: sceneFingerprint(EMPTY_DESIGN_SCENE),
       notes: "",
     };
+    hasHydratedOnBoard = false;
     hasSavedOnBoard = false;
     hasSceneEditedOnBoard = false;
     state.saveState = "idle";
@@ -644,6 +779,7 @@ export function createDesignWorkspaceController(deps: DesignWorkspaceDeps): Desi
       state.initialScene = loadedScene;
       state.elementCount = countSceneElements(loadedScene);
       baseline = { sceneFp: loadedSceneFp, notes: loadedNotes };
+      hasHydratedOnBoard = false;
       hasSavedOnBoard = false;
       hasSceneEditedOnBoard = false;
       state.lastSavedAt = loaded.updated_at;
