@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { createCodingHandler } from "./mock-api-coding.mjs";
 import { createCareerInsightsHandler } from "./mock-api-career-insights.mjs";
 import { createFollowupsHandler } from "./mock-api-followups.mjs";
+import { createCareerHandler } from "./mock-api-career.mjs";
 import { createAiReviewHandler } from "./mock-api-ai-review.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
@@ -87,6 +88,7 @@ liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 const coding = createCodingHandler(now);
 const careerInsights = createCareerInsightsHandler();
 const followups = createFollowupsHandler();
+const career = createCareerHandler(now);
 const aiReview = createAiReviewHandler();
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
 const designPrompts = [
@@ -120,8 +122,9 @@ const server = createServer(async (req, res) => {
   const isBinaryAudio =
     req.headers["content-type"]?.includes("application/octet-stream") ||
     url.pathname.endsWith("/audio");
+  const isMultipart = req.headers["content-type"]?.includes("multipart/form-data");
   const body = rawBuf.length
-    ? (isBinaryAudio ? { byteLength: rawBuf.length } : JSON.parse(rawBuf.toString("utf8")))
+    ? (isBinaryAudio || isMultipart ? { byteLength: rawBuf.length } : JSON.parse(rawBuf.toString("utf8")))
     : null;
   const key = `${req.method} ${url.pathname}`;
   const json = (value, status = 200) => {
@@ -138,6 +141,7 @@ const server = createServer(async (req, res) => {
     coding.reset();
     careerInsights.reset();
     followups.reset();
+    career.reset();
     designSessions = [];
     designSessionSeq = 0;
     calls = [];
@@ -266,6 +270,7 @@ const server = createServer(async (req, res) => {
   if (coding.handle(req, url, body, json)) return;
   if (careerInsights.handle(req, url, body, json)) return;
   if (followups.handle(req, url, body, json)) return;
+  if (career.handle(req, url, body, json)) return;
   if (key === "GET /interview/design/prompts") {
     return json(designPrompts);
   }

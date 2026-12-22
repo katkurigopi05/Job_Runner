@@ -1,0 +1,231 @@
+"""Calendar routes (contract §D): upload, the vault-only address, refresh, links."""
+
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from apps.api.routers import calendar as calendar_router
+from packages.career import calendar as cal
+from packages.core.models import Application, Candidate, Company, Posting, Profile, User
+from packages.core.vault import Vault, generate_key
+
+NOW = datetime(2027, 3, 10, 18, tzinfo=UTC)
+SECRET = "https://calendar.example/private-abc123def/basic.ics"
+
+
+def ics(*events: str) -> bytes:
+    body = "".join(f"BEGIN:VEVENT\r\n{e}\r\nEND:VEVENT\r\n" for e in events)
+    return f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{body}END:VCALENDAR\r\n".encode()
+
+
+INTERVIEW = ics(
+    "UID:int-1\r\nSUMMARY:Interview with Acme Labs\r\nLOCATION:Zoom\r\n"
+    "DESCRIPTION:dial 555-0100\r\nDTSTART;TZID=America/Los_Angeles:20270316T100000\r\n"
+    "DTEND;TZID=America/Los_Angeles:20270316T110000",
+    "UID:std\r\nSUMMARY:Standup\r\nDTSTART;TZID=America/Los_Angeles:20270311T100000\r\n"
+    "RRULE:FREQ=WEEKLY;COUNT=2",
+)
+
+
+class FakeFetcher:
+    def __init__(self, payload: bytes | Exception) -> None:
+        self.payload = payload
+        self.urls: list[str] = []
+
+    async def fetch(self, url: str) -> bytes:
+        self.urls.append(url)
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        return self.payload
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Vault:
+    store = Vault(key=generate_key(), root=tmp_path / "vault")
+    monkeypatch.setattr(calendar_router, "get_vault", lambda: store)
+    monkeypatch.setattr(calendar_router, "_now", lambda: NOW)
+    return store
+
+
+@pytest.fixture
+def fetcher(monkeypatch: pytest.MonkeyPatch) -> FakeFetcher:
+    fake = FakeFetcher(INTERVIEW)
+    monkeypatch.setattr(calendar_router, "get_fetcher", lambda: fake)
+    return fake
+
+
+async def _open_application(maker: async_sessionmaker[AsyncSession], company: str) -> uuid.UUID:
+    suffix = uuid.uuid4().hex[:8]
+    async with maker() as session:
+        user = User(email=f"o-{suffix}@example.com")
+        session.add(user)
+        await session.flush()
+        candidate = Candidate(user_id=user.id, name="Owner", email=f"o-{suffix}@example.com")
+        firm = Company(name=company)
+        session.add_all([candidate, firm])
+        await session.flush()
+        profile = Profile(candidate_id=candidate.id, label="default")
+        posting = Posting(
+            company_id=firm.id,
+            url=f"https://x.test/{suffix}",
+            title="Engineer",
+            content_hash=suffix,
+        )
+        session.add_all([profile, posting])
+        await session.flush()
+        app = Application(
+            candidate_id=candidate.id,
+            profile_id=profile.id,
+            posting_id=posting.id,
+            url=posting.url,
+            status="submitted",
+            outcome="interview",
+        )
+        session.add(app)
+        await session.commit()
+        return app.id
+
+
+async def upload(client: AsyncClient, data: bytes) -> httpx.Response:
+    return await client.post("/calendar/upload", files={"file": ("cal.ics", data, "text/calendar")})
+
+
+async def test_upload_stores_pt_events_without_descriptions(client: AsyncClient, vault) -> None:
+    stored = await upload(client, INTERVIEW)
+    assert stored.status_code == 200 and stored.json() == {"stored": 3}
+
+    events = (await client.get("/calendar/events")).json()
+    assert [e["summary"] for e in events] == ["Standup", "Interview with Acme Labs", "Standup"]
+    # Weekly 10:00 PT across 2027-03-14: 18:00 UTC (PST) then 17:00 UTC (PDT).
+    assert [e["starts_at"][11:16] for e in events if e["uid"] == "std"] == ["18:00", "17:00"]
+    assert "555-0100" not in str(events) and all("description" not in e for e in events)
+
+    again = await upload(client, INTERVIEW)  # re-upload replaces, never duplicates
+    assert again.json() == {"stored": 3}
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+
+async def test_bad_or_oversized_upload_is_refused(client: AsyncClient, vault) -> None:
+    assert (await upload(client, b"hello")).status_code == 400
+    too_big = await upload(client, b"x" * (cal.MAX_ICS_BYTES + 10))
+    assert too_big.status_code == 400 and "2 MB" in too_big.json()["error"]["message"]
+
+
+async def test_suggestion_then_confirmed_link(
+    client: AsyncClient, vault, committing_sessionmaker
+) -> None:
+    acme = await _open_application(committing_sessionmaker, "Acme Labs")
+    await upload(client, INTERVIEW)
+
+    events = (await client.get("/calendar/events")).json()
+    interview = next(e for e in events if e["uid"] == "int-1")
+    assert interview["suggested_application_id"] == str(acme)
+    assert interview["application_id"] is None  # nothing links without the owner
+    assert all(e["suggested_application_id"] is None for e in events if e["uid"] == "std")
+
+    linked = await client.put(
+        f"/calendar/events/{interview['id']}/link", json={"application_id": str(acme)}
+    )
+    assert linked.status_code == 200
+    assert linked.json()["application_id"] == str(acme)
+    assert linked.json()["suggested_application_id"] is None
+
+    await upload(client, INTERVIEW)  # a re-upload keeps the confirmed link
+    kept = next(e for e in (await client.get("/calendar/events")).json() if e["uid"] == "int-1")
+    assert kept["application_id"] == str(acme)
+
+    unlinked = await client.put(
+        f"/calendar/events/{kept['id']}/link", json={"application_id": None}
+    )
+    assert unlinked.json()["application_id"] is None
+    missing = await client.put(
+        f"/calendar/events/{uuid.uuid4()}/link", json={"application_id": None}
+    )
+    assert missing.status_code == 404
+    bad_app = await client.put(
+        f"/calendar/events/{kept['id']}/link", json={"application_id": str(uuid.uuid4())}
+    )
+    assert bad_app.status_code == 400
+
+
+async def test_address_is_kept_only_in_the_vault(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, caplog, tmp_path
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    assert (await client.get("/calendar/source")).json() == {
+        "configured": False,
+        "last_refreshed_at": None,
+        "last_error": None,
+    }
+
+    saved = await client.put("/calendar/source", json={"url": SECRET})
+    assert saved.status_code == 200
+    assert saved.json() == {"configured": True, "last_refreshed_at": None, "last_error": None}
+
+    refreshed = await client.post("/calendar/refresh")
+    assert refreshed.status_code == 200 and refreshed.json()["last_error"] is None
+    assert fetcher.urls == [SECRET]
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    for response in (saved, refreshed, await client.get("/calendar/source")):
+        assert "abc123def" not in response.text
+    assert "abc123def" not in caplog.text
+    for path in (tmp_path / "vault").iterdir():
+        assert b"abc123def" not in path.read_bytes()  # encrypted at rest
+
+    cleared = await client.delete("/calendar/source")
+    assert cleared.json()["configured"] is False
+    assert not vault.exists(cal.SOURCE_REF)
+    assert (await client.get("/calendar/events")).json() == []
+
+
+async def test_refresh_is_throttled_and_errors_are_recorded(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch
+) -> None:
+    assert (await client.post("/calendar/refresh")).status_code == 409  # nothing set
+    await client.put("/calendar/source", json={"url": SECRET})
+
+    fetcher.payload = cal.CalendarFetchError("The calendar address answered HTTP 500.")
+    failed = await client.post("/calendar/refresh")
+    assert failed.status_code == 200
+    assert failed.json()["last_error"] == "The calendar address answered HTTP 500."
+    assert failed.json()["last_refreshed_at"] is None
+
+    soon = await client.post("/calendar/refresh")  # a failed attempt counts too
+    assert soon.status_code == 429 and len(fetcher.urls) == 1
+
+    later = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: later)
+    fetcher.payload = INTERVIEW
+    ok = await client.post("/calendar/refresh")
+    assert ok.json()["last_error"] is None
+    assert ok.json()["last_refreshed_at"].startswith("2027-03-10T18:30")
+
+
+async def test_address_must_be_https_and_is_not_echoed(client: AsyncClient, vault) -> None:
+    plain = await client.put("/calendar/source", json={"url": "http://calendar.example/abc123def"})
+    assert plain.status_code == 400 and "abc123def" not in plain.text
+    junk = await client.put("/calendar/source", json={"url": "not a url abc123def"})
+    assert junk.status_code == 400 and "abc123def" not in junk.text
+
+
+def test_router_has_no_calendar_write_route() -> None:
+    writes = {
+        (method, route.path)
+        for route in calendar_router.router.routes
+        for method in getattr(route, "methods", set())
+        if method in {"POST", "PUT", "DELETE", "PATCH"}
+    }
+    # Each one changes local state only: the upload, the vault entry, a link.
+    assert writes == {
+        ("POST", "/calendar/upload"),
+        ("PUT", "/calendar/source"),
+        ("DELETE", "/calendar/source"),
+        ("POST", "/calendar/refresh"),
+        ("PUT", "/calendar/events/{event_id}/link"),
+    }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CalendarPanel } from "./calendar-panel";
 import { TrackerTable } from "./tracker-table";
 import {
   API_BASE,
@@ -215,6 +216,8 @@ export default async function TrackerPage() {
           </ul>
         )}
       </section>
+
+      <CalendarPanel />
 
       {tracked.length > 0 ? <TrackerTable applications={tracked} matches={matches} /> : null}
 

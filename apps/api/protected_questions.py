@@ -178,6 +178,46 @@ def names_a_protected_topic(text: str) -> bool:
     return any(topic in lowered for topic in _PROTECTED_TOPICS)
 
 
+#: The owner's offers (Wave 5 contract §C) stay local: never in a prompt, and
+#: the assistant refuses questions about them, an addition to the salary rule
+#: above. These phrasings name an offer the owner holds, in any voice: no
+#: posting is asked about as "my offer", "the Globex offer letter" or
+#: "comparing offers".
+_OFFER_ANY_VOICE = re.compile(
+    r"\b(?:job offers?|offer letters?|competing offers?|counter ?offers?|offer packages?)\b"
+    r"|\bcompar\w* (?:\w+ ){0,4}offers\b"
+    r"|\b(?:take|accept|decline|reject|negotiat\w*|sign|weigh|choose|pick) "
+    r"(?:(?:the|an|this|that|my|our|their) )?(?:\w+ )?offers?\b"
+    r"|\b(?:which|whose) offer\b"
+    r"|\b\w+'s offer\b"
+    r"|\b(?:an|the|my|our|their|two|both|any) offers? from\b"
+)
+
+#: Only with the owner speaking ("I", "my", "we"): "the offer" alone could be a
+#: stage name, so the stage words are excluded, and "do my matches offer
+#: remote work?" stays answerable because a verb "offer" never follows a
+#: determiner directly.
+_OFFER_FIRST_PERSON = re.compile(
+    r"\b(?:my|our|the|an|this|that|either|both|each|these|those) offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    r"|\b(?:my|our) (?:pay|base|bonus|equity|rsus?|stock|sign[- ]?on|signing bonus|"
+    r"total comp\w*|comp|package)\b"
+    r"|\bhow much (?:will|would|do|does|did) (?:i|we) (?:make|earn|get)\b"
+)
+
+
+def asks_about_an_offer(question: str) -> bool:
+    """Whether the message asks about an offer the owner holds. Linear in its length."""
+    text = " ".join(question.lower().split())
+    if _OFFER_ANY_VOICE.search(text):
+        return True
+    return bool(_FIRST_PERSON.search(text)) and _OFFER_FIRST_PERSON.search(text) is not None
+
+
 def is_refused(question: str) -> bool:
     """The whole of the rule, as `/chat` applies it to a message."""
-    return names_a_protected_field(question) or asks_for_a_protected_answer(question)
+    return (
+        names_a_protected_field(question)
+        or asks_for_a_protected_answer(question)
+        or asks_about_an_offer(question)
+    )
