@@ -136,6 +136,8 @@ async def get_offer(offer_id: UUID, session: SessionDep) -> OfferOut:
 async def update_offer(offer_id: UUID, payload: OfferIn, session: SessionDep) -> OfferOut:
     offer = await _offer(session, offer_id)
     await _check_application(session, payload.application_id)
+    if offer.deadline != payload.deadline:
+        offer.deadline_reminded_at = None
     for name, value in payload.model_dump().items():
         setattr(offer, name, value)
     await session.commit()

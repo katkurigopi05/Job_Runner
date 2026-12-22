@@ -1,5 +1,6 @@
 """Calendar parsing in Pacific Time (contract §D): no DB, no network."""
 
+import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -172,6 +173,19 @@ def test_bad_and_oversized_files_are_refused() -> None:
         cal.parse_ics(b"x" * (MAX_ICS_BYTES + 1), datetime(2027, 1, 1, tzinfo=UTC))
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nEND:VCARD\r\n",
+        b"",
+        b"   \r\n",
+    ],
+)
+def test_non_vcalendar_payloads_are_refused(payload: bytes) -> None:
+    with pytest.raises(cal.CalendarParseError):
+        cal.parse_ics(payload, datetime(2027, 1, 1, tzinfo=UTC))
+
+
 def test_suggestion_prefers_the_longest_whole_word_company() -> None:
     acme, acme_labs, ai = uuid4(), uuid4(), uuid4()
     companies = [(acme, "Acme"), (acme_labs, "Acme Labs"), (ai, "AI")]
@@ -212,6 +226,47 @@ async def test_fetch_errors_never_name_the_address() -> None:
         await big.fetch(secret)
 
 
+async def test_fetch_never_logs_the_address(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "https://calendar.example/private-secret-token/basic.ics"
+    host_path = "calendar.example/private-secret-token/basic.ics"
+    ok_body = ics(ev("UID:ok", "SUMMARY:Call", "DTSTART:20270320T170000Z"))
+
+    def emit_httpcore_debug(request: httpx.Request) -> None:
+        logging.getLogger("httpcore.http11").debug(
+            "send_request_headers.started request=%r", request.url
+        )
+
+    def handle_ok(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(200, content=ok_body)
+
+    def handle_404(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(404)
+
+    def handle_timeout(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        raise httpx.ReadTimeout(f"timed out reading {request.url}")
+
+    def handle_oversized(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(200, content=b"x" * (MAX_ICS_BYTES + 1))
+
+    with caplog.at_level(logging.DEBUG):
+        assert await cal.IcalFetcher(httpx.MockTransport(handle_ok)).fetch(secret) == ok_body
+        with pytest.raises(cal.CalendarFetchError, match="HTTP 404"):
+            await cal.IcalFetcher(httpx.MockTransport(handle_404)).fetch(secret)
+        with pytest.raises(cal.CalendarFetchError):
+            await cal.IcalFetcher(httpx.MockTransport(handle_timeout)).fetch(secret)
+        with pytest.raises(cal.CalendarFetchError, match="2 MB"):
+            await cal.IcalFetcher(httpx.MockTransport(handle_oversized)).fetch(secret)
+
+    logged = "\n".join([caplog.text, *(r.getMessage() for r in caplog.records)])
+    assert secret not in logged
+    assert host_path not in logged
+    assert "private-secret-token" not in logged
+
+
 def test_source_state_lives_in_the_vault(tmp_path) -> None:
     vault = Vault(key=generate_key(), root=tmp_path / "vault")
     assert cal.read_state(vault).configured is False
@@ -234,3 +289,30 @@ def test_source_state_lives_in_the_vault(tmp_path) -> None:
 
     cal.clear_url(vault)
     assert cal.read_state(vault).configured is False
+
+
+def test_seconds_until_refresh_does_not_truncate() -> None:
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    state = cal.SourceState(
+        configured=True, last_refreshed_at=now, last_attempt_at=now, last_error=None
+    )
+    half_sec_early = now + timedelta(seconds=CALENDAR_MIN_REFRESH_S - 0.5)
+    assert cal.seconds_until_refresh(state, half_sec_early) == 1
+    assert cal.seconds_until_refresh(state, now + timedelta(seconds=CALENDAR_MIN_REFRESH_S)) == 0
+
+
+def test_save_url_preserves_refresh_cooldown(tmp_path) -> None:
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    cal.save_url(vault, "https://calendar.example/first/basic.ics")
+    cal.record_attempt(vault, now, ok=True)
+
+    cal.save_url(vault, "https://calendar.example/first/basic.ics")
+    same_state = cal.read_state(vault)
+    assert same_state.last_attempt_at == now
+    assert cal.seconds_until_refresh(same_state, now + timedelta(seconds=60)) > 0
+
+    cal.save_url(vault, "https://calendar.example/second/basic.ics")
+    new_state = cal.read_state(vault)
+    assert new_state.last_attempt_at == now
+    assert cal.seconds_until_refresh(new_state, now + timedelta(seconds=60)) > 0

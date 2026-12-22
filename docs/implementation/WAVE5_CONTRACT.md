@@ -93,11 +93,12 @@ stages, rates and response times.
   `CALENDAR_TZ = "America/Los_Angeles"` in `packages/career/contracts.py`.
   Times are stored as UTC (`timestamptz`) and always shown in PT with the
   daylight-saving offset of that date (PST or PDT, labelled). An event with
-  a time but no zone ("floating") is read as PT. All-day events stay dates
-  in PT, never shifted to the day before. Recurrence is expanded, and the
-  60-day window measured, in PT, so a weekly 10:00 meeting stays at 10:00
-  across the March and November changes. Offer deadlines, reminders and the
-  `.ics` export of them use PT too. Tests cover both DST change days.
+  an explicit zone (UTC included) keeps that zone's wall time when expanded;
+  only floating times are read as PT. All-day events stay dates in PT, never
+  shifted to the day before. Recurrence is expanded, and the 60-day window
+  measured, in PT, so a weekly 10:00 meeting stays at 10:00 across the March
+  and November changes. Offer deadlines, reminders and the `.ics` export of
+  them use PT too. Tests cover both DST change days.
 - **Matching to applications is a suggestion.** An event whose title names a
   company with an open application is offered as "Interview with X?"; it
   links only when the owner confirms. Interview prep (`interview-autoprep`)

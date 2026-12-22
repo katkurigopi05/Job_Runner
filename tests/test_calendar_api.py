@@ -1,5 +1,6 @@
 """Calendar routes (contract §D): upload, the vault-only address, refresh, links."""
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -116,6 +117,41 @@ async def test_bad_or_oversized_upload_is_refused(client: AsyncClient, vault) ->
     assert too_big.status_code == 400 and "2 MB" in too_big.json()["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nEND:VCARD\r\n",
+        b"",
+    ],
+)
+async def test_non_vcalendar_preserves_existing_events_and_last_success(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch, bad_payload: bytes
+) -> None:
+    # Seed uploaded events and confirm a bad upload preserves them.
+    assert (await upload(client, INTERVIEW)).status_code == 200
+    assert (await upload(client, bad_payload)).status_code == 400
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    # Clear upload events by uploading an empty valid VCALENDAR, then test URL refresh.
+    await upload(client, b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+    await client.put("/calendar/source", json={"url": SECRET})
+    fetcher.payload = INTERVIEW
+    first = await client.post("/calendar/refresh")
+    assert first.status_code == 200 and first.json()["last_error"] is None
+    first_success = first.json()["last_refreshed_at"]
+    assert first_success is not None
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    later = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: later)
+    fetcher.payload = bad_payload
+    second = await client.post("/calendar/refresh")
+    assert second.status_code == 200
+    assert second.json()["last_error"] is not None
+    assert second.json()["last_refreshed_at"] == first_success
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+
 async def test_suggestion_then_confirmed_link(
     client: AsyncClient, vault, committing_sessionmaker
 ) -> None:
@@ -205,6 +241,65 @@ async def test_refresh_is_throttled_and_errors_are_recorded(
     ok = await client.post("/calendar/refresh")
     assert ok.json()["last_error"] is None
     assert ok.json()["last_refreshed_at"].startswith("2027-03-10T18:30")
+
+
+async def test_concurrent_refresh_only_fetches_once(
+    client: AsyncClient, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[str] = []
+
+    class SlowFetcher:
+        async def fetch(self, url: str) -> bytes:
+            calls.append(url)
+            started.set()
+            await release.wait()
+            return INTERVIEW
+
+    monkeypatch.setattr(calendar_router, "get_fetcher", lambda: SlowFetcher())
+
+    first = asyncio.create_task(client.post("/calendar/refresh"))
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+    second = await client.post("/calendar/refresh")
+    release.set()
+    first_resp = await first
+
+    assert {first_resp.status_code, second.status_code} == {200, 429}
+    assert len(calls) == 1
+
+
+async def test_refresh_half_second_early_and_save_keep_cooldown(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    first = await client.post("/calendar/refresh")
+    assert first.status_code == 200
+    assert len(fetcher.urls) == 1
+
+    # Saving the same or a new URL must not clear the cooldown.
+    await client.put("/calendar/source", json={"url": SECRET})
+    assert (await client.post("/calendar/refresh")).status_code == 429
+    assert len(fetcher.urls) == 1
+
+    other = "https://calendar.example/private-other999/basic.ics"
+    await client.put("/calendar/source", json={"url": other})
+    assert (await client.post("/calendar/refresh")).status_code == 429
+    assert len(fetcher.urls) == 1
+
+    # 0.5 s before the interval expires must still be refused.
+    half_sec_early = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S - 0.5)
+    monkeypatch.setattr(calendar_router, "_now", lambda: half_sec_early)
+    assert (await client.post("/calendar/refresh")).status_code == 429
+    assert len(fetcher.urls) == 1
+
+    # Exactly at the interval boundary it is allowed again.
+    on_time = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: on_time)
+    ok = await client.post("/calendar/refresh")
+    assert ok.status_code == 200
+    assert fetcher.urls == [SECRET, other]
 
 
 async def test_address_must_be_https_and_is_not_echoed(client: AsyncClient, vault) -> None:

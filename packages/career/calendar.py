@@ -18,8 +18,13 @@ can only read.
 
 from __future__ import annotations
 
+import logging
+import math
 import re
+import threading
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -220,10 +225,14 @@ def parse_ics(data: bytes, now: datetime) -> list[ParsedEvent]:
     """Events from an `.ics` payload whose occurrences start inside the PT window."""
     if len(data) > MAX_ICS_BYTES:
         raise CalendarParseError("The calendar file is larger than 2 MB.")
+    if not data or not data.strip():
+        raise CalendarParseError("That file is not a readable .ics calendar.")
     try:
         calendar = Calendar.from_ical(data)
     except (ValueError, IndexError, KeyError) as exc:
         raise CalendarParseError("That file is not a readable .ics calendar.") from exc
+    if getattr(calendar, "name", None) != "VCALENDAR":
+        raise CalendarParseError("That file is not a readable .ics calendar.")
     lo, hi = window(now)
     components = calendar.walk("VEVENT")
     overrides = [c for c in components if c.get("RECURRENCE-ID") is not None]
@@ -280,10 +289,21 @@ def _when(raw: str | None) -> datetime | None:
     return datetime.fromisoformat(raw) if raw else None
 
 
+_SOURCE_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class RefreshSlot:
+    configured: bool
+    url: str | None
+    wait_seconds: int
+
+
 def read_state(vault: Vault) -> SourceState:
-    if not vault.exists(SOURCE_REF):
-        return SourceState(False, None, None, None)
-    stored = vault.get(SOURCE_REF)
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return SourceState(False, None, None, None)
+        stored = vault.get(SOURCE_REF)
     return SourceState(
         configured=bool(stored.get("url")),
         last_refreshed_at=_when(stored.get("last_refreshed_at")),
@@ -293,32 +313,129 @@ def read_state(vault: Vault) -> SourceState:
 
 
 def save_url(vault: Vault, url: str) -> None:
-    """Store a new address. Bookkeeping restarts: a new address may be fetched now."""
-    vault.put(SOURCE_REF, {"url": url})
+    """Store an address, keeping the refresh cooldown across edits."""
+    with _SOURCE_LOCK:
+        existing = vault.get(SOURCE_REF) if vault.exists(SOURCE_REF) else {}
+        updated: dict[str, str] = {"url": url}
+        if existing.get("last_attempt_at"):
+            updated["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("url") == url:
+            if existing.get("last_refreshed_at"):
+                updated["last_refreshed_at"] = existing["last_refreshed_at"]
+            if existing.get("last_error"):
+                updated["last_error"] = existing["last_error"]
+        vault.put(SOURCE_REF, updated)
 
 
 def clear_url(vault: Vault) -> None:
-    vault.delete(SOURCE_REF)
+    with _SOURCE_LOCK:
+        vault.delete(SOURCE_REF)
 
 
 def seconds_until_refresh(state: SourceState, now: datetime) -> int:
     if state.last_attempt_at is None:
         return 0
-    waited = (now - state.last_attempt_at).total_seconds()
-    return max(0, int(CALENDAR_MIN_REFRESH_S - waited))
+    remaining = (
+        state.last_attempt_at + timedelta(seconds=CALENDAR_MIN_REFRESH_S) - now
+    ).total_seconds()
+    return math.ceil(remaining) if remaining > 0 else 0
+
+
+def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
+    """Atomically reserve the refresh slot before fetching."""
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return RefreshSlot(configured=False, url=None, wait_seconds=0)
+        stored = vault.get(SOURCE_REF)
+        url = stored.get("url")
+        if not url:
+            return RefreshSlot(configured=False, url=None, wait_seconds=0)
+        state = SourceState(
+            configured=True,
+            last_refreshed_at=_when(stored.get("last_refreshed_at")),
+            last_attempt_at=_when(stored.get("last_attempt_at")),
+            last_error=stored.get("last_error") or None,
+        )
+        wait = seconds_until_refresh(state, now)
+        if wait > 0:
+            return RefreshSlot(configured=True, url=None, wait_seconds=wait)
+        vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
+        return RefreshSlot(configured=True, url=url, wait_seconds=0)
 
 
 def record_attempt(vault: Vault, now: datetime, *, ok: bool, error: str | None = None) -> None:
-    stored = vault.get(SOURCE_REF)
-    updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
-    if ok:
-        updated["last_refreshed_at"] = now.isoformat()
-    vault.put(SOURCE_REF, updated)
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return
+        stored = vault.get(SOURCE_REF)
+        updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
+        if ok:
+            updated["last_refreshed_at"] = now.isoformat()
+        vault.put(SOURCE_REF, updated)
 
 
 def stored_url(vault: Vault) -> str:
     """The address, for the fetcher only. Never log or return it."""
     return vault.get(SOURCE_REF)["url"]
+
+
+_IN_CALENDAR_FETCH: ContextVar[bool] = ContextVar("_in_calendar_fetch", default=False)
+_HTTP_LOG_LOCK = threading.Lock()
+_ACTIVE_FETCHES = 0
+_SAVED_LOG_LEVELS: dict[str, int] = {}
+_HTTP_LOGGERS = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+
+
+class _SilenceCalendarHttpFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _IN_CALENDAR_FETCH.get()
+
+
+_CALENDAR_HTTP_FILTER = _SilenceCalendarHttpFilter()
+
+
+@contextmanager
+def _silence_http_logging() -> Iterator[None]:
+    """Suppress httpx/httpcore logs during a calendar fetch so the private URL never logs."""
+    global _ACTIVE_FETCHES
+    token = _IN_CALENDAR_FETCH.set(True)
+    with _HTTP_LOG_LOCK:
+        for name in _HTTP_LOGGERS:
+            logger = logging.getLogger(name)
+            if _CALENDAR_HTTP_FILTER not in logger.filters:
+                logger.addFilter(_CALENDAR_HTTP_FILTER)
+        for name, candidate in list(logging.root.manager.loggerDict.items()):
+            if (
+                isinstance(candidate, logging.Logger)
+                and (name == "httpcore" or name.startswith("httpcore."))
+                and _CALENDAR_HTTP_FILTER not in candidate.filters
+            ):
+                candidate.addFilter(_CALENDAR_HTTP_FILTER)
+        if _ACTIVE_FETCHES == 0:
+            for name in ("httpx", "httpcore"):
+                logger = logging.getLogger(name)
+                _SAVED_LOG_LEVELS[name] = logger.level
+                if logger.level == logging.NOTSET or logger.level < logging.WARNING:
+                    logger.setLevel(logging.WARNING)
+        _ACTIVE_FETCHES += 1
+    try:
+        yield
+    finally:
+        with _HTTP_LOG_LOCK:
+            _ACTIVE_FETCHES -= 1
+            if _ACTIVE_FETCHES == 0:
+                for name, previous in _SAVED_LOG_LEVELS.items():
+                    logging.getLogger(name).setLevel(previous)
+                _SAVED_LOG_LEVELS.clear()
+        _IN_CALENDAR_FETCH.reset(token)
 
 
 class IcalFetcher:
@@ -328,21 +445,23 @@ class IcalFetcher:
         self._transport = transport
 
     async def fetch(self, url: str) -> bytes:
-        try:
-            async with (
-                httpx.AsyncClient(
-                    transport=self._transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
-                ) as client,
-                client.stream("GET", url) as response,
-            ):
-                if response.status_code != httpx.codes.OK:
-                    raise CalendarFetchError(
-                        f"The calendar address answered HTTP {response.status_code}."
-                    )
-                return await _capped(response)
-        except httpx.HTTPError:
-            # httpx messages carry the URL; this one must not.
-            raise CalendarFetchError("Could not reach the calendar address.") from None
+        transport = self._transport or httpx.AsyncHTTPTransport()
+        with _silence_http_logging():
+            try:
+                async with (
+                    httpx.AsyncClient(
+                        transport=transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
+                    ) as client,
+                    client.stream("GET", url) as response,
+                ):
+                    if response.status_code != httpx.codes.OK:
+                        raise CalendarFetchError(
+                            f"The calendar address answered HTTP {response.status_code}."
+                        )
+                    return await _capped(response)
+            except httpx.HTTPError:
+                # httpx messages carry the URL; this one must not.
+                raise CalendarFetchError("Could not reach the calendar address.") from None
 
 
 async def _capped(response: httpx.Response) -> bytes:

@@ -1,12 +1,15 @@
 """Offers routes and arithmetic (contract §C), against the test database."""
 
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from pydantic import ValidationError
 
-from packages.career.contracts import Criterion
+from packages.career import calendar as cal
+from packages.career.contracts import Criterion, OfferScoreIn
 from packages.career.offers import (
     check_scores,
     first_year_total,
@@ -14,6 +17,9 @@ from packages.career.offers import (
     steady_state_total,
     weighted_total,
 )
+from packages.core.config import get_settings
+from packages.core.models import Application, Candidate, Company, Posting, Profile, User
+from packages.tracking.reminders import ring_due
 
 ACME = {
     "company": "Acme",
@@ -48,6 +54,9 @@ def test_matrix_arithmetic() -> None:
     for bad in (0, 6, True):
         with pytest.raises(ValueError, match="1-5"):
             check_scores({"pay": bad}, criteria)
+    for flag in (True, False):
+        with pytest.raises(ValidationError):
+            OfferScoreIn.model_validate({"scores": {"pay": flag}})
 
 
 async def test_offer_crud_returns_totals(client: AsyncClient) -> None:
@@ -99,6 +108,11 @@ async def test_criteria_scores_and_matrix(client: AsyncClient) -> None:
 
     bad = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": 9}})
     assert bad.status_code == 400 and "1-5" in bad.json()["error"]["message"]
+    bool_true = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": True}})
+    assert bool_true.status_code == 400
+    assert bool_true.json()["error"]["code"] == "invalid_request"
+    bool_false = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": False}})
+    assert bool_false.status_code == 400
     unknown = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"vibes": 3}})
     assert unknown.status_code == 400
 
@@ -122,3 +136,113 @@ async def test_criteria_must_be_distinct(client: AsyncClient) -> None:
     )
     assert dup.status_code == 400
     assert (await client.get("/offers/criteria")).json() == []
+
+
+async def _seed_application(committing_sessionmaker, company: str) -> str:
+    suffix = uuid4().hex[:8]
+    async with committing_sessionmaker() as session:
+        user = User(email=f"offer-{suffix}@example.com")
+        session.add(user)
+        await session.flush()
+        candidate = Candidate(user_id=user.id, name="Owner", email=f"offer-{suffix}@example.com")
+        firm = Company(name=company)
+        session.add_all([candidate, firm])
+        await session.flush()
+        profile = Profile(candidate_id=candidate.id, label="default")
+        posting = Posting(
+            company_id=firm.id,
+            url=f"https://example.test/jobs/{suffix}",
+            title="Engineer",
+            content_hash=suffix,
+        )
+        session.add_all([profile, posting])
+        await session.flush()
+        application = Application(
+            candidate_id=candidate.id,
+            profile_id=profile.id,
+            posting_id=posting.id,
+            url=posting.url,
+            status="submitted",
+            outcome="offer",
+        )
+        session.add(application)
+        await session.commit()
+        return str(application.id)
+
+
+async def test_offer_deadlines_feed_ics_export_in_pacific_time(
+    client: AsyncClient, committing_sessionmaker
+) -> None:
+    app_id = await _seed_application(committing_sessionmaker, "Globex")
+    unlinked = (
+        await client.post(
+            "/offers",
+            json={**ACME, "deadline": "2027-03-14", "notes": "private negotiation note"},
+        )
+    ).json()
+    linked = (
+        await client.post(
+            "/offers",
+            json={
+                **ACME,
+                "company": "Globex",
+                "application_id": app_id,
+                "deadline": "2027-11-07",
+            },
+        )
+    ).json()
+    no_deadline = (await client.post("/offers", json={**ACME, "deadline": None})).json()
+
+    all_ics = await client.get("/tasks.ics")
+    assert all_ics.status_code == 200
+    assert all_ics.headers["content-type"].startswith("text/calendar")
+    body = all_ics.text
+    assert f"UID:offer-{unlinked['id']}@jobrunner.local" in body
+    assert "DTSTART;VALUE=DATE:20270314" in body
+    assert "DTEND;VALUE=DATE:20270315" in body
+    assert "SUMMARY:Offer deadline: Acme (Engineer)" in body
+    assert f"UID:offer-{linked['id']}@jobrunner.local" in body
+    assert "DTSTART;VALUE=DATE:20271107" in body
+    assert f"UID:offer-{no_deadline['id']}@jobrunner.local" not in body
+    # Monetary values and private notes must stay out of calendar export.
+    assert "150000" not in body and "private negotiation note" not in body
+
+    parsed = cal.parse_ics(body.encode(), datetime(2027, 3, 1, 12, tzinfo=UTC))
+    acme_event = next(e for e in parsed if e.uid == f"offer-{unlinked['id']}@jobrunner.local")
+    assert acme_event.all_day and acme_event.all_day_date == date(2027, 3, 14)
+
+    app_ics = await client.get(f"/applications/{app_id}/tasks.ics")
+    assert app_ics.status_code == 200
+    assert f"UID:offer-{linked['id']}@jobrunner.local" in app_ics.text
+    assert f"UID:offer-{unlinked['id']}@jobrunner.local" not in app_ics.text
+
+
+async def test_offer_deadline_rings_once_in_pacific_time(
+    client: AsyncClient, committing_sessionmaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOTIFY_BACKENDS", "log")
+    get_settings.cache_clear()
+    try:
+        created = (await client.post("/offers", json={**ACME, "deadline": "2027-03-14"})).json()
+
+        # 2027-03-14 07:59 UTC is still 2027-03-13 23:59 PST — not due yet.
+        async with committing_sessionmaker() as session:
+            assert await ring_due(session, now=datetime(2027, 3, 14, 7, 59, tzinfo=UTC)) == 0
+
+        # 2027-03-14 08:00 UTC is 2027-03-14 00:00 PST — due now, rings once.
+        async with committing_sessionmaker() as session:
+            assert await ring_due(session, now=datetime(2027, 3, 14, 8, 0, tzinfo=UTC)) == 1
+        async with committing_sessionmaker() as session:
+            assert await ring_due(session, now=datetime(2027, 3, 14, 18, 0, tzinfo=UTC)) == 0
+
+        # Moving the deadline resets reminder state; after DST, 00:00 PDT is 07:00 UTC.
+        updated = await client.put(
+            f"/offers/{created['id']}", json={**ACME, "deadline": "2027-03-20"}
+        )
+        assert updated.status_code == 200
+        async with committing_sessionmaker() as session:
+            assert await ring_due(session, now=datetime(2027, 3, 20, 6, 59, tzinfo=UTC)) == 0
+        async with committing_sessionmaker() as session:
+            assert await ring_due(session, now=datetime(2027, 3, 20, 7, 0, tzinfo=UTC)) == 1
+    finally:
+        get_settings.cache_clear()
