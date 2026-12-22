@@ -166,7 +166,9 @@ async def test_a_plain_call_still_asks_for_no_stream(daemon, monkeypatch) -> Non
 async def test_the_audit_trail_gets_its_line_before_anything_is_read(daemon) -> None:
     """§2.8. One line for the call, written whether or not the answer is read."""
     daemon(ANSWER)
-    stream = OllamaProvider("http://test", model="some-model").stream("sys", "usr")
+    # Loopback: `left_machine` below is about this machine, and an Ollama at
+    # any other host (even a made-up one) is recorded as having left it.
+    stream = OllamaProvider("http://127.0.0.1:11434", model="some-model").stream("sys", "usr")
 
     assert audit.read_trail() == [], "nothing is recorded until the call is made"
     assert await anext(stream) == "Two"

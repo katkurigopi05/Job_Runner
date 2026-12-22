@@ -29,7 +29,7 @@ from urllib.parse import unquote
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from packages.llm.audit import is_local, is_loopback
+from packages.llm.audit import stays_on_machine
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -518,11 +518,11 @@ def protect_provider(provider: LLMProvider, *, snapshot: Identifiers | None = No
         if snapshot is not None and provider.snapshot is not snapshot:
             return PrivacyProvider(provider.inner, snapshot=snapshot)
         return provider
-    local = is_local(provider.name, getattr(provider, "model", None))
-    if local and provider.name == "ollama":
-        # A non-cloud model on somebody else's Ollama host still leaves this
-        # machine. Only a loopback daemon qualifies for the local exemption.
-        local = is_loopback(getattr(provider, "base_url", ""))
+    # A non-cloud model on somebody else's Ollama host still leaves this
+    # machine. Only a loopback daemon qualifies for the local exemption.
+    local = stays_on_machine(
+        provider.name, getattr(provider, "model", None), getattr(provider, "base_url", "")
+    )
     if local:
         return provider
     return PrivacyProvider(provider, snapshot=snapshot)

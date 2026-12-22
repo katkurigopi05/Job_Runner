@@ -175,7 +175,13 @@ class StubProvider:
         # to tell `llama3.1` from `kimi-k2.6:cloud`. Dropping it records a
         # cloud call as local, which is the §2.8 trail asserting the opposite
         # of what happened.
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         for needle, response in self.responses.items():
             if needle in user or needle in system:
                 return response
@@ -183,7 +189,13 @@ class StubProvider:
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
         self.calls.append((system, user))
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         for needle, response in self.responses.items():
             if needle in user or needle in system:
                 return schema.model_validate_json(response)
@@ -313,7 +325,13 @@ class OllamaProvider:
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         options = self._options(max_tokens, temperature)
         async with httpx.AsyncClient() as client:
             try:
@@ -339,7 +357,13 @@ class OllamaProvider:
         return content
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         system_with_json = f"{system}\n\n{render_json_instruction(schema)}"
         options = self._options(1024, JSON_TEMPERATURE)
         async with httpx.AsyncClient() as client:
@@ -384,7 +408,13 @@ class OllamaProvider:
         its reader goes away. A dock that is closed mid-answer must not leave
         the model finishing an answer for nobody.
         """
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         async with httpx.AsyncClient() as client:
             try:
                 options = self._options(max_tokens, temperature)
@@ -682,7 +712,13 @@ class GeminiProvider:
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"parts": [{"text": user}]}],
@@ -763,7 +799,13 @@ class GeminiProvider:
         )
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         async with httpx.AsyncClient() as client:
             try:
                 resp = await client.post(
@@ -816,7 +858,13 @@ class AnthropicProvider:
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         async with httpx.AsyncClient() as client:
             try:
                 resp = await client.post(
@@ -841,7 +889,13 @@ class AnthropicProvider:
                 raise LLMError(f"Anthropic call failed: {_scrubbed(exc)}") from exc
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         system_with_json = f"{system}\n\n{render_json_instruction(schema)}"
         async with httpx.AsyncClient() as client:
             try:
@@ -1017,7 +1071,13 @@ class _OpenAICompatibleProvider:
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         payload = await self._post(
             {
                 "model": self.model,
@@ -1115,7 +1175,13 @@ class _OpenAICompatibleProvider:
         )
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
-        record(self.name, system, user, model=getattr(self, "model", None))
+        record(
+            self.name,
+            system,
+            user,
+            model=getattr(self, "model", None),
+            base_url=getattr(self, "base_url", None),
+        )
         payload = await self._post(
             {
                 "model": self.model,
