@@ -47,7 +47,9 @@ stages, rates and response times.
   written by the **local model** (`LLM_TASK_CHAT` local route) from the
   posting, the application dates and the last message. Kaggle only when the
   owner ticks it for that draft, and recruiter mail goes to Kaggle only with
-  `share_mail` ticked too (§14).
+  `share_mail` ticked too (§14). Without it Kaggle gets only the date of
+  the last message: when, never what (review 164). A message that touches a
+  §2.2 topic is never quoted to any model.
 - **Drafts only.** The page shows the text with a Copy button. There is no
   send path in code, and a test asserts no route, task or MCP tool can send
   mail. Drafts never state work authorization, employment history or salary
