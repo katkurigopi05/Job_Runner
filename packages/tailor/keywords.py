@@ -237,9 +237,25 @@ def _stands_in(form: str, text: str) -> bool:
 
     A letter or a digit on either side makes it part of another word. A
     hyphen or a full stop does not, so "Kubernetes-based" still says
-    Kubernetes and "node.js" is still found whole.
+    Kubernetes and "node.js" is still found whole. Spacing within a line is
+    folded on both sides first (`_fold_spaces`).
     """
+    form, text = _fold_spaces(form), _fold_spaces(text)
     return re.search(rf"(?<![a-z0-9]){re.escape(form)}(?![a-z0-9])", text) is not None
+
+
+# Horizontal whitespace: every character `str.isspace` accepts except the ones
+# `str.splitlines` breaks on. A tab, a non-breaking space (U+00A0) or a thin
+# space (U+2009, U+202F) from a PDF is a space; a line break is not.
+_HORIZONTAL_SPACE_RE = re.compile(r"[^\S\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
+
+
+def _fold_spaces(text: str) -> str:
+    """Runs of horizontal whitespace as one space, so "Power  BI" reads as
+    "Power BI". Only spacing changes: no word is joined, split or added, and
+    lines stay apart, so the words of a phrase on two lines still do not back it.
+    """
+    return _HORIZONTAL_SPACE_RE.sub(" ", text)
 
 
 def analyze(job_description: str, corpus: SourceCorpus, *, limit: int = 40) -> TermReport:

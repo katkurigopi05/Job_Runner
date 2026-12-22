@@ -93,3 +93,54 @@ def test_the_fallback_text_changes_no_token_or_entry() -> None:
     assert without.items == with_raw.items
     assert "jane doe\n" in without.text
     assert "data engineer\n" in without.text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Power BI, Python",
+        "Power  BI, Python",
+        "Power\tBI, Python",
+        "Power\u00a0BI, Python",
+        "Power\u2009BI, Python",
+        "Power \u202f BI, Python",
+    ],
+)
+def test_the_same_words_spaced_differently_back_a_skill(line: str) -> None:
+    """A PDF can put two spaces, a tab or a non-breaking space between words."""
+    corpus = SourceCorpus.from_resume(ParsedResume(sections={"skills": [line]}))
+
+    assert split_terms(["Power BI"], corpus).supported == ["Power BI"]
+
+
+def test_a_phrase_spaced_differently_is_backed_by_the_plain_line() -> None:
+    corpus = SourceCorpus.from_resume(ParsedResume(sections={"skills": ["Power BI"]}))
+
+    assert split_terms(["Power\u00a0 BI"], corpus).supported == ["Power\u00a0 BI"]
+
+
+@pytest.mark.parametrize("lines", [["Power", "BI"], ["Power \u00a0", "\tBI"]])
+def test_a_line_break_still_separates_the_words(lines: list[str]) -> None:
+    corpus = SourceCorpus.from_resume(ParsedResume(sections={"skills": lines}))
+
+    assert split_terms(["Power BI"], corpus).missing == ["Power BI"]
+
+
+def test_words_run_together_are_judged_as_before() -> None:
+    """Folding spaces never removes one: "PowerBI" is its own token, as today."""
+    joined = SourceCorpus.from_resume(ParsedResume(sections={"skills": ["PowerBI dashboards"]}))
+    spaced = SourceCorpus.from_resume(ParsedResume(sections={"skills": ["Power  BI"]}))
+
+    assert split_terms(["Power BI", "PowerBI"], joined).missing == ["Power BI"]
+    assert split_terms(["Power BI", "PowerBI"], spaced).missing == ["PowerBI"]
+
+
+def test_folding_changes_no_token_shared_or_entry() -> None:
+    plain = SourceCorpus.from_resume(ParsedResume(sections={"skills": ["Power BI, Python"]}))
+    spaced = SourceCorpus.from_resume(
+        ParsedResume(sections={"skills": ["Power\u00a0 BI,\tPython"]})
+    )
+
+    assert spaced.tokens == plain.tokens
+    assert spaced.shared == plain.shared
+    assert [i.tokens for i in spaced.items] == [i.tokens for i in plain.items]
