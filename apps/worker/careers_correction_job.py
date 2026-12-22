@@ -89,6 +89,11 @@ def _board_json(vendor: str, response: FetchResult) -> object:
     if not response.ok or (response.final_url or response.url) != response.url:
         # A redirect to an unrelated page cannot establish this ATS board.
         return None
+    if vendor == "phenom":
+        # The search page's own results, on the employer's own host.
+        from packages.crawler.phenom import page_results
+
+        return page_results(response.text, response.url)
     try:
         if vendor == "rippling":
             # Rippling embeds its listing in the board's HTML page.
@@ -96,6 +101,20 @@ def _board_json(vendor: str, response: FetchResult) -> object:
         return json.loads(response.text)
     except (ValueError, RipplingBoardError):
         return None
+
+
+def _credible_phenom(payload: dict[str, object]) -> bool:
+    data = payload.get("data")
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return (
+        payload.get("status") == 200
+        and isinstance(jobs, list)
+        and _is_total(payload.get("totalHits"), jobs)
+        and all(
+            isinstance(job, dict) and isinstance(job.get("jobId"), str | int) and job["jobId"]
+            for job in jobs
+        )
+    )
 
 
 def _is_total(value: object, jobs: list[object]) -> bool:
@@ -153,6 +172,8 @@ def _credible_listing(vendor: str, payload: object) -> bool:
         return False
     if vendor == "icims":
         return _credible_icims(payload)
+    if vendor == "phenom":
+        return _credible_phenom(payload)
     if vendor == "oracle":
         return _credible_oracle(payload)
     if vendor == "rippling":

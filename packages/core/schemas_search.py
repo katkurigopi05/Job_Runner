@@ -24,6 +24,7 @@ PostingSource = Literal[
     "jsonld",
     "lever",
     "oracle",
+    "phenom",
     "rippling",
     "teamtailor",
     "workable",

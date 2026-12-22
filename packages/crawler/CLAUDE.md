@@ -876,6 +876,46 @@ and the existing host floor. No shared-host exception was added. Forms and
 login endpoints remain unsupported. Tests/provenance: `tests/test_icims_reader.py`
 and `tests/fixtures/icims/README.md`; included in gate 5.
 
+## Phenom career sites (2026-12-21)
+
+The career-ops Map's week of the owner's titles showed 20 Cisco and 13 BAE
+Systems postings Jobrunner never saw: both run Phenom sites on their own
+hosts (`careers.cisco.com`, `jobs.baesystems.com`). `phenom.py` reads them
+the way their own search page does.
+
+- **Recognised from a page, never from a URL.** Every page on a Phenom site
+  carries `var phApp = phApp || {...}` naming its `baseUrl`, widget endpoint,
+  `refNum`, `locale`, `country` and `siteType`. `_read_page` takes the
+  `baseUrl` (`https://careers.cisco.com/global/en`) as the board, as
+  `icims.from_page` does for Jibe.
+- **The site wins over the ATS its jobs apply through.** Cisco's real page
+  names its Workday board in every job's `applyUrl`, and two boards on one
+  page used to mean neither was taken. The `applyUrl` is where a form is;
+  the page is the board. A company already verified elsewhere is not
+  re-resolved: Cisco stays on Workday until the owner changes it.
+- **Trusted only on its own host.** The settings are refused unless the
+  endpoint is the page's own `/widgets`, the base is on the page's host, and
+  `cdnUrl` is Phenom's CDN. Nothing is posted to a host the page did not
+  come from.
+- **Read:** the search page (settings, total), then `POST /widgets` for 100
+  jobs a request: Cisco's 1,330 are 14 requests. A total that moves, a
+  repeated or unreadable job, or more than `MAX_PAGES` (50) pages reads as
+  truncated, and nothing closes. The search page is not hashed: it carries
+  per-request tokens.
+- **Offices and mode:** `multi_location`, each its own office with
+  `source_remote` from `RemoteType` (Remote, Hybrid, "Onsite Only"), as
+  Oracle does.
+- **Text:** `{base}/job/{jobId}` (the bare id resolves; the title slug is
+  cosmetic) carries a schema.org JobPosting, read by `details.hydrate`,
+  five a crawl, `strict=False`.
+- **robots.txt**, both sites on 2026-12-21: `/widgets`, search results and
+  job pages allowed; `*/apply` and `*/px-widgets` refused and never read.
+  Each site is the employer's own host, so the 5 s floor applies.
+
+Not added to `backfill.READERS` (§2.6's amendment names Workday, Rippling
+and Breezy). `tests/test_phenom_reader.py`, in gate 5. Applying remains
+unsupported.
+
 ## Oracle Recruiting public reader (2026-11-18)
 
 The report names 33 Oracle Recruiting companies. An explicit HTTPS
