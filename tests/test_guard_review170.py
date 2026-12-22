@@ -19,7 +19,7 @@ from packages.core.config import get_settings
 from packages.llm.provider import StubProvider
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.insights import build_insights
-from packages.tailor.keywords import scoped_terms, split_terms
+from packages.tailor.keywords import borrowed_terms, scoped_terms, split_terms
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import tailor_bullet, vet
 
@@ -44,6 +44,48 @@ def _vet(
 
 def _unverified(accepted: bool, waived: list[str]) -> bool:
     return accepted and any(f"'{TERM}'" in reason for reason in waived)
+
+
+# --- 1. A phrase formed from words the source had apart.
+
+APART = "Built services and backend applications for the web."
+JOINED = "Built web services and backend applications for the web."
+
+
+def test_a_phrase_formed_from_separate_words_counts_as_borrowed() -> None:
+    assert borrowed_terms(APART, JOINED, (TERM,)) == [TERM]
+
+
+def test_a_phrase_the_source_already_had_is_not_borrowed() -> None:
+    had = "Built web services for the web."
+    assert borrowed_terms(had, "Built web services, for the web.", (TERM,)) == []
+
+
+def test_a_phrase_across_a_line_break_in_the_source_is_still_new() -> None:
+    assert borrowed_terms("Built for the web\nservices team", JOINED, (TERM,)) == [TERM]
+
+
+def _apart_corpus(*extra: str) -> SourceCorpus:
+    resume = ParsedResume(sections={"experience": ["Acme Corp", APART, *extra]})
+    return SourceCorpus.from_resume(resume)
+
+
+def test_guard_on_refuses_a_phrase_formed_from_separate_words() -> None:
+    assert not _vet(_apart_corpus(), APART, JOINED, guard=True)[0]
+
+
+def test_guard_off_keeps_a_phrase_formed_from_separate_words_unverified() -> None:
+    assert _unverified(*_vet(_apart_corpus(), APART, JOINED, guard=False))
+
+
+def test_a_formed_phrase_the_entry_backs_is_kept() -> None:
+    own = f"{APART} Shipped web services."
+    resume = ParsedResume(sections={"experience": ["Acme Corp", own]})
+    corpus = SourceCorpus.from_resume(resume)
+    accepted, waived = _vet(corpus, own, f"{JOINED} Shipped web services.", guard=True)
+
+    assert accepted
+    assert waived == []
 
 
 # --- 2. The bullet's own section and entry, not the first line containing it.

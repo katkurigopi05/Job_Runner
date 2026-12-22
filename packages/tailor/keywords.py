@@ -342,6 +342,11 @@ def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) ->
     only when every word of it is present now and was not present before —
     a partial overlap is ordinary vocabulary, not a claim.
 
+    A term of several words also counts as borrowed when the rewrite puts
+    its words together and the source had them only apart: "services ... for
+    the web" rewritten to "web services" claims a phrase the source never
+    made (review 170). Words on two lines of the source are apart.
+
     Lives here rather than in `rewrite.py` because both the bullet rewriter
     and the cover letter ask the same question of their output.
     """
@@ -354,9 +359,36 @@ def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) ->
     borrowed = []
     for term in forbidden:
         term_stems = _stems(term)
-        if term_stems and term_stems <= has and not term_stems <= had:
+        if not term_stems or not term_stems <= has:
+            continue
+        if not term_stems <= had or _formed_phrase(term, original, candidate):
             borrowed.append(term)
     return borrowed
+
+
+def _formed_phrase(term: str, original: str, candidate: str) -> bool:
+    """Whether `candidate` has `term`'s words in a row and `original` did not."""
+    phrase = _stem_sequence(term)
+    if len(phrase) < 2:
+        return False
+    return _holds(candidate, phrase) and not _holds(original, phrase)
+
+
+def _holds(text: str, phrase: list[str]) -> bool:
+    """Whether some line of `text` has the stems of `phrase` in a row."""
+    size = len(phrase)
+    for line in text.splitlines():
+        words = _stem_sequence(line)
+        if any(words[i : i + size] == phrase for i in range(len(words) - size + 1)):
+            return True
+    return False
+
+
+def _stem_sequence(text: str) -> list[str]:
+    """`_stems`, in order and with repeats: the words as they run."""
+    return [
+        stem(word) for word in (normalize(raw) for raw in _GUARD_TOKEN_RE.findall(text)) if word
+    ]
 
 
 def _stems(text: str) -> set[str]:
