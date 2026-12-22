@@ -19,6 +19,7 @@ can only read.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 from collections.abc import Iterable, Iterator
@@ -288,10 +289,21 @@ def _when(raw: str | None) -> datetime | None:
     return datetime.fromisoformat(raw) if raw else None
 
 
+_SOURCE_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class RefreshSlot:
+    configured: bool
+    url: str | None
+    wait_seconds: int
+
+
 def read_state(vault: Vault) -> SourceState:
-    if not vault.exists(SOURCE_REF):
-        return SourceState(False, None, None, None)
-    stored = vault.get(SOURCE_REF)
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return SourceState(False, None, None, None)
+        stored = vault.get(SOURCE_REF)
     return SourceState(
         configured=bool(stored.get("url")),
         last_refreshed_at=_when(stored.get("last_refreshed_at")),
@@ -301,27 +313,65 @@ def read_state(vault: Vault) -> SourceState:
 
 
 def save_url(vault: Vault, url: str) -> None:
-    """Store a new address. Bookkeeping restarts: a new address may be fetched now."""
-    vault.put(SOURCE_REF, {"url": url})
+    """Store an address, keeping the refresh cooldown across edits."""
+    with _SOURCE_LOCK:
+        existing = vault.get(SOURCE_REF) if vault.exists(SOURCE_REF) else {}
+        updated: dict[str, str] = {"url": url}
+        if existing.get("last_attempt_at"):
+            updated["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("url") == url:
+            if existing.get("last_refreshed_at"):
+                updated["last_refreshed_at"] = existing["last_refreshed_at"]
+            if existing.get("last_error"):
+                updated["last_error"] = existing["last_error"]
+        vault.put(SOURCE_REF, updated)
 
 
 def clear_url(vault: Vault) -> None:
-    vault.delete(SOURCE_REF)
+    with _SOURCE_LOCK:
+        vault.delete(SOURCE_REF)
 
 
 def seconds_until_refresh(state: SourceState, now: datetime) -> int:
     if state.last_attempt_at is None:
         return 0
-    waited = (now - state.last_attempt_at).total_seconds()
-    return max(0, int(CALENDAR_MIN_REFRESH_S - waited))
+    remaining = (
+        state.last_attempt_at + timedelta(seconds=CALENDAR_MIN_REFRESH_S) - now
+    ).total_seconds()
+    return math.ceil(remaining) if remaining > 0 else 0
+
+
+def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
+    """Atomically reserve the refresh slot before fetching."""
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return RefreshSlot(configured=False, url=None, wait_seconds=0)
+        stored = vault.get(SOURCE_REF)
+        url = stored.get("url")
+        if not url:
+            return RefreshSlot(configured=False, url=None, wait_seconds=0)
+        state = SourceState(
+            configured=True,
+            last_refreshed_at=_when(stored.get("last_refreshed_at")),
+            last_attempt_at=_when(stored.get("last_attempt_at")),
+            last_error=stored.get("last_error") or None,
+        )
+        wait = seconds_until_refresh(state, now)
+        if wait > 0:
+            return RefreshSlot(configured=True, url=None, wait_seconds=wait)
+        vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
+        return RefreshSlot(configured=True, url=url, wait_seconds=0)
 
 
 def record_attempt(vault: Vault, now: datetime, *, ok: bool, error: str | None = None) -> None:
-    stored = vault.get(SOURCE_REF)
-    updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
-    if ok:
-        updated["last_refreshed_at"] = now.isoformat()
-    vault.put(SOURCE_REF, updated)
+    with _SOURCE_LOCK:
+        if not vault.exists(SOURCE_REF):
+            return
+        stored = vault.get(SOURCE_REF)
+        updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
+        if ok:
+            updated["last_refreshed_at"] = now.isoformat()
+        vault.put(SOURCE_REF, updated)
 
 
 def stored_url(vault: Vault) -> str:

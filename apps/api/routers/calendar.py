@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, UploadFile
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
@@ -34,6 +34,12 @@ router = APIRouter(prefix="/calendar", tags=["calendar"])
 Source = Literal["upload", "ical_url"]
 MAX_LISTED = 500
 _CLOSED_OUTCOMES = (Outcome.REJECTED.value,)
+_REFRESH_LOCK_KEY = 0x43414C52
+
+
+async def _lock_source(session: SessionDep) -> None:
+    """Serialize calendar source state transitions across workers in Postgres."""
+    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _REFRESH_LOCK_KEY})
 
 
 def get_vault() -> Vault:
@@ -136,16 +142,19 @@ def get_source() -> CalendarSourceOut:
 
 
 @router.put("/source")
-def put_source(payload: CalendarSourceIn) -> CalendarSourceOut:
+async def put_source(payload: CalendarSourceIn, session: SessionDep) -> CalendarSourceOut:
     if payload.url.scheme != "https":
         raise ApiError(ErrorCode.INVALID_REQUEST, "The calendar address must start with https://.")
     vault = get_vault()
+    await _lock_source(session)
     cal.save_url(vault, str(payload.url))
+    await session.commit()
     return _source_out(cal.read_state(vault))
 
 
 @router.delete("/source")
 async def delete_source(session: SessionDep) -> CalendarSourceOut:
+    await _lock_source(session)
     cal.clear_url(get_vault())
     await session.execute(delete(CalendarEvent).where(CalendarEvent.source == "ical_url"))
     await session.commit()
@@ -155,24 +164,31 @@ async def delete_source(session: SessionDep) -> CalendarSourceOut:
 @router.post("/refresh")
 async def refresh(session: SessionDep) -> CalendarSourceOut:
     vault = get_vault()
-    state = cal.read_state(vault)
-    if not state.configured:
-        raise ApiError(ErrorCode.INVALID_STATE, "No calendar address is set.")
     now = _now()
-    wait = cal.seconds_until_refresh(state, now)
-    if wait > 0:
+    await _lock_source(session)
+    slot = cal.reserve_refresh(vault, now)
+    await session.commit()
+    if not slot.configured:
+        raise ApiError(ErrorCode.INVALID_STATE, "No calendar address is set.")
+    if slot.wait_seconds > 0 or slot.url is None:
         raise ApiError(
             ErrorCode.RATE_LIMITED,
-            f"The calendar was read recently. Try again in {wait // 60 + 1} min.",
+            f"The calendar was read recently. Try again in {slot.wait_seconds // 60 + 1} min.",
         )
     try:
-        data = await get_fetcher().fetch(cal.stored_url(vault))
+        data = await get_fetcher().fetch(slot.url)
         events = cal.parse_ics(data, now)
     except (cal.CalendarFetchError, cal.CalendarParseError) as exc:
+        await _lock_source(session)
         cal.record_attempt(vault, now, ok=False, error=str(exc))
+        await session.commit()
         return _source_out(cal.read_state(vault))
-    await _replace(session, "ical_url", events)
-    cal.record_attempt(vault, now, ok=True)
+    await _lock_source(session)
+    if vault.exists(cal.SOURCE_REF):
+        await _replace(session, "ical_url", events)
+        cal.record_attempt(vault, now, ok=True)
+    else:
+        await session.commit()
     return _source_out(cal.read_state(vault))
 
 

@@ -289,3 +289,30 @@ def test_source_state_lives_in_the_vault(tmp_path) -> None:
 
     cal.clear_url(vault)
     assert cal.read_state(vault).configured is False
+
+
+def test_seconds_until_refresh_does_not_truncate() -> None:
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    state = cal.SourceState(
+        configured=True, last_refreshed_at=now, last_attempt_at=now, last_error=None
+    )
+    half_sec_early = now + timedelta(seconds=CALENDAR_MIN_REFRESH_S - 0.5)
+    assert cal.seconds_until_refresh(state, half_sec_early) == 1
+    assert cal.seconds_until_refresh(state, now + timedelta(seconds=CALENDAR_MIN_REFRESH_S)) == 0
+
+
+def test_save_url_preserves_refresh_cooldown(tmp_path) -> None:
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    cal.save_url(vault, "https://calendar.example/first/basic.ics")
+    cal.record_attempt(vault, now, ok=True)
+
+    cal.save_url(vault, "https://calendar.example/first/basic.ics")
+    same_state = cal.read_state(vault)
+    assert same_state.last_attempt_at == now
+    assert cal.seconds_until_refresh(same_state, now + timedelta(seconds=60)) > 0
+
+    cal.save_url(vault, "https://calendar.example/second/basic.ics")
+    new_state = cal.read_state(vault)
+    assert new_state.last_attempt_at == now
+    assert cal.seconds_until_refresh(new_state, now + timedelta(seconds=60)) > 0
