@@ -164,6 +164,7 @@ class ErrorCode(StrEnum):
     DUPLICATE_APPLICATION = "duplicate_application"
     INVALID_STATE = "invalid_state"
     INTERNAL_ERROR = "internal_error"
+    RUNNER_UNAVAILABLE = "runner_unavailable"
 
 
 class SeniorityLevel(StrEnum):

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "double-number",
+    "title": "Double a number",
+    "difficulty": "easy",
+    "topics": ["arithmetic"],
+    "statement": "Return twice the input.",
+    "entrypoint": "double",
+    "signatures": {"python": "def double(x):", "javascript": "function double(x)"},
+    "visible_tests": [{"name": "sample", "args": [3], "expected": 6}],
+    "hidden_tests": [
+      {"name": "private-one", "args": [17], "expected": 34},
+      {"name": "private-two", "args": [19], "expected": 38},
+      {"name": "private-three", "args": [23], "expected": 46},
+      {"name": "private-four", "args": [29], "expected": 58},
+      {"name": "private-five", "args": [31], "expected": 62}
+    ],
+    "reference": {"python": "# private-solution", "javascript": "// private-solution"}
+  },
+  {
+    "id": "square-number",
+    "title": "Square a number",
+    "difficulty": "easy",
+    "topics": ["arithmetic"],
+    "statement": "Return the square of the input.",
+    "entrypoint": "square",
+    "signatures": {"python": "def square(x):", "javascript": "function square(x)"},
+    "visible_tests": [{"name": "sample", "args": [3], "expected": 9}],
+    "hidden_tests": [
+      {"name": "private-one", "args": [17], "expected": 289},
+      {"name": "private-two", "args": [19], "expected": 361},
+      {"name": "private-three", "args": [23], "expected": 529},
+      {"name": "private-four", "args": [29], "expected": 841},
+      {"name": "private-five", "args": [31], "expected": 961}
+    ],
+    "reference": {"python": "# private-solution", "javascript": "// private-solution"}
+  }
+]
