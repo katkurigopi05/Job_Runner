@@ -25,6 +25,7 @@ PostingSource = Literal[
     "lever",
     "oracle",
     "paylocity",
+    "phenom",
     "rippling",
     "teamtailor",
     "workable",

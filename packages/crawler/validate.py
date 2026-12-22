@@ -113,6 +113,11 @@ def _api_is_board(response: FetchResult, ats: str) -> bool:
     """
     if not response.ok:
         return False
+    if ats == "phenom":
+        # The search page itself, on the employer's own host.
+        from packages.crawler.phenom import is_board_page as is_phenom_site
+
+        return is_phenom_site(response.text, response.final_url or response.url)
     if ats == "icims":
         from urllib.parse import urlparse
 
