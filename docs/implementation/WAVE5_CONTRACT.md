@@ -133,6 +133,12 @@ in-process cache.
 2. **Follow-up drafts:** the local model, with a per-draft Kaggle tick.
 3. **New dependency:** `icalendar` (BSD-2) approved.
 4. **The calendar is in Pacific Time** (section D).
+5. **Offer questions in chat are answered** (owner, 2026-12-21). Saved offers
+   never reach a prompt, an MCP tool or a log, and tests hold that. A
+   question the owner types about an offer is answered by the chosen chat
+   model like any other. The refusal patterns in `protected_questions.py`
+   are a backstop for the obvious phrasings, not a promise to catch every
+   one.
 
 ## H. Checks before the PR
 
