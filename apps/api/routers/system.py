@@ -5,6 +5,7 @@ Counts and durations only (§10). Under the app-wide localhost guard (§11).
 
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import UTC, datetime
 from time import monotonic
@@ -93,7 +94,8 @@ async def read_llm_timings(
 ) -> list[TimingLine]:
     """The last `limit` calls' measurements, newest first."""
     try:
-        kept = timing.read_timings(limit)
+        # File I/O and a lock wait, off the event loop (§10).
+        kept = await asyncio.to_thread(timing.read_timings, limit)
     except (OSError, TypeError, ValueError) as exc:
         # The type only: an OSError's message carries a path.
         log.error("llm_timings_read_failed", error=type(exc).__name__)
