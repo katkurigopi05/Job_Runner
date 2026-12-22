@@ -1199,6 +1199,60 @@ async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
         assert run.postings_new == 1
 
 
+@pytest.mark.parametrize("failure_point", ["cancelled", "deadline", "finalize", "commit"])
+async def test_crawl_cycle_closes_interrupted_run(
+    monkeypatch: pytest.MonkeyPatch, failure_point: str
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from apps.worker import crawl_job
+    from packages.core.models import CrawlRun, QueueTask
+    from packages.core.queue import ClaimedTask
+    from packages.crawler.crawl import CrawlReport
+
+    session = AsyncMock(spec=AsyncSession)
+    claimed = ClaimedTask(task=QueueTask(payload_json={}), reclaimed=False, previous_owner=None)
+    run = CrawlRun(id=uuid.uuid4())
+    result = CompanyResult(company="Alpha", fetched=True, new_postings=1)
+    failure = RuntimeError("finalization failed")
+    cancelled = asyncio.CancelledError("worker cancelled")
+    deadline = asyncio.timeout(None)
+
+    async def poll(*args: Any, report: CrawlReport, **kwargs: Any) -> None:
+        report.results.append(result)
+        if failure_point == "cancelled":
+            raise cancelled
+        if failure_point == "deadline":
+            deadline.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Future[None]()
+
+    finish = AsyncMock(side_effect=[failure, None] if failure_point == "finalize" else None)
+    if failure_point == "commit":
+        session.commit.side_effect = [None, failure, None]
+    monkeypatch.setattr(crawl_job, "load_seed", lambda _: [CompanySeed(name="Alpha", slug="alpha")])
+    monkeypatch.setattr(crawl_job, "start_run", AsyncMock(return_value=run))
+    monkeypatch.setattr(crawl_job, "state_recorder", lambda *args: None)
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda: AsyncMock())
+    monkeypatch.setattr(crawl_job, "crawl_all", poll)
+    monkeypatch.setattr(crawl_job, "finish_run", finish)
+
+    expected = {
+        "cancelled": asyncio.CancelledError,
+        "deadline": TimeoutError,
+        "finalize": RuntimeError,
+        "commit": RuntimeError,
+    }
+    with pytest.raises(expected[failure_point]) as raised:
+        async with deadline:
+            await crawl_job.handle_crawl(session, claimed)
+
+    if failure_point != "deadline":
+        assert raised.value is (cancelled if failure_point == "cancelled" else failure)
+    session.rollback.assert_awaited_once()
+    assert session.commit.await_count == (3 if failure_point == "commit" else 2)
+    finish.assert_awaited_with(session, run, CrawlReport(results=[result]), status="aborted")
+
+
 async def test_crawl_all_default_leaves_transaction_and_errors_to_caller(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

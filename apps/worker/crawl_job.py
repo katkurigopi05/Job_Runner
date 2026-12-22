@@ -8,6 +8,7 @@ keeps another worker from reclaiming the task mid-cycle.
 
 from __future__ import annotations
 
+from asyncio import CancelledError
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -208,7 +209,9 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
                 report=report,
                 commit_each=True,
             )
-    except Exception:
+        await finish_run(session, run, report)
+        await session.commit()
+    except (Exception, CancelledError):
         # The run row is the only record that a cycle was attempted at all, so
         # it is closed on the way out rather than left `running` forever —
         # which would otherwise be indistinguishable from a cycle still going.
@@ -221,11 +224,9 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
             await session.rollback()
             await finish_run(session, run, report, status="aborted")
             await session.commit()
-        except Exception:  # noqa: BLE001 - never mask the original failure
+        except (Exception, CancelledError):  # noqa: BLE001 - never mask the original failure
             log.warning("crawl_run_abort_unrecorded", run_id=str(run_id))
         raise
-    await finish_run(session, run, report)
-    await session.commit()
     log.info("crawl_done", summary=report.summary())
 
     if not report.emitted:
