@@ -542,6 +542,9 @@ def _redact_value(value: Any, pattern: re.Pattern[str]) -> tuple[Any, bool]:
     return value, False
 
 
+_STANDARD_RECORD_KEYS = frozenset(vars(logging.makeLogRecord({})))
+
+
 class _CalendarUrlRedactionFilter(logging.Filter):
     """Replaces configured calendar URLs and host+path on handler records."""
 
@@ -563,6 +566,13 @@ class _CalendarUrlRedactionFilter(logging.Filter):
         if formatted and pattern.search(formatted):
             record.msg = pattern.sub(_REDACTED_PLACEHOLDER, formatted)
             record.args = None
+        for key, value in list(vars(record).items()):
+            if (
+                key not in _STANDARD_RECORD_KEYS
+                and isinstance(value, str)
+                and pattern.search(value)
+            ):
+                setattr(record, key, pattern.sub(_REDACTED_PLACEHOLDER, value))
         cached_message = getattr(record, "message", None)
         if isinstance(cached_message, str) and pattern.search(cached_message):
             record.message = pattern.sub(_REDACTED_PLACEHOLDER, cached_message)
@@ -614,6 +624,7 @@ def _redact_structlog_event(
 
 
 _BASE_RECORD_FACTORY = logging.getLogRecordFactory()
+_FACTORY_INSTALLED = False
 
 
 def _redacting_record_factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
@@ -629,7 +640,7 @@ def _install_log_redaction(url: str) -> None:
     record is made, before any logger's or handler's filters: a child logger
     or a handler attached later sees the redacted record too (review 178).
     """
-    global _REDACTED_PATTERN, _BASE_RECORD_FACTORY
+    global _REDACTED_PATTERN, _BASE_RECORD_FACTORY, _FACTORY_INSTALLED
     tokens = _url_redaction_tokens(url)
     with _LOG_REDACT_LOCK:
         before = len(_REDACTED_TOKENS)
@@ -638,9 +649,17 @@ def _install_log_redaction(url: str) -> None:
             ordered = sorted(_REDACTED_TOKENS, key=len, reverse=True)
             _REDACTED_PATTERN = re.compile("|".join(re.escape(t) for t in ordered))
 
-        if logging.getLogRecordFactory() is not _redacting_record_factory:
+        if not _FACTORY_INSTALLED:
+            # Once per process. Re-wrapping whatever factory is current would
+            # loop if another library had already wrapped this one (review 186).
             _BASE_RECORD_FACTORY = logging.getLogRecordFactory()
             logging.setLogRecordFactory(_redacting_record_factory)
+            _FACTORY_INSTALLED = True
+        # A second layer for records made without the factory
+        # (`logging.makeLogRecord`): the root handlers redact too.
+        for handler in logging.getLogger().handlers:
+            if _CALENDAR_URL_FILTER not in handler.filters:
+                handler.addFilter(_CALENDAR_URL_FILTER)
 
         processors = structlog.get_config().get("processors")
         if processors is not None and _redact_structlog_event not in processors:
