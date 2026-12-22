@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
+import structlog
 from pydantic import BaseModel, Field
 
 from packages.interview.coach_categories import (
@@ -46,7 +47,13 @@ from packages.llm.kaggle import (
 )
 from packages.llm.privacy import protect_provider
 from packages.llm.prompts import INTERVIEW_COACH_SYSTEM
-from packages.llm.provider import LLMError, LLMProvider
+from packages.llm.provider import (
+    LLMError,
+    LLMProvider,
+    ModelMissing,
+    ModelTimedOut,
+    ModelUnreachable,
+)
 from packages.llm.quota import QuotaExceeded
 from packages.llm.structured import complete_structured
 from packages.tailor import placeholders
@@ -481,6 +488,23 @@ def reconcile_report(
     )
 
 
+log = structlog.get_logger(__name__)
+
+
+def _kaggle_notice(exc: Exception) -> str:
+    """A fixed notice per failure type. The exception's text can carry the
+    provider's reply or echoed model output, so it never reaches the API
+    response (review 195); the log keeps the type only."""
+    log.warning("coach_model_failed", error=type(exc).__name__)
+    if isinstance(exc, QuotaExceeded):
+        return "The Kaggle model's usage limit has been reached. Showing offline metrics only."
+    if isinstance(exc, AuditUnavailable):
+        return "The Kaggle model is unavailable: its audit record could not be written."
+    if isinstance(exc, ModelUnreachable | ModelMissing | ModelTimedOut):
+        return "The Kaggle model is unavailable right now. Showing offline metrics only."
+    return "The Kaggle model could not complete the report. Showing offline metrics only."
+
+
 def build_offline_report(body: CoachInput, sig: ComputedSignals, notice: str) -> CoachReport:
     """Deterministic 14-category precomputed report when Kaggle Qwen4 35B-A3B is offline."""
     has_text = sig.word_count >= 15
@@ -667,13 +691,14 @@ async def evaluate_answer(
         try:
             active_provider = coach_provider()
         except (LLMError, AuditUnavailable, QuotaExceeded) as exc:
-            offline = build_offline_report(body, sig, str(exc))
+            notice = _kaggle_notice(exc)
+            offline = build_offline_report(body, sig, notice)
             return CoachRunOutcome(
                 report=offline,
                 signals=sig,
                 mode="offline_metrics",
                 model=None,
-                kaggle_notice=str(exc),
+                kaggle_notice=notice,
                 guard=GuardCheckSummary(checked=0, ok=True),
             )
     else:
@@ -699,13 +724,14 @@ async def evaluate_answer(
             max_tokens=3600,
         )
     except (LLMError, AuditUnavailable, QuotaExceeded) as exc:
-        offline = build_offline_report(body, sig, str(exc))
+        notice = _kaggle_notice(exc)
+        offline = build_offline_report(body, sig, notice)
         return CoachRunOutcome(
             report=offline,
             signals=sig,
             mode="offline_metrics",
             model=None,
-            kaggle_notice=str(exc),
+            kaggle_notice=notice,
             guard=GuardCheckSummary(checked=0, ok=True),
         )
 

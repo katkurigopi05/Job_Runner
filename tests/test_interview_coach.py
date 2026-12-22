@@ -562,3 +562,25 @@ async def test_prompt_excludes_words_absent_from_transcript() -> None:
     stale_payload = coach.build_prompt_payload(all_stale, coach_metrics.compute_signals(all_stale))
     assert "words" not in stale_payload
     assert stale_word not in json.dumps(stale_payload)
+
+
+async def test_a_provider_error_never_reaches_the_coach_response() -> None:
+    """Review 195: an exception's text can carry the provider's reply."""
+    sentinel = "RECRUITER-SENTINEL-4471 echoed model output"
+
+    class Failing(ScriptedProvider):
+        async def complete(self, system: str, user: str, **_: object) -> str:
+            raise LLMError(sentinel)
+
+    body = CoachInput(
+        question="Tell me about yourself.",
+        question_type="intro",
+        target_role="Backend Engineer",
+        transcript="I built a Python data service.",
+        words=[WordTiming(w="I", start=0.0, end=0.2)],
+        metrics=CoachMetricsInput(wpm=133.0, volume="ok"),
+    )
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=Failing([]))
+    assert outcome.mode == "offline_metrics"
+    assert outcome.kaggle_notice and sentinel not in outcome.kaggle_notice
+    assert sentinel not in outcome.report.model_dump_json()
