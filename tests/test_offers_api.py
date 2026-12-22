@@ -5,8 +5,9 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from pydantic import ValidationError
 
-from packages.career.contracts import Criterion
+from packages.career.contracts import Criterion, OfferScoreIn
 from packages.career.offers import (
     check_scores,
     first_year_total,
@@ -48,6 +49,9 @@ def test_matrix_arithmetic() -> None:
     for bad in (0, 6, True):
         with pytest.raises(ValueError, match="1-5"):
             check_scores({"pay": bad}, criteria)
+    for flag in (True, False):
+        with pytest.raises(ValidationError):
+            OfferScoreIn.model_validate({"scores": {"pay": flag}})
 
 
 async def test_offer_crud_returns_totals(client: AsyncClient) -> None:
@@ -99,6 +103,11 @@ async def test_criteria_scores_and_matrix(client: AsyncClient) -> None:
 
     bad = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": 9}})
     assert bad.status_code == 400 and "1-5" in bad.json()["error"]["message"]
+    bool_true = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": True}})
+    assert bool_true.status_code == 400
+    assert bool_true.json()["error"]["code"] == "invalid_request"
+    bool_false = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"pay": False}})
+    assert bool_false.status_code == 400
     unknown = await client.put(f"/offers/{first['id']}/scores", json={"scores": {"vibes": 3}})
     assert unknown.status_code == 400
 

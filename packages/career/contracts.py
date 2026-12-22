@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt
 
 # Owner, 2026-12-21: the calendar is in Pacific Time. Stored as UTC, shown in PT.
 CALENDAR_TZ = "America/Los_Angeles"
@@ -136,7 +136,7 @@ class CriteriaIn(_Model):
 
 
 class OfferScoreIn(_Model):
-    scores: dict[str, int]  # criterion name -> 1..5, checked in the router
+    scores: dict[str, StrictInt]  # criterion name -> 1..5, checked in the router
 
 
 class MatrixRow(_Model):
