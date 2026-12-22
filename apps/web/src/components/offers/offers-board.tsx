@@ -12,6 +12,7 @@ import {
   formatCents,
   offersApi,
   steadyStateSum,
+  type MatrixRow,
   type OfferIn,
   type OfferOut,
 } from "@/lib/offers";
@@ -89,6 +90,8 @@ function ComparisonTable({
 export function OffersBoard() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<OfferOut | null>(null);
+  // A new key after each save clears the form for the next offer.
+  const [formRound, setFormRound] = useState(0);
   const offers = useQuery({ queryKey: KEYS.offers, queryFn: offersApi.list });
   const criteria = useQuery({ queryKey: KEYS.criteria, queryFn: offersApi.criteria });
   const matrix = useQuery({ queryKey: KEYS.matrix, queryFn: offersApi.matrix });
@@ -96,13 +99,19 @@ export function OffersBoard() {
 
   const save = useMutation({
     mutationFn: (offer: OfferIn) => (editing ? offersApi.update(editing.id, offer) : offersApi.create(offer)),
-    onSuccess: () => { setEditing(null); void refresh(); },
+    onSuccess: () => { setEditing(null); setFormRound((n) => n + 1); void refresh(); },
   });
   const remove = useMutation({ mutationFn: (offer: OfferOut) => offersApi.remove(offer.id), onSuccess: refresh });
   const saveCriteria = useMutation({ mutationFn: offersApi.saveCriteria, onSuccess: refresh });
   const score = useMutation({
     mutationFn: ({ id, scores }: { id: string; scores: Record<string, number> }) => offersApi.score(id, scores),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: KEYS.matrix }),
+    // Shown at once, so a second pick builds on the first instead of on stale rows.
+    onMutate: async ({ id, scores }) => {
+      await queryClient.cancelQueries({ queryKey: KEYS.matrix });
+      queryClient.setQueryData<MatrixRow[]>(KEYS.matrix, (rows) =>
+        (rows ?? []).map((row) => (row.offer_id === id ? { ...row, scores } : row)));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: KEYS.matrix }),
   });
 
   const loadError = message(offers.error) ?? message(criteria.error) ?? message(matrix.error);
@@ -111,7 +120,7 @@ export function OffersBoard() {
 
   return (
     <div className="space-y-10">
-      <OfferForm key={editing?.id ?? "new"} editing={editing} saving={save.isPending} error={message(save.error)}
+      <OfferForm key={editing?.id ?? `new-${formRound}`} editing={editing} saving={save.isPending} error={message(save.error)}
         onSave={(offer) => save.mutate(offer)} onCancel={() => setEditing(null)} />
       {loadError ? <p role="alert" className="text-sm text-stop">{loadError}</p> : null}
       {actionError ? <p role="alert" className="text-sm text-stop">{actionError}</p> : null}
