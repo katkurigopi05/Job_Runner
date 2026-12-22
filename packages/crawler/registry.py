@@ -57,13 +57,17 @@ class RegisterReport:
     updated: int = 0
     #: Rows left alone because the stored row already carries better evidence.
     protected: int = 0
+    #: Names the table already held, left alone because the import asked to
+    #: create rows only (`create_only`).
+    held: int = 0
     by_status: dict[str, int] = field(default_factory=dict)
 
     def summary(self) -> str:
         counts = ", ".join(f"{status}={n}" for status, n in sorted(self.by_status.items()))
+        held = f", {self.held} names already held" if self.held else ""
         return (
             f"{self.created} created, {self.updated} updated, "
-            f"{self.protected} left alone ({counts})"
+            f"{self.protected} left alone{held} ({counts})"
         )
 
 
@@ -92,7 +96,12 @@ def status_for(entry: Classified) -> SourceStatus:
 
 
 async def register_candidates(
-    session: AsyncSession, report: TriageReport, *, source_file: str
+    session: AsyncSession,
+    report: TriageReport,
+    *,
+    source_file: str,
+    create_only: bool = False,
+    poll_interval_s: int | None = None,
 ) -> RegisterReport:
     """Write every imported row into `companies`. Does not commit.
 
@@ -106,6 +115,14 @@ async def register_candidates(
     discovery has run must not throw away what discovery learned, so an existing
     `verified` row keeps its status, its ats/slug, its evidence and its
     timestamp; only absent provenance is filled in.
+
+    **`create_only` leaves every existing row alone**, whatever its status. For
+    a list written by somebody else (career-ops' registry): a row of the
+    owner's own sheet that shares a name with one of its boards keeps its lead
+    and its provenance, because the shared name may be another employer's.
+
+    `poll_interval_s` is the interval of the rows it creates; the column's
+    default (an hour) when None. A row it updates keeps its own.
     """
     outcome = RegisterReport()
     now = datetime.now(UTC)
@@ -121,10 +138,13 @@ async def register_candidates(
             name = (entry.row.name or "").strip()
             if not name:
                 continue
+            company = await session.scalar(select(Company).where(Company.name == name))
+            if company is not None and create_only:
+                outcome.held += 1
+                continue
             status = status_for(entry)
             outcome.by_status[status.value] = outcome.by_status.get(status.value, 0) + 1
 
-            company = await session.scalar(select(Company).where(Company.name == name))
             if company is None:
                 company = Company(
                     name=name,
@@ -141,6 +161,8 @@ async def register_candidates(
                     source_file=source_file,
                     source_row=entry.row.source_row or None,
                 )
+                if poll_interval_s is not None:
+                    company.poll_interval_s = poll_interval_s
                 if entry.promotable:
                     company.ats_type = entry.ats
                     company.slug = entry.slug

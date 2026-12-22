@@ -452,6 +452,15 @@ class Settings(BaseSettings):
     #: to relocate wants the first without the second.
     search_remote_outside_california: bool = True
 
+    #: The career-ops Map (https://career-ops.org/map) as a discovery source: a
+    #: public index of postings from career-ops' registry of employer boards.
+    #: Empty is off, and nothing is sent. Set (comma-separated job titles), each
+    #: discovery run sends these title words, `career_ops_map_country` and a date
+    #: a week back to mcp.career-ops.org, and nothing else: no résumé, profile or
+    #: application (owner approved 2026-12-21). `career_ops_map.py`.
+    career_ops_map_titles: str = ""
+    career_ops_map_country: str = Field(default="US", pattern=r"^[A-Z]{2}$")
+
     #: Opt-in admission: skip only NEW postings positively outside the search
     #: area. Unknown offices and held postings remain; disabling takes effect
     #: on the next poll. Uses the standing search settings, never deletes rows.

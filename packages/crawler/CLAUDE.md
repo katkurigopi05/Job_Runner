@@ -610,6 +610,29 @@ now, waiting for re-discovery", keeping their Workday URL in "Where to apply".
 This only changes the next export; it neither re-discovers companies nor
 rebuilds the owner's existing workbook. Tests write temporary files only.
 
+## The career-ops Map as a discovery source (owner approved 2026-12-21)
+
+The first source that sends anything about the owner's search off the
+machine, so what it sends is fixed in code (`career_ops_map.py`):
+
+- **Off until `CAREER_OPS_MAP_TITLES` names titles.** Empty sends nothing
+  and discovery reads the three free feeds as before (`default_sources`).
+- **Title words, a country and a date, nothing else.** `request_body`
+  refuses any key outside `ARGUMENT_KEYS`. Every request is logged
+  (`career_ops_map_request`), and `make discover` prints the run's receipt
+  (`SourceResult.sent`). No résumé, profile or application.
+- **Through `PoliteFetcher`**, so the 5 s floor of §2.6 applies; career-ops
+  itself waits 1.1 s. At most 24 requests a run, 4 pages a search. A `429`,
+  a refusal or a pause stops the run and is the source's `failure`.
+- **A card is a lead**, stored through `crawl._store` like any aggregator
+  posting: each listed place is its own office, and the searched country is
+  never written as the posting's. No description comes with a card.
+
+Measured 2026-12-21 with the owner's 15 career-ops titles at career-ops'
+1.1 s: 28.8 s, 125 US postings from the last week passed their title filter,
+and Jobrunner held 17 of them (by employer and title). At our 5 s floor the
+same run is about 75 s.
+
 ## One discovery task per company (2026-10-19)
 
 `due_for_discovery` skips a company that already has a `discover_company`
@@ -1008,3 +1031,34 @@ postings, about 120 pages read every pass for nothing.
   board that starts posting IT roles is seen within the week.
 
 `tests/test_no_it_poll.py`.
+
+## career-ops' employer registry (2026-12-21)
+
+career-ops v2.0 ships a registry of about 60,000 employer boards
+(`employers/boards/<ats>/*.ndjson`, CC BY 4.0). `make import-career-ops
+src=<checkout>` keeps the boards on systems we read (Workday left out),
+drops the EU ones, and writes `storage/board_directories/career-ops-registry.csv`
+with its attribution beside it. Offline; 1.4 s over the real registry.
+
+One file, two readers. Discovery reads it as a third board directory, so a
+proposal still has to pass `confirms`. `register=1` adds the rest as
+`unverified` candidates through `register_candidates(create_only=True)`.
+
+What must not be undone:
+
+- **A held name is left alone, whatever its status.** Plain `register`
+  updates an unverified row of the same name: its ats, slug and
+  `source_file`. Here that would hand the owner's sheet row a same-named
+  employer's board, the Artemis case in `board_directory.confirms`.
+- **A held board is left alone too**, under any name (`held_boards`):
+  "Stripe, Inc." on greenhouse/stripe is the board our "Stripe" polls.
+- **Six hours, not the column's hour** (`POLL_INTERVAL_S`). About 6,000 of
+  the boards are on Greenhouse, over three hours a pass at the 2 s floor. A
+  board whose postings are all abroad stores nothing, so the weekly no-IT
+  interval never reaches it.
+
+Measured 2026-12-21 against the live table (read only): 18,681 kept, 770
+boards and 146 names already held, **17,478 would be created** (Greenhouse
+5,880, Ashby 3,714, Workable 3,135, Lever 1,965, Breezy 1,741, Oracle 706,
+Rippling 337). As a directory it gives 50 more of the 3,424 unresolved
+companies a board to probe (141 to 191).
