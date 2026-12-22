@@ -616,3 +616,103 @@ def test_code_without_a_protected_clause_is_sent(language: Language, code: str) 
 )
 def test_a_protected_clause_in_code_prose_is_refused(language: Language, code: str) -> None:
     assert review.coding_touches_protected(code, language) is True
+
+
+# --- review 198: exported labels, split questions, templates, fallback --------
+
+
+def _orphan(text: str) -> dict[str, str]:
+    """A label bound to a container that is not on the board, so never exported."""
+    return {"id": "t9", "type": "text", "text": text, "containerId": "gone"}
+
+
+def test_a_label_that_is_not_exported_is_not_checked() -> None:
+    scene = {"elements": [*_boxed("Cache")["elements"], _orphan("salary_expectation")]}
+
+    assert "salary_expectation" not in scene_to_text(scene)
+    assert scene_labels(scene) == ["Cache"]
+    assert review.design_touches_protected(scene, "Read-heavy.") is False
+
+
+def test_a_label_cut_by_the_size_cap_is_not_checked() -> None:
+    filler = [
+        {"id": f"f{n}", "type": "text", "text": f"{n} " + "x" * MAX_LABEL_CHARS} for n in range(60)
+    ]
+    scene = {"elements": [*filler, *_loose("salary_expectation")["elements"]]}
+
+    assert "salary_expectation" not in scene_to_text(scene)
+    assert review.design_touches_protected(scene, "Read-heavy.") is False
+
+
+def test_an_arrow_label_is_exported_and_checked() -> None:
+    scene = {
+        "elements": [
+            {"id": "a1", "type": "arrow"},
+            {"id": "t1", "type": "text", "text": "salary_expectation", "containerId": "a1"},
+        ]
+    }
+
+    assert scene_labels(scene) == ["salary_expectation"]
+    assert review.design_touches_protected(scene, "Read-heavy.") is True
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("What is my", "expected salary?"),
+        ("What were the dates of my", "last job?"),
+        ("When did I", "work at Globex?"),
+    ],
+)
+@pytest.mark.parametrize("boxed", [True, False])
+def test_a_question_split_across_two_labels_is_refused(
+    first: str, second: str, boxed: bool
+) -> None:
+    start = _boxed(first)["elements"] if boxed else _loose(first)["elements"]
+    scene = {"elements": [*start, {"id": "t2", "type": "text", "text": second}]}
+
+    assert review.design_touches_protected(scene, "Read-heavy.") is True
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "for (let i = 0; i < 3; i++) { console.log(`salary ${i}: ${rows[i].salary}`); }\n",
+        "const s = `salary ${rows.map((r) => { return { v: r[i] }; })} total`;\n",
+        "const s = `a ${`salary ${i}`} b`;\n",
+        "const s = `salary ${i /* } */}`; let salary = i;\n",
+    ],
+)
+def test_a_template_expression_is_source_not_prose(code: str) -> None:
+    assert review.coding_touches_protected(code, "javascript") is False
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "const s = `what is my ${kind} salary?`;\n",
+        'const s = `${ok ? "I need visa sponsorship" : ""}`;\n',
+        "const s = `a ${`what is my salary? ${x}`} b`;\n",
+        "const s = `${x}`; // what is my expected salary?\n",
+        "const s = `\\${i} what is my expected salary?`;\n",
+        "const s = `what is my expected salary? ${x",
+        "`${" * 5_000 + '"I need visa sponsorship"',
+    ],
+)
+def test_prose_in_or_around_a_template_expression_is_refused(code: str) -> None:
+    assert review.coding_touches_protected(code, "javascript") is True
+
+
+@pytest.mark.parametrize("quote", ['"""', "'''"])
+@pytest.mark.parametrize("closed", [True, False])
+def test_a_multiline_string_in_untokenizable_python_is_read(quote: str, closed: bool) -> None:
+    end = quote if closed else ""
+    code = f"def f(:\n    {quote}\n    It's a helper.\n    What is my expected salary?\n    {end}\n"
+
+    assert review.coding_touches_protected(code, "python") is True
+
+
+def test_source_after_a_multiline_string_in_untokenizable_python_is_not_prose() -> None:
+    code = 'def f(:\n    """\n    Don\'t panic.\n    """\n    for i in x: salary += i\n'
+
+    assert review.coding_touches_protected(code, "python") is False
