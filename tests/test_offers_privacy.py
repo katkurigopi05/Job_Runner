@@ -108,10 +108,13 @@ async def test_chat_keeps_posting_remote_work_question_answerable(
     assert resp.json()["provider"] != "refused"
 
 
-#: The offers feature itself, and the app that mounts its router.
+#: The offers feature itself, the app that mounts its router, and the
+#: owner-only deadline reminder / `.ics` export paths required by contract §C.
 _ALLOWED = {
     "apps/api/routers/offers.py",
+    "apps/api/routers/tracking.py",
     "packages/career/offers.py",
+    "packages/tracking/reminders.py",
     "apps/api/main.py",
 }
 _OFFER_MODULES = {"packages.career.offers", "apps.api.routers.offers"}
@@ -157,7 +160,12 @@ def test_no_mcp_tool_or_prompt_builder_is_among_them() -> None:
     assert mcp, "the MCP server moved; point this test at it"
     for path in mcp:
         assert not _reads_offers(ast.parse(path.read_text(encoding="utf-8"))), path
-    for allowed in ("apps/api/routers/offers.py", "packages/career/offers.py"):
+    for allowed in (
+        "apps/api/routers/offers.py",
+        "apps/api/routers/tracking.py",
+        "packages/career/offers.py",
+        "packages/tracking/reminders.py",
+    ):
         source = (ROOT / allowed).read_text(encoding="utf-8")
         for forbidden in ("packages.llm", "apps.mcp", "routers.chat", "build_prompt"):
             assert forbidden not in source, (allowed, forbidden)
