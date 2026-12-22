@@ -13,7 +13,7 @@ prompts are advisory and models disregard them.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 import structlog
@@ -541,14 +541,26 @@ async def tailor_bullets(
     bullets: list[str],
     job_description: str,
     corpus: SourceCorpus,
+    sections: Sequence[str | None] | None = None,
 ) -> TailorResult:
-    """Rewrite a list of bullets. Every output is guard-checked."""
+    """Rewrite a list of bullets. Every output is guard-checked.
+
+    `sections` names the section each bullet sits in, one per bullet, when
+    the caller knows it (`bullets.tailorable_lines`). Each bullet's prompt and
+    vet then use its own section's entry, so identical text in Experience and
+    Projects is judged by its own scope whichever comes first (review 181).
+    """
+    if sections is not None and len(sections) != len(bullets):
+        raise ValueError(
+            f"one section per bullet: {len(sections)} sections for {len(bullets)} bullets"
+        )
     # Computed once for the whole posting rather than per bullet: the split is
     # a property of the résumé and the job, not of any one line.
     terms = analyze(job_description, corpus)
+    placed = zip(bullets, sections if sections is not None else [None] * len(bullets), strict=True)
     rewrites = [
-        await tailor_bullet(provider, bullet, job_description, corpus, terms)
-        for bullet in bullets
+        await tailor_bullet(provider, bullet, job_description, corpus, terms, section=section)
+        for bullet, section in placed
         if bullet.strip()
     ]
     return TailorResult(
