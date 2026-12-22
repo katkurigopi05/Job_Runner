@@ -48,6 +48,9 @@ SYSTEM_PROMPT = (
 # paste to an employer. A follow-up needs none of these, so any hit refuses it
 # (§2.2): immigration and authorization, pay, and past jobs, tenure or dates.
 # Over-refusing costs one retry; under-refusing puts a legal answer in an email.
+# It is a backstop, not the safeguard (owner, 2026-12-21): no fact about the
+# owner is ever in the prompt, and every draft is shown with a warning to
+# check it before it is pasted anywhere. Nothing here is ever sent.
 _COUNT = (
     r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
     r"|fifteen|twenty|several|many|a\s+few|a\s+couple\s+of)"
@@ -69,7 +72,6 @@ _DRAFT_PROTECTED = re.compile(
             r"\b\d+(?:[.,]\d+)?\s?k\b",
             # past jobs, tenure and their dates
             r"\b(?:worked|employed|interned)\s+(?:at|for|with)\b",
-            r"\bworking\s+(?:at|for)\b",
             r"\bmy\s+(?:time|tenure|years?|role|position|job|work)\s+(?:at|with)\b",
             rf"\b(?:previous|former|current|prior|past|last)\s+{_PAST_JOB}\b",
             rf"\b{_COUNT}\s+(?:years?|months?)\b",

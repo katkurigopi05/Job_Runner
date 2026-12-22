@@ -226,6 +226,7 @@ def test_a_literal_tag_in_the_mail_cannot_close_the_fence():
         "I look forward to working with your team.",
         "Could you share the timeline for the next interview round?",
         "Thank you for the update on December 10.",
+        "I am still interested in working at Acme.",
     ],
 )
 def test_an_ordinary_follow_up_is_not_refused(sentence):

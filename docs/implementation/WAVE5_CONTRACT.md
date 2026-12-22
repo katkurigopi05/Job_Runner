@@ -50,6 +50,12 @@ stages, rates and response times.
   `share_mail` ticked too (§14). Without it Kaggle gets only the date of
   the last message: when, never what (review 164). A message that touches a
   §2.2 topic is never quoted to any model.
+- **The screen is a backstop (owner, 2026-12-21).** A word list cannot tell
+  every employment claim from an ordinary sentence (reviews 164-167). The
+  safeguards are that no fact about the owner is in the prompt, that every
+  draft is shown with "Check before sending: never state your work
+  authorization, work history or pay", and that nothing is ever sent. The
+  owner chose this over fixed-template drafts.
 - **Drafts only.** The page shows the text with a Copy button. There is no
   send path in code, and a test asserts no route, task or MCP tool can send
   mail. Drafts never state work authorization, employment history or salary
