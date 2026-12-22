@@ -29,7 +29,19 @@ def us_only(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "ats", ["workday", "greenhouse", "lever", "ashby", "workable", "breezy", "rippling", "bespoke"]
+    "ats",
+    [
+        "workday",
+        "greenhouse",
+        "lever",
+        "ashby",
+        "workable",
+        "breezy",
+        "rippling",
+        "paylocity",
+        "phenom",
+        "bespoke",
+    ],
 )
 async def test_every_board_writer_normalizes_and_rejects_foreign_jobs(db_session, ats):
     company = Company(name="Acme", ats_type=ats)

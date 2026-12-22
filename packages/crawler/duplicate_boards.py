@@ -76,6 +76,7 @@ def website_domain(company: Company) -> str:
         "oraclecloud.com",
         "breezy.hr",
         "rippling.com",
+        "paylocity.com",
         "linkedin.com",
         "google.com",
         "github.com",

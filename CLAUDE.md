@@ -1,6 +1,7 @@
 # CLAUDE.md — Jobrunner
 
 Project context for Claude Code. Read this before any task in this repo.
+For branches, shared files and merges, follow the [PR workflow](docs/PARALLEL_WORK.md#current-workflow).
 
 ---
 
