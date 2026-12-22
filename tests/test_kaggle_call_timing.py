@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from packages.llm import kaggle, kaggle_choice, timing
+from packages.llm.provider import LLMError
 
 MODEL = kaggle.QWEN38_MODEL
 SERVER = "https://kkb-production.jupyter-proxy.kaggle.net/k/123/synthetic-credential/proxy"
@@ -91,7 +93,7 @@ def test_a_full_kaggle_context_is_flagged() -> None:
 
 
 def test_older_timing_lines_without_first_token_still_read(tmp_path: Path) -> None:
-    line = {
+    line: dict[str, Any] = {
         "at": "2026-12-01T00:00:00+00:00",
         "provider": "ollama",
         "model": "m",
@@ -113,7 +115,7 @@ def test_older_timing_lines_without_first_token_still_read(tmp_path: Path) -> No
 
 
 @pytest.fixture
-def provider(tmp_path: Path, monkeypatch) -> kaggle.KaggleProvider:
+def provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> kaggle.KaggleProvider:
     kaggle_choice.save_choice(MODEL)
     path = tmp_path / "connection.json"
     path.write_text(json.dumps({"server_url": SERVER, "kernel_id": KERNEL}))
@@ -122,8 +124,10 @@ def provider(tmp_path: Path, monkeypatch) -> kaggle.KaggleProvider:
     return kaggle.KaggleProvider(connection_file=path)
 
 
-def _kernel(provider: kaggle.KaggleProvider, monkeypatch, reply: dict) -> None:
-    async def exchange(expression: str, *, timeout: float) -> dict:
+def _kernel(
+    provider: kaggle.KaggleProvider, monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any]
+) -> None:
+    async def exchange(expression: str, *, timeout: float) -> dict[str, Any]:
         if expression == kaggle.HEALTH_EXPRESSION:
             return {
                 "state": "ready",
@@ -140,7 +144,9 @@ def _kernel(provider: kaggle.KaggleProvider, monkeypatch, reply: dict) -> None:
     monkeypatch.setattr(provider, "_exchange", exchange)
 
 
-async def test_every_kaggle_reply_is_noted(provider, monkeypatch) -> None:
+async def test_every_kaggle_reply_is_noted(
+    provider: kaggle.KaggleProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _kernel(
         provider,
         monkeypatch,
@@ -167,7 +173,9 @@ async def test_every_kaggle_reply_is_noted(provider, monkeypatch) -> None:
     assert PROMPT not in written and ANSWER not in written
 
 
-async def test_a_failed_timing_write_never_fails_the_call(provider, monkeypatch) -> None:
+async def test_a_failed_timing_write_never_fails_the_call(
+    provider: kaggle.KaggleProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _kernel(provider, monkeypatch, {"status": "ok", "model": MODEL, "text": ANSWER})
 
     def refuse(_kept: timing.CallTiming) -> None:
@@ -179,9 +187,11 @@ async def test_a_failed_timing_write_never_fails_the_call(provider, monkeypatch)
     assert timing.read_timings() == []
 
 
-async def test_a_refused_reply_is_not_noted(provider, monkeypatch) -> None:
+async def test_a_refused_reply_is_not_noted(
+    provider: kaggle.KaggleProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _kernel(provider, monkeypatch, {"status": "busy", "model": MODEL})
 
-    with pytest.raises(kaggle.LLMError):
+    with pytest.raises(LLMError):
         await provider.complete("system", PROMPT)
     assert timing.read_timings() == []
