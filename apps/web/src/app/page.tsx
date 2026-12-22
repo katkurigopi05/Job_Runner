@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import {
   ApiError, api, type Application, type Calibration, type Digest,
   type Match, type MatchSummary,
@@ -37,15 +38,37 @@ function Panel({ title, href, linkLabel, children }: {
   );
 }
 
+async function TopMatches() {
+  let matches: Match[];
+  try {
+    matches = await api.matchesFiltered(new URLSearchParams({ include_applied: "false", limit: "6" }));
+  } catch (error) {
+    if (error instanceof ApiError) return <p className="text-stop">Could not load matches. {error.message}</p>;
+    throw error;
+  }
+  if (!matches.length) {
+    return <p className="text-ink-soft">Your matches will appear here after a crawl and scoring against your profile.</p>;
+  }
+  return (
+    <ol className="divide-y divide-rule-soft">
+      {matches.map((match) => (
+        <li key={match.id} className="flex min-h-10 items-center justify-between gap-3 py-2">
+          <span className="min-w-0 truncate">{match.title ?? match.url}</span>
+          <span className="shrink-0 font-mono text-xs text-ink-soft tabular-nums">{match.score.toFixed(3)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default async function DeskPage() {
   let applications: Application[];
-  let matches: Match[];
   let digest: Digest;
   let calibration: Calibration;
   let matchCounts: MatchSummary;
   try {
-    [applications, matches, digest, calibration, matchCounts] = await Promise.all([
-      api.applications(), api.matches(false), api.digest(), api.calibration(), api.matchSummary(),
+    [applications, digest, calibration, matchCounts] = await Promise.all([
+      api.applications(), api.digest(), api.calibration(), api.matchSummary(),
     ]);
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
@@ -54,7 +77,6 @@ export default async function DeskPage() {
   const counts = Object.fromEntries(STATUS_ORDER.map((status) => [status, 0])) as StatusCounts;
   for (const application of applications) counts[application.status] = (counts[application.status] ?? 0) + 1;
   const recent = [...applications].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5);
-  const topMatches = matches.slice(0, 6);
   const date = new Intl.DateTimeFormat("en-GB", {
     weekday: "long", day: "numeric", month: "long", timeZone: "America/Los_Angeles",
   }).format(new Date());
@@ -77,16 +99,9 @@ export default async function DeskPage() {
         </div>
         <div className="desk-grid">
           <Panel title="Top matches" href="/matches" linkLabel="All matches">
-            {topMatches.length ? (
-              <ol className="divide-y divide-rule-soft">
-                {topMatches.map((match) => (
-                  <li key={match.id} className="flex min-h-10 items-center justify-between gap-3 py-2">
-                    <span className="min-w-0 truncate">{match.title ?? match.url}</span>
-                    <span className="shrink-0 font-mono text-xs text-ink-soft tabular-nums">{match.score.toFixed(3)}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : <p className="text-ink-soft">Your matches will appear here after a crawl and scoring against your profile.</p>}
+            <Suspense fallback={<p role="status" className="text-ink-soft">Loading matches…</p>}>
+              <TopMatches />
+            </Suspense>
           </Panel>
           <div className="desk-secondary">
             <Panel title="This week" href="/tracker" linkLabel="Tracker">

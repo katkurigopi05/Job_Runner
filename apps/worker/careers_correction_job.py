@@ -193,7 +193,9 @@ async def _resolve(
     session: AsyncSession, claimed: ClaimedTask, name: str, domain: str | None, lead: str
 ) -> tuple[Resolved | None, str]:
     transport = PublicTransport()
-    responses: dict[str, FetchResult] = {}
+    page_responses: dict[str, FetchResult] = {}
+    listing_responses: dict[str, FetchResult] = {}
+    responses = page_responses
 
     def remember(response: FetchResult) -> None:
         responses[response.url] = response
@@ -238,6 +240,8 @@ async def _resolve(
                 return None, "The careers link uses an unsupported job board."
             board = extractor.board_url(slug)
             await defer_if_zone_full(session, claimed, board, ats_type=vendor)
+            # Keep listing responses apart from the submitted page, even at the same URL.
+            responses = listing_responses
             count, canonical, blocked = await _probe(fetcher, vendor, slug)
             if fetcher.throttle is not None:
                 raise CareersThrottled(fetcher.throttle[1])
@@ -246,12 +250,21 @@ async def _resolve(
             if transport.refused or blocked or count is None:
                 return None, "The proposed job board could not be verified."
 
-            response = responses.get(canonical) or responses.get(board)
+            response = (
+                listing_responses.get(canonical)
+                or listing_responses.get(board)
+                or page_responses.get(canonical)
+                or page_responses.get(board)
+            )
             payload = _board_json(vendor, response) if response is not None else None
             trusted_domain = registrable_domain(domain)
             # A link observed on the company's own site establishes identity,
             # provided every HTML source was on that site or the same board.
-            sources = [item for key, item in responses.items() if key not in (board, canonical)]
+            sources = [
+                item
+                for url, item in (page_responses | listing_responses).items()
+                if url not in (board, canonical)
+            ]
             linked = (
                 bool(trusted_domain and reading.read and sources)
                 and all(

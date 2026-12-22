@@ -38,6 +38,21 @@ for (const [route, heading] of [
   });
 }
 
+test("Desk requests just the six top unapplied matches", async ({ page, request }) => {
+  await page.goto("/");
+  // The desk renders each title twice (one copy hidden at this width), so
+  // match the visible one: a bare getByText is a strict-mode race (CI, #453).
+  await expect(
+    page.getByText("Software Engineer, Agent Tools", { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
+  const calls = await (await request.get(`${apiOrigin}/__calls`)).json();
+  const feeds = calls.filter((call: { path: string }) => call.path === "/matches");
+  expect(feeds).toHaveLength(1);
+  const query = new URLSearchParams(feeds[0].query);
+  expect(query.get("limit")).toBe("6");
+  expect(query.get("include_applied")).toBe("false");
+});
+
 test("refresh reloads the server route", async ({ page, request }) => {
   await page.goto("/matches");
   const before = (await (await request.get(`${apiOrigin}/__calls`)).json()).filter(

@@ -750,6 +750,37 @@ async def test_direct_board_lead_is_verified_from_its_listing(
     assert company.source_evidence["confirmed_by"] == "slug is the website's .com name"
 
 
+@pytest.mark.parametrize(
+    "listing, message",
+    [
+        ({"total": 0, "jobPostings": []}, "The board did not identify this company."),
+        (None, "The proposed job board could not be verified."),
+    ],
+)
+async def test_canonical_workday_lead_requires_a_listing(
+    client, worker_session, monkeypatch, listing, message
+):
+    workday_host = "acme.wd1.myworkdayjobs.com"
+    lead = f"https://{workday_host}/Careers"
+
+    def respond(host, path):
+        assert host == workday_host
+        if path == "/robots.txt":
+            return httpx.Response(404)
+        if path == "/wday/cxs/acme/Careers/jobs" and listing is not None:
+            return httpx.Response(200, json=listing)
+        assert path in {"/Careers", "/wday/cxs/acme/Careers/jobs"}
+        return httpx.Response(200, text="<title>Acme Careers</title>")
+
+    fixture_fetcher(monkeypatch, respond)
+    company, _ = await existing_company(worker_session)
+    await submit(client, company, lead)
+    await deliver(worker_session)
+    result = (await client.get(f"/companies/{company.id}")).json()["correction"]
+    assert result["status"] == "failed"
+    assert message in result["error"]["message"]
+
+
 @pytest.mark.parametrize("vendor", ["icims", "oracle"])
 @pytest.mark.parametrize("total, status", [(0, "verified"), (3, "failed")])
 async def test_empty_board_linked_from_company_site_needs_a_zero_total(
