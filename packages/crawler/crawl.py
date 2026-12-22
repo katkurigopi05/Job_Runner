@@ -25,7 +25,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Company, Posting
+from packages.core.models import Company, Posting, company_board_identity
 from packages.core.posting_identity import (
     DICE_SOURCE,
     dice_detail_key,
@@ -137,28 +137,76 @@ class CrawlReport:
         return f"{summary} [{'; '.join(failures)}]" if failures else summary
 
 
-async def upsert_company(session: AsyncSession, seed: CompanySeed) -> Company:
-    """Find or create the Company row for a seed entry."""
-    company = await session.scalar(
-        select(Company).where(Company.name == seed.name).with_for_update()
-    )
-    if company is None:
-        company = Company(name=seed.name)
-        session.add(company)
-    elif company.source_evidence.get("method") == "careers_correction":
-        return company
+#: Company columns the seed file owns, in `_seed_values` order.
+_SEED_FIELDS = ("domain", "careers_url", "ats_type", "slug", "poll_interval_s")
 
-    company.domain = seed.domain
-    company.careers_url = seed.careers_url
-    company.ats_type = seed.ats
-    # Written every cycle so the row can name its own board. Until now the
-    # slug lived only in the seed file, which is fine while a cycle is one
+
+def _seed_values(seed: CompanySeed) -> tuple[Any, ...]:
+    # The slug is written every cycle so the row can name its own board. Until
+    # then it lived only in the seed file, which is fine while a cycle is one
     # pass over that file and every call already holds the `CompanySeed` —
     # and useless to anything handed a company id instead.
-    company.slug = seed.slug
-    company.poll_interval_s = seed.poll_interval_s
-    await session.flush()
+    return (seed.domain, seed.careers_url, seed.ats, seed.slug, seed.poll_interval_s)
+
+
+async def upsert_company(session: AsyncSession, seed: CompanySeed) -> Company:
+    """Find or create the Company row for a seed entry, without locking it.
+
+    An existing row is only read. Locking it here held it — and, when a seed
+    value had changed, the UPDATE applying it — across the whole board fetch,
+    so an owner's careers correction waited on HTTP. `_seed_write_gate` locks
+    the row after the fetch and applies the seed then.
+    """
+    company = await session.scalar(select(Company).where(Company.name == seed.name))
+    if company is None:
+        # Invisible to every other session until commit, so nobody waits on it.
+        company = Company(name=seed.name)
+        for name, value in zip(_SEED_FIELDS, _seed_values(seed), strict=True):
+            setattr(company, name, value)
+        session.add(company)
+        await session.flush()
     return company
+
+
+def _seed_write_gate(
+    session: AsyncSession, company: Company, seed: CompanySeed
+) -> Callable[[], Awaitable[None]]:
+    """Lock the row once the board is fetched, then apply the seed.
+
+    The legacy cycle's copy of `crawl_company_job`'s `lock_current_board`:
+    the row is re-read under `FOR UPDATE` with `populate_existing`, and if its
+    board or verification moved since `upsert_company` read it — an owner
+    correction landed during the fetch — `CrawlBoardChanged` stops every
+    write. A seed field is applied only if nobody else changed it meanwhile,
+    and never over a careers correction. Idempotent.
+    """
+    board = company_board_identity(company)
+    verified_at = company.source_verified_at
+    seen = tuple(getattr(company, name) for name in _SEED_FIELDS)
+    locked = False
+
+    async def lock_and_apply_seed() -> None:
+        nonlocal locked
+        if locked:
+            return
+        current = await session.get(
+            Company, company.id, with_for_update=True, populate_existing=True
+        )
+        if (
+            current is None
+            or company_board_identity(current) != board
+            or current.source_verified_at != verified_at
+        ):
+            raise CrawlBoardChanged
+        locked = True
+        if current.source_evidence.get("method") == "careers_correction":
+            return
+        for name, was, value in zip(_SEED_FIELDS, seen, _seed_values(seed), strict=True):
+            if getattr(current, name) == was:
+                setattr(current, name, value)
+        await session.flush()
+
+    return lock_and_apply_seed
 
 
 def is_due(company: Company, *, now: datetime | None = None) -> bool:
@@ -918,15 +966,46 @@ async def _poll_company(
     before_write: Callable[[], Awaitable[None]] | None = None,
 ) -> CompanyResult:
     """Poll one company. Does not commit."""
-    result = CompanyResult(company=seed.name)
-    if company is None:
-        if extractor_for(seed.ats) is None:
-            result.skipped_reason = f"no extractor for {seed.ats}"
-            return result
-        company = await upsert_company(session, seed)
-        if company.source_evidence.get("method") == "careers_correction":
-            seed = seed.model_copy(update={"ats": company.ats_type, "slug": company.slug})
+    if company is not None:
+        return await _poll_board(
+            session, seed, fetcher, company, force=force, before_write=before_write
+        )
 
+    if extractor_for(seed.ats) is None:
+        return CompanyResult(company=seed.name, skipped_reason=f"no extractor for {seed.ats}")
+    company = await upsert_company(session, seed)
+    lock_and_apply_seed = _seed_write_gate(session, company, seed)
+    board_seed = seed
+    if company.source_evidence.get("method") == "careers_correction":
+        board_seed = seed.model_copy(update={"ats": company.ats_type, "slug": company.slug})
+
+    async def gate() -> None:
+        await lock_and_apply_seed()
+        if before_write is not None:
+            await before_write()
+
+    try:
+        result = await _poll_board(
+            session, board_seed, fetcher, company, force=force, before_write=gate
+        )
+        # Skipped and failed polls never reach the write gate; the seed still applies.
+        await lock_and_apply_seed()
+    except CrawlBoardChanged:
+        return CompanyResult(company=seed.name, skipped_reason="active board changed")
+    return result
+
+
+async def _poll_board(
+    session: AsyncSession,
+    seed: CompanySeed,
+    fetcher: PoliteFetcher,
+    company: Company,
+    *,
+    force: bool,
+    before_write: Callable[[], Awaitable[None]] | None,
+) -> CompanyResult:
+    """Poll `company`'s board. `before_write` runs after the fetch, before any write."""
+    result = CompanyResult(company=seed.name)
     extractor = extractor_for(seed.ats)
     if extractor is None:
         result.skipped_reason = f"no extractor for {seed.ats}"
