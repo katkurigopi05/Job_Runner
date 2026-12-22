@@ -233,13 +233,15 @@ def design_touches_protected(scene: dict[str, Any], notes: str) -> bool:
 
     Each label is read alone first, as exported but before board formatting:
     a standalone `salary_expectation` is a protected field, and inside
-    `- "salary_expectation"` it no longer reads as one (review 193). The board
-    as a whole is still read too, for a question split across labels.
+    `- "salary_expectation"` it no longer reads as one (review 193). Then the
+    labels are read joined, for a question split across them: the formatting
+    between two labels hid "my" + "last job" (review 198).
     """
+    labels = scene_labels(scene)
     return (
         is_refused(notes)
-        or any(is_refused(label) for label in scene_labels(scene))
-        or is_refused(scene_to_text(scene))
+        or any(is_refused(label) for label in labels)
+        or is_refused(" ".join(labels))
     )
 
 

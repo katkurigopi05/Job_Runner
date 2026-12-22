@@ -152,10 +152,14 @@ def scene_to_text(scene: Mapping[str, Any]) -> str:
 
 
 def scene_labels(scene: Mapping[str, Any]) -> list[str]:
-    """Every label's text exactly as `scene_to_text` exports it, before formatting.
+    """Every label `scene_to_text` exports, in its order, before formatting.
 
     §2.2 reads these one by one: a protected label alone ("salary_expectation")
-    is a field name, and the quotes and bullets around it hide that.
+    is a field name, and the quotes and bullets around it hide that. A label
+    that is not sent (its container is missing, or the size cap cut it) is
+    left out; each exported label appears in the text inside quotes.
     """
+    exported = scene_to_text(scene)
     labels, loose = _labels(_live_elements(scene))
-    return [*labels.values(), *loose]
+    positions = [(exported.find(f'"{text}"'), text) for text in [*labels.values(), *loose]]
+    return [text for position, text in sorted(positions) if position >= 0]
