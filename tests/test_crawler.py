@@ -934,7 +934,7 @@ async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
     """After Alpha is polled and while Beta is mid-fetch, Alpha's row is unlocked."""
     from apps.worker import crawl_job
     from packages.core.models import Company, CrawlRun, Posting
-    from packages.core.queue import ClaimedTask, enqueue
+    from packages.core.queue import claim_task, enqueue
 
     alpha = Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0)
     beta = Company(name="Beta", ats_type="greenhouse", slug="beta", poll_interval_s=0)
@@ -948,7 +948,9 @@ async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
         '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
         '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
     )
-    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    claimed = await claim_task(worker_session, worker_id="crawl-worker", kinds=["crawl"])
+    assert claimed is not None
     await worker_session.commit()
 
     beta_started = asyncio.Event()
@@ -969,9 +971,7 @@ async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
     monkeypatch.setattr(crawl_job, "build_fetcher", lambda *a, **k: fetcher)
 
     cycle = asyncio.create_task(
-        crawl_job.handle_crawl(
-            worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
-        )
+        crawl_job.handle_crawl(worker_session, claimed)
     )
     try:
         await asyncio.wait_for(beta_started.wait(), timeout=5)
@@ -1000,6 +1000,59 @@ async def test_crawl_cycle_releases_company_lock_before_polling_the_next(
         assert run.postings_new == 2
 
 
+async def test_crawl_cycle_rolls_back_when_claim_generation_changes(
+    worker_session: AsyncSession,
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from sqlalchemy import update
+
+    from apps.worker import crawl_job
+    from packages.core.models import Company, CrawlRun, QueueTask
+    from packages.core.queue import ClaimOwnershipLost, claim_task, enqueue
+
+    seed_file = tmp_path / "companies.yaml"
+    seed_file.write_text(
+        "companies:\n"
+        '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n'
+        '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n'
+    )
+    await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    claimed = await claim_task(worker_session, worker_id="crawl-worker", kinds=["crawl"])
+    assert claimed is not None
+    await worker_session.commit()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if "/beta/" in request.url.path:
+            async with committing_sessionmaker() as other:
+                await other.execute(
+                    update(QueueTask)
+                    .where(QueueTask.id == claimed.task_id)
+                    .values(attempts=QueueTask.attempts + 1)
+                )
+                await other.commit()
+        return httpx.Response(200, json={"jobs": [_job(1, title="Role")]})
+
+    fetcher = PoliteFetcher(
+        transport=httpx.MockTransport(handler), rate_limiter=limiter(), record_metrics=False
+    )
+    monkeypatch.setattr(crawl_job, "build_fetcher", lambda: fetcher)
+
+    with pytest.raises(ClaimOwnershipLost):
+        await crawl_job.handle_crawl(worker_session, claimed)
+
+    async with committing_sessionmaker() as check:
+        assert (await check.scalars(select(Company.name))).all() == ["Alpha"]
+        run = (await check.scalars(select(CrawlRun))).one()
+        assert run.status == "aborted"
+        assert run.companies_fetched == 1
+        assert run.companies_failed == 0
+        assert run.postings_new == 1
+
+
 async def test_crawl_cycle_rolls_back_one_raising_company_and_keeps_others(
     worker_session: AsyncSession,
     committing_sessionmaker: async_sessionmaker[AsyncSession],
@@ -1009,7 +1062,7 @@ async def test_crawl_cycle_rolls_back_one_raising_company_and_keeps_others(
     """One company raising mid-write rolls back alone; others commit and run counts match."""
     from apps.worker import crawl_job
     from packages.core.models import Company, CompanyCrawlState, CrawlRun, Posting
-    from packages.core.queue import ClaimedTask, enqueue
+    from packages.core.queue import claim_task, enqueue
     from packages.crawler import crawl as crawl_mod
 
     alpha = Company(name="Alpha", ats_type="greenhouse", slug="alpha", poll_interval_s=0)
@@ -1026,7 +1079,9 @@ async def test_crawl_cycle_rolls_back_one_raising_company_and_keeps_others(
         '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
         '  - name: "Gamma"\n    slug: "gamma"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
     )
-    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    claimed = await claim_task(worker_session, worker_id="crawl-worker", kinds=["crawl"])
+    assert claimed is not None
     await worker_session.commit()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1049,9 +1104,7 @@ async def test_crawl_cycle_rolls_back_one_raising_company_and_keeps_others(
 
     monkeypatch.setattr(crawl_mod, "_close_missing", boom_on_beta)
 
-    await crawl_job.handle_crawl(
-        worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
-    )
+    await crawl_job.handle_crawl(worker_session, claimed)
     await worker_session.commit()
 
     async with committing_sessionmaker() as check:
@@ -1153,7 +1206,7 @@ async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
     """An aborting cycle still closes and commits the run as `aborted` with partial counts."""
     from apps.worker import crawl_job
     from packages.core.models import CrawlRun
-    from packages.core.queue import ClaimedTask, enqueue
+    from packages.core.queue import claim_task, enqueue
 
     seed_file = tmp_path / "companies.yaml"
     seed_file.write_text(
@@ -1161,7 +1214,9 @@ async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
         '  - name: "Alpha"\n    slug: "alpha"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
         '  - name: "Beta"\n    slug: "beta"\n    ats: "greenhouse"\n    poll_interval_s: 0\n'
     )
-    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    claimed = await claim_task(worker_session, worker_id="crawl-worker", kinds=["crawl"])
+    assert claimed is not None
     await worker_session.commit()
 
     fetcher = PoliteFetcher(
@@ -1185,9 +1240,7 @@ async def test_aborted_crawl_cycle_commits_aborted_run_with_progress(
     monkeypatch.setattr(crawl_job, "crawl_all", abort_after_first)
 
     with pytest.raises(RuntimeError, match="cycle aborted"):
-        await crawl_job.handle_crawl(
-            worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
-        )
+        await crawl_job.handle_crawl(worker_session, claimed)
     # Mirror `apps/worker/run.py`, which rolls back the session when a handler raises.
     await worker_session.rollback()
 
@@ -1251,6 +1304,48 @@ async def test_crawl_cycle_closes_interrupted_run(
     session.rollback.assert_awaited_once()
     assert session.commit.await_count == (3 if failure_point == "commit" else 2)
     finish.assert_awaited_with(session, run, CrawlReport(results=[result]), status="aborted")
+
+
+@pytest.mark.parametrize("poll_failed", [False, True])
+async def test_crawl_all_stops_when_company_commit_loses_claim(
+    monkeypatch: pytest.MonkeyPatch, poll_failed: bool
+) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    from packages.core.queue import ClaimOwnershipLost
+    from packages.crawler import crawl as crawl_mod
+    from packages.crawler.crawl import CrawlReport
+
+    session = AsyncMock(spec=AsyncSession)
+    session.in_transaction = Mock(return_value=False)
+    seeds = [CompanySeed(name="Alpha", slug="alpha"), CompanySeed(name="Beta", slug="beta")]
+    fetcher = PoliteFetcher(rate_limiter=limiter(), record_metrics=False)
+    poll = AsyncMock(
+        return_value=CompanyResult(company="Alpha"),
+        side_effect=RuntimeError("poll failed") if poll_failed else None,
+    )
+    monkeypatch.setattr(crawl_mod, "crawl_company", poll)
+    lost = ClaimOwnershipLost("claim changed")
+    before_commit = AsyncMock(side_effect=lost)
+    report = CrawlReport()
+
+    with pytest.raises(ClaimOwnershipLost) as raised:
+        await crawl_all(
+            session,
+            seeds,
+            fetcher,
+            report=report,
+            commit_each=True,
+            on_result=AsyncMock(),
+            before_commit=before_commit,
+        )
+
+    assert raised.value is lost
+    assert report.results == []
+    poll.assert_awaited_once()
+    before_commit.assert_awaited_once()
+    assert session.rollback.await_count == (2 if poll_failed else 1)
+    session.commit.assert_not_awaited()
 
 
 async def test_crawl_all_default_leaves_transaction_and_errors_to_caller(
@@ -1317,7 +1412,7 @@ async def test_crawl_handler_runs_a_cycle_and_scores(
     from apps.worker import crawl_job
     from packages.core.models import Candidate as CandidateModel
     from packages.core.models import Match, Posting, Profile, User
-    from packages.core.queue import ClaimedTask, enqueue
+    from packages.core.queue import claim_task, enqueue
 
     seed_file = tmp_path / "companies.yaml"
     seed_file.write_text(
@@ -1341,12 +1436,12 @@ async def test_crawl_handler_runs_a_cycle_and_scores(
     worker_session.add(candidate)
     await worker_session.flush()
     worker_session.add(Profile(candidate_id=candidate.id, label="backend"))
-    task = await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    await enqueue(worker_session, "crawl", {"seed_path": str(seed_file), "force": True})
+    claimed = await claim_task(worker_session, worker_id="crawl-worker", kinds=["crawl"])
+    assert claimed is not None
     await worker_session.commit()
 
-    await crawl_job.handle_crawl(
-        worker_session, ClaimedTask(task=task, reclaimed=False, previous_owner=None)
-    )
+    await crawl_job.handle_crawl(worker_session, claimed)
     await worker_session.commit()
 
     postings = list((await worker_session.scalars(select(Posting))).all())

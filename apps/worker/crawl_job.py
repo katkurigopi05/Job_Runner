@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.config import get_settings
 from packages.core.enums import QueueTaskStatus
 from packages.core.models import QueueTask
-from packages.core.queue import ClaimedTask, enqueue
+from packages.core.queue import ClaimedTask, enqueue, lock_claim
 from packages.crawler.crawl import CrawlReport, crawl_all
 from packages.crawler.dispatch import tick
 from packages.crawler.extract import load_seed
@@ -195,6 +195,10 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
     # Held by the caller so a cycle that dies partway still reports what it
     # managed to poll.
     report = CrawlReport()
+
+    async def before_commit() -> None:
+        await lock_claim(session, claimed)
+
     try:
         # One fetcher, so one connection pool, for the whole cycle. Closed on
         # the way out either way — a worker runs cycle after cycle, and a pool
@@ -208,6 +212,7 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
                 on_result=state_recorder(session, run),
                 report=report,
                 commit_each=True,
+                before_commit=before_commit,
             )
         await finish_run(session, run, report)
         await session.commit()

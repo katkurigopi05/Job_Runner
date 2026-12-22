@@ -34,6 +34,7 @@ from packages.core.posting_identity import (
     postings_by_dice_detail_key,
     postings_by_employer_key,
 )
+from packages.core.queue import ClaimOwnershipLost
 from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher, content_hash
 
@@ -1287,13 +1288,19 @@ async def _record_company_failure(
     seed: CompanySeed,
     result: CompanyResult,
     on_result: ResultHook | None,
+    before_commit: Callable[[], Awaitable[None]] | None,
 ) -> None:
     if on_result is None:
         return
     try:
         company = await session.scalar(select(Company).where(Company.name == seed.name))
         await on_result(company, result)
+        if before_commit is not None:
+            await before_commit()
         await session.commit()
+    except ClaimOwnershipLost:
+        await session.rollback()
+        raise
     except Exception as exc:  # noqa: BLE001 - never lose the failed result
         await session.rollback()
         log.warning("crawl_failure_unrecorded", company=seed.name, error=type(exc).__name__)
@@ -1306,16 +1313,22 @@ async def _crawl_one(
     *,
     force: bool,
     on_result: ResultHook | None,
+    before_commit: Callable[[], Awaitable[None]] | None,
 ) -> CompanyResult:
     try:
         result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
+        if before_commit is not None:
+            await before_commit()
         await session.commit()
         return result
+    except ClaimOwnershipLost:
+        await session.rollback()
+        raise
     except Exception as exc:  # noqa: BLE001 - one broken company must not stop the cycle
         await session.rollback()
         log.warning("crawl_company_failed", company=seed.name, error=type(exc).__name__)
         result = CompanyResult(company=seed.name, error=f"crawl failed: {type(exc).__name__}")
-        await _record_company_failure(session, seed, result, on_result)
+        await _record_company_failure(session, seed, result, on_result, before_commit)
         return result
 
 
@@ -1328,6 +1341,7 @@ async def crawl_all(
     on_result: ResultHook | None = None,
     report: CrawlReport | None = None,
     commit_each: bool = False,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> CrawlReport:
     """Run a full cycle over the registry.
 
@@ -1335,7 +1349,8 @@ async def crawl_all(
     company's `FOR UPDATE` lock is released as soon as its poll finishes rather
     than held for the whole cycle. In that mode a company that raises is rolled
     back and recorded as failed, and the cycle moves on. By default the caller
-    owns the transaction and exceptions propagate.
+    owns the transaction and exceptions propagate. The worker's optional
+    `before_commit` hook fences each company transaction against claim loss.
 
     A caller may pass the `report` in rather than take the returned one. That
     looks redundant until the cycle raises partway: the report built here is
@@ -1349,7 +1364,9 @@ async def crawl_all(
         await session.commit()
     for seed in seeds:
         if commit_each:
-            result = await _crawl_one(session, seed, fetcher, force=force, on_result=on_result)
+            result = await _crawl_one(
+                session, seed, fetcher, force=force, on_result=on_result, before_commit=before_commit
+            )
         else:
             result = await crawl_company(session, seed, fetcher, force=force, on_result=on_result)
         report.results.append(result)
