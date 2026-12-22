@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +138,6 @@ async def test_local_denies_private_reads_and_runs_both_languages(
     env_file = repo / ".env"
     env_file.touch()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(runner, "_REPO_ROOT", repo)
 
     result = await local.run(
         "python",
@@ -157,6 +158,43 @@ async def test_local_denies_private_reads_and_runs_both_languages(
     result = await local.run("javascript", "process.stdin.pipe(process.stdout)", "node ok\n")
     assert result.exit_code == 0, result.stderr
     assert result.stdout == "node ok\n"
+
+
+@pytest.mark.parametrize("language", ["python", "javascript"])
+async def test_local_reads_only_runtimes_and_its_temp_directory(
+    local: runner.LocalRunner, language: Language
+) -> None:
+    sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
+    try:
+        secret = sibling / "secret.txt"
+        secret.write_text("sibling secret")
+        targets = [str(sibling), str(secret), str(Path.home()), "/etc/passwd", "/Users"]
+        if language == "python":
+            code = (
+                "import os\n"
+                "open('own', 'w').write('own ok')\n"
+                "print(open('own').read())\n"
+                f"for path in {targets!r}:\n"
+                "    try:\n"
+                "        os.listdir(path) if os.path.isdir(path) else open(path).read()\n"
+                "        print('read', path)\n"
+                "    except OSError:\n"
+                "        print('denied')\n"
+            )
+        else:
+            code = (
+                "const fs = require('node:fs')\n"
+                "fs.writeFileSync('own', 'own ok'); console.log(fs.readFileSync('own', 'utf8'))\n"
+                f"for (const path of {json.dumps(targets)}) {{\n"
+                "  try { fs.readdirSync(path); console.log('read', path) } catch (error) {\n"
+                "    try { fs.readFileSync(path); console.log('read', path) }\n"
+                "    catch { console.log('denied') } } }\n"
+            )
+        result = await local.run(language, code)
+    finally:
+        shutil.rmtree(sibling)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "own ok\n" + "denied\n" * len(targets)
 
 
 @pytest.mark.parametrize("language", ["python", "javascript"])
@@ -187,6 +225,51 @@ async def test_local_denies_fork(local: runner.LocalRunner) -> None:
     result = await local.run("python", "import os; os.fork()")
     assert result.exit_code != 0
     assert "PermissionError" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        (
+            "python",
+            "chunks = []\nfor _ in range(64):\n    chunks.append(b'x' * (1 << 24))\n"
+            "print('survived')",
+        ),
+        (
+            "javascript",
+            "const chunks = []\n"
+            "for (let i = 0; i < 64; i++) chunks.push(Buffer.alloc(1 << 24, 1))\n"
+            "console.log('survived')",
+        ),
+    ],
+)
+async def test_local_kills_a_run_that_exceeds_its_memory(
+    local: runner.LocalRunner, monkeypatch: MonkeyPatch, language: Language, code: str
+) -> None:
+    # At most 1 GiB is touched even if the cap failed to hold.
+    monkeypatch.setattr(runner, "MAX_RUN_MEMORY_BYTES", 128 * 1024 * 1024)
+    result = await local.run(language, code)
+    assert "survived" not in result.stdout
+    assert result.exit_code == -9
+    assert not result.timed_out
+    assert "Memory limit exceeded" in result.stderr
+
+
+async def test_local_kills_a_run_that_writes_too_much(
+    local: runner.LocalRunner, monkeypatch: MonkeyPatch
+) -> None:
+    # At most 200 MiB is written even if the cap failed to hold.
+    monkeypatch.setattr(runner, "MAX_RUN_DIR_BYTES", 8 * 1024 * 1024)
+    result = await local.run(
+        "python",
+        "import time\nfor index in range(200):\n"
+        "    with open(f'file{index}', 'wb') as out:\n        out.write(b'x' * (1 << 20))\n"
+        "    time.sleep(0.01)\nprint('survived')",
+    )
+    assert "survived" not in result.stdout
+    assert result.exit_code == -9
+    assert not result.timed_out
+    assert "Disk limit exceeded" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -372,3 +455,116 @@ def test_runner_selection_has_no_fallback(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("CODING_RUNNER", "invalid")
     with pytest.raises(ValueError, match="CODING_RUNNER"):
         runner.get_runner()
+
+
+async def test_local_denies_a_symlink_to_a_sibling_temp_file(local: runner.LocalRunner) -> None:
+    sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
+    try:
+        secret = sibling / "secret.txt"
+        secret.write_text("sibling secret")
+        result = await local.run(
+            "python",
+            f"import os\nos.symlink({str(secret)!r}, 'link')\n"
+            "try:\n    print(open('link').read())\nexcept PermissionError:\n    print('denied')",
+        )
+    finally:
+        shutil.rmtree(sibling)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "denied\n"
+
+
+@pytest.mark.parametrize("language", ["python", "javascript"])
+async def test_local_cannot_list_any_ancestor(
+    local: runner.LocalRunner, language: Language
+) -> None:
+    # "/" is the one exception: macOS will not start a process without reading it.
+    if language == "python":
+        code = (
+            "import os, sys\nfrom pathlib import Path\n"
+            "roots = [Path.cwd(), Path(os.__file__).parent, Path(sys.executable)]\n"
+            "folders = sorted({str(p) for root in roots for p in root.parents} - {'/'})\n"
+            "listed = []\nfor folder in folders:\n"
+            "    try:\n        os.listdir(folder)\n        listed.append(folder)\n"
+            "    except PermissionError:\n        pass\n"
+            "print(len(folders) > 3, listed)"
+        )
+        expected = "True []\n"
+    else:
+        code = (
+            "const fs = require('node:fs'), path = require('node:path')\n"
+            "const folders = new Set()\n"
+            "for (let p of [process.cwd(), process.execPath]) {\n"
+            "  while (path.dirname(p) !== '/') { p = path.dirname(p); folders.add(p) } }\n"
+            "const listed = [...folders].filter(f => { try { fs.readdirSync(f); return true }"
+            " catch { return false } })\n"
+            "console.log(folders.size > 3, JSON.stringify(listed))"
+        )
+        expected = "true []\n"
+    result = await local.run(language, code)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == expected
+
+
+async def test_local_denies_reads_through_dev_fd(local: runner.LocalRunner) -> None:
+    result = await local.run(
+        "python",
+        "import os\nopen('own', 'w').write('own')\nheld = os.open('own', os.O_RDONLY)\n"
+        "for fd in range(3, 10):\n"
+        "    try:\n        open(f'/dev/fd/{fd}').read()\n        print('read', fd)\n"
+        "    except OSError:\n        pass\n"
+        "print('held', held)",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "held 3\n"
+
+
+def _trusted_install(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A fake Homebrew prefix: a runtime, a keg dylib behind an `opt` symlink."""
+    prefix = tmp_path / "brew"
+    runtime = prefix / "Cellar" / "node" / "1" / "bin" / "node"
+    keg = prefix / "Cellar" / "libuv" / "1" / "lib"
+    runtime.parent.mkdir(parents=True)
+    keg.mkdir(parents=True)
+    runtime.touch()
+    (keg / "libuv.1.0.dylib").touch()
+    (keg / "libuv.1.dylib").symlink_to("libuv.1.0.dylib")
+    (prefix / "opt").mkdir()
+    (prefix / "opt" / "libuv").symlink_to(keg.parent)
+    return runtime.resolve(), keg.resolve(), (prefix / "opt" / "libuv").absolute()
+
+
+def test_library_grants_keep_only_trusted_files(tmp_path: Path) -> None:
+    runtime, keg, opt_link = _trusted_install(tmp_path)
+    outside = tmp_path / "elsewhere" / "libevil.dylib"
+    outside.parent.mkdir()
+    outside.touch()
+    found = [str(opt_link / "lib" / "libuv.1.dylib"), str(outside), str(tmp_path), "/usr/lib/x"]
+
+    reads, metadata = runner._library_grants(runtime, found)
+
+    assert all(path.is_file() for path in reads)
+    assert keg / "libuv.1.0.dylib" in reads
+    assert opt_link / "lib" / "libuv.1.dylib" in reads
+    assert not any(path.is_relative_to(outside.parent) for path in reads)
+    assert opt_link in metadata and opt_link not in reads
+
+
+async def test_sandbox_grants_reads_only_to_files(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    runtime, keg, opt_link = _trusted_install(tmp_path)
+
+    async def fake_libraries(executable: Path, language: Language) -> Any:
+        return runner._library_grants(executable, [str(opt_link / "lib" / "libuv.1.dylib")])
+
+    monkeypatch.setattr(runner, "_loaded_libraries", fake_libraries)
+    command = await runner.LocalRunner._sandbox(str(tmp_path / "run"), {"javascript": runtime})
+
+    parameters = dict(arg.split("=", 1) for arg in command if arg.startswith("PATH_"))
+    profile = command[-1]
+    reads = re.findall(r'\(allow file-read\* \(literal \(param "(PATH_\d+)"\)\)\)', profile)
+    metadata = re.findall(
+        r'\(allow file-read-metadata \(literal \(param "(PATH_\d+)"\)\)\)', profile
+    )
+    assert reads and all(Path(parameters[name]).is_file() for name in reads)
+    assert str(opt_link) in {parameters[name] for name in metadata}
+    assert '(allow file-read* (literal "/")' not in profile
+    assert '(allow file-read-metadata file-read-data (literal "/"))' in profile
