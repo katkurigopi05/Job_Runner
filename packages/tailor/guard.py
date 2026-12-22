@@ -829,8 +829,12 @@ class SourceCorpus:
 
         for name, lines in resume.sections.items():
             if name not in _ATTRIBUTED_SECTIONS:
+                # A Certifications line the résumé itself holds is a
+                # certification too: it backs Skills and Certifications, never
+                # an employer's bullet, as an appended one does (review 170).
+                native: SourceKind = "certification" if name == "certifications" else "resume"
                 for line in lines:
-                    kind = kind_of.get(line_key(line), "resume")
+                    kind = kind_of.get(line_key(line), native)
                     if kind == "resume":
                         shared_texts.append(line)
                     else:

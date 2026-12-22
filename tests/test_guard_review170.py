@@ -17,7 +17,7 @@ import pytest
 
 from packages.core.config import get_settings
 from packages.llm.provider import StubProvider
-from packages.tailor.guard import SourceCorpus
+from packages.tailor.guard import CorpusItem, SourceCorpus
 from packages.tailor.insights import build_insights
 from packages.tailor.keywords import borrowed_terms, scoped_terms, split_terms
 from packages.tailor.parse import ParsedResume
@@ -93,6 +93,10 @@ def test_a_formed_phrase_the_entry_backs_is_kept() -> None:
 SHADOW = f"{EMPLOYER} Built web services."
 
 
+def _section_of(item: CorpusItem | None) -> str | None:
+    return item.section if item is not None else None
+
+
 def _shadowed(*, projects_first: bool) -> dict[str, list[str]]:
     experience = ["Acme Corp", EMPLOYER]
     projects = ["Widget", SHADOW]
@@ -107,7 +111,7 @@ def test_a_projects_line_containing_the_bullet_lends_it_no_scope(projects_first:
         ParsedResume(sections=_shadowed(projects_first=projects_first))
     )
 
-    assert corpus.locate(EMPLOYER).section == "experience"
+    assert _section_of(corpus.locate(EMPLOYER)) == "experience"
     assert not _vet(corpus, EMPLOYER, BORROWED, guard=True)[0]
     assert _unverified(*_vet(corpus, EMPLOYER, BORROWED, guard=False))
 
@@ -116,8 +120,8 @@ def test_the_section_given_picks_the_line_when_two_sections_hold_it() -> None:
     sections = {"projects": ["Widget", EMPLOYER], "experience": ["Acme Corp", EMPLOYER]}
     corpus = SourceCorpus.from_resume(ParsedResume(sections=sections))
 
-    assert corpus.locate(EMPLOYER, section="experience").section == "experience"
-    assert corpus.locate(EMPLOYER, section="projects").section == "projects"
+    assert _section_of(corpus.locate(EMPLOYER, section="experience")) == "experience"
+    assert _section_of(corpus.locate(EMPLOYER, section="projects")) == "projects"
     assert corpus.locate(EMPLOYER, section="skills") is None
 
 
@@ -173,3 +177,31 @@ def test_the_review_diff_marks_the_phrase_unverified_whatever_the_order(
     [explanation] = insight.explanations
     statuses = {term.status for term in explanation.terms if TERM in term.term}
     assert statuses == {"unverified"}
+
+
+# --- 3. A Certifications line parsed from the résumé itself.
+
+CERTIFICATE = "Web Services Fundamentals"
+
+
+def _native_certificate() -> SourceCorpus:
+    sections = {"experience": ["Acme Corp", EMPLOYER], "certifications": [CERTIFICATE]}
+    return SourceCorpus.from_resume(ParsedResume(sections=sections))
+
+
+def test_guard_on_a_native_certification_does_not_back_experience() -> None:
+    assert not _vet(_native_certificate(), EMPLOYER, BORROWED, guard=True)[0]
+
+
+def test_guard_off_a_native_certification_phrase_is_kept_unverified() -> None:
+    assert _unverified(*_vet(_native_certificate(), EMPLOYER, BORROWED, guard=False))
+
+
+def test_a_native_certification_still_backs_skills_and_certifications() -> None:
+    corpus = _native_certificate()
+
+    assert TERM in corpus.shared_text_for("skills")
+    assert TERM in corpus.shared_text_for("certifications")
+    assert TERM not in corpus.shared_text_for("experience")
+    assert "fundamentals" not in corpus.shared_for("experience")
+    assert "fundamentals" in corpus.shared_for("skills")
