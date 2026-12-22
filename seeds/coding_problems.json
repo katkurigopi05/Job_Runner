@@ -4,27 +4,28 @@
     "title": "Find pair sum",
     "difficulty": "easy",
     "topics": ["arrays", "hashing"],
-    "statement": "Given a list of integers and a target sum, return the indices of two numbers that add up to the target. If no such pair exists, return an empty list. Each input has exactly one solution.",
-    "entrypoint": "entrypoint",
+    "statement": "Find two distinct positions in the integer list whose values add to the target. Return their zero-based indices in ascending order. If several pairs qualify, choose the one with the smallest second index, then the smallest first index. Return an empty list when no pair qualifies.",
+    "entrypoint": "sum_pairs",
     "signatures": {
-      "python": "def entrypoint(numbers: list[int], target: int) -> list[int]:",
-      "javascript": "function entrypoint(numbers, target) {"
+      "python": "def sum_pairs(numbers: list[int], target: int) -> list[int]:",
+      "javascript": "function sum_pairs(numbers, target) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [[2, 7, 11, 15], 9], "expected": [0, 1]},
       {"name": "no-pair", "args": [[1, 2, 3], 100], "expected": []},
-      {"name": "negative", "args": [[-1, -2, -3, -4], -6], "expected": [2, 3]}
+      {"name": "negative", "args": [[-1, -2, -3, -4], -6], "expected": [1, 3]}
     ],
     "hidden_tests": [
       {"name": "dup-nums", "args": [[3, 3], 6], "expected": [0, 1]},
+      {"name": "multiple-pairs", "args": [[1, 1, 5, 5], 6], "expected": [0, 2]},
       {"name": "zero-target", "args": [[-5, 0, 5], 0], "expected": [0, 2]},
       {"name": "large-nums", "args": [[1000000, 2000000, 3000000], 5000000], "expected": [1, 2]},
       {"name": "single-elem", "args": [[42], 42], "expected": []},
       {"name": "two-nums", "args": [[5, 10], 15], "expected": [0, 1]}
     ],
     "reference": {
-      "python": "def entrypoint(numbers: list[int], target: int) -> list[int]:\n    seen = {}\n    for i, num in enumerate(numbers):\n        complement = target - num\n        if complement in seen:\n            return [seen[complement], i]\n        seen[num] = i\n    return []",
-      "javascript": "function entrypoint(numbers, target) {\n  const seen = new Map();\n  for (let i = 0; i < numbers.length; i++) {\n    const complement = target - numbers[i];\n    if (seen.has(complement)) {\n      return [seen.get(complement), i];\n    }\n    seen.set(numbers[i], i);\n  }\n  return [];\n}"
+      "python": "def sum_pairs(numbers: list[int], target: int) -> list[int]:\n    seen = {}\n    for i, num in enumerate(numbers):\n        complement = target - num\n        if complement in seen:\n            return [seen[complement], i]\n        seen.setdefault(num, i)\n    return []",
+      "javascript": "function sum_pairs(numbers, target) {\n  const seen = new Map();\n  for (let i = 0; i < numbers.length; i++) {\n    const complement = target - numbers[i];\n    if (seen.has(complement)) {\n      return [seen.get(complement), i];\n    }\n    if (!seen.has(numbers[i])) {\n      seen.set(numbers[i], i);\n    }\n  }\n  return [];\n}"
     }
   },
   {
@@ -32,11 +33,11 @@
     "title": "Reverse word order",
     "difficulty": "easy",
     "topics": ["strings"],
-    "statement": "Given a sentence as a string, return a new string with the words in reverse order. Words are separated by single spaces. Leading and trailing spaces should be removed.",
-    "entrypoint": "entrypoint",
+    "statement": "Read the words of the sentence from last to first. Join them with one space, dropping any spaces at the outer edges of the input. Words in the input are separated by one space.",
+    "entrypoint": "reverse_words",
     "signatures": {
-      "python": "def entrypoint(sentence: str) -> str:",
-      "javascript": "function entrypoint(sentence) {"
+      "python": "def reverse_words(sentence: str) -> str:",
+      "javascript": "function reverse_words(sentence) {"
     },
     "visible_tests": [
       {"name": "basic", "args": ["hello world"], "expected": "world hello"},
@@ -51,8 +52,8 @@
       {"name": "punctuation", "args": ["end! start"], "expected": "start end!"}
     ],
     "reference": {
-      "python": "def entrypoint(sentence: str) -> str:\n    words = sentence.strip().split()\n    return ' '.join(reversed(words))",
-      "javascript": "function entrypoint(sentence) {\n  const words = sentence.trim().split(/\\s+/);\n  return words.reverse().join(' ');\n}"
+      "python": "def reverse_words(sentence: str) -> str:\n    words = sentence.strip().split()\n    return ' '.join(reversed(words))",
+      "javascript": "function reverse_words(sentence) {\n  const words = sentence.trim().split(/\\s+/);\n  return words.reverse().join(' ');\n}"
     }
   },
   {
@@ -60,11 +61,11 @@
     "title": "Count vowels",
     "difficulty": "easy",
     "topics": ["strings", "hashing"],
-    "statement": "Given a string, return a dictionary mapping each vowel to its count in the string. Only count a, e, i, o, u (case-insensitive).",
-    "entrypoint": "entrypoint",
+    "statement": "Tally the letters a, e, i, o and u in the text. Count both cases together, use lowercase keys and omit vowels with a count of zero.",
+    "entrypoint": "count_vowels",
     "signatures": {
-      "python": "def entrypoint(text: str) -> dict:",
-      "javascript": "function entrypoint(text) {"
+      "python": "def count_vowels(text: str) -> dict:",
+      "javascript": "function count_vowels(text) {"
     },
     "visible_tests": [
       {"name": "basic", "args": ["hello"], "expected": {"e": 1, "o": 1}},
@@ -79,20 +80,20 @@
       {"name": "consonants-only", "args": ["rhythm"], "expected": {}}
     ],
     "reference": {
-      "python": "def entrypoint(text: str) -> dict:\n    counts = {}\n    for char in text.lower():\n        if char in 'aeiou':\n            counts[char] = counts.get(char, 0) + 1\n    return counts",
-      "javascript": "function entrypoint(text) {\n  const counts = {};\n  const vowels = 'aeiou';\n  for (const char of text.toLowerCase()) {\n    if (vowels.includes(char)) {\n      counts[char] = (counts[char] || 0) + 1;\n    }\n  }\n  return counts;\n}"
+      "python": "def count_vowels(text: str) -> dict:\n    counts = {}\n    for char in text.lower():\n        if char in 'aeiou':\n            counts[char] = counts.get(char, 0) + 1\n    return counts",
+      "javascript": "function count_vowels(text) {\n  const counts = {};\n  const vowels = 'aeiou';\n  for (const char of text.toLowerCase()) {\n    if (vowels.includes(char)) {\n      counts[char] = (counts[char] || 0) + 1;\n    }\n  }\n  return counts;\n}"
     }
   },
   {
     "id": "climbing-stairs",
-    "title": "Climbing stairs",
+    "title": "Routes up the stairs",
     "difficulty": "easy",
     "topics": ["dynamic-programming"],
-    "statement": "You are climbing a staircase with n steps. You can climb either 1 or 2 steps at a time. Return the number of distinct ways to reach the top.",
-    "entrypoint": "entrypoint",
+    "statement": "Count the routes from ground level to stair n. Each move climbs one or two stairs, and routes with a different move order count separately. At ground level there is one route with no moves.",
+    "entrypoint": "count_stair_routes",
     "signatures": {
-      "python": "def entrypoint(n: int) -> int:",
-      "javascript": "function entrypoint(n) {"
+      "python": "def count_stair_routes(n: int) -> int:",
+      "javascript": "function count_stair_routes(n) {"
     },
     "visible_tests": [
       {"name": "two-steps", "args": [2], "expected": 2},
@@ -107,20 +108,20 @@
       {"name": "ten-steps", "args": [10], "expected": 89}
     ],
     "reference": {
-      "python": "def entrypoint(n: int) -> int:\n    if n <= 1:\n        return 1\n    a, b = 1, 2\n    for _ in range(3, n + 1):\n        a, b = b, a + b\n    return b",
-      "javascript": "function entrypoint(n) {\n  if (n <= 1) return 1;\n  let a = 1, b = 2;\n  for (let i = 3; i <= n; i++) {\n    [a, b] = [b, a + b];\n  }\n  return b;\n}"
+      "python": "def count_stair_routes(n: int) -> int:\n    if n <= 1:\n        return 1\n    a, b = 1, 2\n    for _ in range(3, n + 1):\n        a, b = b, a + b\n    return b",
+      "javascript": "function count_stair_routes(n) {\n  if (n <= 1) return 1;\n  let a = 1, b = 2;\n  for (let i = 3; i <= n; i++) {\n    [a, b] = [b, a + b];\n  }\n  return b;\n}"
     }
   },
   {
     "id": "max-subarray",
-    "title": "Maximum subarray sum",
+    "title": "Best sum across consecutive entries",
     "difficulty": "easy",
     "topics": ["arrays", "dynamic-programming"],
-    "statement": "Given an integer array, find the contiguous subarray with the largest sum and return that sum. The subarray must contain at least one element.",
-    "entrypoint": "entrypoint",
+    "statement": "Pick a nonempty run of consecutive entries in the list. Return the greatest total any such run can have.",
+    "entrypoint": "max_subarray_sum",
     "signatures": {
-      "python": "def entrypoint(numbers: list[int]) -> int:",
-      "javascript": "function entrypoint(numbers) {"
+      "python": "def max_subarray_sum(numbers: list[int]) -> int:",
+      "javascript": "function max_subarray_sum(numbers) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [[-2, 1, -3, 4, -1, 2, 1, -5, 4]], "expected": 6},
@@ -135,8 +136,8 @@
       {"name": "positive-start", "args": [[3, -1, 2]], "expected": 4}
     ],
     "reference": {
-      "python": "def entrypoint(numbers: list[int]) -> int:\n    max_sum = numbers[0]\n    current_sum = numbers[0]\n    for num in numbers[1:]:\n        current_sum = max(num, current_sum + num)\n        max_sum = max(max_sum, current_sum)\n    return max_sum",
-      "javascript": "function entrypoint(numbers) {\n  let maxSum = numbers[0];\n  let currentSum = numbers[0];\n  for (let i = 1; i < numbers.length; i++) {\n    currentSum = Math.max(numbers[i], currentSum + numbers[i]);\n    maxSum = Math.max(maxSum, currentSum);\n  }\n  return maxSum;\n}"
+      "python": "def max_subarray_sum(numbers: list[int]) -> int:\n    max_sum = numbers[0]\n    current_sum = numbers[0]\n    for num in numbers[1:]:\n        current_sum = max(num, current_sum + num)\n        max_sum = max(max_sum, current_sum)\n    return max_sum",
+      "javascript": "function max_subarray_sum(numbers) {\n  let maxSum = numbers[0];\n  let currentSum = numbers[0];\n  for (let i = 1; i < numbers.length; i++) {\n    currentSum = Math.max(numbers[i], currentSum + numbers[i]);\n    maxSum = Math.max(maxSum, currentSum);\n  }\n  return maxSum;\n}"
     }
   },
   {
@@ -144,11 +145,11 @@
     "title": "Check palindrome",
     "difficulty": "easy",
     "topics": ["strings", "two-pointers"],
-    "statement": "Given a string, determine if it is a palindrome (reads the same forwards and backwards). Ignore case and consider only alphanumeric characters.",
-    "entrypoint": "entrypoint",
+    "statement": "Read the ASCII string in both directions after discarding everything except letters and digits and converting letters to lowercase. Return whether the two readings agree. An empty reading agrees with itself.",
+    "entrypoint": "is_palindrome",
     "signatures": {
-      "python": "def entrypoint(s: str) -> bool:",
-      "javascript": "function entrypoint(s) {"
+      "python": "def is_palindrome(s: str) -> bool:",
+      "javascript": "function is_palindrome(s) {"
     },
     "visible_tests": [
       {"name": "simple-palindrome", "args": ["racecar"], "expected": true},
@@ -157,14 +158,14 @@
     ],
     "hidden_tests": [
       {"name": "mixed-case", "args": ["RaceCar"], "expected": true},
-      {"name": "with-spaces", "args": ["A man a plan a canal Panama"], "expected": false},
+      {"name": "with-spaces", "args": ["A man a plan a canal Panama"], "expected": true},
       {"name": "single-char", "args": ["x"], "expected": true},
       {"name": "two-chars", "args": ["aa"], "expected": true},
       {"name": "numeric", "args": ["12321"], "expected": true}
     ],
     "reference": {
-      "python": "def entrypoint(s: str) -> bool:\n    cleaned = ''.join(c.lower() for c in s if c.isalnum())\n    return cleaned == cleaned[::-1]",
-      "javascript": "function entrypoint(s) {\n  const cleaned = s.toLowerCase().replace(/[^a-z0-9]/g, '');\n  return cleaned === cleaned.split('').reverse().join('');\n}"
+      "python": "def is_palindrome(s: str) -> bool:\n    cleaned = ''.join(c.lower() for c in s if c.isalnum())\n    return cleaned == cleaned[::-1]",
+      "javascript": "function is_palindrome(s) {\n  const cleaned = s.toLowerCase().replace(/[^a-z0-9]/g, '');\n  return cleaned === cleaned.split('').reverse().join('');\n}"
     }
   },
   {
@@ -172,11 +173,11 @@
     "title": "FizzBuzz list",
     "difficulty": "easy",
     "topics": ["arrays", "strings"],
-    "statement": "Return a list of strings for numbers 1 to n. For multiples of 3, use 'Fizz'; for multiples of 5, use 'Buzz'; for multiples of both, use 'FizzBuzz'. Otherwise, use the number as a string.",
-    "entrypoint": "entrypoint",
+    "statement": "Create one string per integer from 1 through n. Label multiples of both 3 and 5 'FizzBuzz', multiples of just 3 'Fizz' and multiples of just 5 'Buzz'. Write every other integer in decimal.",
+    "entrypoint": "fizzbuzz_list",
     "signatures": {
-      "python": "def entrypoint(n: int) -> list[str]:",
-      "javascript": "function entrypoint(n) {"
+      "python": "def fizzbuzz_list(n: int) -> list[str]:",
+      "javascript": "function fizzbuzz_list(n) {"
     },
     "visible_tests": [
       {"name": "small", "args": [3], "expected": ["1", "2", "Fizz"]},
@@ -191,8 +192,8 @@
       {"name": "twenty", "args": [20], "expected": ["1", "2", "Fizz", "4", "Buzz", "Fizz", "7", "8", "Fizz", "Buzz", "11", "Fizz", "13", "14", "FizzBuzz", "16", "17", "Fizz", "19", "Buzz"]}
     ],
     "reference": {
-      "python": "def entrypoint(n: int) -> list[str]:\n    result = []\n    for i in range(1, n + 1):\n        if i % 15 == 0:\n            result.append('FizzBuzz')\n        elif i % 3 == 0:\n            result.append('Fizz')\n        elif i % 5 == 0:\n            result.append('Buzz')\n        else:\n            result.append(str(i))\n    return result",
-      "javascript": "function entrypoint(n) {\n  const result = [];\n  for (let i = 1; i <= n; i++) {\n    if (i % 15 === 0) result.push('FizzBuzz');\n    else if (i % 3 === 0) result.push('Fizz');\n    else if (i % 5 === 0) result.push('Buzz');\n    else result.push(String(i));\n  }\n  return result;\n}"
+      "python": "def fizzbuzz_list(n: int) -> list[str]:\n    result = []\n    for i in range(1, n + 1):\n        if i % 15 == 0:\n            result.append('FizzBuzz')\n        elif i % 3 == 0:\n            result.append('Fizz')\n        elif i % 5 == 0:\n            result.append('Buzz')\n        else:\n            result.append(str(i))\n    return result",
+      "javascript": "function fizzbuzz_list(n) {\n  const result = [];\n  for (let i = 1; i <= n; i++) {\n    if (i % 15 === 0) result.push('FizzBuzz');\n    else if (i % 3 === 0) result.push('Fizz');\n    else if (i % 5 === 0) result.push('Buzz');\n    else result.push(String(i));\n  }\n  return result;\n}"
     }
   },
   {
@@ -200,15 +201,15 @@
     "title": "Two sum on sorted array",
     "difficulty": "easy",
     "topics": ["arrays", "two-pointers"],
-    "statement": "Given a sorted array and a target, return the indices of two numbers that add to the target. If multiple solutions exist, return any. Use two pointers.",
-    "entrypoint": "entrypoint",
+    "statement": "Use two pointers to find two distinct positions in the nondecreasing list whose values sum to the target. Return their zero-based indices in ascending order. Among matching pairs, choose the smallest first index, then the smallest second index. Return an empty list if no pair exists.",
+    "entrypoint": "sorted_sum_pair",
     "signatures": {
-      "python": "def entrypoint(sorted_nums: list[int], target: int) -> list[int]:",
-      "javascript": "function entrypoint(sortedNums, target) {"
+      "python": "def sorted_sum_pair(sorted_nums: list[int], target: int) -> list[int]:",
+      "javascript": "function sorted_sum_pair(sortedNums, target) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [[1, 2, 3, 4, 6], 6], "expected": [1, 3]},
-      {"name": "negative", "args": [[-3, 0, 1, 3, 5], 0], "expected": [0, 1]},
+      {"name": "negative", "args": [[-3, 0, 1, 3, 5], 0], "expected": [0, 3]},
       {"name": "no-solution", "args": [[1, 2, 3], 10], "expected": []}
     ],
     "hidden_tests": [
@@ -216,23 +217,23 @@
       {"name": "edge-case", "args": [[1, 5], 6], "expected": [0, 1]},
       {"name": "all-same", "args": [[2, 2, 2, 2], 4], "expected": [0, 1]},
       {"name": "neg-target", "args": [[-5, -3, 0, 2], -8], "expected": [0, 1]},
-      {"name": "large-range", "args": [[100, 200, 300, 400], 500], "expected": [1, 2]}
+      {"name": "large-range", "args": [[100, 200, 300, 400], 500], "expected": [0, 3]}
     ],
     "reference": {
-      "python": "def entrypoint(sorted_nums: list[int], target: int) -> list[int]:\n    left, right = 0, len(sorted_nums) - 1\n    while left < right:\n        total = sorted_nums[left] + sorted_nums[right]\n        if total == target:\n            return [left, right]\n        elif total < target:\n            left += 1\n        else:\n            right -= 1\n    return []",
-      "javascript": "function entrypoint(sortedNums, target) {\n  let left = 0;\n  let right = sortedNums.length - 1;\n  while (left < right) {\n    const total = sortedNums[left] + sortedNums[right];\n    if (total === target) {\n      return [left, right];\n    } else if (total < target) {\n      left++;\n    } else {\n      right--;\n    }\n  }\n  return [];\n}"
+      "python": "def sorted_sum_pair(sorted_nums: list[int], target: int) -> list[int]:\n    left, right = 0, len(sorted_nums) - 1\n    while left < right:\n        total = sorted_nums[left] + sorted_nums[right]\n        if total == target:\n            while right - 1 > left and sorted_nums[right - 1] == sorted_nums[right]:\n                right -= 1\n            return [left, right]\n        elif total < target:\n            left += 1\n        else:\n            right -= 1\n    return []",
+      "javascript": "function sorted_sum_pair(sortedNums, target) {\n  let left = 0;\n  let right = sortedNums.length - 1;\n  while (left < right) {\n    const total = sortedNums[left] + sortedNums[right];\n    if (total === target) {\n      while (right - 1 > left && sortedNums[right - 1] === sortedNums[right]) {\n        right--;\n      }\n      return [left, right];\n    } else if (total < target) {\n      left++;\n    } else {\n      right--;\n    }\n  }\n  return [];\n}"
     }
   },
   {
     "id": "valid-parentheses",
-    "title": "Valid parentheses",
+    "title": "Matching brackets in text",
     "difficulty": "medium",
     "topics": ["stacks", "strings"],
-    "statement": "Given a string containing just the characters '(', ')', '{', '}', '[' and ']', determine if the input string is valid. A string is valid if brackets are properly nested and matched.",
-    "entrypoint": "entrypoint",
+    "statement": "Scan the text for round, square and curly brackets, ignoring other characters. A closing bracket must match the most recent unclosed opening bracket, and every opening bracket must eventually close. Return whether both rules hold.",
+    "entrypoint": "brackets_match",
     "signatures": {
-      "python": "def entrypoint(s: str) -> bool:",
-      "javascript": "function entrypoint(s) {"
+      "python": "def brackets_match(s: str) -> bool:",
+      "javascript": "function brackets_match(s) {"
     },
     "visible_tests": [
       {"name": "valid", "args": ["()"], "expected": true},
@@ -247,20 +248,20 @@
       {"name": "other-chars", "args": ["(a+b)"], "expected": true}
     ],
     "reference": {
-      "python": "def entrypoint(s: str) -> bool:\n    stack = []\n    pairs = {')': '(', ']': '[', '}': '{'}\n    for char in s:\n        if char in '([{':\n            stack.append(char)\n        elif char in pairs:\n            if not stack or stack[-1] != pairs[char]:\n                return False\n            stack.pop()\n    return not stack",
-      "javascript": "function entrypoint(s) {\n  const stack = [];\n  const pairs = {')': '(', ']': '[', '}': '{'};\n  for (const char of s) {\n    if ('([{'.includes(char)) {\n      stack.push(char);\n    } else if (char in pairs) {\n      if (!stack.length || stack[stack.length - 1] !== pairs[char]) {\n        return false;\n      }\n      stack.pop();\n    }\n  }\n  return stack.length === 0;\n}"
+      "python": "def brackets_match(s: str) -> bool:\n    stack = []\n    pairs = {')': '(', ']': '[', '}': '{'}\n    for char in s:\n        if char in '([{':\n            stack.append(char)\n        elif char in pairs:\n            if not stack or stack[-1] != pairs[char]:\n                return False\n            stack.pop()\n    return not stack",
+      "javascript": "function brackets_match(s) {\n  const stack = [];\n  const pairs = {')': '(', ']': '[', '}': '{'};\n  for (const char of s) {\n    if ('([{'.includes(char)) {\n      stack.push(char);\n    } else if (char in pairs) {\n      if (!stack.length || stack[stack.length - 1] !== pairs[char]) {\n        return false;\n      }\n      stack.pop();\n    }\n  }\n  return stack.length === 0;\n}"
     }
   },
   {
     "id": "word-frequency-top-k",
-    "title": "Top K frequent words",
+    "title": "Words ranked by frequency",
     "difficulty": "medium",
     "topics": ["hashing", "strings"],
-    "statement": "Given a list of words and an integer k, return the k most frequent words. If there's a tie, return in lexicographic order.",
-    "entrypoint": "entrypoint",
+    "statement": "Rank distinct words by descending frequency, breaking ties by alphabetical order. Report the first k words in that order, or the entire ranking if it contains fewer than k words.",
+    "entrypoint": "most_frequent_words",
     "signatures": {
-      "python": "def entrypoint(words: list[str], k: int) -> list[str]:",
-      "javascript": "function entrypoint(words, k) {"
+      "python": "def most_frequent_words(words: list[str], k: int) -> list[str]:",
+      "javascript": "function most_frequent_words(words, k) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [["the", "day", "is", "the", "the"], 2], "expected": ["the", "day"]},
@@ -275,8 +276,8 @@
       {"name": "long-words", "args": [["hello", "hi", "hello", "hello"], 2], "expected": ["hello", "hi"]}
     ],
     "reference": {
-      "python": "from collections import Counter\n\ndef entrypoint(words: list[str], k: int) -> list[str]:\n    counts = Counter(words)\n    sorted_words = sorted(counts.keys(), key=lambda w: (-counts[w], w))\n    return sorted_words[:k]",
-      "javascript": "function entrypoint(words, k) {\n  const counts = new Map();\n  for (const word of words) {\n    counts.set(word, (counts.get(word) || 0) + 1);\n  }\n  const sorted = Array.from(counts.keys()).sort((a, b) => {\n    const diff = counts.get(b) - counts.get(a);\n    return diff !== 0 ? diff : a.localeCompare(b);\n  });\n  return sorted.slice(0, k);\n}"
+      "python": "from collections import Counter\n\ndef most_frequent_words(words: list[str], k: int) -> list[str]:\n    counts = Counter(words)\n    sorted_words = sorted(counts.keys(), key=lambda w: (-counts[w], w))\n    return sorted_words[:k]",
+      "javascript": "function most_frequent_words(words, k) {\n  const counts = new Map();\n  for (const word of words) {\n    counts.set(word, (counts.get(word) || 0) + 1);\n  }\n  const sorted = Array.from(counts.keys()).sort((a, b) => {\n    const diff = counts.get(b) - counts.get(a);\n    return diff !== 0 ? diff : a.localeCompare(b);\n  });\n  return sorted.slice(0, k);\n}"
     }
   },
   {
@@ -284,11 +285,11 @@
     "title": "Longest unique substring",
     "difficulty": "medium",
     "topics": ["strings", "sliding-window", "hashing"],
-    "statement": "Given a string, find the length of the longest substring without repeating characters.",
-    "entrypoint": "entrypoint",
+    "statement": "Find the length of the longest consecutive stretch of text in which no character occurs more than once.",
+    "entrypoint": "longest_unique_substring",
     "signatures": {
-      "python": "def entrypoint(s: str) -> int:",
-      "javascript": "function entrypoint(s) {"
+      "python": "def longest_unique_substring(s: str) -> int:",
+      "javascript": "function longest_unique_substring(s) {"
     },
     "visible_tests": [
       {"name": "basic", "args": ["abcabcbb"], "expected": 3},
@@ -303,8 +304,8 @@
       {"name": "palindrome", "args": ["aba"], "expected": 2}
     ],
     "reference": {
-      "python": "def entrypoint(s: str) -> int:\n    seen = {}\n    left = 0\n    max_len = 0\n    for right in range(len(s)):\n        if s[right] in seen and seen[s[right]] >= left:\n            left = seen[s[right]] + 1\n        seen[s[right]] = right\n        max_len = max(max_len, right - left + 1)\n    return max_len",
-      "javascript": "function entrypoint(s) {\n  const seen = new Map();\n  let left = 0;\n  let maxLen = 0;\n  for (let right = 0; right < s.length; right++) {\n    if (seen.has(s[right]) && seen.get(s[right]) >= left) {\n      left = seen.get(s[right]) + 1;\n    }\n    seen.set(s[right], right);\n    maxLen = Math.max(maxLen, right - left + 1);\n  }\n  return maxLen;\n}"
+      "python": "def longest_unique_substring(s: str) -> int:\n    seen = {}\n    left = 0\n    max_len = 0\n    for right in range(len(s)):\n        if s[right] in seen and seen[s[right]] >= left:\n            left = seen[s[right]] + 1\n        seen[s[right]] = right\n        max_len = max(max_len, right - left + 1)\n    return max_len",
+      "javascript": "function longest_unique_substring(s) {\n  const seen = new Map();\n  let left = 0;\n  let maxLen = 0;\n  for (let right = 0; right < s.length; right++) {\n    if (seen.has(s[right]) && seen.get(s[right]) >= left) {\n      left = seen.get(s[right]) + 1;\n    }\n    seen.set(s[right], right);\n    maxLen = Math.max(maxLen, right - left + 1);\n  }\n  return maxLen;\n}"
     }
   },
   {
@@ -312,11 +313,11 @@
     "title": "Merge overlapping intervals",
     "difficulty": "medium",
     "topics": ["arrays", "sorting"],
-    "statement": "Given a collection of intervals, merge all overlapping intervals. Each interval is [start, end]. Return a new collection of merged intervals.",
-    "entrypoint": "entrypoint",
+    "statement": "Each pair marks the inclusive start and end of an interval. Combine intervals that overlap or share an endpoint, and return the resulting pairs in order of increasing start.",
+    "entrypoint": "merge_intervals",
     "signatures": {
-      "python": "def entrypoint(intervals: list[list[int]]) -> list[list[int]]:",
-      "javascript": "function entrypoint(intervals) {"
+      "python": "def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:",
+      "javascript": "function merge_intervals(intervals) {"
     },
     "visible_tests": [
       {"name": "overlap", "args": [[[1, 3], [2, 6], [8, 10], [15, 18]]], "expected": [[1, 6], [8, 10], [15, 18]]},
@@ -331,8 +332,8 @@
       {"name": "zero-length", "args": [[[1, 1], [2, 2]]], "expected": [[1, 1], [2, 2]]}
     ],
     "reference": {
-      "python": "def entrypoint(intervals: list[list[int]]) -> list[list[int]]:\n    if not intervals:\n        return []\n    intervals.sort()\n    merged = [intervals[0]]\n    for current in intervals[1:]:\n        if current[0] <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], current[1])\n        else:\n            merged.append(current)\n    return merged",
-      "javascript": "function entrypoint(intervals) {\n  if (!intervals.length) return [];\n  intervals.sort((a, b) => a[0] - b[0]);\n  const merged = [intervals[0]];\n  for (let i = 1; i < intervals.length; i++) {\n    const current = intervals[i];\n    if (current[0] <= merged[merged.length - 1][1]) {\n      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], current[1]);\n    } else {\n      merged.push(current);\n    }\n  }\n  return merged;\n}"
+      "python": "def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:\n    if not intervals:\n        return []\n    intervals.sort()\n    merged = [intervals[0]]\n    for current in intervals[1:]:\n        if current[0] <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], current[1])\n        else:\n            merged.append(current)\n    return merged",
+      "javascript": "function merge_intervals(intervals) {\n  if (!intervals.length) return [];\n  intervals.sort((a, b) => a[0] - b[0]);\n  const merged = [intervals[0]];\n  for (let i = 1; i < intervals.length; i++) {\n    const current = intervals[i];\n    if (current[0] <= merged[merged.length - 1][1]) {\n      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], current[1]);\n    } else {\n      merged.push(current);\n    }\n  }\n  return merged;\n}"
     }
   },
   {
@@ -340,11 +341,11 @@
     "title": "Coin change minimum",
     "difficulty": "medium",
     "topics": ["dynamic-programming"],
-    "statement": "Given coins of different denominations and a total amount, find the fewest number of coins needed to make up that amount. Return -1 if it's impossible.",
-    "entrypoint": "entrypoint",
+    "statement": "Pay an exact amount using as many coins of each listed positive denomination as needed. Return the fewest coins that make the amount, or -1 if no combination works. A payment of zero needs zero coins.",
+    "entrypoint": "minimum_coins",
     "signatures": {
-      "python": "def entrypoint(coins: list[int], amount: int) -> int:",
-      "javascript": "function entrypoint(coins, amount) {"
+      "python": "def minimum_coins(coins: list[int], amount: int) -> int:",
+      "javascript": "function minimum_coins(coins, amount) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [[1, 2, 5], 11], "expected": 3},
@@ -354,13 +355,13 @@
     "hidden_tests": [
       {"name": "single-coin", "args": [[5], 10], "expected": 2},
       {"name": "large-amount", "args": [[1, 5, 10, 25], 100], "expected": 4},
-      {"name": "prime-coins", "args": [[7, 11], 20], "expected": 2},
+      {"name": "prime-coins", "args": [[7, 11], 20], "expected": -1},
       {"name": "all-ones", "args": [[1], 7], "expected": 7},
       {"name": "impossible-large", "args": [[3, 7], 2], "expected": -1}
     ],
     "reference": {
-      "python": "def entrypoint(coins: list[int], amount: int) -> int:\n    dp = [float('inf')] * (amount + 1)\n    dp[0] = 0\n    for coin in coins:\n        for i in range(coin, amount + 1):\n            dp[i] = min(dp[i], dp[i - coin] + 1)\n    return dp[amount] if dp[amount] != float('inf') else -1",
-      "javascript": "function entrypoint(coins, amount) {\n  const dp = new Array(amount + 1).fill(Infinity);\n  dp[0] = 0;\n  for (const coin of coins) {\n    for (let i = coin; i <= amount; i++) {\n      dp[i] = Math.min(dp[i], dp[i - coin] + 1);\n    }\n  }\n  return dp[amount] === Infinity ? -1 : dp[amount];\n}"
+      "python": "def minimum_coins(coins: list[int], amount: int) -> int:\n    dp = [float('inf')] * (amount + 1)\n    dp[0] = 0\n    for coin in coins:\n        for i in range(coin, amount + 1):\n            dp[i] = min(dp[i], dp[i - coin] + 1)\n    return dp[amount] if dp[amount] != float('inf') else -1",
+      "javascript": "function minimum_coins(coins, amount) {\n  const dp = new Array(amount + 1).fill(Infinity);\n  dp[0] = 0;\n  for (const coin of coins) {\n    for (let i = coin; i <= amount; i++) {\n      dp[i] = Math.min(dp[i], dp[i - coin] + 1);\n    }\n  }\n  return dp[amount] === Infinity ? -1 : dp[amount];\n}"
     }
   },
   {
@@ -368,11 +369,11 @@
     "title": "Can finish all courses",
     "difficulty": "medium",
     "topics": ["graphs", "topological-sort"],
-    "statement": "Given the number of courses and prerequisite pairs, determine if it's possible to finish all courses. Each pair [a, b] means you must take b before a.",
-    "entrypoint": "entrypoint",
+    "statement": "Courses are numbered from 0 to one less than the course count. A pair [course, prerequisite] requires the second course to be finished before the first. Return whether an ordering can satisfy all prerequisites.",
+    "entrypoint": "can_finish_courses",
     "signatures": {
-      "python": "def entrypoint(num_courses: int, prerequisites: list[list[int]]) -> bool:",
-      "javascript": "function entrypoint(numCourses, prerequisites) {"
+      "python": "def can_finish_courses(num_courses: int, prerequisites: list[list[int]]) -> bool:",
+      "javascript": "function can_finish_courses(numCourses, prerequisites) {"
     },
     "visible_tests": [
       {"name": "possible", "args": [2, [[1, 0]]], "expected": true},
@@ -387,20 +388,20 @@
       {"name": "disconnected", "args": [5, [[1, 0], [3, 2]]], "expected": true}
     ],
     "reference": {
-      "python": "from collections import defaultdict, deque\n\ndef entrypoint(num_courses: int, prerequisites: list[list[int]]) -> bool:\n    graph = defaultdict(list)\n    in_degree = [0] * num_courses\n    for course, prereq in prerequisites:\n        graph[prereq].append(course)\n        in_degree[course] += 1\n    queue = deque([i for i in range(num_courses) if in_degree[i] == 0])\n    count = 0\n    while queue:\n        course = queue.popleft()\n        count += 1\n        for neighbor in graph[course]:\n            in_degree[neighbor] -= 1\n            if in_degree[neighbor] == 0:\n                queue.append(neighbor)\n    return count == num_courses",
-      "javascript": "function entrypoint(numCourses, prerequisites) {\n  const graph = new Map();\n  const inDegree = new Array(numCourses).fill(0);\n  for (const [course, prereq] of prerequisites) {\n    if (!graph.has(prereq)) graph.set(prereq, []);\n    graph.get(prereq).push(course);\n    inDegree[course]++;\n  }\n  const queue = [];\n  for (let i = 0; i < numCourses; i++) {\n    if (inDegree[i] === 0) queue.push(i);\n  }\n  let count = 0;\n  while (queue.length) {\n    const course = queue.shift();\n    count++;\n    const neighbors = graph.get(course) || [];\n    for (const neighbor of neighbors) {\n      inDegree[neighbor]--;\n      if (inDegree[neighbor] === 0) queue.push(neighbor);\n    }\n  }\n  return count === numCourses;\n}"
+      "python": "from collections import defaultdict, deque\n\ndef can_finish_courses(num_courses: int, prerequisites: list[list[int]]) -> bool:\n    graph = defaultdict(list)\n    in_degree = [0] * num_courses\n    for course, prereq in prerequisites:\n        graph[prereq].append(course)\n        in_degree[course] += 1\n    queue = deque([i for i in range(num_courses) if in_degree[i] == 0])\n    count = 0\n    while queue:\n        course = queue.popleft()\n        count += 1\n        for neighbor in graph[course]:\n            in_degree[neighbor] -= 1\n            if in_degree[neighbor] == 0:\n                queue.append(neighbor)\n    return count == num_courses",
+      "javascript": "function can_finish_courses(numCourses, prerequisites) {\n  const graph = new Map();\n  const inDegree = new Array(numCourses).fill(0);\n  for (const [course, prereq] of prerequisites) {\n    if (!graph.has(prereq)) graph.set(prereq, []);\n    graph.get(prereq).push(course);\n    inDegree[course]++;\n  }\n  const queue = [];\n  for (let i = 0; i < numCourses; i++) {\n    if (inDegree[i] === 0) queue.push(i);\n  }\n  let count = 0;\n  while (queue.length) {\n    const course = queue.shift();\n    count++;\n    const neighbors = graph.get(course) || [];\n    for (const neighbor of neighbors) {\n      inDegree[neighbor]--;\n      if (inDegree[neighbor] === 0) queue.push(neighbor);\n    }\n  }\n  return count === numCourses;\n}"
     }
   },
   {
     "id": "median-two-sorted-arrays",
-    "title": "Median of two sorted arrays",
+    "title": "Middle value across sorted lists",
     "difficulty": "hard",
     "topics": ["arrays", "binary-search"],
-    "statement": "Given two sorted arrays, return the median of the two arrays. The expected time complexity is O(log(m+n)).",
-    "entrypoint": "entrypoint",
+    "statement": "Imagine interleaving the two sorted integer lists into a single sorted list. Return its middle value, or the mean of its two middle values when its length is even. At least one list is nonempty. Use logarithmic time in the combined length.",
+    "entrypoint": "median_of_sorted_lists",
     "signatures": {
-      "python": "def entrypoint(nums1: list[int], nums2: list[int]) -> float:",
-      "javascript": "function entrypoint(nums1, nums2) {"
+      "python": "def median_of_sorted_lists(nums1: list[int], nums2: list[int]) -> float:",
+      "javascript": "function median_of_sorted_lists(nums1, nums2) {"
     },
     "visible_tests": [
       {"name": "equal-length", "args": [[1, 3], [2, 4]], "expected": 2.5},
@@ -415,20 +416,20 @@
       {"name": "large-arrays", "args": [[1, 3, 5, 7], [2, 4, 6, 8]], "expected": 4.5}
     ],
     "reference": {
-      "python": "def entrypoint(nums1: list[int], nums2: list[int]) -> float:\n    merged = sorted(nums1 + nums2)\n    n = len(merged)\n    if n % 2 == 1:\n        return float(merged[n // 2])\n    return (merged[n // 2 - 1] + merged[n // 2]) / 2",
-      "javascript": "function entrypoint(nums1, nums2) {\n  const merged = [...nums1, ...nums2].sort((a, b) => a - b);\n  const n = merged.length;\n  if (n % 2 === 1) return merged[Math.floor(n / 2)];\n  return (merged[n / 2 - 1] + merged[n / 2]) / 2;\n}"
+      "python": "def median_of_sorted_lists(nums1: list[int], nums2: list[int]) -> float:\n    merged = sorted(nums1 + nums2)\n    n = len(merged)\n    if n % 2 == 1:\n        return float(merged[n // 2])\n    return (merged[n // 2 - 1] + merged[n // 2]) / 2",
+      "javascript": "function median_of_sorted_lists(nums1, nums2) {\n  const merged = [...nums1, ...nums2].sort((a, b) => a - b);\n  const n = merged.length;\n  if (n % 2 === 1) return merged[Math.floor(n / 2)];\n  return (merged[n / 2 - 1] + merged[n / 2]) / 2;\n}"
     }
   },
   {
     "id": "serialize-deserialize-tree",
-    "title": "Serialize and deserialize binary tree",
+    "title": "Encode a tree in preorder",
     "difficulty": "hard",
     "topics": ["trees", "strings"],
-    "statement": "Design an algorithm to serialize and deserialize a binary tree. The format is a comma-separated list where 'X' represents a null node.",
-    "entrypoint": "entrypoint",
+    "statement": "Turn a binary tree into comma-separated tokens. Visit each node before its left and right subtrees and emit its val first. Write X for a missing child or an empty root. Each node has a val and may have left and right children.",
+    "entrypoint": "encode_tree",
     "signatures": {
-      "python": "def entrypoint(root: dict) -> str:",
-      "javascript": "function entrypoint(root) {"
+      "python": "def encode_tree(root: dict) -> str:",
+      "javascript": "function encode_tree(root) {"
     },
     "visible_tests": [
       {"name": "simple-tree", "args": [{"val": 1, "left": {"val": 2}, "right": null}], "expected": "1,2,X,X,X"},
@@ -443,48 +444,48 @@
       {"name": "mixed", "args": [{"val": 1, "left": null, "right": {"val": 2, "left": {"val": 3}}}], "expected": "1,X,2,3,X,X,X"}
     ],
     "reference": {
-      "python": "def entrypoint(root: dict) -> str:\n    def serialize(node):\n        if not node:\n            return 'X'\n        return str(node['val']) + ',' + serialize(node.get('left')) + ',' + serialize(node.get('right'))\n    return serialize(root)",
-      "javascript": "function entrypoint(root) {\n  function serialize(node) {\n    if (!node) return 'X';\n    return node.val + ',' + serialize(node.left) + ',' + serialize(node.right);\n  }\n  return serialize(root);\n}"
+      "python": "def encode_tree(root: dict) -> str:\n    def serialize(node):\n        if not node:\n            return 'X'\n        return str(node['val']) + ',' + serialize(node.get('left')) + ',' + serialize(node.get('right'))\n    return serialize(root)",
+      "javascript": "function encode_tree(root) {\n  function serialize(node) {\n    if (!node) return 'X';\n    return node.val + ',' + serialize(node.left) + ',' + serialize(node.right);\n  }\n  return serialize(root);\n}"
     }
   },
   {
     "id": "word-ladder",
-    "title": "Word ladder length",
+    "title": "Shortest chain of letter changes",
     "difficulty": "medium",
     "topics": ["graphs", "bfs"],
-    "statement": "Given two words (start and end), a dictionary, and a rule that you can only transform one letter at a time, find the length of the shortest transformation sequence. Return 0 if impossible.",
-    "entrypoint": "entrypoint",
+    "statement": "Change the starting word into the destination by replacing one letter per move. All words have the same length and use lowercase English letters. The destination and every word entered after the start must appear in the dictionary. Count the words in the shortest chain, including both endpoints. Return 0 if no chain qualifies.",
+    "entrypoint": "shortest_word_chain",
     "signatures": {
-      "python": "def entrypoint(begin_word: str, end_word: str, word_list: list[str]) -> int:",
-      "javascript": "function entrypoint(beginWord, endWord, wordList) {"
+      "python": "def shortest_word_chain(begin_word: str, end_word: str, word_list: list[str]) -> int:",
+      "javascript": "function shortest_word_chain(beginWord, endWord, wordList) {"
     },
     "visible_tests": [
-      {"name": "basic", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log"]], "expected": 5},
-      {"name": "impossible", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]], "expected": 0},
-      {"name": "direct", "args": ["a", "c", ["a", "b", "c"]], "expected": 3}
+      {"name": "missing-destination", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log"]], "expected": 0},
+      {"name": "basic", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]], "expected": 5},
+      {"name": "direct", "args": ["a", "c", ["a", "b", "c"]], "expected": 2}
     ],
     "hidden_tests": [
       {"name": "two-steps", "args": ["hot", "dog", ["hot", "dog"]], "expected": 0},
-      {"name": "three-steps", "args": ["a", "d", ["a", "b", "c", "d"]], "expected": 4},
-      {"name": "multiple-paths", "args": ["red", "tax", ["ted", "tex", "red", "tax", "ted"]], "expected": 5},
+      {"name": "direct-with-distractors", "args": ["a", "d", ["a", "b", "c", "d"]], "expected": 2},
+      {"name": "multiple-paths", "args": ["red", "tax", ["ted", "tex", "red", "tax", "ted"]], "expected": 4},
       {"name": "no-start", "args": ["x", "y", ["a", "b"]], "expected": 0},
-      {"name": "long-chain", "args": ["qa", "sq", ["qs", "sq", "qa", "qq", "qu"]], "expected": 0}
+      {"name": "long-chain", "args": ["qa", "sq", ["qs", "sq", "qa", "qq", "qu"]], "expected": 3}
     ],
     "reference": {
-      "python": "from collections import deque\n\ndef entrypoint(begin_word: str, end_word: str, word_list: list[str]) -> int:\n    if end_word not in word_list:\n        return 0\n    word_set = set(word_list)\n    queue = deque([(begin_word, 1)])\n    visited = {begin_word}\n    while queue:\n        word, length = queue.popleft()\n        if word == end_word:\n            return length\n        for i in range(len(word)):\n            for c in 'abcdefghijklmnopqrstuvwxyz':\n                if c != word[i]:\n                    next_word = word[:i] + c + word[i+1:]\n                    if next_word in word_set and next_word not in visited:\n                        visited.add(next_word)\n                        queue.append((next_word, length + 1))\n    return 0",
-      "javascript": "function entrypoint(beginWord, endWord, wordList) {\n  if (!wordList.includes(endWord)) return 0;\n  const wordSet = new Set(wordList);\n  const queue = [{word: beginWord, length: 1}];\n  const visited = new Set([beginWord]);\n  while (queue.length) {\n    const {word, length} = queue.shift();\n    if (word === endWord) return length;\n    for (let i = 0; i < word.length; i++) {\n      for (let c = 97; c <= 122; c++) {\n        const char = String.fromCharCode(c);\n        if (char !== word[i]) {\n          const nextWord = word.slice(0, i) + char + word.slice(i + 1);\n          if (wordSet.has(nextWord) && !visited.has(nextWord)) {\n            visited.add(nextWord);\n            queue.push({word: nextWord, length: length + 1});\n          }\n        }\n      }\n    }\n  }\n  return 0;\n}"
+      "python": "from collections import deque\n\ndef shortest_word_chain(begin_word: str, end_word: str, word_list: list[str]) -> int:\n    if end_word not in word_list:\n        return 0\n    word_set = set(word_list)\n    queue = deque([(begin_word, 1)])\n    visited = {begin_word}\n    while queue:\n        word, length = queue.popleft()\n        if word == end_word:\n            return length\n        for i in range(len(word)):\n            for c in 'abcdefghijklmnopqrstuvwxyz':\n                if c != word[i]:\n                    next_word = word[:i] + c + word[i+1:]\n                    if next_word in word_set and next_word not in visited:\n                        visited.add(next_word)\n                        queue.append((next_word, length + 1))\n    return 0",
+      "javascript": "function shortest_word_chain(beginWord, endWord, wordList) {\n  if (!wordList.includes(endWord)) return 0;\n  const wordSet = new Set(wordList);\n  const queue = [{word: beginWord, length: 1}];\n  const visited = new Set([beginWord]);\n  while (queue.length) {\n    const {word, length} = queue.shift();\n    if (word === endWord) return length;\n    for (let i = 0; i < word.length; i++) {\n      for (let c = 97; c <= 122; c++) {\n        const char = String.fromCharCode(c);\n        if (char !== word[i]) {\n          const nextWord = word.slice(0, i) + char + word.slice(i + 1);\n          if (wordSet.has(nextWord) && !visited.has(nextWord)) {\n            visited.add(nextWord);\n            queue.push({word: nextWord, length: length + 1});\n          }\n        }\n      }\n    }\n  }\n  return 0;\n}"
     }
   },
   {
     "id": "trapping-rain-water",
-    "title": "Trapping rain water",
+    "title": "Water pooled between columns",
     "difficulty": "hard",
     "topics": ["arrays", "two-pointers"],
-    "statement": "Given an array representing elevation map where each element represents the height of bars with width 1, compute how much rain water can be trapped after raining.",
-    "entrypoint": "entrypoint",
+    "statement": "The list gives the heights of adjacent columns, each one unit wide. Water can collect in a dip if there are taller columns on both sides. Return the total number of unit squares the water fills.",
+    "entrypoint": "pooled_water_volume",
     "signatures": {
-      "python": "def entrypoint(height: list[int]) -> int:",
-      "javascript": "function entrypoint(height) {"
+      "python": "def pooled_water_volume(height: list[int]) -> int:",
+      "javascript": "function pooled_water_volume(height) {"
     },
     "visible_tests": [
       {"name": "basic", "args": [[0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]], "expected": 6},
@@ -499,20 +500,20 @@
       {"name": "one-gap", "args": [[3, 0, 3, 0, 3]], "expected": 6}
     ],
     "reference": {
-      "python": "def entrypoint(height: list[int]) -> int:\n    if not height:\n        return 0\n    left, right = 0, len(height) - 1\n    left_max, right_max = 0, 0\n    water = 0\n    while left < right:\n        if height[left] < height[right]:\n            if height[left] >= left_max:\n                left_max = height[left]\n            else:\n                water += left_max - height[left]\n            left += 1\n        else:\n            if height[right] >= right_max:\n                right_max = height[right]\n            else:\n                water += right_max - height[right]\n            right -= 1\n    return water",
-      "javascript": "function entrypoint(height) {\n  if (!height.length) return 0;\n  let left = 0, right = height.length - 1;\n  let leftMax = 0, rightMax = 0;\n  let water = 0;\n  while (left < right) {\n    if (height[left] < height[right]) {\n      if (height[left] >= leftMax) leftMax = height[left];\n      else water += leftMax - height[left];\n      left++;\n    } else {\n      if (height[right] >= rightMax) rightMax = height[right];\n      else water += rightMax - height[right];\n      right--;\n    }\n  }\n  return water;\n}"
+      "python": "def pooled_water_volume(height: list[int]) -> int:\n    if not height:\n        return 0\n    left, right = 0, len(height) - 1\n    left_max, right_max = 0, 0\n    water = 0\n    while left < right:\n        if height[left] < height[right]:\n            if height[left] >= left_max:\n                left_max = height[left]\n            else:\n                water += left_max - height[left]\n            left += 1\n        else:\n            if height[right] >= right_max:\n                right_max = height[right]\n            else:\n                water += right_max - height[right]\n            right -= 1\n    return water",
+      "javascript": "function pooled_water_volume(height) {\n  if (!height.length) return 0;\n  let left = 0, right = height.length - 1;\n  let leftMax = 0, rightMax = 0;\n  let water = 0;\n  while (left < right) {\n    if (height[left] < height[right]) {\n      if (height[left] >= leftMax) leftMax = height[left];\n      else water += leftMax - height[left];\n      left++;\n    } else {\n      if (height[right] >= rightMax) rightMax = height[right];\n      else water += rightMax - height[right];\n      right--;\n    }\n  }\n  return water;\n}"
     }
   },
   {
     "id": "edit-distance",
-    "title": "Minimum edit distance",
+    "title": "Fewest single-character edits",
     "difficulty": "hard",
     "topics": ["dynamic-programming", "strings"],
-    "statement": "Given two strings, find the minimum number of operations (insert, delete, replace) to convert the first string to the second.",
-    "entrypoint": "entrypoint",
+    "statement": "Find the fewest single-character insertions, deletions or replacements that turn the first string into the second.",
+    "entrypoint": "minimum_edits",
     "signatures": {
-      "python": "def entrypoint(word1: str, word2: str) -> int:",
-      "javascript": "function entrypoint(word1, word2) {"
+      "python": "def minimum_edits(word1: str, word2: str) -> int:",
+      "javascript": "function minimum_edits(word1, word2) {"
     },
     "visible_tests": [
       {"name": "basic", "args": ["horse", "ros"], "expected": 3},
@@ -527,20 +528,20 @@
       {"name": "prefix-match", "args": ["abcde", "abc"], "expected": 2}
     ],
     "reference": {
-      "python": "def entrypoint(word1: str, word2: str) -> int:\n    m, n = len(word1), len(word2)\n    dp = [[0] * (n + 1) for _ in range(m + 1)]\n    for i in range(m + 1):\n        for j in range(n + 1):\n            if i == 0:\n                dp[i][j] = j\n            elif j == 0:\n                dp[i][j] = i\n            elif word1[i - 1] == word2[j - 1]:\n                dp[i][j] = dp[i - 1][j - 1]\n            else:\n                dp[i][j] = 1 + min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])\n    return dp[m][n]",
-      "javascript": "function entrypoint(word1, word2) {\n  const m = word1.length, n = word2.length;\n  const dp = Array(m + 1).fill(null).map(() => new Array(n + 1).fill(0));\n  for (let i = 0; i <= m; i++) {\n    for (let j = 0; j <= n; j++) {\n      if (i === 0) dp[i][j] = j;\n      else if (j === 0) dp[i][j] = i;\n      else if (word1[i - 1] === word2[j - 1]) dp[i][j] = dp[i - 1][j - 1];\n      else dp[i][j] = 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);\n    }\n  }\n  return dp[m][n];\n}"
+      "python": "def minimum_edits(word1: str, word2: str) -> int:\n    m, n = len(word1), len(word2)\n    dp = [[0] * (n + 1) for _ in range(m + 1)]\n    for i in range(m + 1):\n        for j in range(n + 1):\n            if i == 0:\n                dp[i][j] = j\n            elif j == 0:\n                dp[i][j] = i\n            elif word1[i - 1] == word2[j - 1]:\n                dp[i][j] = dp[i - 1][j - 1]\n            else:\n                dp[i][j] = 1 + min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])\n    return dp[m][n]",
+      "javascript": "function minimum_edits(word1, word2) {\n  const m = word1.length, n = word2.length;\n  const dp = Array(m + 1).fill(null).map(() => new Array(n + 1).fill(0));\n  for (let i = 0; i <= m; i++) {\n    for (let j = 0; j <= n; j++) {\n      if (i === 0) dp[i][j] = j;\n      else if (j === 0) dp[i][j] = i;\n      else if (word1[i - 1] === word2[j - 1]) dp[i][j] = dp[i - 1][j - 1];\n      else dp[i][j] = 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);\n    }\n  }\n  return dp[m][n];\n}"
     }
   },
   {
     "id": "regular-expression-match",
-    "title": "Regular expression matching",
+    "title": "Match the whole string",
     "difficulty": "medium",
     "topics": ["dynamic-programming", "strings", "recursion"],
-    "statement": "Implement regular expression matching with support for '.' and '*'. '.' matches any single character. '*' matches zero or more of the preceding element.",
-    "entrypoint": "entrypoint",
+    "statement": "Return whether the pattern covers the entire string. A literal consumes itself, a dot consumes any one character and a star allows the previous literal or dot to occur zero or more times. Every star follows a literal or dot.",
+    "entrypoint": "matches_pattern",
     "signatures": {
-      "python": "def entrypoint(s: str, p: str) -> bool:",
-      "javascript": "function entrypoint(s, p) {"
+      "python": "def matches_pattern(s: str, p: str) -> bool:",
+      "javascript": "function matches_pattern(s, p) {"
     },
     "visible_tests": [
       {"name": "exact-match", "args": ["aa", "a"], "expected": false},
@@ -555,8 +556,8 @@
       {"name": "star-at-end", "args": ["aaa", "a*"], "expected": true}
     ],
     "reference": {
-      "python": "def entrypoint(s: str, p: str) -> bool:\n    m, n = len(s), len(p)\n    dp = [[False] * (n + 1) for _ in range(m + 1)]\n    dp[0][0] = True\n    for j in range(1, n + 1):\n        if p[j - 1] == '*':\n            dp[0][j] = dp[0][j - 2]\n    for i in range(1, m + 1):\n        for j in range(1, n + 1):\n            if p[j - 1] == '.' or p[j - 1] == s[i - 1]:\n                dp[i][j] = dp[i - 1][j - 1]\n            elif p[j - 1] == '*':\n                dp[i][j] = dp[i][j - 2] or (dp[i - 1][j] and (p[j - 2] == '.' or p[j - 2] == s[i - 1]))\n    return dp[m][n]",
-      "javascript": "function entrypoint(s, p) {\n  const m = s.length, n = p.length;\n  const dp = Array(m + 1).fill(null).map(() => new Array(n + 1).fill(false));\n  dp[0][0] = true;\n  for (let j = 1; j <= n; j++) {\n    if (p[j - 1] === '*') dp[0][j] = dp[0][j - 2];\n  }\n  for (let i = 1; i <= m; i++) {\n    for (let j = 1; j <= n; j++) {\n      if (p[j - 1] === '.' || p[j - 1] === s[i - 1]) {\n        dp[i][j] = dp[i - 1][j - 1];\n      } else if (p[j - 1] === '*') {\n        dp[i][j] = dp[i][j - 2] || (dp[i - 1][j] && (p[j - 2] === '.' || p[j - 2] === s[i - 1]));\n      }\n    }\n  }\n  return dp[m][n];\n}"
+      "python": "def matches_pattern(s: str, p: str) -> bool:\n    m, n = len(s), len(p)\n    dp = [[False] * (n + 1) for _ in range(m + 1)]\n    dp[0][0] = True\n    for j in range(1, n + 1):\n        if p[j - 1] == '*':\n            dp[0][j] = dp[0][j - 2]\n    for i in range(1, m + 1):\n        for j in range(1, n + 1):\n            if p[j - 1] == '.' or p[j - 1] == s[i - 1]:\n                dp[i][j] = dp[i - 1][j - 1]\n            elif p[j - 1] == '*':\n                dp[i][j] = dp[i][j - 2] or (dp[i - 1][j] and (p[j - 2] == '.' or p[j - 2] == s[i - 1]))\n    return dp[m][n]",
+      "javascript": "function matches_pattern(s, p) {\n  const m = s.length, n = p.length;\n  const dp = Array(m + 1).fill(null).map(() => new Array(n + 1).fill(false));\n  dp[0][0] = true;\n  for (let j = 1; j <= n; j++) {\n    if (p[j - 1] === '*') dp[0][j] = dp[0][j - 2];\n  }\n  for (let i = 1; i <= m; i++) {\n    for (let j = 1; j <= n; j++) {\n      if (p[j - 1] === '.' || p[j - 1] === s[i - 1]) {\n        dp[i][j] = dp[i - 1][j - 1];\n      } else if (p[j - 1] === '*') {\n        dp[i][j] = dp[i][j - 2] || (dp[i - 1][j] && (p[j - 2] === '.' || p[j - 2] === s[i - 1]));\n      }\n    }\n  }\n  return dp[m][n];\n}"
     }
   }
 ]

@@ -78,16 +78,16 @@ def test_python_reference_passes(problem_idx: int) -> None:
     all_tests = problem.visible_tests + problem.hidden_tests
 
     # Execute the reference solution and test each case
-    namespace: dict = {}
+    namespace: dict[str, object] = {}
     exec(code, namespace)
 
     entrypoint = namespace[problem.entrypoint]
+    assert callable(entrypoint)
     for test in all_tests:
         case: CaseSpec = test
         result = entrypoint(*case.args)
         assert result == case.expected, (
-            f"Problem {problem.id}, test {case.name}: "
-            f"expected {case.expected}, got {result}"
+            f"Problem {problem.id}, test {case.name}: expected {case.expected}, got {result}"
         )
 
 
@@ -119,7 +119,7 @@ const results = [];
 
 for (const test of testCases) {{
   try {{
-    const result = entrypoint(...test.args);
+    const result = {problem.entrypoint}(...test.args);
     const passed = JSON.stringify(result) === JSON.stringify(test.expected);
     results.push({{name: test.name, passed, result}});
   }} catch (err) {{
@@ -142,9 +142,7 @@ console.log(JSON.stringify(results));
         )
 
         if proc.returncode != 0:
-            pytest.fail(
-                f"Node execution failed for {problem.id}:\n{proc.stderr}"
-            )
+            pytest.fail(f"Node execution failed for {problem.id}:\n{proc.stderr}")
 
         results = json.loads(proc.stdout)
         for res in results:
