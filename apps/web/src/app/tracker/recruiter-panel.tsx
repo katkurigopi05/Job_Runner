@@ -292,8 +292,16 @@ export function RecruiterPanel({
                     </button>
                   </div>
                 </div>
+                <p
+                  id={`followup-warning-${applicationId}`}
+                  className="rounded border border-rule bg-paper-high/40 px-3 py-2 text-xs text-ink"
+                >
+                  Check before sending: never state your work authorization, work history or
+                  pay. A model wrote this and may have invented something.
+                </p>
                 <textarea
                   id={`followup-draft-${applicationId}`}
+                  aria-describedby={`followup-warning-${applicationId}`}
                   readOnly
                   rows={5}
                   value={activeDraft.text}

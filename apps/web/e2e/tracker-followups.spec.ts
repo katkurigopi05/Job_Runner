@@ -164,6 +164,10 @@ test("copies the read-only follow-up draft to the clipboard", async ({
   const draftBox = panel.getByRole("textbox", { name: /Draft text/ });
   await expect(draftBox).toHaveAttribute("readonly", "");
   await expect(draftBox).toHaveValue(expected);
+  // Owner, 2026-12-21: every draft carries this warning.
+  await expect(draftBox).toHaveAccessibleDescription(
+    /Check before sending: never state your work authorization, work history or pay/,
+  );
 
   await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(panel.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
