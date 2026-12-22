@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.upload_limits import upload_route
 from packages.core.enums import ErrorCode
 from packages.core.models import Application, Company, Posting, Resume
 from packages.core.models_interview import InterviewCoachAttempt, InterviewPlan, InterviewRound
@@ -271,7 +272,6 @@ async def get_coach_context(session: SessionDep) -> CoachContextOut:
     )
 
 
-@router.post("/analyze-media", response_model=MediaAnalysisResult)
 async def analyze_coach_media(
     file: Annotated[UploadFile, File()],
     use_kaggle: Annotated[
@@ -288,6 +288,15 @@ async def analyze_coach_media(
         return await analyze_media(payload, file.filename)
     except ValueError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from None
+
+
+router.add_api_route(
+    "/analyze-media",
+    analyze_coach_media,
+    methods=["POST"],
+    response_model=MediaAnalysisResult,
+    route_class_override=upload_route(MAX_MEDIA_BYTES, "Recording upload exceeds the 80 MB limit."),
+)
 
 
 @router.post("/review", response_model=CoachAttemptOut)
