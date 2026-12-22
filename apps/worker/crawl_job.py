@@ -8,6 +8,7 @@ keeps another worker from reclaiming the task mid-cycle.
 
 from __future__ import annotations
 
+from asyncio import CancelledError
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.config import get_settings
 from packages.core.enums import QueueTaskStatus
 from packages.core.models import QueueTask
-from packages.core.queue import ClaimedTask, enqueue
+from packages.core.queue import ClaimedTask, enqueue, lock_claim
 from packages.crawler.crawl import CrawlReport, crawl_all
 from packages.crawler.dispatch import tick
 from packages.crawler.extract import load_seed
@@ -130,7 +131,7 @@ async def _schedule_next_tick(session: AsyncSession, payload: dict[str, Any], se
 
 
 async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
-    """Run one crawl cycle and score the postings it produced.
+    """Run one crawl cycle and score outstanding postings.
 
     Idempotent: change detection means a repeat run emits nothing, and Match
     rows are upserted rather than appended.
@@ -187,9 +188,17 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
         return
 
     run = await start_run(session, trigger=trigger, companies_total=len(seeds))
+    run_id = run.id
+    # Commit the run row before polling so per-company commits/rollbacks inside
+    # `crawl_all` cannot undo it and observers see the cycle as `running`.
+    await session.commit()
     # Held by the caller so a cycle that dies partway still reports what it
     # managed to poll.
     report = CrawlReport()
+
+    async def before_commit() -> None:
+        await lock_claim(session, claimed)
+
     try:
         # One fetcher, so one connection pool, for the whole cycle. Closed on
         # the way out either way — a worker runs cycle after cycle, and a pool
@@ -202,8 +211,12 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
                 force=force,
                 on_result=state_recorder(session, run),
                 report=report,
+                commit_each=True,
+                before_commit=before_commit,
             )
-    except Exception:
+        await finish_run(session, run, report)
+        await session.commit()
+    except (Exception, CancelledError):
         # The run row is the only record that a cycle was attempted at all, so
         # it is closed on the way out rather than left `running` forever —
         # which would otherwise be indistinguishable from a cycle still going.
@@ -213,15 +226,14 @@ async def handle_crawl(session: AsyncSession, claimed: ClaimedTask) -> None:
         # much smaller loss than replacing the real traceback with whatever
         # error this raises on the way past.
         try:
+            await session.rollback()
             await finish_run(session, run, report, status="aborted")
-        except Exception:  # noqa: BLE001 - never mask the original failure
-            log.warning("crawl_run_abort_unrecorded", run_id=str(run.id))
+            await session.commit()
+        except (Exception, CancelledError):  # noqa: BLE001 - never mask the original failure
+            log.warning("crawl_run_abort_unrecorded", run_id=str(run_id))
         raise
-    await finish_run(session, run, report)
     log.info("crawl_done", summary=report.summary())
 
-    if not report.emitted:
-        return
-
+    # A previous attempt may have committed postings and failed before matching.
     matching = await run_matching_pass(session)
     log.info("crawl_matching", summary=matching.summary())
