@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from pytest import MonkeyPatch
 
 from packages.interview.coding import design_prompts, problems, review
+from packages.interview.coding.contracts import Language
 from packages.interview.coding.review import (
     CodingFeedback,
     DesignFeedback,
@@ -569,3 +570,49 @@ def test_scene_labels_are_the_exported_label_texts() -> None:
 
     assert labels[0] == "salary_expectation"
     assert labels[1] in scene_to_text(scene) and len(labels[1]) == MAX_LABEL_CHARS
+
+
+# --- §2.2 on code: prose clauses only, never identifiers (review 193) ---------
+
+SALARIES_PY = '''def total_salary(employees):
+    """Return the sum of every employee's salary."""
+    # Each record is a dict with a "salary" key; we add them up.
+    return sum(e["salary"] for e in employees)
+'''
+SALARIES_JS = """// Return the sum of every employee's salary.
+function totalSalary(employees) {
+  return employees.reduce((sum, e) => sum + e["salary"], 0);
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        ("python", "salary = 0\nfor i in range(3):\n    salary += i\n"),
+        ("python", "my_salary_i = 0\nvisa_sponsor = None\n"),
+        ("python", SALARIES_PY),
+        ("python", "# I use a loop here. Each employee has a salary.\nx = 1\n"),
+        ("javascript", "let salary = 0;\nfor (let i = 0; i < 3; i++) { salary += i; }\n"),
+        ("javascript", SALARIES_JS),
+    ],
+)
+def test_code_without_a_protected_clause_is_sent(language: Language, code: str) -> None:
+    assert review.coding_touches_protected(code, language) is False
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [
+        ("python", "# what is my expected salary?\ndef f():\n    return 1\n"),
+        ("python", 'msg = "I need visa sponsorship"\n'),
+        ("python", 'def f():\n    """My previous employer paid me 90k."""\n'),
+        ("python", 'name = "x"\nnote = f"{name}: am I authorized to work here?"\n'),
+        ("python", "# what is my expected salary?\ndef f(:\n"),
+        ("javascript", "// what is my expected salary?\nconst x = 1;\n"),
+        ("javascript", 'const msg = "I need visa sponsorship";\n'),
+        ("javascript", "/* When did I work at Globex? */\nconst x = `ok`;\n"),
+    ],
+)
+def test_a_protected_clause_in_code_prose_is_refused(language: Language, code: str) -> None:
+    assert review.coding_touches_protected(code, language) is True

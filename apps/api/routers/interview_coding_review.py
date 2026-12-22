@@ -99,7 +99,7 @@ def _refuse_protected(touches: bool) -> None:
 async def review_code(body: CodingReviewRequest) -> CodingReviewOut:
     if len(body.code.encode("utf-8", "surrogatepass")) > MAX_CODE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Code exceeds 64 KiB.")
-    _refuse_protected(review.coding_touches_protected(body.code))
+    _refuse_protected(review.coding_touches_protected(body.code, body.language))
     _require_consent(body)
     problem = load_problems().get(body.problem_id)
     if problem is None:

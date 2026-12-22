@@ -237,6 +237,24 @@ def asks_about_an_offer(question: str) -> bool:
     return bool(_FIRST_PERSON.search(text)) and _OFFER_FIRST_PERSON.search(text) is not None
 
 
+#: The owner alone, singular. Code comments say "we" for the program ("we add
+#: them up"), so the plural that chat counts is left out here.
+_OWN_VOICE = re.compile(r"\b(i|i'm|im|my|mine|myself)\b")
+
+
+def claims_own_protected_answer(clause: str) -> bool:
+    """Whether one clause of prose asks for, or states, the owner's own §2.2 answer.
+
+    For prose inside code (`packages/interview/coding/code_prose`): "what is my
+    expected salary?" and "I need visa sponsorship" count; "return each
+    employee's salary" does not. Linear in its length.
+    """
+    text = " ".join(clause.lower().split())
+    if not _OWN_VOICE.search(text):
+        return False
+    return names_a_protected_topic(text) or _held_a_job(text)
+
+
 def is_refused(question: str) -> bool:
     """The whole of the rule, as `/chat` applies it to a message."""
     return (

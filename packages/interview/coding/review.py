@@ -22,7 +22,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
-from apps.api.protected_questions import is_refused
+from apps.api.protected_questions import claims_own_protected_answer, is_refused
+from packages.interview.coding.code_prose import prose_clauses
 from packages.interview.coding.contracts import (
     MAX_CODE_BYTES,
     MAX_NOTES_CHARS,
@@ -216,9 +217,15 @@ PROTECTED_REFUSAL = (
 )
 
 
-def coding_touches_protected(code: str) -> bool:
-    """§2.2 on the code-review input, as chat applies it to a message."""
-    return is_refused(code)
+def coding_touches_protected(code: str, language: Language) -> bool:
+    """§2.2 on the code: each prose clause alone, never an identifier.
+
+    Comments, docstrings and string literals are read one clause at a time
+    for the owner asking for or stating their own protected answer. Reading
+    the whole source as a message refused `salary = 0` beside a loop index
+    `i` (review 193).
+    """
+    return any(claims_own_protected_answer(clause) for clause in prose_clauses(code, language))
 
 
 def design_touches_protected(scene: dict[str, Any], notes: str) -> bool:
