@@ -20,6 +20,7 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/applications", label: "Pipeline", icon: "pipeline", group: "Applications" },
   { href: "/resumes", label: "Résumés", icon: "resumes" },
   { href: "/tracker", label: "Tracker", icon: "tracker" },
+  { href: "/insights", label: "Insights", icon: "ranking" },
   { href: "/interview/live", label: "Interview", icon: "interview", group: "Interview" },
   { href: "/interview/analytics", label: "Analytics", icon: "ranking" },
   { href: "/interview/questions", label: "Questions", icon: "notes" },
