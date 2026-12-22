@@ -985,6 +985,12 @@ make import-csv src=companies.csv register=1
 #    board URL to the curated git-tracked registry.
 make import-csv src=companies.csv write=1
 
+#    Or career-ops' employer registry (~60,000 boards, CC BY 4.0) from a
+#    checkout of it: report first, then add the boards whose company the
+#    table does not hold. A name or board already held is never touched.
+make import-career-ops src=../career-ops
+make import-career-ops src=../career-ops register=1
+
 # 4. Project that curated registry into the database too, if you keep one.
 #    Preview first: it reports rows created, repaired and retired, and writes nothing.
 make registry-sync dry=1
