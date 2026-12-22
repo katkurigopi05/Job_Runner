@@ -113,6 +113,11 @@ def _api_is_board(response: FetchResult, ats: str) -> bool:
     """
     if not response.ok:
         return False
+    if ats == "phenom":
+        # The search page itself, on the employer's own host.
+        from packages.crawler.phenom import is_board_page as is_phenom_site
+
+        return is_phenom_site(response.text, response.final_url or response.url)
     if ats == "icims":
         from urllib.parse import urlparse
 
@@ -148,6 +153,11 @@ def _api_is_board(response: FetchResult, ats: str) -> bool:
         from packages.crawler.rippling import is_board_page
 
         return is_board_page(response.text)
+    if ats == "paylocity":
+        # Like Rippling, the list is embedded in the board's page.
+        from packages.crawler.paylocity import is_board_page as is_paylocity_board
+
+        return is_paylocity_board(response.text)
     try:
         payload = json.loads(response.text)
     except json.JSONDecodeError:

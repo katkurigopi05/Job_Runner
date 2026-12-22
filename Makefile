@@ -1,6 +1,6 @@
-.PHONY: install rust lock up down migrate revision test lint fmt typecheck check \
+.PHONY: worktree install rust lock up down migrate revision test lint fmt typecheck check \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
-        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
+        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
 PY := .venv/bin
@@ -183,6 +183,7 @@ validate-seeds-write:
 worktree:
 	@test -n "$(NAME)" || (echo "set NAME=<short-name>" && exit 1)
 	@test -n "$(BRANCH)" || (echo "set BRANCH=<branch-name>" && exit 1)
+	git fetch origin main
 	git worktree add /private/tmp/Job_Runner_$(NAME) -b $(BRANCH) origin/main
 	ln -sfn $(CURDIR)/.venv /private/tmp/Job_Runner_$(NAME)/.venv
 	@echo
@@ -226,13 +227,14 @@ CRAWLER_LOCATION_TESTS := tests/test_structured_locations.py tests/test_workday_
 check-crawler-locations:
 	REQUIRE_DB=1 $(PY)/pytest -q $(CRAWLER_LOCATION_TESTS)
 
-GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_oracle_reader.py tests/test_crawler.py tests/test_matching.py tests/test_jsonld.py \
+GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_oracle_reader.py tests/test_paylocity_reader.py tests/test_crawler.py tests/test_matching.py tests/test_jsonld.py \
   tests/test_bespoke_probe.py tests/test_labeling_loop.py \
   tests/test_crawl_status.py tests/test_crawler_spider_ui.py \
   tests/test_posting_url_is_reachable.py \
   tests/test_crawl_store.py tests/test_crawl_runs.py tests/test_crawl_dispatch.py \
   tests/test_crawl_scheduler.py tests/test_shared_ratelimit.py \
   tests/test_incremental_matching.py tests/test_scoring_backlog.py tests/test_workday.py \
+  tests/test_phenom_reader.py \
   tests/test_migration_posting_dedupe.py \
   tests/test_registry_sync.py tests/test_worker_host_blocking.py \
   tests/test_matching_threshold.py tests/test_csv_to_match_e2e.py \
@@ -547,6 +549,18 @@ inspect-csv:
 # with their attribution. Two requests; re-run to refresh.
 fetch-board-directories:
 	$(PY)/python -m scripts.fetch_board_directories
+
+# make import-career-ops src=<career-ops checkout> — read career-ops' employer
+# registry (CC BY 4.0, ~60,000 boards) into storage/board_directories/, where
+# discovery reads it, keeping the boards on systems the crawler reads. Offline.
+# register=1 also adds the boards whose company the table does not hold yet, as
+# unverified candidates (a held name is never touched); `make crawl dispatch=1`
+# checks each. Just the registry, without the rest of career-ops:
+#   git clone --depth 1 --filter=blob:none --sparse https://github.com/career-ops-hq/career-ops
+#   git -C career-ops sparse-checkout set employers
+import-career-ops:
+	@test -n "$(src)" || (echo "set src=<path to a career-ops checkout>" && exit 1)
+	$(PY)/python -m scripts.import_career_ops "$(src)" $(if $(filter 1,$(register)),--register,)
 
 # make chunk-postings — split every open posting into 500-character chunks
 # (125-character overlap, 25%), the windows the Qwen chunk vectors are made for.

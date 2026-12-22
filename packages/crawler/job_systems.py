@@ -1,8 +1,10 @@
 """Job systems a careers page can be built on that discovery cannot read yet.
 
 Discovery verifies Greenhouse, Lever, Ashby, Workable, and linked Workday,
-Breezy and Rippling boards. A Rippling careers page that only loads its embed
-script names no board, so the script's host still reads as Rippling here.
+Breezy, Rippling and Paylocity boards. A Rippling careers page that only
+loads its embed script names no board, so the script's host still reads as
+Rippling here. A Paylocity job link names its job and not its board, so it
+still reads as Paylocity.
 `find_boards.VENDORS` is only the vendors probed by name guesses.
 A careers page on anything else was recorded as
 "names no supported board", which is true and says nothing about what to do.
@@ -96,6 +98,7 @@ def _systems_linked(html: str) -> Iterator[tuple[str, str]]:
 def other_job_system(html: str) -> tuple[str, str] | None:
     """`(name, url)` for the first link in `html` to a job system we cannot read."""
     from packages.crawler.oracle import slug_for
+    from packages.crawler.paylocity import slug_for as paylocity_board
     from packages.crawler.workday import parse_site
 
     return next(
@@ -104,6 +107,7 @@ def other_job_system(html: str) -> tuple[str, str] | None:
             for name, url in _systems_linked(html)
             if (name != "Workday" or parse_site(url) is None)
             and (name != "Oracle Recruiting" or slug_for(url) is None)
+            and (name != "Paylocity" or paylocity_board(url) is None)
         ),
         None,
     )

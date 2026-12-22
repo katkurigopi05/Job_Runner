@@ -28,8 +28,10 @@ unless somebody records it. This is the same reasoning behind
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 import structlog
 
@@ -64,6 +66,9 @@ class SourceResult:
     #: Populated whenever the source produced nothing usable. Never left None
     #: on an empty result — an unexplained zero is the failure this guards.
     failure: str | None = None
+    #: What the source was sent beyond one plain GET, in words, for a source
+    #: that searches (the career-ops Map). The owner reads it after the run.
+    sent: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -77,7 +82,21 @@ class AggregatorSource(Protocol):
     def parse(self, body: str) -> list[AggregatorPosting]: ...
 
 
-def _posting(
+@runtime_checkable
+class QueriedSource(Protocol):
+    """A source read with searches of its own rather than one GET (the career-ops Map)."""
+
+    @property
+    def name(self) -> str: ...
+
+    async def fetch(self, fetcher: PoliteFetcher, *, limit: int) -> SourceResult: ...
+
+
+#: Either kind of source `fetch_all` reads.
+Source = AggregatorSource | QueriedSource
+
+
+def aggregator_posting(
     *,
     source: str,
     external_id: str,
@@ -87,12 +106,16 @@ def _posting(
     description: str | None,
     company_name: str,
     company_url: str | None = None,
+    source_locations: list[dict[str, Any]] | None = None,
+    published_at: datetime | None = None,
 ) -> AggregatorPosting:
     extracted = ExtractedPosting(
         external_id=f"{source}:{external_id}",
         url=url,
         title=title or None,
         location=location or None,
+        source_locations=source_locations or [],
+        published_at=published_at,
         description_raw=strip_html(description) or None,
         # Unknown until resolution says otherwise. An aggregator posting is a
         # lead, and calling it applyable before we have found a form would
@@ -119,7 +142,7 @@ class RemotiveSource:
             if not isinstance(job, dict) or not job.get("id"):
                 continue
             out.append(
-                _posting(
+                aggregator_posting(
                     source=self.name,
                     external_id=str(job["id"]),
                     url=job.get("url") or "",
@@ -151,7 +174,7 @@ class ArbeitnowSource:
             if not slug:
                 continue
             out.append(
-                _posting(
+                aggregator_posting(
                     source=self.name,
                     external_id=str(slug),
                     url=job.get("url") or "",
@@ -186,7 +209,7 @@ class RemoteOkSource:
             if not job_id:
                 continue
             out.append(
-                _posting(
+                aggregator_posting(
                     source=self.name,
                     external_id=str(job_id),
                     url=job.get("url") or job.get("apply_url") or "",
@@ -238,13 +261,19 @@ async def fetch_source(
 
 async def fetch_all(
     fetcher: PoliteFetcher,
-    sources: tuple[AggregatorSource, ...] = SOURCES,
+    sources: Sequence[Source] = SOURCES,
     *,
     limit: int = DEFAULT_LIMIT,
 ) -> list[SourceResult]:
     """Fetch every source. Each reports its own outcome."""
-    results = [await fetch_source(source, fetcher, limit=limit) for source in sources]
+    results = [await _fetch_one(source, fetcher, limit=limit) for source in sources]
     for result in results:
         if not result.ok:
             log.warning("aggregator_failed", source=result.source, reason=result.failure)
     return results
+
+
+async def _fetch_one(source: Source, fetcher: PoliteFetcher, *, limit: int) -> SourceResult:
+    if isinstance(source, QueriedSource):
+        return await source.fetch(fetcher, limit=limit)
+    return await fetch_source(source, fetcher, limit=limit)

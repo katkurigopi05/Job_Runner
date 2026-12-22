@@ -36,8 +36,10 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.config import Settings, get_settings
 from packages.core.models import Company, Posting
-from packages.crawler.aggregators import SOURCES, AggregatorSource, SourceResult, fetch_all
+from packages.crawler.aggregators import SOURCES, Source, SourceResult, fetch_all
+from packages.crawler.career_ops_map import configured_source
 from packages.crawler.crawl import _store
 from packages.crawler.extract import CompanySeed, load_seed
 from packages.crawler.fetch import PoliteFetcher
@@ -105,16 +107,23 @@ async def _company_for(session: AsyncSession, name: str) -> Company:
     return company
 
 
+def default_sources(settings: Settings | None = None) -> tuple[Source, ...]:
+    """The free aggregators, and the career-ops Map once the owner has named titles for it."""
+    map_source = configured_source(settings or get_settings())
+    return (*SOURCES, map_source) if map_source is not None else SOURCES
+
+
 async def ingest(
     session: AsyncSession,
     fetcher: PoliteFetcher,
     *,
-    sources: tuple[AggregatorSource, ...] = SOURCES,
+    sources: tuple[Source, ...] | None = None,
     limit: int = 500,
     resolve_ats: bool = True,
 ) -> DiscoveryReport:
     """Fetch every aggregator, store what is new, resolve where it applies."""
-    report = DiscoveryReport(sources=await fetch_all(fetcher, sources, limit=limit))
+    chosen = default_sources() if sources is None else sources
+    report = DiscoveryReport(sources=await fetch_all(fetcher, chosen, limit=limit))
 
     for source_result in report.sources:
         for item in source_result.postings:

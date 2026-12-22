@@ -9,6 +9,9 @@ directories already map thousands of companies to their boards:
   (attribution required), 9,935 Greenhouse/Lever/Ashby boards, August 2026.
 - **Job Board Directory** — free, no attribution required, 12,122 boards on
   eight platforms, four of them ours.
+- **career-ops' employer registry** — CC BY 4.0 (attribution required), about
+  60,000 boards in December 2026, written here by `make import-career-ops`
+  (`career_ops_registry.py`).
 
 Offline, they proposed the exact board for 23 of the 33 the trial found. They
 also proposed wrong ones, so what this module returns is a **candidate**: the
@@ -25,8 +28,9 @@ Two matches, strongest first, and nothing else:
 A generic slug (`jobs`, `careers`, …) is never proposed: in the trial join
 Xpansiv was offered Ashby's `jobs`, which names no company in particular.
 
-The files live in `storage/board_directories/` (`make fetch-board-directories`)
-and are read once per process. With none present, discovery runs as before.
+The files live in `storage/board_directories/` (`make fetch-board-directories`,
+`make import-career-ops`) and are read once per process. With none present,
+discovery runs as before.
 """
 
 from __future__ import annotations
@@ -104,15 +108,16 @@ _SUFFIXES = frozenset(
 #: Second-level labels under a two-letter country code: `acme.co.uk` is Acme.
 _SECOND_LEVEL = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
 
-#: The two published formats, by the columns that identify them.
+#: The published formats, by the columns that identify them.
 _FORMATS = {
     "figshare": ("ats_vendor", "board_slug", "company_name"),
     "job board directory": ("platform", "token", "company"),
+    "career-ops registry": ("ats", "board", "name"),
 }
 
 
 class DirectoryFormatError(ValueError):
-    """A file that is neither published directory format."""
+    """A file in none of the published directory formats."""
 
 
 @dataclass(frozen=True)
