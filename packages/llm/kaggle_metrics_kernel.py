@@ -7,11 +7,20 @@ observed without replacing it or touching its inference queue.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from time import monotonic
+from time import sleep as wait
 from typing import Any
 
 # Both schedulers discard requests waiting five minutes on the next reap.
 REQUEST_TTL_S = 300
+# CPU busy share is read between two /proc/stat samples this far apart.
+CPU_SAMPLE_S = 0.2
+KIB_PER_MIB = 1024
+# /proc/stat's aggregate line: user nice system idle iowait irq softirq steal.
+# guest and guest_nice are already inside user and nice, so they are left out.
+_CPU_FIELDS = 8
+_IDLE_FIELDS = (3, 4)
 
 
 def queue_snapshot(helper: Any) -> dict[str, int | None] | None:
@@ -87,5 +96,86 @@ def gpu_snapshot() -> list[dict[str, int | None]]:
     return readings
 
 
+def _cpu_jiffies(stat: str) -> tuple[int, int] | None:
+    """(total, idle) from the aggregate `cpu` line, or None."""
+    for line in stat.splitlines():
+        cells = line.split()
+        if not cells or cells[0] != "cpu":
+            continue
+        values = cells[1 : 1 + _CPU_FIELDS]
+        if len(values) < len(_IDLE_FIELDS) + 2 or not all(
+            v.isascii() and v.isdecimal() for v in values
+        ):
+            return None
+        numbers = [int(v) for v in values]
+        return sum(numbers), sum(numbers[i] for i in _IDLE_FIELDS if i < len(numbers))
+    return None
+
+
+def cpu_pct(before: str, after: str) -> int | None:
+    """Share of CPU time spent busy between two /proc/stat samples."""
+    first, second = _cpu_jiffies(before), _cpu_jiffies(after)
+    if first is None or second is None:
+        return None
+    total, idle = second[0] - first[0], second[1] - first[1]
+    if total <= 0 or not 0 <= idle <= total:
+        return None
+    return round(100 * (total - idle) / total)
+
+
+def memory_mib(meminfo: str) -> tuple[int | None, int | None]:
+    """(used, total) in MiB from /proc/meminfo; used is total less available."""
+    kib: dict[str, int] = {}
+    for line in meminfo.splitlines():
+        name, _, rest = line.partition(":")
+        cells = rest.split()
+        if (
+            name in {"MemTotal", "MemAvailable"}
+            and cells
+            and cells[0].isascii()
+            and cells[0].isdecimal()
+        ):
+            kib[name] = int(cells[0])
+    total, available = kib.get("MemTotal"), kib.get("MemAvailable")
+    if not total or available is None or available > total:
+        return None, None
+    return (total - available) // KIB_PER_MIB, total // KIB_PER_MIB
+
+
+def uptime_seconds(uptime: str) -> int | None:
+    """Whole seconds since the session's machine started, from /proc/uptime."""
+    cells = uptime.split()
+    try:
+        value = float(cells[0]) if cells else -1.0
+    except ValueError:
+        return None
+    return int(value) if value >= 0 else None
+
+
+def _read(path: str) -> str:
+    with open(path, encoding="ascii") as stream:
+        return stream.read(65536)
+
+
+def host_snapshot(
+    proc: str = "/proc", sleep: Callable[[float], None] = wait
+) -> dict[str, int | None] | None:
+    """The session machine's CPU, RAM and uptime; None where /proc cannot be read."""
+    try:
+        before = _read(f"{proc}/stat")
+        sleep(CPU_SAMPLE_S)
+        after = _read(f"{proc}/stat")
+        used, total = memory_mib(_read(f"{proc}/meminfo"))
+        uptime = uptime_seconds(_read(f"{proc}/uptime"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return {
+        "cpu_pct": cpu_pct(before, after),
+        "ram_used_mib": used,
+        "ram_total_mib": total,
+        "uptime_s": uptime,
+    }
+
+
 def snapshot(helper: Any) -> dict[str, Any]:
-    return {"queue": queue_snapshot(helper), "gpus": gpu_snapshot()}
+    return {"queue": queue_snapshot(helper), "gpus": gpu_snapshot(), "host": host_snapshot()}

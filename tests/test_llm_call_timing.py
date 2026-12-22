@@ -202,6 +202,7 @@ async def test_nothing_of_the_prompt_is_written_down(daemon) -> None:
         "context_limit",
         "trace_id",
         "task_id",
+        "first_token_ms",
     }
 
 
