@@ -128,6 +128,10 @@ _MARKER = b"\n[truncated]\n"
 MAX_RUN_MEMORY_BYTES = 256 * 1024 * 1024
 MAX_RUN_DIR_BYTES = 64 * 1024 * 1024
 _WATCH_INTERVAL_S = 0.05
+# How long a finished run waits for the watchdog's final disk scan.
+_GUARD_FINISH_S = 5.0
+# A run the watchdog failed reports this code when the process itself exited 0.
+_GUARD_FAILED_EXIT = 1
 _MIN_ENTRY_BYTES = 4096  # An empty file or folder still costs a block.
 _RUSAGE_INFO_V0 = 0
 _LOG = structlog.get_logger(__name__)
@@ -211,17 +215,35 @@ def _footprint(pid: int) -> int | None:
 
 
 def _disk_usage(directory: str, limit: int) -> int:
-    """Bytes held under a folder, counted until the limit is passed."""
+    """Bytes held under a folder, counted until the limit is passed.
+
+    Entries removed mid-scan are skipped; any other OSError propagates.
+    """
     total, pending = 0, [directory]
-    while pending and total <= limit:
+    while pending:
         with suppress(FileNotFoundError), os.scandir(pending.pop()) as entries:
             for entry in entries:
                 with suppress(FileNotFoundError):
                     stat = entry.stat(follow_symlinks=False)
                     total += max(stat.st_size, stat.st_blocks * 512, _MIN_ENTRY_BYTES)
+                    if total > limit:
+                        return total
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(entry.path)
     return total
+
+
+async def _disk_note(directory: str, *, running: bool) -> str:
+    """A disk note, or "" within the limit. A failed scan fails the run."""
+    ending = "; the run was stopped." if running else "."
+    try:
+        used = await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES)
+    except OSError:
+        _LOG.exception("interview_coding_disk_unmeasured")
+        return "Disk use could not be measured" + ending
+    if used > MAX_RUN_DIR_BYTES:
+        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB)" + ending
+    return ""
 
 
 async def _breach(pid: int, directory: str) -> str | None:
@@ -235,13 +257,11 @@ async def _breach(pid: int, directory: str) -> str | None:
         return None
     if footprint > MAX_RUN_MEMORY_BYTES:
         return f"Memory limit exceeded ({MAX_RUN_MEMORY_BYTES >> 20} MiB); the run was stopped."
-    if await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES) > MAX_RUN_DIR_BYTES:
-        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB); the run was stopped."
-    return ""
+    return await _disk_note(directory, running=True)
 
 
 async def _guard(directory: str, process: asyncio.subprocess.Process) -> str:
-    """Kill the process group as soon as it passes the memory or disk limit."""
+    """Kill the process group once a sample passes a limit or cannot be taken."""
     while process.returncode is None:
         await asyncio.sleep(_WATCH_INTERVAL_S)
         note = await _breach(process.pid, directory)
@@ -250,20 +270,19 @@ async def _guard(directory: str, process: asyncio.subprocess.Process) -> str:
         if note:
             _kill(process)
             return note
-    # A run that wrote past the cap between two samples is still reported.
-    if await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES) > MAX_RUN_DIR_BYTES:
-        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB)."
-    return ""
+    # A run that wrote past the cap between two samples, or exited fast, still fails.
+    return await _disk_note(directory, running=False)
 
 
 async def _guard_note(watch: asyncio.Task[str] | None) -> str:
+    """Wait for the watchdog's final scan; a watchdog that cannot finish fails the run."""
     if watch is None:
         return ""
-    if not watch.done():
-        watch.cancel()
-    with suppress(asyncio.CancelledError):
-        return await watch
-    return ""
+    try:
+        return await asyncio.wait_for(watch, _GUARD_FINISH_S)
+    except Exception:
+        _LOG.exception("interview_coding_guard_failed")
+        return "Resource use could not be confirmed; the run failed."
 
 
 async def _probe(*command: str, timeout: float = 3) -> bool:
@@ -466,15 +485,17 @@ async def _execute(
                 await asyncio.wait_for(io, 3)
 
     duration_ms = int((monotonic() - started) * 1000)
-    notes = (await _guard_note(watch), cleanup_note)
+    guard_note = await _guard_note(watch)
+    notes = (guard_note, cleanup_note)
     out, err = stdout.output(), stderr.output("\n".join(note for note in notes if note))
     truncated = stdout.truncated or stderr.truncated
     timed_out |= process.returncode == -signal.SIGXCPU
+    exit_code = process.returncode
+    if guard_note and exit_code == 0:
+        exit_code = _GUARD_FAILED_EXIT
     results = None
     if tests is not None:
-        results = _case_results(
-            out, tests, process.returncode == 0 and not timed_out and not truncated
-        )
+        results = _case_results(out, tests, exit_code == 0 and not timed_out and not truncated)
         out = ""
 
     _LOG.info(
@@ -482,12 +503,12 @@ async def _execute(
         language=language,
         runner=name,
         duration_ms=duration_ms,
-        exit_code=process.returncode,
+        exit_code=exit_code,
     )
     result = RunResult(
         stdout=out,
         stderr=err,
-        exit_code=process.returncode,
+        exit_code=exit_code,
         timed_out=timed_out,
         truncated=truncated,
         runner=name,
