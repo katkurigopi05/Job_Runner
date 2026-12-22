@@ -1,6 +1,6 @@
 # Wave 6 contract: telemetry, ML evaluation, security review, regression, docs
 
-Draft for owner approval, 2026-12-21. The last wave of the live-interview
+Approved by the owner, 2026-12-21. The last wave of the live-interview
 program (`MASTER_PROGRESS.md`). Built on main after wave 5 merges. Nothing
 here sends anything off the machine, adds a paid service or writes a number
 nobody measured.
@@ -98,14 +98,14 @@ listed, not built, unless the owner asks.
 4. Lead: contract models first, `make regression`, docs (E), Grafana panels.
 5. Fixes from the security review, then codex-3 reviews each part.
 
-## Owner decisions needed
+## Owner decisions (2026-12-21)
 
-1. **WER clips:** will you record a few clips (10-20, 30-60 s each, with
-   what you said typed out), or should WER ship as a harness only, marked
-   "not measured" until you do?
-2. **Grafana:** OK to remove the stale "Kaggle Daily Quota" panel?
-3. **Security fixes:** fix everything rated medium or above in this wave,
-   and list the low ones? (Recommended.)
+1. **WER ships as a tool**, marked "not measured" until the owner records
+   clips. No number is reported before then.
+2. **Grafana:** the stale "Kaggle Daily Quota" panel is removed and replaced
+   by first-token and tokens/s panels per provider.
+3. **Security fixes:** critical, high and medium findings are fixed in this
+   wave, each with a test; low ones are listed for the owner.
 
 ## Out of scope
 
