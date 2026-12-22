@@ -494,3 +494,31 @@ def test_stale_reservation_cannot_write_success_or_failure(tmp_path: Path) -> No
     assert state.last_attempt_at == t1
     assert state.last_error is None
     assert cal.seconds_until_refresh(state, t1 + timedelta(seconds=60)) > 0
+
+
+async def test_redaction_reaches_handlers_attached_during_the_fetch(tmp_path: Path) -> None:
+    secret = "https://calendar.example/private-late-handler-42/basic.ics?token=s3cr3t"
+    seen: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(self.format(record))
+
+    child = logging.getLogger(f"httpcore.late_{uuid4().hex[:6]}")
+    child.setLevel(logging.DEBUG)
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        child.addHandler(Collect())
+        child.debug("request %s", request.url)
+        child.debug(
+            "unrelated %s", "https://calendar.example/private-late-handler-42/basic.ics?x=1"
+        )
+        return httpx.Response(200, content=ics(ev("UID:h", "DTSTART:20270320T170000Z")))
+
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    cal.save_url(vault, secret)
+    await cal.IcalFetcher(httpx.MockTransport(handle)).fetch(secret)
+    joined = "\n".join(seen)
+    assert "s3cr3t" not in joined and secret not in joined
+    # Another query on the same path is not the configured address and stays readable.
+    assert "basic.ics?x=1" in joined

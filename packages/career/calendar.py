@@ -455,13 +455,23 @@ def snapshot_source(vault: Vault) -> dict[str, str] | None:
         return dict(vault.get(SOURCE_REF)) if vault.exists(SOURCE_REF) else None
 
 
-def restore_source(vault: Vault, snapshot: dict[str, str] | None) -> None:
-    """Restore a captured source entry when the DB transaction fails to commit."""
+def restore_source_if_unchanged(
+    vault: Vault, snapshot: dict[str, str] | None, written: dict[str, str] | None
+) -> bool:
+    """Undo this refresh's vault write, unless a newer save already replaced it.
+
+    `written` is the entry this refresh wrote. A save that landed after it
+    (a new address, a delete) is left alone (review 178).
+    """
     with _SOURCE_LOCK:
+        current = dict(vault.get(SOURCE_REF)) if vault.exists(SOURCE_REF) else None
+        if current != written:
+            return False
         if snapshot is None:
             vault.delete(SOURCE_REF)
         else:
             vault.put(SOURCE_REF, snapshot)
+        return True
 
 
 def stored_url(vault: Vault) -> str:
@@ -484,11 +494,14 @@ def _url_redaction_tokens(url: str) -> tuple[str, ...]:
         tokens.add(cleaned)
     parts = urlsplit(cleaned)
     if parts.netloc:
+        # The secret sits in the path or the query. With a query, only the
+        # whole target is a token, so another query on the same path is left
+        # readable (review 178).
         host_path = f"{parts.netloc}{parts.path}"
-        if host_path:
-            tokens.add(host_path)
-        if parts.query:
-            tokens.add(f"{host_path}?{parts.query}")
+        target = f"{parts.path}?{parts.query}" if parts.query else parts.path
+        tokens.add(f"{host_path}?{parts.query}" if parts.query else host_path)
+        if len(target) > 1:
+            tokens.add(target)
     return tuple(sorted(tokens, key=len, reverse=True))
 
 
@@ -600,14 +613,23 @@ def _redact_structlog_event(
     return event_dict
 
 
-def _attach_handler_filter(handler: logging.Handler) -> None:
-    if _CALENDAR_URL_FILTER not in handler.filters:
-        handler.addFilter(_CALENDAR_URL_FILTER)
+_BASE_RECORD_FACTORY = logging.getLogRecordFactory()
+
+
+def _redacting_record_factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+    record = _BASE_RECORD_FACTORY(*args, **kwargs)
+    _CALENDAR_URL_FILTER.filter(record)
+    return record
 
 
 def _install_log_redaction(url: str) -> None:
-    """Register a configured URL and install redaction on handlers and structlog."""
-    global _REDACTED_PATTERN
+    """Register a configured URL and redact it from every log record and structlog event.
+
+    Redaction runs in the log-record factory, so it happens once, when a
+    record is made, before any logger's or handler's filters: a child logger
+    or a handler attached later sees the redacted record too (review 178).
+    """
+    global _REDACTED_PATTERN, _BASE_RECORD_FACTORY
     tokens = _url_redaction_tokens(url)
     with _LOG_REDACT_LOCK:
         before = len(_REDACTED_TOKENS)
@@ -616,15 +638,9 @@ def _install_log_redaction(url: str) -> None:
             ordered = sorted(_REDACTED_TOKENS, key=len, reverse=True)
             _REDACTED_PATTERN = re.compile("|".join(re.escape(t) for t in ordered))
 
-        root = logging.getLogger()
-        for handler in list(root.handlers):
-            _attach_handler_filter(handler)
-        for candidate in list(logging.root.manager.loggerDict.values()):
-            if isinstance(candidate, logging.Logger):
-                for handler in list(candidate.handlers):
-                    _attach_handler_filter(handler)
-        if isinstance(logging.lastResort, logging.Handler):
-            _attach_handler_filter(logging.lastResort)
+        if logging.getLogRecordFactory() is not _redacting_record_factory:
+            _BASE_RECORD_FACTORY = logging.getLogRecordFactory()
+            logging.setLogRecordFactory(_redacting_record_factory)
 
         processors = structlog.get_config().get("processors")
         if processors is not None and _redact_structlog_event not in processors:

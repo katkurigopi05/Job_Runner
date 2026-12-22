@@ -519,3 +519,60 @@ def test_router_has_no_calendar_write_route() -> None:
         ("POST", "/calendar/refresh"),
         ("PUT", "/calendar/events/{event_id}/link"),
     }
+
+
+async def _refresh_with_failing_commit(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+    before_fail: Callable[[], None] | None = None,
+) -> None:
+    """Refresh while the commit that stores the events fails once (review 178)."""
+    original_replace = calendar_router._replace
+
+    async def replace_then_break_commit(session, *args, **kwargs):
+        stored = await original_replace(session, *args, **kwargs)
+        real_commit = session.commit
+
+        async def failing_commit() -> None:
+            session.commit = real_commit
+            await session.rollback()
+            if before_fail is not None:
+                before_fail()
+            raise error
+
+        session.commit = failing_commit
+        return stored
+
+    monkeypatch.setattr(calendar_router, "_replace", replace_then_break_commit)
+    # Starlette's middleware turns a cancelled handler into "No response returned."
+    with pytest.raises((type(error), RuntimeError)):
+        await client.post("/calendar/refresh")
+    monkeypatch.setattr(calendar_router, "_replace", original_replace)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("commit failed"), asyncio.CancelledError()])
+async def test_failed_or_cancelled_commit_records_no_success(
+    client: AsyncClient,
+    vault: Vault,
+    fetcher: FakeFetcher,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    await _refresh_with_failing_commit(client, monkeypatch, error)
+    assert (await client.get("/calendar/events")).json() == []
+    assert (await client.get("/calendar/source")).json()["last_refreshed_at"] is None
+
+
+async def test_failed_commit_does_not_undo_a_newer_save(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    other = "https://calendar.example/private-newer555/basic.ics"
+    await _refresh_with_failing_commit(
+        client, monkeypatch, RuntimeError("commit failed"), lambda: cal.save_url(vault, other)
+    )
+    state = (await client.get("/calendar/source")).json()
+    assert state["configured"] is True and state["last_refreshed_at"] is None
+    assert cal.stored_url(vault) == other

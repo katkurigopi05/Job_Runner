@@ -210,10 +210,12 @@ async def refresh(session: SessionDep) -> CalendarSourceOut:
             generation=slot.generation,
             reservation=slot.reservation,
         )
+        written = cal.snapshot_source(vault)
         try:
             await session.commit()
-        except Exception:
-            cal.restore_source(vault, before)
+        except BaseException:
+            # Cancellation too: the events rolled back, so the success goes.
+            cal.restore_source_if_unchanged(vault, before, written)
             raise
     else:
         await session.commit()
