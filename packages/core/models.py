@@ -1260,6 +1260,7 @@ class QueueTask(Base):
 
 # Tables defined in feature modules register on this same metadata. Imported
 # last, because those modules import `Base` from here.
+from packages.core import models_career as _models_career  # noqa: E402, F401
 from packages.core import models_chunks as _models_chunks  # noqa: E402, F401
 from packages.core import models_evidence as _models_evidence  # noqa: E402, F401
 from packages.core import models_interview as _models_interview  # noqa: E402, F401

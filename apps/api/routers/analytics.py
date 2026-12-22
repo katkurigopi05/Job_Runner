@@ -12,10 +12,22 @@ report the owner has to be careful about running.
 
 from __future__ import annotations
 
+from asyncio import Lock
+from collections.abc import Awaitable, Callable
+from time import monotonic
+
 from fastapi import APIRouter, Query
 
 from apps.api.deps import SessionDep
 from packages.analytics import cadence, digest, funnel
+from packages.career import analytics as career
+from packages.career.contracts import (
+    ANALYTICS_CACHE_S,
+    ConversionOut,
+    GroupBy,
+    SalaryPoint,
+    SkillPoint,
+)
 from packages.core.schemas import CadenceOut, DigestOut, FunnelOut, LatencyOut, SilentOut
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -129,3 +141,47 @@ async def read_digest(
         funnel=_funnel_out(report.funnel),
         latency=_latency_out(report.latency),
     )
+
+
+class _ReportCache[T]:
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._entry: tuple[float, T] | None = None
+
+    async def read(self, load: Callable[[], Awaitable[T]]) -> T:
+        async with self._lock:
+            if self._entry is not None:
+                until, report = self._entry
+                if monotonic() < until:
+                    return report
+            report = await load()
+            self._entry = (monotonic() + ANALYTICS_CACHE_S, report)
+            return report
+
+
+_conversion_cache: dict[GroupBy, _ReportCache[ConversionOut]] = {
+    "source": _ReportCache(),
+    "company": _ReportCache(),
+    "resume": _ReportCache(),
+    "role": _ReportCache(),
+}
+_salary_cache = _ReportCache[list[SalaryPoint]]()
+_skills_cache = _ReportCache[list[SkillPoint]]()
+
+
+@router.get("/conversion", response_model=ConversionOut)
+async def read_conversion(session: SessionDep, by: GroupBy) -> ConversionOut:
+    """Count application outcomes by the requested group."""
+    return await _conversion_cache[by].read(lambda: career.conversion(session, by))
+
+
+@router.get("/trends/salary", response_model=list[SalaryPoint])
+async def read_salary_trends(session: SessionDep) -> list[SalaryPoint]:
+    """Summarize yearly posted ranges by role family and month."""
+    return await _salary_cache.read(lambda: career.salary_trends(session))
+
+
+@router.get("/trends/skills", response_model=list[SkillPoint])
+async def read_skill_trends(session: SessionDep) -> list[SkillPoint]:
+    """Count skills in recent open postings and mark base résumé coverage."""
+    return await _skills_cache.read(lambda: career.skill_trends(session))

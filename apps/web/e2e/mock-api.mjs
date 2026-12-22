@@ -2,6 +2,9 @@
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
 import { createCodingHandler } from "./mock-api-coding.mjs";
+import { createCareerInsightsHandler } from "./mock-api-career-insights.mjs";
+import { createFollowupsHandler } from "./mock-api-followups.mjs";
+import { createCareerHandler } from "./mock-api-career.mjs";
 import { createAiReviewHandler } from "./mock-api-ai-review.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
@@ -83,6 +86,9 @@ const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const coding = createCodingHandler(now);
+const careerInsights = createCareerInsightsHandler();
+const followups = createFollowupsHandler();
+const career = createCareerHandler(now);
 const aiReview = createAiReviewHandler();
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
 const designPrompts = [
@@ -116,8 +122,9 @@ const server = createServer(async (req, res) => {
   const isBinaryAudio =
     req.headers["content-type"]?.includes("application/octet-stream") ||
     url.pathname.endsWith("/audio");
+  const isMultipart = req.headers["content-type"]?.includes("multipart/form-data");
   const body = rawBuf.length
-    ? (isBinaryAudio ? { byteLength: rawBuf.length } : JSON.parse(rawBuf.toString("utf8")))
+    ? (isBinaryAudio || isMultipart ? { byteLength: rawBuf.length } : JSON.parse(rawBuf.toString("utf8")))
     : null;
   const key = `${req.method} ${url.pathname}`;
   const json = (value, status = 200) => {
@@ -132,6 +139,9 @@ const server = createServer(async (req, res) => {
     interviewInsights.reset();
     resumeReview.reset();
     coding.reset();
+    careerInsights.reset();
+    followups.reset();
+    career.reset();
     designSessions = [];
     designSessionSeq = 0;
     calls = [];
@@ -157,6 +167,8 @@ const server = createServer(async (req, res) => {
     return json(interviewInsights.setMode(body));
   }
   if (key === "POST /__coding-mode") return json(coding.setMode(body));
+  if (key === "POST /__career-insights-mode") return json(careerInsights.setMode(body));
+  if (key === "POST /__followups-mode") return json(followups.setMode(body));
   calls.push({ method: req.method, path: url.pathname, query: url.search, body });
   if (key === "GET /health") return json({ status: "ok", api: "ok", database: "ok" });
   if (key === "GET /chat/defaults") return json({ provider: "ollama" });
@@ -256,6 +268,9 @@ const server = createServer(async (req, res) => {
   }
   if (aiReview.handle(req, url, body, json)) return;
   if (coding.handle(req, url, body, json)) return;
+  if (careerInsights.handle(req, url, body, json)) return;
+  if (followups.handle(req, url, body, json)) return;
+  if (career.handle(req, url, body, json)) return;
   if (key === "GET /interview/design/prompts") {
     return json(designPrompts);
   }

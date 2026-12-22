@@ -247,6 +247,8 @@ _ALL_TABLES = (
     "posting_versions",
     "canonical_jobs",
     "ranking_preferences",
+    # Wave 5: the owner's offer weights have no foreign key either.
+    "offer_criteria",
     "users",
 )
 

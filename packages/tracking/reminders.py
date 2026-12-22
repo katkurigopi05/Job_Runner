@@ -15,13 +15,18 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.career.contracts import CALENDAR_TZ
 from packages.core.models import Application
+from packages.core.models_career import Offer
 from packages.core.models_tracking import ApplicationTask
+
+PT = ZoneInfo(CALENDAR_TZ)
 
 log = structlog.get_logger(__name__)
 
@@ -114,6 +119,34 @@ async def ring_due(session: AsyncSession, *, now: datetime | None = None, limit:
                 url=f"http://127.0.0.1:3001/applications/{application_id}",
             )
         )
+    remaining = max(0, limit - len(reminders))
+    if remaining > 0:
+        today_pt = current.astimezone(PT).date()
+        due_offers = (
+            await session.scalars(
+                select(Offer)
+                .where(
+                    Offer.deadline.is_not(None),
+                    Offer.deadline <= today_pt,
+                    Offer.deadline_reminded_at.is_(None),
+                )
+                .order_by(Offer.deadline, Offer.created_at)
+                .limit(remaining)
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+        for offer in due_offers:
+            offer.deadline_reminded_at = current
+            reminders.append(
+                Reminder(
+                    task_id=f"offer:{offer.id}",
+                    application_id=str(offer.application_id) if offer.application_id else "",
+                    kind="offer_deadline",
+                    title=f"Offer deadline: {offer.company} ({offer.title})",
+                    due_at=offer.deadline.isoformat() if offer.deadline else None,
+                    url="http://127.0.0.1:3001/offers",
+                )
+            )
     # Committed before delivery: a reminder that rang and then failed to record
     # would ring again on every tick.
     await session.commit()
