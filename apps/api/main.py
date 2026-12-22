@@ -20,6 +20,7 @@ from apps.api.routers import (
     crawl,
     detect,
     events,
+    followups,
     inbox,
     interview,
     interview_coach,
@@ -70,6 +71,7 @@ app.include_router(detect.router)
 app.include_router(candidates.router)
 app.include_router(profiles.router)
 app.include_router(applications.router)
+app.include_router(followups.router)
 app.include_router(projects.router)
 app.include_router(resumes.router)
 app.include_router(resume_studio.router)
