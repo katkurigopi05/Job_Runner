@@ -130,6 +130,9 @@ MAX_RUN_DIR_BYTES = 64 * 1024 * 1024
 _WATCH_INTERVAL_S = 0.05
 # How long a finished run waits for the watchdog's final disk scan.
 _GUARD_FINISH_S = 5.0
+#: Under _GUARD_FINISH_S, so a scan thread always ends before the guard gives up on it.
+_SCAN_DEADLINE_S = 2.0
+_SCAN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW)
 # A run the watchdog failed reports this code when the process itself exited 0.
 _GUARD_FAILED_EXIT = 1
 _MIN_ENTRY_BYTES = 4096  # An empty file or folder still costs a block.
@@ -217,19 +220,36 @@ def _footprint(pid: int) -> int | None:
 def _disk_usage(directory: str, limit: int) -> int:
     """Bytes held under a folder, counted until the limit is passed.
 
-    Entries removed mid-scan are skipped; any other OSError propagates.
+    Entries removed mid-scan are skipped; any other OSError propagates, and so
+    does a missing root or a scan past its deadline. No path component may be a
+    symlink when a folder is opened: the run could swap one in between the stat
+    and the open and send the scan across the whole disk.
     """
-    total, pending = 0, [directory]
+    deadline = monotonic() + _SCAN_DEADLINE_S
+    root = os.path.realpath(directory)
+    total, pending = 0, [root]
     while pending:
-        with suppress(FileNotFoundError), os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                with suppress(FileNotFoundError):
-                    stat = entry.stat(follow_symlinks=False)
-                    total += max(stat.st_size, stat.st_blocks * 512, _MIN_ENTRY_BYTES)
-                    if total > limit:
-                        return total
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(entry.path)
+        path = pending.pop()
+        try:
+            folder = os.open(path, _SCAN_FLAGS)
+        except FileNotFoundError:
+            if path == root:
+                raise
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if monotonic() > deadline:
+                        raise TimeoutError("disk scan passed its deadline")
+                    with suppress(FileNotFoundError):
+                        stat = entry.stat(follow_symlinks=False)
+                        total += max(stat.st_size, stat.st_blocks * 512, _MIN_ENTRY_BYTES)
+                        if total > limit:
+                            return total
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(os.path.join(path, entry.name))
+        finally:
+            os.close(folder)
     return total
 
 
@@ -285,6 +305,13 @@ async def _guard_note(watch: asyncio.Task[str] | None) -> str:
         return "Resource use could not be confirmed; the run failed."
 
 
+async def _kill_and_reap(process: asyncio.subprocess.Process) -> None:
+    """Kill a probe and wait briefly; wait() can hang while a pipe stays open."""
+    _kill(process)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), 3)
+
+
 async def _probe(*command: str, timeout: float = 3) -> bool:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -302,8 +329,7 @@ async def _probe(*command: str, timeout: float = 3) -> bool:
         return False
     finally:
         if process.returncode is None:
-            _kill(process)
-            await process.wait()
+            await _kill_and_reap(process)
 
 
 def _trusted_roots(executable: Path) -> tuple[Path, ...]:
@@ -363,8 +389,7 @@ async def _loaded_libraries(executable: Path, language: Language) -> _Grants:
     try:
         _, report = await asyncio.wait_for(process.communicate(), 5)
     except TimeoutError:
-        _kill(process)
-        await process.wait()
+        await _kill_and_reap(process)
         return (), ()
     found = _DYLD_FOUND.findall(report.decode("utf-8", "replace"))
     grants = _library_grants(executable, found)

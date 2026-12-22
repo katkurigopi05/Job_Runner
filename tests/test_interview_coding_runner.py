@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import sys
@@ -568,3 +569,35 @@ async def test_sandbox_grants_reads_only_to_files(monkeypatch: MonkeyPatch, tmp_
     assert str(opt_link) in {parameters[name] for name in metadata}
     assert '(allow file-read* (literal "/")' not in profile
     assert '(allow file-read-metadata file-read-data (literal "/"))' in profile
+
+
+def test_the_disk_scan_refuses_a_folder_swapped_for_a_symlink(tmp_path, monkeypatch) -> None:
+    """Review 201: a swap between the stat and the open must not leave the run folder."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "big").write_bytes(b"x" * 100_000)
+    run = tmp_path / "run"
+    (run / "child").mkdir(parents=True)
+    real_open = os.open
+
+    def swap_then_open(path, flags, *args, **kwargs):
+        if str(path).endswith("/run/child"):
+            (run / "child").rmdir()
+            (run / "child").symlink_to(outside)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(runner.os, "open", swap_then_open)
+    with pytest.raises(OSError):
+        runner._disk_usage(str(run), 1 << 30)
+
+
+def test_the_disk_scan_fails_on_a_missing_run_folder(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError):
+        runner._disk_usage(str(tmp_path / "gone"), 1 << 30)
+
+
+def test_the_disk_scan_stops_at_its_deadline(tmp_path, monkeypatch) -> None:
+    (tmp_path / "a").write_text("x")
+    monkeypatch.setattr(runner, "_SCAN_DEADLINE_S", -1.0)
+    with pytest.raises(OSError):
+        runner._disk_usage(str(tmp_path), 1 << 30)
