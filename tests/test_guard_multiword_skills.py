@@ -13,6 +13,7 @@ import pytest
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.keywords import split_terms
 from packages.tailor.parse import Contact, ParsedResume, parse_text
+from packages.tailor.rewrite import vet
 
 SECTIONS = {
     "skills": ["Power BI, Apache Spark, Python"],
@@ -144,3 +145,60 @@ def test_folding_changes_no_token_shared_or_entry() -> None:
     assert spaced.tokens == plain.tokens
     assert spaced.shared == plain.shared
     assert [i.tokens for i in spaced.items] == [i.tokens for i in plain.items]
+
+
+# --- Review 157: a phrase backed elsewhere lifts the employer's borrowing check.
+# `rewrite` forbids only `terms.missing`, which is résumé-wide, so a phrase the
+# Projects section or a certification holds drops out of the check for an
+# employer's bullet. Main does the same for single spaces; the fold only adds
+# spellings. Pre-existing §2.1 hole, out of this branch's scope.
+
+EMPLOYER = "Built backend applications for the web."
+BORROWED = "Built backend applications and web services for the web."
+PREEXISTING = pytest.mark.xfail(
+    strict=True,
+    reason="pre-existing §2.1 hole (main too): résumé-wide support lifts the "
+    "borrowed-term check for an employer bullet; review 157",
+)
+
+
+def _vet_borrowed(corpus: SourceCorpus) -> bool:
+    forbidden = tuple(split_terms(["web services"], corpus).missing)
+    accepted, _, _ = vet(EMPLOYER, BORROWED, corpus, forbidden, fabrication_guard=True)
+    return accepted
+
+
+@PREEXISTING
+@pytest.mark.parametrize("space", [" ", "\t"])
+def test_a_project_phrase_does_not_back_an_employer_rewrite(space: str) -> None:
+    project = f"Built web{space}services."
+    resume = ParsedResume(
+        sections={"experience": ["Acme Corp", EMPLOYER], "projects": ["Widget", project]},
+        raw_lines=["Experience", "Acme Corp", EMPLOYER, "Projects", "Widget", project],
+    )
+
+    assert not _vet_borrowed(SourceCorpus.from_resume(resume))
+
+
+@PREEXISTING
+def test_a_certification_phrase_does_not_back_an_employer_rewrite() -> None:
+    certificate = "Web Services Fundamentals"
+    resume = ParsedResume(
+        sections={"experience": ["Acme Corp", EMPLOYER], "certifications": [certificate]},
+        raw_lines=["Experience", "Acme Corp", EMPLOYER, certificate],
+    )
+
+    corpus = SourceCorpus.from_resume(resume, kinds={certificate: "certification"})
+
+    assert not _vet_borrowed(corpus)
+
+
+def test_folded_evidence_in_the_same_entry_backs_the_rewrite() -> None:
+    own = "Built backend applications for the web.\tShipped web\tservices."
+    resume = ParsedResume(sections={"experience": ["Acme Corp", own]}, raw_lines=["Acme Corp", own])
+    corpus = SourceCorpus.from_resume(resume)
+    forbidden = tuple(split_terms(["web services"], corpus).missing)
+    candidate = "Built backend applications and web services for the web.\tShipped web\tservices."
+    accepted, reason, _ = vet(own, candidate, corpus, forbidden, fabrication_guard=True)
+
+    assert accepted, reason
