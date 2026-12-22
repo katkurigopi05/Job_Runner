@@ -100,7 +100,7 @@ class SessionCreate(_Model):
     #: writes questions from it. No answer text is sent during the interview:
     #: follow-ups are worded on this machine (owner, 2026-12-15). Reviewing
     #: answers afterwards is a separate, per-answer choice (ReviewRequest).
-    remote_ai: bool = False
+    remote_ai: bool = Field(default=False, strict=True)
 
 
 class Word(_Model):

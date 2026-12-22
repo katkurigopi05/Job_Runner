@@ -19,6 +19,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from apps.api.errors import ApiError
+from apps.api.provider_errors import PROVIDER_FAILURES, provider_error
 from packages.core.enums import ErrorCode
 from packages.interview.coding import review
 from packages.interview.coding.contracts import MAX_CODE_BYTES, MAX_SCENE_BYTES
@@ -34,9 +35,6 @@ from packages.interview.coding.review import (
     ReviewDisclosures,
     ReviewProviderName,
 )
-from packages.llm.audit import AuditUnavailable
-from packages.llm.provider import LLMError
-from packages.llm.quota import QuotaExceeded
 
 router = APIRouter(prefix="/interview", tags=["interview-coding-review"])
 log = structlog.get_logger(__name__)
@@ -60,15 +58,10 @@ async def _reviewed[T: BaseModel](
     try:
         provider = review.review_provider(provider_name)
         feedback = await review.run_review(provider, system, user, schema)
-    except QuotaExceeded as exc:
-        raise ApiError(ErrorCode.RATE_LIMITED, str(exc)) from exc
-    except (LLMError, AuditUnavailable) as exc:
-        log.warning(
-            "interview_review_failed", kind=kind, provider=provider_name, error=type(exc).__name__
-        )
-        raise ApiError(
-            ErrorCode.INVALID_STATE, f"The {provider_name} model could not review this: {exc}"
-        ) from exc
+    except PROVIDER_FAILURES as exc:
+        raise provider_error(
+            exc, local=provider_name == "local", code=ErrorCode.INVALID_STATE
+        ) from None
     log.info(
         "interview_review_done",
         kind=kind,

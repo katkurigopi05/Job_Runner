@@ -83,6 +83,12 @@ from apps.api.protected_questions import (  # noqa: F401
     is_refused,
     names_a_protected_field,
 )
+from apps.api.provider_errors import (
+    PROVIDER_FAILURES,
+    ProviderFailure,
+    SelectionInsteadOfProse,
+    provider_error,
+)
 from apps.api.routers.chat_evidence import (
     compound_required_evidence,
     skill_lines,
@@ -111,13 +117,6 @@ from packages.crawler.discover import slug_from_ats_url
 from packages.llm import router as llm_router
 from packages.llm.audit import is_local
 from packages.llm.prompts import CHAT_SELECTION_SYSTEM, CHAT_SYSTEM
-from packages.llm.provider import (
-    LLMError,
-    ModelMissing,
-    ModelTimedOut,
-    ModelUnreachable,
-    PromptTooLong,
-)
 from packages.matching import chunk_search, crag
 from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, target_gaps
 from packages.matching.graph_questions import TopicUnavailable
@@ -1115,8 +1114,8 @@ async def prepare(
             try:
                 provider, model = provider_for(selected)
                 live = await live_projects_for_graph(session, question, provider)
-            except LLMError as exc:
-                raise did_not_answer(selected, exc) from exc
+            except PROVIDER_FAILURES as exc:
+                raise did_not_answer(selected, exc) from None
             graph = await retrieve_graph(session, intent, live_projects=live.projects)
             graph = replace(
                 graph,
@@ -1437,13 +1436,16 @@ async def corrective(
         return found, None, None
     try:
         provider, model = provider_for(selected)
-    except LLMError as exc:
+    except PROVIDER_FAILURES as exc:
         # The answer will build it again and say what went wrong, as on main.
         log.warning("crag.provider_unavailable", error=type(exc).__name__)
         return found, None, None
-    outcome = await crag.correct(
-        session, question, found, provider=provider, search=search, limit=passages_for(selected)
-    )
+    try:
+        outcome = await crag.correct(
+            session, question, found, provider=provider, search=search, limit=passages_for(selected)
+        )
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(selected, exc) from None
     if outcome.trace is None:
         return found, None, None
     return outcome.found, provider, model
@@ -1475,37 +1477,6 @@ def provider_for(selected: str) -> tuple[Any, str | None]:
     return provider, model
 
 
-def _local_remedy(exc: LLMError) -> str:
-    """What to do about the local model, for the failure it actually was.
-
-    One sentence used to carry both remedies whatever had happened. A model
-    that was not pulled told the owner to start a daemon that had just
-    answered them, and a daemon that was not running told them to pull a
-    model they had.
-    """
-    settings = get_settings()
-    if isinstance(exc, ModelUnreachable):
-        return (
-            f"Nothing is listening at {exc.base_url or settings.ollama_base_url}. "
-            "Start Ollama with `ollama serve`."
-        )
-    if isinstance(exc, ModelMissing):
-        model = exc.model or settings.ollama_model
-        return (
-            f"Ollama is running and does not have that model. Get it with "
-            f"`ollama pull {model}`, or set OLLAMA_MODEL to one it has."
-        )
-    if isinstance(exc, ModelTimedOut):
-        return (
-            "Ollama was reached and did not reply in time: it may still be loading "
-            "the model, or this machine is short of memory. Ask again in a moment."
-        )
-    return (
-        "Start Ollama with `ollama serve`, or pull the configured model with "
-        f"`ollama pull {settings.ollama_model}`."
-    )
-
-
 def selection_instead_of_answer(selected: str, model: str | None) -> ApiError:
     """A model that answered an ordinary question with `{"ids": [...]}`.
 
@@ -1530,35 +1501,9 @@ def qwen_search_unavailable(exc: chunk_search.QwenSearchUnavailable) -> ApiError
     )
 
 
-def did_not_answer(selected: str, exc: LLMError) -> ApiError:
+def did_not_answer(selected: str, exc: ProviderFailure) -> ApiError:
     """What the owner is told when the model they asked for fails."""
-    # Ollama is running and refused: the advice for a model that is down is wrong here.
-    if isinstance(exc, PromptTooLong):
-        return ApiError(
-            ErrorCode.INVALID_REQUEST,
-            f"That question, with what was found for it, is too long for the model "
-            f"that was asked ({exc}). Ask something narrower, or raise OLLAMA_NUM_CTX "
-            "for the local model. Nothing fell back to another model.",
-        )
-    # Still no automatic fallback, in either direction. A local model that
-    # is down must not silently promote the question to a cloud provider —
-    # that would send the context off the machine without anyone choosing
-    # it, which is the one thing the per-request switch exists to prevent.
-    # A remote provider that fails does not quietly drop to the local one
-    # either: the answer would come from a different model than the one
-    # asked for, and `LLM_FALLBACK_LOCAL` deliberately does not reach here.
-    if selected == LOCAL_PROVIDER:
-        return ApiError(
-            ErrorCode.INTERNAL_ERROR,
-            f"The local model is not answering ({exc}). {_local_remedy(exc)} "
-            "Nothing was sent anywhere else — pick a cloud provider explicitly "
-            "if you want one.",
-        )
-    return ApiError(
-        ErrorCode.INTERNAL_ERROR,
-        f"{selected} did not answer ({exc}). Nothing fell back to another model — "
-        "ask again, or switch to the local one.",
-    )
+    return provider_error(exc, local=selected == LOCAL_PROVIDER)
 
 
 def validate_prose_answer(answer: str) -> None:
@@ -1571,7 +1516,7 @@ def validate_prose_answer(answer: str) -> None:
     except (ValueError, RecursionError):
         return
     if isinstance(payload, dict) and set(payload) == {"ids"}:
-        raise LLMError("The model returned selection data instead of an answer.")
+        raise SelectionInsteadOfProse
 
 
 def prose_reply_for(ready: Ready, model: str | None, answer: str) -> ChatReply:
@@ -1720,8 +1665,8 @@ async def selected_reply(ready: Ready) -> ChatReply:
         raw = await provider.complete(
             SELECTION_SYSTEM, ready.prompt, max_tokens=180, temperature=0.0
         )
-    except LLMError as exc:
-        raise did_not_answer(ready.selected, exc) from exc
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(ready.selected, exc) from None
     actual_model = getattr(provider, "model", model)
     reply = selection_reply_for(ready, actual_model, raw)
     if ready.selected != "kaggle" or not get_settings().chat_kaggle_prose:
@@ -1752,9 +1697,12 @@ async def selected_reply(ready: Ready) -> ChatReply:
             prose_items.append(item.model_copy(update={"text": text}))
         prose_evidence = tuple(prose_items)
         context = ready.selection_summary or render_postings(ready.found, include_sources=False)
-    prose = await generate_prose(
-        provider, prose_evidence, computed_context(ready.found), budget=ready.prose_budget
-    )
+    try:
+        prose = await generate_prose(
+            provider, prose_evidence, computed_context(ready.found), budget=ready.prose_budget
+        )
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(ready.selected, exc) from None
     if prose is None:
         return reply.model_copy(update={"reply": reply.reply + "\n\n" + NOTE})
     # Keep computed coverage and diagnostics visible alongside validated prose.
@@ -1850,8 +1798,8 @@ async def chat(body: ChatRequest, session: SessionDep) -> ChatReply:
             SYSTEM, ready.prompt, max_tokens=ANSWER_TOKENS, temperature=ANSWER_TEMPERATURE
         )
         validate_prose_answer(answer)
-    except LLMError as exc:
-        raise did_not_answer(ready.selected, exc) from exc
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(ready.selected, exc) from None
     actual_model = getattr(provider, "model", model)
     if is_bare_selection(answer):
         raise selection_instead_of_answer(ready.selected, actual_model)

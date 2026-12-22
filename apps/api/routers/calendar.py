@@ -16,6 +16,7 @@ from sqlalchemy import delete, or_, select, text
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.upload_limits import upload_route
 from packages.career import calendar as cal
 from packages.career.contracts import (
     MAX_ICS_BYTES,
@@ -135,7 +136,6 @@ async def _replace(
     return len(fresh)
 
 
-@router.post("/upload")
 async def upload_ics(file: UploadFile, session: SessionDep) -> dict[str, int]:
     data = await file.read(MAX_ICS_BYTES + 1)
     try:
@@ -143,6 +143,14 @@ async def upload_ics(file: UploadFile, session: SessionDep) -> dict[str, int]:
     except cal.CalendarParseError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     return {"stored": await _replace(session, "upload", events)}
+
+
+router.add_api_route(
+    "/upload",
+    upload_ics,
+    methods=["POST"],
+    route_class_override=upload_route(MAX_ICS_BYTES, "Calendar upload exceeds the 2 MB limit."),
+)
 
 
 @router.get("/source")

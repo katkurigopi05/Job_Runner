@@ -232,8 +232,9 @@ async def test_an_error_line_is_an_error(daemon) -> None:
     stream = OllamaProvider("http://test", model="some-model").stream("sys", "usr")
 
     assert await anext(stream) == "Two"
-    with pytest.raises(LLMError, match="unexpectedly stopped"):
+    with pytest.raises(LLMError, match="error in response stream") as failed:
         await anext(stream)
+    assert "unexpectedly stopped" not in str(failed.value)
 
 
 async def test_a_refused_request_is_an_error_before_any_piece(daemon) -> None:
@@ -324,11 +325,10 @@ async def test_a_stream_closed_early_has_nothing_to_measure(daemon) -> None:
     assert timing.read_timings() == []
 
 
-async def test_an_error_line_is_quoted_no_further_than_a_reason_runs(daemon) -> None:
+async def test_an_error_line_does_not_echo_the_daemon_text(daemon) -> None:
     daemon([json.dumps({"error": "runner stopped: " + "the prompt, repeated back " * 60})])
 
     with pytest.raises(LLMError) as failed:
         await _pieces(OllamaProvider("http://test", model="some-model"))
 
-    assert "runner stopped" in str(failed.value)
-    assert len(str(failed.value)) < 400
+    assert str(failed.value) == "Ollama call failed: error in response stream"

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -78,6 +79,14 @@ def _retry_after(response: httpx.Response, *, default: float) -> float:
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
     return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
+def fetch_log_host(url: str) -> str:
+    """Extract a host without falling back to the URL for malformed input."""
+    try:
+        return urlsplit(url).hostname or "unknown"
+    except ValueError:
+        return "unknown"
 
 
 class Blocked(Exception):
@@ -251,7 +260,7 @@ class PoliteFetcher:
                         # The body is not read: nothing in it is worth having,
                         # and reading it would delay the backoff just asked for.
                         return response.status_code, "", host, url
-                    return response.status_code, await self._read_body(response, url), host, url
+                    return response.status_code, await self._read_body(response), host, url
 
                 target = response.headers.get("Location")
                 if not target:
@@ -271,9 +280,13 @@ class PoliteFetcher:
                 # place in the queue, exactly as if we had started here.
                 decision = await self.robots.check(next_url)  # type: ignore[union-attr]
                 if not decision.allowed:
-                    raise Blocked(f"{next_url}: {decision.reason} (redirected from {host})")
+                    raise Blocked(f"{fetch_log_host(next_url)}: {decision.reason}")
                 await self.rate_limiter.acquire(next_host)  # type: ignore[union-attr]
-                log.info("followed_cross_host_redirect", frm=host, to=next_host)
+                log.info(
+                    "followed_cross_host_redirect",
+                    frm=fetch_log_host(url),
+                    to=fetch_log_host(next_url),
+                )
                 host = next_host
             else:
                 # Same machine, so no second robots fetch and no second wait —
@@ -283,7 +296,7 @@ class PoliteFetcher:
 
             url = next_url
 
-        raise Blocked(f"{url}: more than {self._MAX_REDIRECTS} redirects")
+        raise Blocked(f"{fetch_log_host(url)}: more than {self._MAX_REDIRECTS} redirects")
 
     async def fetch(
         self,
@@ -353,12 +366,12 @@ class PoliteFetcher:
 
     async def _admit(self, url: str, host: str) -> float:
         if self.check_redirect_paths and self.throttle is not None:
-            raise Blocked("Verification was asked to retry later.")
+            raise Blocked(f"{fetch_log_host(url)}: verification was asked to retry later")
         assert self.robots is not None and self.rate_limiter is not None
 
         decision = await self.robots.check(url)
         if not decision.allowed:
-            raise Blocked(f"{url}: {decision.reason}")
+            raise Blocked(f"{fetch_log_host(url)}: {decision.reason}")
 
         # A site asking for more space than our floor gets it. Asking for less
         # changes nothing — §2.6 is configurable upward only.
@@ -411,11 +424,11 @@ class PoliteFetcher:
                 return response.status_code, ""
             if response.is_redirect:
                 # See `fetch`. Returned rather than followed.
-                log.info("post_redirected", url=url, status=response.status_code)
+                log.info("post_redirected", host=response.url.host, status=response.status_code)
                 return response.status_code, ""
-            return response.status_code, await self._read_body(response, url)
+            return response.status_code, await self._read_body(response)
 
-    async def _read_body(self, response: httpx.Response, url: str) -> str:
+    async def _read_body(self, response: httpx.Response) -> str:
         """The body, or `TooLarge` before it can exhaust the worker.
 
         `httpx` has no size option and `response.text` has already bought the
@@ -428,8 +441,9 @@ class PoliteFetcher:
         async for chunk in response.aiter_bytes():
             total += len(chunk)
             if total > MAX_BODY_BYTES:
-                log.warning("body_too_large", url=url, limit=MAX_BODY_BYTES)
-                raise TooLarge(f"{url}: body exceeds {MAX_BODY_BYTES} bytes")
+                host = response.url.host
+                log.warning("body_too_large", host=host, limit=MAX_BODY_BYTES)
+                raise TooLarge(f"{host}: body exceeds {MAX_BODY_BYTES} bytes")
             chunks.append(chunk)
         return b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
 
