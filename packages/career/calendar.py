@@ -18,8 +18,12 @@ can only read.
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -321,6 +325,65 @@ def stored_url(vault: Vault) -> str:
     return vault.get(SOURCE_REF)["url"]
 
 
+_IN_CALENDAR_FETCH: ContextVar[bool] = ContextVar("_in_calendar_fetch", default=False)
+_HTTP_LOG_LOCK = threading.Lock()
+_ACTIVE_FETCHES = 0
+_SAVED_LOG_LEVELS: dict[str, int] = {}
+_HTTP_LOGGERS = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+
+
+class _SilenceCalendarHttpFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _IN_CALENDAR_FETCH.get()
+
+
+_CALENDAR_HTTP_FILTER = _SilenceCalendarHttpFilter()
+
+
+@contextmanager
+def _silence_http_logging() -> Iterator[None]:
+    """Suppress httpx/httpcore logs during a calendar fetch so the private URL never logs."""
+    global _ACTIVE_FETCHES
+    token = _IN_CALENDAR_FETCH.set(True)
+    with _HTTP_LOG_LOCK:
+        for name in _HTTP_LOGGERS:
+            logger = logging.getLogger(name)
+            if _CALENDAR_HTTP_FILTER not in logger.filters:
+                logger.addFilter(_CALENDAR_HTTP_FILTER)
+        for name, candidate in list(logging.root.manager.loggerDict.items()):
+            if (
+                isinstance(candidate, logging.Logger)
+                and (name == "httpcore" or name.startswith("httpcore."))
+                and _CALENDAR_HTTP_FILTER not in candidate.filters
+            ):
+                candidate.addFilter(_CALENDAR_HTTP_FILTER)
+        if _ACTIVE_FETCHES == 0:
+            for name in ("httpx", "httpcore"):
+                logger = logging.getLogger(name)
+                _SAVED_LOG_LEVELS[name] = logger.level
+                if logger.level == logging.NOTSET or logger.level < logging.WARNING:
+                    logger.setLevel(logging.WARNING)
+        _ACTIVE_FETCHES += 1
+    try:
+        yield
+    finally:
+        with _HTTP_LOG_LOCK:
+            _ACTIVE_FETCHES -= 1
+            if _ACTIVE_FETCHES == 0:
+                for name, previous in _SAVED_LOG_LEVELS.items():
+                    logging.getLogger(name).setLevel(previous)
+                _SAVED_LOG_LEVELS.clear()
+        _IN_CALENDAR_FETCH.reset(token)
+
+
 class IcalFetcher:
     """Reads the private address. Read-only by construction: it has `fetch` only."""
 
@@ -328,21 +391,23 @@ class IcalFetcher:
         self._transport = transport
 
     async def fetch(self, url: str) -> bytes:
-        try:
-            async with (
-                httpx.AsyncClient(
-                    transport=self._transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
-                ) as client,
-                client.stream("GET", url) as response,
-            ):
-                if response.status_code != httpx.codes.OK:
-                    raise CalendarFetchError(
-                        f"The calendar address answered HTTP {response.status_code}."
-                    )
-                return await _capped(response)
-        except httpx.HTTPError:
-            # httpx messages carry the URL; this one must not.
-            raise CalendarFetchError("Could not reach the calendar address.") from None
+        transport = self._transport or httpx.AsyncHTTPTransport()
+        with _silence_http_logging():
+            try:
+                async with (
+                    httpx.AsyncClient(
+                        transport=transport, timeout=FETCH_TIMEOUT_S, follow_redirects=False
+                    ) as client,
+                    client.stream("GET", url) as response,
+                ):
+                    if response.status_code != httpx.codes.OK:
+                        raise CalendarFetchError(
+                            f"The calendar address answered HTTP {response.status_code}."
+                        )
+                    return await _capped(response)
+            except httpx.HTTPError:
+                # httpx messages carry the URL; this one must not.
+                raise CalendarFetchError("Could not reach the calendar address.") from None
 
 
 async def _capped(response: httpx.Response) -> bytes:

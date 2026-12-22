@@ -1,5 +1,6 @@
 """Calendar parsing in Pacific Time (contract §D): no DB, no network."""
 
+import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -210,6 +211,47 @@ async def test_fetch_errors_never_name_the_address() -> None:
     )
     with pytest.raises(cal.CalendarFetchError, match="2 MB"):
         await big.fetch(secret)
+
+
+async def test_fetch_never_logs_the_address(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "https://calendar.example/private-secret-token/basic.ics"
+    host_path = "calendar.example/private-secret-token/basic.ics"
+    ok_body = ics(ev("UID:ok", "SUMMARY:Call", "DTSTART:20270320T170000Z"))
+
+    def emit_httpcore_debug(request: httpx.Request) -> None:
+        logging.getLogger("httpcore.http11").debug(
+            "send_request_headers.started request=%r", request.url
+        )
+
+    def handle_ok(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(200, content=ok_body)
+
+    def handle_404(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(404)
+
+    def handle_timeout(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        raise httpx.ReadTimeout(f"timed out reading {request.url}")
+
+    def handle_oversized(request: httpx.Request) -> httpx.Response:
+        emit_httpcore_debug(request)
+        return httpx.Response(200, content=b"x" * (MAX_ICS_BYTES + 1))
+
+    with caplog.at_level(logging.DEBUG):
+        assert await cal.IcalFetcher(httpx.MockTransport(handle_ok)).fetch(secret) == ok_body
+        with pytest.raises(cal.CalendarFetchError, match="HTTP 404"):
+            await cal.IcalFetcher(httpx.MockTransport(handle_404)).fetch(secret)
+        with pytest.raises(cal.CalendarFetchError):
+            await cal.IcalFetcher(httpx.MockTransport(handle_timeout)).fetch(secret)
+        with pytest.raises(cal.CalendarFetchError, match="2 MB"):
+            await cal.IcalFetcher(httpx.MockTransport(handle_oversized)).fetch(secret)
+
+    logged = "\n".join([caplog.text, *(r.getMessage() for r in caplog.records)])
+    assert secret not in logged
+    assert host_path not in logged
+    assert "private-secret-token" not in logged
 
 
 def test_source_state_lives_in_the_vault(tmp_path) -> None:
