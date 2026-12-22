@@ -445,7 +445,15 @@ def board_root(url: str) -> tuple[str, str] | None:
     """`(vendor, slug)` when the URL is a board's front page."""
     # Read-only board recognition is deliberately independent of ATS form
     # detection: no Workday URL becomes supported by the apply path.
-    from packages.crawler import breezy, jazzhr, jobvite, oracle, rippling, teamtailor
+    from packages.crawler import (
+        breezy,
+        jazzhr,
+        jobvite,
+        oracle,
+        paylocity,
+        rippling,
+        teamtailor,
+    )
     from packages.crawler.workday import slug_for
 
     workday_slug = slug_for(url)
@@ -456,6 +464,7 @@ def board_root(url: str) -> tuple[str, str] | None:
     for vendor, read in (
         ("breezy", breezy.slug_for),
         ("rippling", rippling.slug_for),
+        ("paylocity", paylocity.slug_for),
         ("oracle", oracle.slug_for),
         ("jazzhr", jazzhr.slug_for),
         ("jobvite", jobvite.slug_for),
@@ -782,6 +791,7 @@ _ATS_URL_IN_PAGE_RE = re.compile(
         |[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com
         |[a-z0-9-]+\.breezy\.hr
         |ats\.rippling\.com
+        |recruiting\.paylocity\.com
         |[a-z0-9-]+\.applytojob\.com
         |jobs\.jobvite\.com
         |[a-z0-9.-]+\.teamtailor\.com

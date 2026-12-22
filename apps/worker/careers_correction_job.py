@@ -22,6 +22,7 @@ from packages.crawler.defer import defer_if_host_busy, defer_if_zone_full
 from packages.crawler.extract import extractor_for
 from packages.crawler.fetch import TRANSIENT_FETCH_ERRORS, Blocked, FetchResult, build_fetcher
 from packages.crawler.find_boards import Resolved, _probe, board_root, from_url
+from packages.crawler.paylocity import PaylocityBoardError, page_data
 from packages.crawler.public_transport import PublicTransport
 from packages.crawler.rippling import RipplingBoardError, _job_posts, _next_data
 from packages.crawler.runs import ensure_state
@@ -98,8 +99,11 @@ def _board_json(vendor: str, response: FetchResult) -> object:
         if vendor == "rippling":
             # Rippling embeds its listing in the board's HTML page.
             return _job_posts(_next_data(response.text))
+        if vendor == "paylocity":
+            # So does Paylocity, as `window.pageData`.
+            return page_data(response.text)
         return json.loads(response.text)
-    except (ValueError, RipplingBoardError):
+    except (ValueError, RipplingBoardError, PaylocityBoardError):
         return None
 
 
@@ -159,6 +163,13 @@ def _credible_rippling(payload: dict[str, object]) -> bool:
     )
 
 
+def _credible_paylocity(payload: dict[str, object]) -> bool:
+    jobs = payload.get("Jobs")
+    return isinstance(jobs, list) and all(
+        isinstance(job, dict) and type(job.get("JobId")) is int and job["JobId"] > 0 for job in jobs
+    )
+
+
 def _credible_listing(vendor: str, payload: object) -> bool:
     # Several extractors intentionally return [] for bad payloads. That
     # behavior is useful during polling but cannot prove an empty board.
@@ -178,6 +189,8 @@ def _credible_listing(vendor: str, payload: object) -> bool:
         return _credible_oracle(payload)
     if vendor == "rippling":
         return _credible_rippling(payload)
+    if vendor == "paylocity":
+        return _credible_paylocity(payload)
     field = {
         "greenhouse": "jobs",
         "ashby": "jobs",

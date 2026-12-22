@@ -38,6 +38,7 @@ def us_only(monkeypatch):
         "workable",
         "breezy",
         "rippling",
+        "paylocity",
         "phenom",
         "bespoke",
     ],
