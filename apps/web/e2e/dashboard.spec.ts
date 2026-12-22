@@ -40,7 +40,11 @@ for (const [route, heading] of [
 
 test("Desk requests just the six top unapplied matches", async ({ page, request }) => {
   await page.goto("/");
-  await expect(page.getByText("Software Engineer, Agent Tools", { exact: true })).toBeVisible();
+  // The desk renders each title twice (one copy hidden at this width), so
+  // match the visible one: a bare getByText is a strict-mode race (CI, #453).
+  await expect(
+    page.getByText("Software Engineer, Agent Tools", { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
   const calls = await (await request.get(`${apiOrigin}/__calls`)).json();
   const feeds = calls.filter((call: { path: string }) => call.path === "/matches");
   expect(feeds).toHaveLength(1);
