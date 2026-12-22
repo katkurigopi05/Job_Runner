@@ -116,6 +116,41 @@ async def test_bad_or_oversized_upload_is_refused(client: AsyncClient, vault) ->
     assert too_big.status_code == 400 and "2 MB" in too_big.json()["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nEND:VCARD\r\n",
+        b"",
+    ],
+)
+async def test_non_vcalendar_preserves_existing_events_and_last_success(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch, bad_payload: bytes
+) -> None:
+    # Seed uploaded events and confirm a bad upload preserves them.
+    assert (await upload(client, INTERVIEW)).status_code == 200
+    assert (await upload(client, bad_payload)).status_code == 400
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    # Clear upload events by uploading an empty valid VCALENDAR, then test URL refresh.
+    await upload(client, b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+    await client.put("/calendar/source", json={"url": SECRET})
+    fetcher.payload = INTERVIEW
+    first = await client.post("/calendar/refresh")
+    assert first.status_code == 200 and first.json()["last_error"] is None
+    first_success = first.json()["last_refreshed_at"]
+    assert first_success is not None
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    later = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: later)
+    fetcher.payload = bad_payload
+    second = await client.post("/calendar/refresh")
+    assert second.status_code == 200
+    assert second.json()["last_error"] is not None
+    assert second.json()["last_refreshed_at"] == first_success
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+
 async def test_suggestion_then_confirmed_link(
     client: AsyncClient, vault, committing_sessionmaker
 ) -> None:

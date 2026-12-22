@@ -224,10 +224,14 @@ def parse_ics(data: bytes, now: datetime) -> list[ParsedEvent]:
     """Events from an `.ics` payload whose occurrences start inside the PT window."""
     if len(data) > MAX_ICS_BYTES:
         raise CalendarParseError("The calendar file is larger than 2 MB.")
+    if not data or not data.strip():
+        raise CalendarParseError("That file is not a readable .ics calendar.")
     try:
         calendar = Calendar.from_ical(data)
     except (ValueError, IndexError, KeyError) as exc:
         raise CalendarParseError("That file is not a readable .ics calendar.") from exc
+    if getattr(calendar, "name", None) != "VCALENDAR":
+        raise CalendarParseError("That file is not a readable .ics calendar.")
     lo, hi = window(now)
     components = calendar.walk("VEVENT")
     overrides = [c for c in components if c.get("RECURRENCE-ID") is not None]

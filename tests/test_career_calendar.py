@@ -173,6 +173,19 @@ def test_bad_and_oversized_files_are_refused() -> None:
         cal.parse_ics(b"x" * (MAX_ICS_BYTES + 1), datetime(2027, 1, 1, tzinfo=UTC))
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nEND:VCARD\r\n",
+        b"",
+        b"   \r\n",
+    ],
+)
+def test_non_vcalendar_payloads_are_refused(payload: bytes) -> None:
+    with pytest.raises(cal.CalendarParseError):
+        cal.parse_ics(payload, datetime(2027, 1, 1, tzinfo=UTC))
+
+
 def test_suggestion_prefers_the_longest_whole_word_company() -> None:
     acme, acme_labs, ai = uuid4(), uuid4(), uuid4()
     companies = [(acme, "Acme"), (acme_labs, "Acme Labs"), (ai, "AI")]
