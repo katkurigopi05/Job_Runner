@@ -33,7 +33,7 @@ from packages.tailor.guard import (
     normalize,
     slash_members,
 )
-from packages.tailor.keywords import TermReport, analyze, borrowed_terms
+from packages.tailor.keywords import TermReport, analyze, borrowed_terms, scoped_terms
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.technologies import dropped as dropped_technologies
 
@@ -443,6 +443,10 @@ async def tailor_bullet(
 ) -> BulletRewrite:
     """Rewrite one bullet, falling back to the original if it does not vet."""
     enforced = guard_enforced()
+    # Held to what this bullet's own entry backs, not the whole résumé: a
+    # phrase only a project or a certification holds is still off-limits here
+    # (`scoped_terms`; with the guard off it is offered and kept unverified).
+    own_terms = scoped_terms(terms, corpus, corpus.locate(bullet)) if terms is not None else None
     try:
         raw = await provider.complete(
             system_prompt(enforced),
@@ -450,7 +454,7 @@ async def tailor_bullet(
             # main's work. `temperature` is the per-task setting — mobile's.
             # Both belong: one shapes what the model may say, the other how
             # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, terms, enforced=enforced),
+            _user_prompt(bullet, job_description, own_terms, enforced=enforced),
             max_tokens=300,
             temperature=temperature_for("tailor_resume"),
         )
@@ -464,7 +468,7 @@ async def tailor_bullet(
         )
 
     candidate = _clean(raw, bullet)
-    forbidden = tuple(terms.missing) if terms else ()
+    forbidden = tuple(own_terms.missing) if own_terms is not None else ()
     accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
 
     if not accepted:

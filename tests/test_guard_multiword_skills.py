@@ -8,12 +8,18 @@ Skills line that names it, while "Python" beside it was found.
 
 from __future__ import annotations
 
+import uuid
+from datetime import date
+
 import pytest
 
+from packages.core.config import get_settings
+from packages.llm.provider import StubProvider
 from packages.tailor.guard import SourceCorpus
-from packages.tailor.keywords import split_terms
+from packages.tailor.insights import build_insights
+from packages.tailor.keywords import scoped_terms, split_terms
 from packages.tailor.parse import Contact, ParsedResume, parse_text
-from packages.tailor.rewrite import vet
+from packages.tailor.rewrite import tailor_bullet, vet
 
 SECTIONS = {
     "skills": ["Power BI, Apache Spark, Python"],
@@ -147,40 +153,43 @@ def test_folding_changes_no_token_shared_or_entry() -> None:
     assert [i.tokens for i in spaced.items] == [i.tokens for i in plain.items]
 
 
-# --- Review 157: a phrase backed elsewhere lifts the employer's borrowing check.
-# `rewrite` forbids only `terms.missing`, which is résumé-wide, so a phrase the
-# Projects section or a certification holds drops out of the check for an
-# employer's bullet. Main does the same for single spaces; the fold only adds
-# spellings. Pre-existing §2.1 hole, out of this branch's scope.
+# --- Review 157 / brief 169: a phrase backed elsewhere no longer lifts the
+# employer's borrowing check. `rewrite` used to forbid only `terms.missing`,
+# decided across the whole résumé, so a phrase the Projects section or a
+# certification held dropped out of the check for an employer's bullet.
+# `scoped_terms` now decides it for the bullet's own entry (§2.1).
 
 EMPLOYER = "Built backend applications for the web."
 BORROWED = "Built backend applications and web services for the web."
-PREEXISTING = pytest.mark.xfail(
-    strict=True,
-    reason="pre-existing §2.1 hole (main too): résumé-wide support lifts the "
-    "borrowed-term check for an employer bullet; review 157",
-)
 
 
-def _vet_borrowed(corpus: SourceCorpus) -> bool:
-    forbidden = tuple(split_terms(["web services"], corpus).missing)
-    accepted, _, _ = vet(EMPLOYER, BORROWED, corpus, forbidden, fabrication_guard=True)
-    return accepted
+def _forbidden(corpus: SourceCorpus, bullet: str = EMPLOYER) -> tuple[str, ...]:
+    terms = split_terms(["web services"], corpus)
+    return tuple(scoped_terms(terms, corpus, corpus.locate(bullet)).missing)
 
 
-@PREEXISTING
-@pytest.mark.parametrize("space", [" ", "\t"])
-def test_a_project_phrase_does_not_back_an_employer_rewrite(space: str) -> None:
-    project = f"Built web{space}services."
+def _vet_borrowed(corpus: SourceCorpus, *, guard: bool = True) -> tuple[bool, list[str]]:
+    accepted, _, report = vet(
+        EMPLOYER, BORROWED, corpus, _forbidden(corpus), fabrication_guard=guard
+    )
+    return accepted, list(report.waived)
+
+
+def _with_project(project: str) -> SourceCorpus:
     resume = ParsedResume(
         sections={"experience": ["Acme Corp", EMPLOYER], "projects": ["Widget", project]},
         raw_lines=["Experience", "Acme Corp", EMPLOYER, "Projects", "Widget", project],
     )
+    return SourceCorpus.from_resume(resume)
 
-    assert not _vet_borrowed(SourceCorpus.from_resume(resume))
+
+@pytest.mark.parametrize("space", [" ", "\t"])
+def test_a_project_phrase_does_not_back_an_employer_rewrite(space: str) -> None:
+    accepted, _ = _vet_borrowed(_with_project(f"Built web{space}services."))
+
+    assert not accepted
 
 
-@PREEXISTING
 def test_a_certification_phrase_does_not_back_an_employer_rewrite() -> None:
     certificate = "Web Services Fundamentals"
     resume = ParsedResume(
@@ -190,15 +199,113 @@ def test_a_certification_phrase_does_not_back_an_employer_rewrite() -> None:
 
     corpus = SourceCorpus.from_resume(resume, kinds={certificate: "certification"})
 
-    assert not _vet_borrowed(corpus)
+    assert not _vet_borrowed(corpus)[0]
+
+
+def test_a_certification_phrase_still_backs_the_skills_section() -> None:
+    certificate = "Web Services Fundamentals"
+    resume = ParsedResume(
+        sections={"experience": ["Acme Corp", EMPLOYER], "certifications": [certificate]},
+        raw_lines=["Experience", "Acme Corp", EMPLOYER, certificate],
+    )
+    corpus = SourceCorpus.from_resume(resume, kinds={certificate: "certification"})
+
+    assert corpus.shared_text_for("skills").count("web services") == 1
+    assert "web services" not in corpus.shared_text_for("experience")
 
 
 def test_folded_evidence_in_the_same_entry_backs_the_rewrite() -> None:
     own = "Built backend applications for the web.\tShipped web\tservices."
     resume = ParsedResume(sections={"experience": ["Acme Corp", own]}, raw_lines=["Acme Corp", own])
     corpus = SourceCorpus.from_resume(resume)
-    forbidden = tuple(split_terms(["web services"], corpus).missing)
     candidate = "Built backend applications and web services for the web.\tShipped web\tservices."
-    accepted, reason, _ = vet(own, candidate, corpus, forbidden, fabrication_guard=True)
+    accepted, reason, _ = vet(
+        own, candidate, corpus, _forbidden(corpus, own), fabrication_guard=True
+    )
 
     assert accepted, reason
+
+
+def _with_skills(*projects: str) -> SourceCorpus:
+    sections = {"experience": ["Acme Corp", EMPLOYER], "skills": ["Web services, Python"]}
+    if projects:
+        sections["projects"] = ["Widget", *projects]
+    return SourceCorpus.from_resume(ParsedResume(sections=sections))
+
+
+def test_a_skills_phrase_no_entry_claims_backs_an_employer_rewrite() -> None:
+    """§2.1's shared-section allowance: a listed skill no entry claims goes anywhere."""
+    assert _vet_borrowed(_with_skills())[0]
+
+
+def test_a_skills_phrase_another_entry_claims_does_not_back_an_employer() -> None:
+    """The résumé already said where it belongs (`SourceCorpus.supports`)."""
+    assert not _vet_borrowed(_with_skills("Built web services."))[0]
+
+
+def test_an_unscoped_bullet_keeps_the_resume_wide_split() -> None:
+    corpus = _with_project("Built web services.")
+    terms = split_terms(["web services"], corpus)
+
+    assert scoped_terms(terms, corpus, None) == terms
+
+
+def test_with_the_guard_off_a_project_phrase_is_kept_and_unverified() -> None:
+    """§2.1, owner 2026-12-01: kept, and listed as unverified, not as backed."""
+    accepted, waived = _vet_borrowed(_with_project("Built web services."), guard=False)
+
+    assert accepted
+    assert any("'web services'" in reason for reason in waived)
+
+
+async def test_tailor_bullet_keeps_a_project_phrase_unverified_with_the_guard_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAILOR_FABRICATION_GUARD", "false")
+    get_settings.cache_clear()
+    try:
+        corpus = _with_project("Built web services.")
+        provider = StubProvider({"Original bullet:": BORROWED})
+        terms = split_terms(["web services"], corpus)
+        rewrite = await tailor_bullet(provider, EMPLOYER, "web services", corpus, terms)
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+    assert terms.missing == []
+    assert rewrite.tailored == BORROWED
+    assert any("'web services'" in reason for reason in rewrite.unverified)
+    assert (
+        "NOT ON THE RÉSUMÉ (use where they fit this bullet's work):\nweb services"
+        in (provider.calls[-1][1])
+    )
+
+
+async def test_tailor_bullet_forbids_a_project_phrase_with_the_guard_on() -> None:
+    corpus = _with_project("Built web services.")
+    provider = StubProvider({"Original bullet:": BORROWED})
+    terms = split_terms(["web services"], corpus)
+    rewrite = await tailor_bullet(provider, EMPLOYER, "web services", corpus, terms)
+
+    assert rewrite.guard_refused
+    assert "OFF-LIMITS TERMS (never use):\nweb services" in provider.calls[-1][1]
+    assert "SUPPORTED TERMS" not in provider.calls[-1][1]
+
+
+def test_the_review_diff_lists_a_project_phrase_as_unverified_with_the_guard_off() -> None:
+    """The review diff re-vets an unrecorded rewrite with the same entry scope."""
+    source = {"experience": ["Acme Corp", EMPLOYER], "projects": ["Widget", "Built web services."]}
+    tailored = {**source, "experience": ["Acme Corp", BORROWED]}
+    insight = build_insights(
+        uuid.UUID(int=1),
+        ParsedResume(sections=source),
+        ParsedResume(sections=tailored),
+        posting_title="Engineer",
+        posting_text="Requirements:\nWeb services. Build web services for customers.",
+        today=date(2026, 12, 21),
+        mode="off",
+    )
+
+    [explanation] = insight.explanations
+    statuses = {term.status for term in explanation.terms if "web services" in term.term}
+    assert statuses == {"unverified"}

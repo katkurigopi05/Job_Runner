@@ -470,7 +470,7 @@ def build_insights(
     corpus = guard.SourceCorpus.from_resume(source, linked=linked)
     citations = project_sources or {}
     terms = keywords.job_terms(posting_text)
-    forbidden = tuple(keywords.split_terms(terms, corpus).missing)
+    split = keywords.split_terms(terms, corpus)
     explanations: list[ChangeExplanationOut] = []
     findings: list[ContradictionOut] = []
     raised: list[str] = []
@@ -515,7 +515,13 @@ def build_insights(
             if not unverified and rewrite and line.before and line.after and not line.reordered:
                 report = guard.check(line.after, corpus, scope=scope, section=section)
                 unverified = list(
-                    _invention_reasons(line.before, line.after, corpus, forbidden, report)
+                    _invention_reasons(
+                        line.before,
+                        line.after,
+                        corpus,
+                        tuple(keywords.scoped_terms(split, corpus, scope).missing),
+                        report,
+                    )
                 )
                 if strength := guard.claim_strength_refusal(line.before, line.after):
                     unverified.append(strength)

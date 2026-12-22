@@ -690,6 +690,20 @@ class SourceCorpus:
     #: covers. Kept out of `shared`, which backs every line, because these may
     #: back only the sections `may_back` names (`shared_for`).
     shared_by_kind: Mapping[SourceKind, frozenset[str]] = field(default_factory=dict)
+    #: The shared sections' lines as lowercase text, by the kind they came
+    #: from, for a posting phrase that is never one token
+    #: (`keywords.scoped_terms`). Same split as `shared` and `shared_by_kind`.
+    shared_texts: Mapping[SourceKind, str] = field(default_factory=dict)
+
+    def shared_text_for(self, section: str) -> str:
+        """The shared lines a line in `section` may draw on, as text.
+
+        `shared_for` for phrases: an appended certification line backs Skills
+        and Certifications, never an employer's bullet (brief 169).
+        """
+        return "\n".join(
+            text for kind, text in self.shared_texts.items() if may_back(kind, section)
+        )
 
     def shared_for(self, section: str) -> frozenset[str]:
         """The shared tokens a line in `section` may draw on.
@@ -890,6 +904,12 @@ class SourceCorpus:
             shared=shared,
             technologies=listed,
             shared_by_kind=MappingProxyType(shared_by_kind),
+            shared_texts=MappingProxyType(
+                {
+                    "resume": "\n".join(shared_texts).lower(),
+                    **{kind: "\n".join(texts).lower() for kind, texts in by_kind.items()},
+                }
+            ),
         )
 
     def locate(self, snippet: str) -> CorpusItem | None:

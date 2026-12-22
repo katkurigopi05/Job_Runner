@@ -25,7 +25,7 @@ from functools import lru_cache
 # Aliased: this module has its own `_TOKEN_RE` with a different pattern, and
 # `borrowed_terms` has to tokenize the way the guard does to agree with it.
 from packages.tailor.guard import _TOKEN_RE as _GUARD_TOKEN_RE
-from packages.tailor.guard import SourceCorpus, normalize, singular, stem
+from packages.tailor.guard import CorpusItem, SourceCorpus, normalize, singular, stem
 
 #: Grammatical words and posting boilerplate.
 #:
@@ -280,6 +280,58 @@ def split_terms(terms: Sequence[str], corpus: SourceCorpus) -> TermReport:
             missing.append(term)
 
     return TermReport(supported=supported, missing=missing)
+
+
+def scoped_terms(terms: TermReport, corpus: SourceCorpus, scope: CorpusItem | None) -> TermReport:
+    """`terms` split again by what backs them for one bullet's entry (§2.1).
+
+    `split_terms` asks whether the résumé backs a term anywhere. A rewrite of
+    one bullet may only use what *its* entry backs: the entry's own text, its
+    evidence where its kind may back the entry's section, and the shared lines
+    eligible for that section, less what another entry claims
+    (`SourceCorpus.supports`). Every other posting term moves to `missing`, so
+    the prompt forbids it with the guard on, offers it with the guard off, and
+    `vet` refuses or records it as unverified.
+
+    Asked of the whole résumé, a phrase a project or an appended certification
+    held dropped out of the check for an employer's bullet (review 157). With
+    no scope (a flat corpus, a line no entry holds) the split is unchanged.
+    """
+    if scope is None:
+        return terms
+    supported: list[str] = []
+    moved: list[str] = []
+    for term in terms.supported:
+        (supported if _supported_in(term, corpus, scope) else moved).append(term)
+    return TermReport(supported=supported, missing=[*terms.missing, *moved])
+
+
+def _supported_in(term: str, corpus: SourceCorpus, scope: CorpusItem) -> bool:
+    """`_supported`, asked of one entry and what it may draw on."""
+    from packages.tailor.aliases import equivalents
+
+    key = normalize(term)
+    if not key:
+        return False
+
+    evidence_text = scope.evidence_text if scope.usable_evidence else ""
+    own_text = f"{scope.text}\n{evidence_text}".lower()
+    own = (
+        scope.tokens
+        | scope.usable_evidence
+        | (corpus.shared_for(scope.section) - corpus.attributed)
+    )
+    shared_text = corpus.shared_text_for(scope.section)
+    others = "\n".join(
+        f"{item.text}\n{item.evidence_text}" for item in corpus.items if item is not scope
+    ).lower()
+
+    return any(
+        form in own
+        or _stands_in(form, own_text)
+        or (_stands_in(form, shared_text) and not _stands_in(form, others))
+        for form in equivalents(key) or {key}
+    )
 
 
 def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) -> list[str]:
