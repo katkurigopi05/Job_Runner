@@ -50,7 +50,7 @@ fmt:
 
 typecheck:
 	$(PY)/mypy packages/core packages/ats packages/github packages/tailor \
-		packages/crawler packages/matching packages/inbox packages/llm packages/interview \
+		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career \
 		apps/api apps/worker
 
 # Isolate gate commands that run outside pytest's conftest.
