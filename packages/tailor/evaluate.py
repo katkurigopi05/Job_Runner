@@ -261,7 +261,9 @@ async def evaluate_golden(
         description = posting.get("description") or ""
         if not description.strip() or not bullets:
             continue
-        result = await tailor_bullets(provider, bullets, description, corpus)
+        result = await tailor_bullets(
+            provider, bullets, description, corpus, [section] * len(bullets)
+        )
         label = f"{posting.get('company') or '?'} — {posting.get('title') or '?'}"
         report.per_posting.append((label, measure(result, description, corpus)))
 
