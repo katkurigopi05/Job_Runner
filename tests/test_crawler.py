@@ -12,13 +12,18 @@ is proven without waiting.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import uuid
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from packages.crawler.crawl import crawl_all, crawl_company, is_due
+from packages.crawler.crawl import CompanyResult, crawl_all, crawl_company, is_due
 from packages.crawler.extract import (
     AshbyExtractor,
     CompanySeed,
@@ -729,6 +734,189 @@ def test_is_due_without_a_previous_poll(db_session) -> None:
     from packages.core.models import Company
 
     assert is_due(Company(name="Never polled", poll_interval_s=3600))
+
+
+# --------------------------------------------------------------------------
+# The legacy cycle locks the company row only after the board fetch
+# --------------------------------------------------------------------------
+
+
+class _HeldBoard:
+    """A board fetch that waits until the test lets it answer."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        self.started.set()
+        await self.release.wait()
+        return httpx.Response(200, json=self.payload)
+
+    def fetcher(self) -> PoliteFetcher:
+        return PoliteFetcher(
+            transport=httpx.MockTransport(self.handler),
+            rate_limiter=limiter(),
+            record_metrics=False,
+        )
+
+
+async def _held_crawl(
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+    seed: CompanySeed,
+    board: _HeldBoard,
+) -> asyncio.Task[CompanyResult]:
+    """Start a committing legacy crawl and return once its fetch is in flight."""
+
+    async def crawl() -> CompanyResult:
+        async with committing_sessionmaker() as session:
+            result = await crawl_company(session, seed, board.fetcher(), force=True)
+            await session.commit()
+            return result
+
+    task = asyncio.create_task(crawl())
+    await asyncio.wait_for(board.started.wait(), timeout=5)
+    return task
+
+
+async def _existing(
+    committing_sessionmaker: async_sessionmaker[AsyncSession], **values: Any
+) -> uuid.UUID:
+    from packages.core.models import Company
+
+    async with committing_sessionmaker() as session:
+        company = Company(
+            name="Acme",
+            ats_type="greenhouse",
+            slug="acme",
+            careers_url="https://acme.com/old-careers",
+            domain="old.acme.com",
+            poll_interval_s=0,
+            **values,
+        )
+        session.add(company)
+        await session.commit()
+        return company.id
+
+
+async def test_legacy_crawl_does_not_hold_the_company_row_during_the_fetch(
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """A changed seed value used to be flushed, and the row locked, before the fetch."""
+    from packages.core.models import Company
+
+    company_id = await _existing(committing_sessionmaker)
+    seed = CompanySeed(
+        name="Acme", slug="acme", careers_url="https://acme.com/careers", poll_interval_s=0
+    )
+    board = _HeldBoard({"jobs": [_job(1)]})
+    task = await _held_crawl(committing_sessionmaker, seed, board)
+    try:
+        async with committing_sessionmaker() as other:
+            locked = await other.scalar(
+                select(Company).where(Company.id == company_id).with_for_update(nowait=True)
+            )
+            assert locked is not None
+            await other.rollback()
+    finally:
+        board.release.set()
+        result = await asyncio.wait_for(task, timeout=5)
+    assert result.new_postings == 1
+
+
+async def test_owner_correction_during_the_fetch_survives_the_legacy_crawl(
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    from packages.core.models import Company, Posting
+
+    company_id = await _existing(committing_sessionmaker)
+    seed = CompanySeed(
+        name="Acme", slug="acme", careers_url="https://acme.com/careers", poll_interval_s=0
+    )
+    board = _HeldBoard({"jobs": [_job(1)]})
+    task = await _held_crawl(committing_sessionmaker, seed, board)
+    corrected_at = datetime.now(UTC)
+    try:
+        async with committing_sessionmaker() as owner:
+            company = await owner.get(Company, company_id, with_for_update={"nowait": True})
+            assert company is not None
+            company.careers_url = "https://jobs.lever.co/acme-real"
+            company.ats_type = "lever"
+            company.slug = "acme-real"
+            company.source_verified_at = corrected_at
+            company.source_evidence = {"method": "careers_correction"}
+            await owner.commit()
+    finally:
+        board.release.set()
+        result = await asyncio.wait_for(task, timeout=5)
+
+    assert result.skipped_reason == "active board changed"
+    async with committing_sessionmaker() as check:
+        company = await check.get(Company, company_id)
+        assert company is not None
+        assert company.careers_url == "https://jobs.lever.co/acme-real"
+        assert (company.ats_type, company.slug) == ("lever", "acme-real")
+        assert company.domain == "old.acme.com"
+        assert company.source_evidence == {"method": "careers_correction"}
+        assert company.last_polled_at is None
+        assert (await check.scalars(select(Posting))).all() == []
+
+
+async def test_changed_seed_values_are_still_applied_after_the_fetch(
+    committing_sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    from packages.core.models import Company
+
+    company_id = await _existing(committing_sessionmaker)
+    seed = CompanySeed(
+        name="Acme",
+        slug="acme",
+        careers_url="https://acme.com/careers",
+        domain="acme.com",
+        poll_interval_s=7200,
+    )
+    board = _HeldBoard({"jobs": [_job(1)]})
+    task = await _held_crawl(committing_sessionmaker, seed, board)
+    board.release.set()
+    result = await asyncio.wait_for(task, timeout=5)
+
+    assert result.new_postings == 1
+    async with committing_sessionmaker() as check:
+        company = await check.get(Company, company_id)
+        assert company is not None
+        assert company.careers_url == "https://acme.com/careers"
+        assert company.domain == "acme.com"
+        assert company.poll_interval_s == 7200
+        assert company.last_polled_at is not None
+
+
+async def test_changed_seed_values_are_applied_when_the_poll_is_skipped(
+    db_session: AsyncSession,
+) -> None:
+    from packages.core.models import Company
+
+    db_session.add(
+        Company(
+            name="Acme",
+            ats_type="greenhouse",
+            slug="acme",
+            poll_interval_s=86400,
+            last_polled_at=datetime.now(UTC),
+        )
+    )
+    await db_session.flush()
+    seed = CompanySeed(name="Acme", slug="acme", domain="acme.com", poll_interval_s=90000)
+    fetcher = PoliteFetcher(transport=_board_transport({"jobs": []}), rate_limiter=limiter())
+
+    result = await crawl_company(db_session, seed, fetcher)
+
+    assert result.skipped_reason == "not due yet"
+    company = await db_session.scalar(select(Company).where(Company.name == "Acme"))
+    assert company is not None
+    assert (company.domain, company.poll_interval_s) == ("acme.com", 90000)
 
 
 # --------------------------------------------------------------------------
