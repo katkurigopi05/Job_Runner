@@ -231,7 +231,12 @@ test("posting evidence filters survive a reload and a saved search", async ({ pa
     ["Source", "source", "greenhouse"],
   ] as const;
   const control = (name: string) => page.getByRole("combobox", { name, exact: true });
-  const row = page.getByText("Software Engineer, Agent Tools", { exact: true });
+  // Two cards can carry the title while the list re-renders after a reload;
+  // a bare getByText then trips strict mode (wave 5 run, 2026-12-21).
+  const row = page
+    .getByText("Software Engineer, Agent Tools", { exact: true })
+    .filter({ visible: true })
+    .first();
   for (const [name, key, value] of controls) {
     await control(name).selectOption(value);
     await expect.poll(() => new URL(page.url()).searchParams.get(key)).toBe(value);
