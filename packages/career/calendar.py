@@ -449,6 +449,21 @@ def record_attempt(
         return True
 
 
+def snapshot_source(vault: Vault) -> dict[str, str] | None:
+    """Capture the raw source entry so a failed DB commit can roll it back."""
+    with _SOURCE_LOCK:
+        return dict(vault.get(SOURCE_REF)) if vault.exists(SOURCE_REF) else None
+
+
+def restore_source(vault: Vault, snapshot: dict[str, str] | None) -> None:
+    """Restore a captured source entry when the DB transaction fails to commit."""
+    with _SOURCE_LOCK:
+        if snapshot is None:
+            vault.delete(SOURCE_REF)
+        else:
+            vault.put(SOURCE_REF, snapshot)
+
+
 def stored_url(vault: Vault) -> str:
     """The address, for the fetcher only. Never log or return it."""
     url = vault.get(SOURCE_REF)["url"]

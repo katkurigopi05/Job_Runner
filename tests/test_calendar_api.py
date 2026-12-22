@@ -431,6 +431,72 @@ async def test_stale_reservation_finishing_after_newer_refresh_changes_nothing(
     assert too_soon.status_code == 429
 
 
+async def test_same_url_save_before_commit_discards_refresh_result(
+    client: AsyncClient, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+
+    async def save_same() -> None:
+        resp = await client.put("/calendar/source", json={"url": SECRET})
+        assert resp.status_code == 200
+
+    assert await _refresh_while(client, monkeypatch, save_same) == 200
+    assert (await client.get("/calendar/events")).json() == []
+    state = (await client.get("/calendar/source")).json()
+    assert state["configured"] is True and state["last_refreshed_at"] is None
+
+
+async def test_same_url_save_during_commit_is_serialized_and_preserves_success(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    original_replace = calendar_router._replace
+    put_task: asyncio.Task[httpx.Response] | None = None
+    put_done_before_commit: bool | None = None
+
+    async def racing_replace(*args, **kwargs):
+        nonlocal put_task, put_done_before_commit
+        stored = await original_replace(*args, **kwargs)
+        put_task = asyncio.create_task(client.put("/calendar/source", json={"url": SECRET}))
+        await asyncio.sleep(0.05)
+        put_done_before_commit = put_task.done()
+        return stored
+
+    monkeypatch.setattr(calendar_router, "_replace", racing_replace)
+    refreshed = await client.post("/calendar/refresh")
+    assert refreshed.status_code == 200
+    assert put_task is not None
+    saved = await asyncio.wait_for(put_task, timeout=2.0)
+    assert saved.status_code == 200
+
+    assert put_done_before_commit is False
+    assert len((await client.get("/calendar/events")).json()) == 3
+    state = (await client.get("/calendar/source")).json()
+    assert state["last_refreshed_at"] is not None
+    assert saved.json()["last_refreshed_at"] == state["last_refreshed_at"]
+
+
+async def test_save_after_commit_preserves_same_url_and_resets_different_url(
+    client: AsyncClient, vault: Vault, fetcher: FakeFetcher
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    refreshed = await client.post("/calendar/refresh")
+    assert refreshed.status_code == 200
+    refreshed_at = refreshed.json()["last_refreshed_at"]
+    assert refreshed_at is not None
+
+    same = await client.put("/calendar/source", json={"url": SECRET})
+    assert same.status_code == 200
+    assert same.json()["last_refreshed_at"] == refreshed_at
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+    other = "https://calendar.example/private-other999/basic.ics"
+    different = await client.put("/calendar/source", json={"url": other})
+    assert different.status_code == 200
+    assert different.json()["last_refreshed_at"] is None
+    assert len((await client.get("/calendar/events")).json()) == 3
+
+
 async def test_address_must_be_https_and_is_not_echoed(client: AsyncClient, vault) -> None:
     plain = await client.put("/calendar/source", json={"url": "http://calendar.example/abc123def"})
     assert plain.status_code == 400 and "abc123def" not in plain.text
