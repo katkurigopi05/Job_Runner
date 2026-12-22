@@ -617,6 +617,10 @@ def _detail_board(ats: str) -> PostingExtractor | None:
             from packages.crawler.rippling import RipplingExtractor
 
             _DETAIL_BOARDS[ats] = RipplingExtractor()
+        elif ats == "paylocity":
+            from packages.crawler.paylocity import PaylocityExtractor
+
+            _DETAIL_BOARDS[ats] = PaylocityExtractor()
         elif ats in {"jazzhr", "jobvite", "teamtailor"}:
             from packages.crawler.jazzhr import JazzHRExtractor
             from packages.crawler.jobvite import JobviteExtractor
@@ -637,6 +641,7 @@ def extractor_for(ats: str) -> PostingExtractor | None:
         "workday",
         "breezy",
         "rippling",
+        "paylocity",
         "icims",
         "oracle",
         "jazzhr",
