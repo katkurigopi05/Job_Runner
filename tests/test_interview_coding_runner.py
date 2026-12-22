@@ -4,6 +4,7 @@ import asyncio
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +137,6 @@ async def test_local_denies_private_reads_and_runs_both_languages(
     env_file = repo / ".env"
     env_file.touch()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(runner, "_REPO_ROOT", repo)
 
     result = await local.run(
         "python",
@@ -157,6 +157,43 @@ async def test_local_denies_private_reads_and_runs_both_languages(
     result = await local.run("javascript", "process.stdin.pipe(process.stdout)", "node ok\n")
     assert result.exit_code == 0, result.stderr
     assert result.stdout == "node ok\n"
+
+
+@pytest.mark.parametrize("language", ["python", "javascript"])
+async def test_local_reads_only_runtimes_and_its_temp_directory(
+    local: runner.LocalRunner, language: Language
+) -> None:
+    sibling = Path(tempfile.mkdtemp(prefix="jobrunner-coding-"))
+    try:
+        secret = sibling / "secret.txt"
+        secret.write_text("sibling secret")
+        targets = [str(sibling), str(secret), str(Path.home()), "/etc/passwd", "/Users"]
+        if language == "python":
+            code = (
+                "import os\n"
+                "open('own', 'w').write('own ok')\n"
+                "print(open('own').read())\n"
+                f"for path in {targets!r}:\n"
+                "    try:\n"
+                "        os.listdir(path) if os.path.isdir(path) else open(path).read()\n"
+                "        print('read', path)\n"
+                "    except OSError:\n"
+                "        print('denied')\n"
+            )
+        else:
+            code = (
+                "const fs = require('node:fs')\n"
+                "fs.writeFileSync('own', 'own ok'); console.log(fs.readFileSync('own', 'utf8'))\n"
+                f"for (const path of {json.dumps(targets)}) {{\n"
+                "  try { fs.readdirSync(path); console.log('read', path) } catch (error) {\n"
+                "    try { fs.readFileSync(path); console.log('read', path) }\n"
+                "    catch { console.log('denied') } } }\n"
+            )
+        result = await local.run(language, code)
+    finally:
+        shutil.rmtree(sibling)
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "own ok\n" + "denied\n" * len(targets)
 
 
 @pytest.mark.parametrize("language", ["python", "javascript"])

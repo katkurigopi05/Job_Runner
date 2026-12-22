@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -48,7 +49,8 @@ _RUNTIMES: dict[Language, tuple[str, ...]] = {
 }
 _HARNESSES = {"python": _harness.PYTHON, "javascript": _harness.JAVASCRIPT}
 _SANDBOX = "/usr/bin/sandbox-exec"
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+# Reads are denied unless listed: system libraries, three devices, the run's own
+# directory, and each runtime's executable, standard library and loaded dylibs.
 _PROFILE = """
 (version 1)
 (allow default)
@@ -58,8 +60,21 @@ _PROFILE = """
 (allow signal (target self))
 (deny file-write*)
 (allow file-write* (subpath (param "RUN_DIR")) (literal "/dev/null"))
-(deny file-read* (subpath (param "OWNER_HOME")) (subpath (param "REPO_ROOT")))
+(deny file-read*)
+(allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/System/Library"))
+(allow file-read* (subpath "/System/Cryptexes"))
+(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
+(allow file-read* (subpath (param "RUN_DIR")))
 """
+_SYSTEM_LIBRARIES = (Path("/usr/lib"), Path("/System"))
+_RUNTIME_PROBES: dict[Language, tuple[str, ...]] = {
+    "python": ("-I", "-S", "-c", "pass"),
+    "javascript": ("--openssl-config=/dev/null", "-e", "0"),
+}
+# Homebrew's Node reads an OpenSSL config outside its prefix when it starts.
+_LOCAL_FLAGS: dict[Language, tuple[str, ...]] = {"javascript": ("--openssl-config=/dev/null",)}
+_DYLD_FOUND = re.compile(r'found: dylib-from-disk: "(/[^"]+)"')
+_LIBRARIES: dict[Path, tuple[Path, ...]] = {}
 _LIMITS = """
 import os
 import resource
@@ -161,6 +176,47 @@ async def _probe(*command: str, timeout: float = 3) -> bool:
         if process.returncode is None:
             _kill(process)
             await process.wait()
+
+
+async def _loaded_libraries(executable: Path, language: Language) -> tuple[Path, ...]:
+    """Return the non-system dylibs a runtime opens, as dyld reports them."""
+    if executable in _LIBRARIES:
+        return _LIBRARIES[executable]
+    environment = {"PATH": os.environ.get("PATH", os.defpath), "DYLD_PRINT_SEARCHING": "1"}
+    try:
+        process = await asyncio.create_subprocess_exec(
+            str(executable),
+            *_RUNTIME_PROBES[language],
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            env=environment,
+            start_new_session=True,
+        )
+    except OSError:
+        return ()
+    try:
+        _, report = await asyncio.wait_for(process.communicate(), 5)
+    except TimeoutError:
+        _kill(process)
+        await process.wait()
+        return ()
+    # The sandbox checks the path dyld opens, its symlinked folders and the real file.
+    found = _DYLD_FOUND.findall(report.decode("utf-8", "replace"))
+    opened = {Path(os.path.normpath(raw)) for raw in found}
+    links = {parent for path in opened for parent in path.parents if parent.is_symlink()}
+    linked = {path.parent.resolve() / path.name for path in opened}
+    paths = opened | links | linked | {path.resolve() for path in opened}
+    libraries = tuple(
+        sorted(
+            path
+            for path in paths
+            if path != executable
+            and not any(path.is_relative_to(root) for root in _SYSTEM_LIBRARIES)
+        )
+    )
+    _LIBRARIES[executable] = libraries
+    return libraries
 
 
 def _validate(
@@ -409,42 +465,36 @@ class LocalRunner:
     name: RunnerName = "local"
 
     @staticmethod
-    def _sandbox(directory: str, runtimes: dict[Language, Path]) -> list[str]:
-        home = Path.home().resolve()
-        repo = _REPO_ROOT.resolve()
-        command = [_SANDBOX, "-D", f"RUN_DIR={directory}", "-D", f"OWNER_HOME={home}"]
-        command += ["-D", f"REPO_ROOT={repo}"]
-        profile = _PROFILE
+    async def _sandbox(directory: str, runtimes: dict[Language, Path]) -> list[str]:
+        command = [_SANDBOX, "-D", f"RUN_DIR={directory}"]
+        rules: list[str] = []
+        folders: set[Path] = set(Path(directory).parents)
 
-        def read_rule(action: str, scope: str, path: Path) -> None:
-            nonlocal profile
-            path = path.resolve()
-            if path.is_relative_to(home) or path.is_relative_to(repo):
-                parameter = f"RUNTIME_{len(command)}"
-                command.extend(["-D", f"{parameter}={path}"])
-                profile += f'({action} file-read* ({scope} (param "{parameter}")))\n'
+        def rule(action: str, operation: str, scope: str, path: Path) -> None:
+            # Paths go in as parameters so no path text is parsed as profile syntax.
+            parameter = f"PATH_{len(command)}"
+            command.extend(["-D", f"{parameter}={path}"])
+            rules.append(f'({action} {operation} ({scope} (param "{parameter}")))')
 
-        pythons = {Path(sys.executable).resolve()}
-        if "python" in runtimes:
-            pythons.add(runtimes["python"])
-        for executable in pythons:
-            read_rule("allow", "literal", executable)
-            prefix = executable.parent.parent
-            # Python installations can use either a macOS framework or a Unix layout.
-            read_rule("allow", "literal", prefix / "Python")
-            for library in prefix.glob("lib/libpython*.dylib"):
-                read_rule("allow", "literal", library)
-            for stdlib in prefix.glob("lib/python3.*"):
-                if stdlib.is_dir():
-                    read_rule("allow", "subpath", stdlib)
-                    read_rule("deny", "subpath", stdlib / "site-packages")
-        if node := runtimes.get("javascript"):
-            read_rule("allow", "literal", node)
-            for library in node.parent.parent.glob("lib/libnode*.dylib"):
-                read_rule("allow", "literal", library)
+        def allow(scope: str, path: Path) -> None:
+            rule("allow", "file-read*", scope, path)
+            folders.update(path.parents)
 
-        profile += '(allow file-read* (subpath (param "RUN_DIR")))\n'
-        return [*command, "-p", profile]
+        executables: dict[Path, Language] = {Path(sys.executable).resolve(): "python"}
+        executables.update({path: language for language, path in runtimes.items()})
+        for executable, language in executables.items():
+            allow("literal", executable)
+            for library in await _loaded_libraries(executable, language):
+                allow("literal", library)
+            if language == "python":
+                for stdlib in executable.parent.parent.glob("lib/python3.*"):
+                    if stdlib.is_dir():
+                        allow("subpath", stdlib.resolve())
+                        rule("deny", "file-read*", "subpath", stdlib.resolve() / "site-packages")
+        # Runtimes resolve their own paths: stat their folders, never list them.
+        for folder in sorted(folders - {Path("/")}):
+            rule("allow", "file-read-metadata", "literal", folder)
+        return [*command, "-p", _PROFILE + "\n".join(rules) + "\n"]
 
     async def available(self) -> tuple[bool, str]:
         return await self._available(*_RUNTIMES)
@@ -459,10 +509,13 @@ class LocalRunner:
             if not executable:
                 return False, f"The local runner could not find {program} on PATH."
             runtimes[language] = Path(executable).resolve()
+        probes = [(Path(sys.executable).resolve(), _RUNTIME_PROBES["python"])]
+        probes += [(runtimes[language], _RUNTIME_PROBES[language]) for language in languages]
         with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as directory:
-            command = self._sandbox(os.path.realpath(directory), runtimes)
-            if not await _probe(*command, "/usr/bin/true"):
-                return False, "macOS sandbox-exec could not apply the local isolation profile."
+            command = await self._sandbox(os.path.realpath(directory), runtimes)
+            for runtime, arguments in probes:
+                if not await _probe(*command, str(runtime), *arguments):
+                    return False, f"{runtime.name} cannot start inside the macOS read-only sandbox."
         return True, ""
 
     async def run(
@@ -488,13 +541,14 @@ class LocalRunner:
                 directory = os.path.realpath(temp)
                 executable = os.path.realpath(executable)
                 command = [
-                    *self._sandbox(directory, {language: Path(executable)}),
+                    *await self._sandbox(directory, {language: Path(executable)}),
                     os.path.realpath(sys.executable),
                     "-I",
                     "-S",
                     "-c",
                     _LIMITS,
                     executable,
+                    *_LOCAL_FLAGS.get(language, ()),
                     *flags,
                 ]
                 if tests is None:
