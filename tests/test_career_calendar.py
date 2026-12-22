@@ -450,3 +450,47 @@ async def test_redaction_covers_child_loggers_spawned_tasks_and_structlog(
     unrelated_records = [r for r in caplog.records if "unrelated child" in r.getMessage()]
     assert len(unrelated_records) == 1
     assert unrelated_records[0].args == (unrelated_url,)
+
+
+def test_stale_reservation_cannot_write_success_or_failure(tmp_path: Path) -> None:
+    vault = Vault(key=generate_key(), root=tmp_path / "vault")
+    t0 = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=CALENDAR_MIN_REFRESH_S)
+    url = "https://calendar.example/private-res/basic.ics"
+    cal.save_url(vault, url)
+
+    slot_a = cal.reserve_refresh(vault, t0)
+    assert slot_a.url == url and cal.slot_is_current(vault, slot_a)
+
+    slot_b = cal.reserve_refresh(vault, t1)
+    assert slot_b.url == url and slot_b.reservation != slot_a.reservation
+    assert cal.slot_is_current(vault, slot_b)
+    assert not cal.slot_is_current(vault, slot_a)
+
+    # B finishes first.
+    assert cal.record_attempt(
+        vault, t1, ok=True, generation=slot_b.generation, reservation=slot_b.reservation
+    )
+    # A finishes later (success or failure) and must change nothing.
+    assert (
+        cal.record_attempt(
+            vault, t0, ok=True, generation=slot_a.generation, reservation=slot_a.reservation
+        )
+        is False
+    )
+    assert (
+        cal.record_attempt(
+            vault,
+            t0,
+            ok=False,
+            error="stale timeout",
+            generation=slot_a.generation,
+            reservation=slot_a.reservation,
+        )
+        is False
+    )
+    state = cal.read_state(vault)
+    assert state.last_refreshed_at == t1
+    assert state.last_attempt_at == t1
+    assert state.last_error is None
+    assert cal.seconds_until_refresh(state, t1 + timedelta(seconds=60)) > 0

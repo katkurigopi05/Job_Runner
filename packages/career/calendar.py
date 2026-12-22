@@ -300,11 +300,17 @@ class RefreshSlot:
     url: str | None
     wait_seconds: int
     generation: int = 0
+    reservation: int | None = None
 
 
 def _generation(stored: dict[str, str]) -> int:
     """Bumped on every save and delete, so a fetch can tell its source still stands."""
     return int(stored.get("generation") or 0)
+
+
+def _reservation(stored: dict[str, str]) -> int:
+    """Bumped on every refresh reserve, so only the latest fetch can write results."""
+    return int(stored.get("reservation") or 0)
 
 
 def read_state(vault: Vault) -> SourceState:
@@ -331,6 +337,8 @@ def save_url(vault: Vault, url: str) -> None:
         updated: dict[str, str] = {"url": url, "generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             updated["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("reservation"):
+            updated["reservation"] = existing["reservation"]
         if existing.get("url") == url:
             if existing.get("last_refreshed_at"):
                 updated["last_refreshed_at"] = existing["last_refreshed_at"]
@@ -348,6 +356,8 @@ def clear_url(vault: Vault) -> None:
         kept: dict[str, str] = {"generation": str(_generation(existing) + 1)}
         if existing.get("last_attempt_at"):
             kept["last_attempt_at"] = existing["last_attempt_at"]
+        if existing.get("reservation"):
+            kept["reservation"] = existing["reservation"]
         vault.put(SOURCE_REF, kept)
 
 
@@ -379,21 +389,41 @@ def reserve_refresh(vault: Vault, now: datetime) -> RefreshSlot:
         wait = seconds_until_refresh(state, now)
         if wait > 0:
             return RefreshSlot(configured=True, url=None, wait_seconds=wait)
-        vault.put(SOURCE_REF, {**stored, "last_attempt_at": now.isoformat()})
-        return RefreshSlot(configured=True, url=url, wait_seconds=0, generation=_generation(stored))
+        reservation = _reservation(stored) + 1
+        vault.put(
+            SOURCE_REF,
+            {**stored, "last_attempt_at": now.isoformat(), "reservation": str(reservation)},
+        )
+        return RefreshSlot(
+            configured=True,
+            url=url,
+            wait_seconds=0,
+            generation=_generation(stored),
+            reservation=reservation,
+        )
 
 
-def _is_current(stored: dict[str, str], generation: int | None) -> bool:
-    return bool(stored.get("url")) and (generation is None or _generation(stored) == generation)
+def _is_current(
+    stored: dict[str, str],
+    generation: int | None,
+    reservation: int | None = None,
+) -> bool:
+    if not stored.get("url"):
+        return False
+    if generation is not None and _generation(stored) != generation:
+        return False
+    return reservation is None or _reservation(stored) == reservation
 
 
 def slot_is_current(vault: Vault, slot: RefreshSlot) -> bool:
-    """True while the reserved source has not been saved over or deleted since."""
+    """True while the reserved source and reservation have not been superseded."""
     with _SOURCE_LOCK:
         if slot.url is None or not vault.exists(SOURCE_REF):
             return False
         stored = vault.get(SOURCE_REF)
-        return stored.get("url") == slot.url and _is_current(stored, slot.generation)
+        return stored.get("url") == slot.url and _is_current(
+            stored, slot.generation, slot.reservation
+        )
 
 
 def record_attempt(
@@ -403,13 +433,14 @@ def record_attempt(
     ok: bool,
     error: str | None = None,
     generation: int | None = None,
+    reservation: int | None = None,
 ) -> bool:
-    """Record a fetch outcome; with `generation`, only on the source that was reserved."""
+    """Record a fetch outcome only if the reserved source and reservation still stand."""
     with _SOURCE_LOCK:
         if not vault.exists(SOURCE_REF):
             return False
         stored = vault.get(SOURCE_REF)
-        if not _is_current(stored, generation):
+        if not _is_current(stored, generation, reservation):
             return False
         updated = {**stored, "last_attempt_at": now.isoformat(), "last_error": error or ""}
         if ok:

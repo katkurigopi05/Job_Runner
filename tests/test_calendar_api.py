@@ -369,6 +369,68 @@ async def test_refresh_half_second_early_and_save_keep_cooldown(
     assert fetcher.urls == [SECRET, other]
 
 
+@pytest.mark.parametrize("stale_outcome", ["success", "failure"])
+async def test_stale_reservation_finishing_after_newer_refresh_changes_nothing(
+    client: AsyncClient,
+    vault: Vault,
+    monkeypatch: pytest.MonkeyPatch,
+    stale_outcome: str,
+) -> None:
+    await client.put("/calendar/source", json={"url": SECRET})
+    stale_ics = ics(
+        "UID:stale-a\r\nSUMMARY:Stale Event A\r\nDTSTART;TZID=America/Los_Angeles:20270316T100000"
+    )
+    fresh_ics = ics(
+        "UID:fresh-b\r\nSUMMARY:Fresh Event B\r\nDTSTART;TZID=America/Los_Angeles:20270317T100000"
+    )
+
+    a_started = asyncio.Event()
+    a_release = asyncio.Event()
+    call_num = 0
+
+    class SequencedFetcher:
+        async def fetch(self, url: str) -> bytes:
+            nonlocal call_num
+            call_num += 1
+            if call_num == 1:
+                a_started.set()
+                await a_release.wait()
+                if stale_outcome == "failure":
+                    raise cal.CalendarFetchError("Stale fetch failed.")
+                return stale_ics
+            return fresh_ics
+
+    monkeypatch.setattr(calendar_router, "get_fetcher", lambda: SequencedFetcher())
+
+    # Refresh A reserves at NOW and blocks mid-fetch.
+    refresh_a = asyncio.create_task(client.post("/calendar/refresh"))
+    await asyncio.wait_for(a_started.wait(), timeout=2.0)
+
+    # Cooldown elapses; Refresh B reserves and completes first.
+    later = NOW + timedelta(seconds=cal.CALENDAR_MIN_REFRESH_S)
+    monkeypatch.setattr(calendar_router, "_now", lambda: later)
+    resp_b = await client.post("/calendar/refresh")
+    assert resp_b.status_code == 200
+    assert resp_b.json()["last_error"] is None
+    b_refreshed_at = resp_b.json()["last_refreshed_at"]
+    assert b_refreshed_at is not None
+
+    # Refresh A finishes afterwards and must discard everything.
+    a_release.set()
+    resp_a = await refresh_a
+    assert resp_a.status_code == 200
+
+    events = (await client.get("/calendar/events")).json()
+    assert [e["summary"] for e in events] == ["Fresh Event B"]
+    state = (await client.get("/calendar/source")).json()
+    assert state["last_refreshed_at"] == b_refreshed_at
+    assert state["last_error"] is None
+
+    # Cooldown from B still stands immediately after A finishes.
+    too_soon = await client.post("/calendar/refresh")
+    assert too_soon.status_code == 429
+
+
 async def test_address_must_be_https_and_is_not_echoed(client: AsyncClient, vault) -> None:
     plain = await client.put("/calendar/source", json={"url": "http://calendar.example/abc123def"})
     assert plain.status_code == 400 and "abc123def" not in plain.text
