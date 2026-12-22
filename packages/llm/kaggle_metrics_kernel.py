@@ -6,6 +6,7 @@ observed without replacing it or touching its inference queue.
 
 from __future__ import annotations
 
+import math
 import subprocess
 from collections.abc import Callable
 from time import monotonic
@@ -96,6 +97,13 @@ def gpu_snapshot() -> list[dict[str, int | None]]:
     return readings
 
 
+_MAX_COUNT_DIGITS = 20  # a 64-bit counter; longer is malformed, and int() caps digits
+
+
+def _is_count(text: str) -> bool:
+    return text.isascii() and text.isdecimal() and len(text) <= _MAX_COUNT_DIGITS
+
+
 def _cpu_jiffies(stat: str) -> tuple[int, int] | None:
     """(total, idle) from the aggregate `cpu` line, or None."""
     for line in stat.splitlines():
@@ -103,9 +111,7 @@ def _cpu_jiffies(stat: str) -> tuple[int, int] | None:
         if not cells or cells[0] != "cpu":
             continue
         values = cells[1 : 1 + _CPU_FIELDS]
-        if len(values) < len(_IDLE_FIELDS) + 2 or not all(
-            v.isascii() and v.isdecimal() for v in values
-        ):
+        if len(values) < len(_IDLE_FIELDS) + 2 or not all(_is_count(v) for v in values):
             return None
         numbers = [int(v) for v in values]
         return sum(numbers), sum(numbers[i] for i in _IDLE_FIELDS if i < len(numbers))
@@ -129,15 +135,11 @@ def memory_mib(meminfo: str) -> tuple[int | None, int | None]:
     for line in meminfo.splitlines():
         name, _, rest = line.partition(":")
         cells = rest.split()
-        if (
-            name in {"MemTotal", "MemAvailable"}
-            and cells
-            and cells[0].isascii()
-            and cells[0].isdecimal()
-        ):
+        if name in {"MemTotal", "MemAvailable"} and cells and _is_count(cells[0]):
             kib[name] = int(cells[0])
     total, available = kib.get("MemTotal"), kib.get("MemAvailable")
-    if not total or available is None or available > total:
+    if not total or available is None or available > total or total < KIB_PER_MIB:
+        # Under 1 MiB rounds to a 0 MiB total, which the metrics model rejects.
         return None, None
     return (total - available) // KIB_PER_MIB, total // KIB_PER_MIB
 
@@ -149,7 +151,8 @@ def uptime_seconds(uptime: str) -> int | None:
         value = float(cells[0]) if cells else -1.0
     except ValueError:
         return None
-    return int(value) if value >= 0 else None
+    # "inf" and "nan" parse as floats; int(inf) raises (review 191).
+    return int(value) if math.isfinite(value) and value >= 0 else None
 
 
 def _read(path: str) -> str:

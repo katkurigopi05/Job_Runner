@@ -38,6 +38,30 @@ def read_payloads_unlocked(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def read_last_payloads_unlocked(path: Path, limit: int) -> list[dict[str, Any]]:
+    """The last `limit` complete JSON objects, oldest first, reading from the end.
+
+    Reads backwards in blocks, so a short read costs a few kilobytes however
+    long the journal is (review 191). The caller owns the journal lock.
+    """
+    if limit <= 0 or not path.is_file():
+        return []
+    block = 8192
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        position = handle.tell()
+        data = b""
+        while position > 0 and data.count(b"\n") <= limit:
+            step = min(block, position)
+            position -= step
+            handle.seek(position)
+            data = handle.read(step) + data
+    lines = [line for line in data.split(b"\n") if line]
+    if position > 0:
+        lines = lines[1:]  # the first line may be cut
+    return [json.loads(line) for line in lines[-limit:]]
+
+
 def append_unlocked(path: Path, payload: dict[str, Any]) -> None:
     """Append and flush one object before the caller releases its lock."""
     with path.open("a", encoding="utf-8") as handle:

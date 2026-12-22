@@ -188,3 +188,15 @@ async def test_an_unreadable_timing_file_is_an_error_not_a_crash(local: AsyncCli
 
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "internal_error"
+
+
+def test_read_last_payloads_reads_only_the_tail(tmp_path) -> None:
+    from packages.llm import journal
+
+    path = tmp_path / "timings.jsonl"
+    lines = [json.dumps({"n": i, "pad": "x" * 200}) for i in range(5000)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert [p["n"] for p in journal.read_last_payloads_unlocked(path, 1)] == [4999]
+    assert [p["n"] for p in journal.read_last_payloads_unlocked(path, 3)] == [4997, 4998, 4999]
+    assert len(journal.read_last_payloads_unlocked(path, 10_000)) == 5000
+    assert journal.read_last_payloads_unlocked(tmp_path / "absent.jsonl", 5) == []

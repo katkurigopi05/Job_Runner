@@ -309,8 +309,12 @@ def read_timings(limit: int | None = None) -> list[CallTiming]:
     if not path.is_file():
         return []
     with journal.locked(path, exclusive=False):
-        kept = [CallTiming(**payload) for payload in journal.read_payloads_unlocked(path)]
-    return kept[-limit:] if limit else kept
+        payloads = (
+            journal.read_last_payloads_unlocked(path, limit)
+            if limit
+            else journal.read_payloads_unlocked(path)
+        )
+    return [CallTiming(**payload) for payload in payloads]
 
 
 def enforce_retention() -> int:

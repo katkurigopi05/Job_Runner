@@ -110,3 +110,18 @@ def test_host_values_are_typed_and_bounded() -> None:
         _metrics(host={**host, "cpu_pct": 140})
     with pytest.raises(ValidationError):
         _metrics(host={**host, "uptime_s": "a while"})
+
+
+@pytest.mark.parametrize("text", ["inf 1.0", "nan 1.0", "-inf 2"])
+def test_non_finite_uptime_is_unknown(text: str) -> None:
+    assert kernel.uptime_seconds(text) is None
+
+
+def test_oversized_counters_are_unknown_not_an_error() -> None:
+    huge = "9" * 5000
+    assert kernel.cpu_pct(f"cpu {huge} 1 1 1 1 1 1 1\n", "cpu 2 2 2 2 2 2 2 2\n") is None
+    assert kernel.memory_mib(f"MemTotal: {huge} kB\nMemAvailable: 1 kB\n") == (None, None)
+
+
+def test_a_total_under_one_mib_is_unknown() -> None:
+    assert kernel.memory_mib("MemTotal: 512 kB\nMemAvailable: 100 kB\n") == (None, None)
