@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
+from apps.api.protected_questions import is_refused
 from packages.interview.coding.contracts import (
     MAX_CODE_BYTES,
     MAX_NOTES_CHARS,
@@ -205,6 +206,24 @@ def design_prompt(prompt: DesignPrompt, scene: dict[str, Any], notes: str) -> st
         "notes": notes,
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+#: Why a review with a §2.2 question in it was not sent anywhere.
+PROTECTED_REFUSAL = (
+    "Not sent (§2.2): work authorization, sponsorship, employment history and salary "
+    "answers come from your profile word for word, not from a model. Remove that text "
+    "and ask again."
+)
+
+
+def coding_touches_protected(code: str) -> bool:
+    """§2.2 on the code-review input, as chat applies it to a message."""
+    return is_refused(code)
+
+
+def design_touches_protected(scene: dict[str, Any], notes: str) -> bool:
+    """§2.2 on the design notes and the board's labels, exactly as they would be sent."""
+    return is_refused(notes) or is_refused(scene_to_text(scene))
 
 
 def review_provider(name: ReviewProviderName) -> LLMProvider:

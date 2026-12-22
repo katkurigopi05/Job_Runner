@@ -2,10 +2,11 @@
 
 The page sends a request only after the owner turned the review on and saw
 the disclosure, and says so with `acknowledged: true`; a request without it
-is refused before anything is sent; this router builds what leaves from server-side data
-(`packages.interview.coding.review`), never from anything the page claims a
-problem says. The provider is the owner's choice for that request, with no
-fallback. Logs carry sizes and timings, never text.
+is refused before anything is sent, and so, acknowledged or not, is one
+whose free text (code, notes, board labels) touches §2.2. This router
+builds what leaves from server-side data (`packages.interview.coding.review`),
+never from anything the page claims a problem says. The provider is the
+owner's choice for that request, with no fallback. Logs carry sizes and timings, never text.
 """
 
 from __future__ import annotations
@@ -88,11 +89,18 @@ def _require_consent(body: CodingReviewRequest | DesignReviewRequest) -> None:
         )
 
 
+def _refuse_protected(touches: bool) -> None:
+    """§2.2 before anything is sent, whether or not the disclosure was acknowledged."""
+    if touches:
+        raise ApiError(ErrorCode.INVALID_REQUEST, review.PROTECTED_REFUSAL)
+
+
 @router.post("/coding/review", response_model=CodingReviewOut)
 async def review_code(body: CodingReviewRequest) -> CodingReviewOut:
-    _require_consent(body)
     if len(body.code.encode("utf-8", "surrogatepass")) > MAX_CODE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Code exceeds 64 KiB.")
+    _refuse_protected(review.coding_touches_protected(body.code))
+    _require_consent(body)
     problem = load_problems().get(body.problem_id)
     if problem is None:
         raise ApiError(ErrorCode.NOT_FOUND, "Coding problem not found.")
@@ -111,9 +119,10 @@ def _scene_size(scene: dict[str, Any]) -> int:
 
 @router.post("/design/review", response_model=DesignReviewOut)
 async def review_design(body: DesignReviewRequest) -> DesignReviewOut:
-    _require_consent(body)
     if _scene_size(body.scene) > MAX_SCENE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Scene exceeds 2 MiB.")
+    _refuse_protected(review.design_touches_protected(body.scene, body.notes))
+    _require_consent(body)
     prompt = next((p for p in load_design_prompts() if p.id == body.prompt_id), None)
     if prompt is None:
         raise ApiError(ErrorCode.NOT_FOUND, "Design prompt not found.")

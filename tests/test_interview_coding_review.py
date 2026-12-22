@@ -467,3 +467,47 @@ def test_design_disclosure_matches_what_the_prompt_sends() -> None:
     assert set(sent) == {"prompt", "board", "notes"}
     assert set(sent["prompt"]) == {"title", "text"}
     assert review.DESIGN_SENDS[0] == "the prompt's title and text"
+
+
+# --- §2.2 on free text ----------------------------------------------------------
+
+PROTECTED = "What salary should I ask for?"
+
+
+def _labelled(text: str) -> dict[str, object]:
+    return {"elements": [*SCENE["elements"], {"id": "t9", "type": "text", "text": text}]}
+
+
+@pytest.mark.parametrize("acknowledged", [True, False])
+@pytest.mark.parametrize(
+    "kind",
+    ["design-notes", "design-label", "coding"],
+)
+async def test_protected_free_text_is_refused_before_anything_is_sent(
+    client: AsyncClient, monkeypatch: MonkeyPatch, kind: str, acknowledged: bool
+) -> None:
+    """§2.2 on every free-text field, acknowledged or not: nothing reaches a provider."""
+    stub, chosen = use_stub(monkeypatch, CODING_REPLY if kind == "coding" else DESIGN_REPLY)
+    if kind == "coding":
+        path = "/interview/coding/review"
+        payload: dict[str, object] = {
+            "problem_id": "double-number",
+            "language": "python",
+            "code": f"# {PROTECTED}\ndef double(x):\n    return x * 2\n",
+        }
+    else:
+        path = "/interview/design/review"
+        payload = {
+            "prompt_id": "design-cache",
+            "scene": _labelled(PROTECTED) if kind == "design-label" else SCENE,
+            "notes": PROTECTED if kind == "design-notes" else "Read-heavy.",
+        }
+
+    response = await client.post(
+        path, json={**payload, "provider": "kaggle", "acknowledged": acknowledged}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+    assert "§2.2" in response.json()["error"]["message"]
+    assert chosen == [] and stub.calls == []
