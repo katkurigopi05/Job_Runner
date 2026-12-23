@@ -273,12 +273,13 @@ def report(title: str, runs: Sequence[Run]) -> str:
     ]
     by_run = [{reading.step: reading for reading in run.readings} for run in runs]
     for name in Step:
-        found = [readings[name] for readings in by_run if name in readings]
-        if len(found) != len(runs):
+        if not any(name in readings for readings in by_run):
             continue
-        lines.append(
-            _row(name, found[-1].count, [r.elapsed for r in found], [r.summed for r in found])
-        )
+        # A run that skipped the step spent nothing on it.
+        skipped = Reading(name, count=0, elapsed=0.0, summed=0.0)
+        found = [readings.get(name, skipped) for readings in by_run]
+        calls = statistics.median_high(reading.count for reading in found[1:])
+        lines.append(_row(name, calls, [r.elapsed for r in found], [r.summed for r in found]))
     outside = [run.total - run.covered for run in runs]
     totals = [run.total for run in runs]
     return "\n".join(
