@@ -85,6 +85,8 @@ test("the plan sits above the draft and says what is and is not in the résumé"
       sections: { experience: [SAVED] },
       lines: { experience: [{ text: SAVED, origin: "resume", label: "", original: null }] },
       plan: {
+        role: "data engineer",
+        projects: [{ name: "Parcel Stream", serves: ["Kafka"], source: { kind: "resume_entry", ref: "projects:1", excerpt: "x" } }],
         top_needs: [
           { term: "Python", required: true, status: "covered", sources: [{ kind: "resume_entry", ref: "experience:0", excerpt: SAVED }], or_any: [] },
           { term: "Kubernetes", required: true, status: "gap", sources: [], or_any: ["Nomad"] },
@@ -103,6 +105,8 @@ test("the plan sits above the draft and says what is and is not in the résumé"
   const plan = page.getByRole("region", { name: "What this job most asks for" });
   await expect(plan.getByText("you have this in Experience")).toBeVisible();
   await expect(plan.getByText("not in your résumé")).toBeVisible();
+  await expect(plan.getByText("Kind of role: data engineer")).toBeVisible();
+  await expect(plan.getByRole("listitem").filter({ hasText: "Parcel Stream" })).toContainText("Kafka");
   await expect(plan.getByText("Kubernetes or Nomad", { exact: true })).toBeVisible();
   await expect(plan.getByRole("heading", { name: "What a recruiter may ask about" })).toBeVisible();
   await expect(plan.getByText("No link to your work was found")).toBeVisible();
@@ -145,6 +149,26 @@ for (const [what, change] of [
     else await expect(page.getByRole("checkbox", { name: "beta" })).toBeChecked();
   });
 }
+
+test("a newer version is not called the base because the one before it is", async ({ page }) => {
+  await studio(page, { holdSaved: false });
+  let version = 1;
+  await page.route("**/api/resumes/synthesize/save", async (route) => {
+    const answer = await (await route.fetch()).json();
+    version += 1;
+    await route.fulfill({ json: { ...answer, resume: { ...answer.resume, id: `00000000-0000-4000-8000-00000000009${version}`, version } } });
+  });
+  await page.route("**/api/resumes/*/set-base?**", (route) => route.fulfill({ json: {} }));
+  await page.getByRole("checkbox", { name: /Check current public GitHub projects/ }).uncheck();
+  await start(page);
+  const save = page.getByRole("button", { name: "Save as a new version" });
+  const make = page.getByRole("button", { name: "Make it the profile's base" });
+  await save.click();
+  await make.click();
+  await expect(page.getByRole("button", { name: "Now the profile's base" })).toBeDisabled();
+  await save.click();
+  await expect(make).toBeEnabled();
+});
 
 test("cancel and a failed check both keep the saved draft, never marked checked", async ({ page }) => {
   const { release } = await studio(page, { status: 400 });

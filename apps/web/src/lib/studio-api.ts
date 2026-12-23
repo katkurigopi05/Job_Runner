@@ -235,7 +235,10 @@ export interface StudioPlanNeed {
 
 /** What to put first for the posting. Read before any word was changed. */
 export interface StudioPlan {
+  /** The kind of role the title names. Null when it names none we know. */
+  role: string | null;
   top_needs: StudioPlanNeed[];
+  projects: { name: string; serves: string[]; source: StudioSource }[];
   lead_with: { line_id: string; section: string; text: string; serves: string[] }[];
   /** What a recruiter may question, most telling first. */
   concerns: string[];

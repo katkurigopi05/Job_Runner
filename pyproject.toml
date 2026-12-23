@@ -64,6 +64,9 @@ dependencies = [
     "psycopg[binary,pool]>=3.2,<4",
 ]
 
+[project.scripts]
+jobrunner = "apps.cli.main:main"
+
 [project.optional-dependencies]
 redis = ["redis==5.2.1"]
 # Real embeddings. Optional on purpose: this pulls torch, and

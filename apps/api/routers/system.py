@@ -12,11 +12,12 @@ from time import monotonic
 
 import structlog
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from apps.api.errors import ApiError
 from packages.core import system_metrics
 from packages.core.enums import ErrorCode
+from packages.llm import router as llm_router
 from packages.llm import timing
 
 log = structlog.get_logger(__name__)
@@ -39,6 +40,17 @@ class SystemMetrics(BaseModel):
     ram_total_mib: int | None
     api_uptime_s: int
     api_peak_rss_mib: int | None
+
+
+class TailoringRouteOut(BaseModel):
+    """`router.TailoringRoute`: the provider the next tailoring call would use."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    provider: str
+    model: str | None
+    local: bool
+    fallback: str | None
 
 
 class TimingLine(BaseModel):
@@ -86,6 +98,12 @@ def _line(kept: timing.CallTiming) -> TimingLine:
         context_limit=kept.context_limit,
         context_full=kept.context_full,
     )
+
+
+@router.get("/llm/tailoring", response_model=TailoringRouteOut)
+async def read_tailoring_route() -> llm_router.TailoringRoute:
+    """Where a résumé line would be sent, so a caller can say so first. Sends nothing."""
+    return llm_router.tailoring_route()
 
 
 @router.get("/llm/timings", response_model=list[TimingLine])

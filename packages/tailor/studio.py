@@ -61,7 +61,7 @@ from packages.tailor.project_rewrite import (
 )
 from packages.tailor.projects import ProjectEntry
 from packages.tailor.publish import apply_rewrites
-from packages.tailor.rewrite import BulletRewrite, TailorResult, vet
+from packages.tailor.rewrite import BulletRewrite, TailorResult, refusal
 from packages.tailor.studio_sources import Source, same_skills
 from packages.tailor.targeted import Plan, Revision, classify, judge, revise
 
@@ -551,7 +551,7 @@ def saved_lines_check(
         accepted = [
             (line_key(original), line_key(tailored))
             for original, tailored in rewrites
-            if line_key(original) in source_keys and vet(original, tailored, corpus)[0]
+            if line_key(original) in source_keys and refusal(original, tailored, corpus) is None
         ]
 
     edited = safe_edits(source.resume, corpus, posting, line_edits) if line_edits else frozenset()

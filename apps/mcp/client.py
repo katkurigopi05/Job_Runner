@@ -76,6 +76,31 @@ class JobrunnerClient:
         json: Any = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
+        response = await self._send(method, path, json=json, params=params)
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ApiCallFailed(
+                "internal_error",
+                f"{self.base_url} gave an answer that is not JSON. "
+                "Another program may be using that address.",
+                response.status_code,
+            ) from exc
+
+    async def download(self, path: str) -> bytes:
+        """A file the API serves, as it is."""
+        return (await self._send("GET", path)).content
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> httpx.Response:
         trace_id = new_trace_id()
         try:
             async with self._client() as client:
@@ -123,9 +148,7 @@ class JobrunnerClient:
                     trace_id=response_trace,
                 ) from exc
 
-        if not response.content:
-            return None
-        return response.json()
+        return response
 
     async def get(self, path: str, **params: Any) -> Any:
         return await self.request("GET", path, params=params or None)

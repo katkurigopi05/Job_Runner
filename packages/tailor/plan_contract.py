@@ -16,8 +16,9 @@ from packages.tailor.insights import GuardMode, InsightSource
 from packages.tailor.studio import RoleTrack
 from packages.tailor.targeted import Status
 
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 TOP_NEEDS = 3
+MAX_PROJECTS = 3
 MAX_INSTRUCTION = 300
 
 
@@ -40,12 +41,22 @@ class Need(_Frozen):
 
 
 class PlacedLine(_Frozen):
-    """A résumé line the first page should lead with, word for word."""
+    """A résumé line the first page should lead with, word for word, without its list mark."""
 
     line_id: str
     section: str
     text: str
     serves: tuple[str, ...]
+
+
+class RelevantProject(_Frozen):
+    """A project of the owner's that backs something the posting asks for."""
+
+    name: str
+    #: The needs it backs, as the posting writes them.
+    serves: tuple[str, ...] = Field(min_length=1)
+    #: Where the first of them was found.
+    source: InsightSource
 
 
 class DocumentPlan(_Frozen):
@@ -61,10 +72,13 @@ class DocumentPlan(_Frozen):
     #: The posting text this was read from, so a changed posting is noticed.
     posting_sha256: str
     track: RoleTrack
+    #: The kind of role the posting's title names, or None when it names none.
+    role: str | None = None
     top_needs: tuple[Need, ...] = Field(max_length=TOP_NEEDS)
     #: What a recruiter may question, in the wording `recruiter.score` gives.
     concerns: tuple[str, ...] = ()
     lead_with: tuple[PlacedLine, ...] = ()
+    projects: tuple[RelevantProject, ...] = Field(default=(), max_length=MAX_PROJECTS)
     gaps: tuple[str, ...] = ()
     #: What the posting or the résumé does not say, so nothing is assumed.
     unknowns: tuple[str, ...] = ()

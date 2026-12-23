@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
 
+const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
+
+// The file before this one leaves an application for the same job, which
+// replaces the button this test counts as soon as the page has read it.
+test.beforeEach(async ({ request }) => {
+  await request.post(`${apiOrigin}/__reset`);
+});
+
 test("unchecked leads stay apart from checked jobs and cannot be applied to", async ({ page }) => {
   await page.goto("/matches");
   await expect(page.getByText("1 unchecked lead is not in this list.")).toBeVisible();

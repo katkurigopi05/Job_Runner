@@ -204,6 +204,12 @@ def test_save_rejects_changed_source_and_borrowed_project_claims():
     assert validate_description(repo, ORIGINAL, TAILORED) is None
 
 
+def test_save_refuses_shared_work_as_the_owners_own(monkeypatch):
+    shared = "Helped build a receipt scanner in Python."
+    repo = make_project(description=shared)
+    assert validate_description(repo, shared, "Built a receipt scanner in Python.")
+
+
 async def test_studio_preview_save_and_docx_retain_approved_prose(
     client,
     complete_candidate,

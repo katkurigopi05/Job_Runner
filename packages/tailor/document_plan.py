@@ -15,21 +15,39 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from packages.core.models import Project
+from packages.matching import roles
 from packages.matching.requirements import Requirement, SkillMention, extract
 from packages.matching.skill_vocab import BY_KEY
 from packages.tailor import figures, practices, recruiter
 from packages.tailor.ats import SkillAsk, posting_skills
-from packages.tailor.bullets import rewritable_indices, tailorable_sections
+from packages.tailor.bullets import rewritable_indices, tailorable_sections, without_mark
 from packages.tailor.evidence import project_source_text
-from packages.tailor.guard import _ATTRIBUTED_SECTIONS, SourceCorpus, entry_name, line_key
+from packages.tailor.guard import (
+    _ATTRIBUTED_SECTIONS,
+    SourceCorpus,
+    entry_key,
+    entry_name,
+    line_key,
+)
 from packages.tailor.insights import InsightSource, _excerpt, _has, _source_for
 from packages.tailor.parse import ParsedResume
-from packages.tailor.plan_contract import TOP_NEEDS, DocumentPlan, Need, PlacedLine
+from packages.tailor.plan_contract import (
+    MAX_PROJECTS,
+    TOP_NEEDS,
+    DocumentPlan,
+    Need,
+    PlacedLine,
+    RelevantProject,
+)
 from packages.tailor.studio import RoleTrack
 from packages.tailor.targeted import Plan, Said, Status, Term
 
 MAX_LEAD_LINES = 5
 _MAX_EXCERPT = 200
+#: A longer first line is a sentence about the company, not a title.
+_MAX_TITLE_WORDS = 10
+#: "of", "and", "for": left in small letters in a title.
+_SMALL_WORD = 3
 _NO_ITEMS = SourceCorpus.from_texts()
 _OR = re.compile(r"\bor\b|/", re.IGNORECASE)
 _AND = re.compile(r"\band\b(?!\s*/\s*or\b)|&", re.IGNORECASE)
@@ -58,6 +76,7 @@ def build_plan(
     track: RoleTrack,
     posting_id: uuid.UUID | None = None,
     projects: Sequence[Project] = (),
+    title: str | None = None,
 ) -> DocumentPlan:
     """What the posting most asks for, what backs it, and which lines go first.
 
@@ -76,6 +95,12 @@ def build_plan(
 
     **Choices.** "Python or Go" is one need. A backed choice meets it, and the
     others are then no gap; with none backed, one gap names them all.
+
+    **Role.** Read from `title`, or from a pasted posting's first line when
+    that is short enough to be one. Never from the rest of the text.
+
+    **Projects.** The owner's own that back a need: most required needs first,
+    then most needs. A fork and an employer's entry are never one.
     """
     mentions = {mention.skill: mention for mention in extract(job_description).skills}
     asks = _in_posting_order(job_description, mentions)
@@ -91,9 +116,11 @@ def build_plan(
         posting_id=posting_id,
         posting_sha256=hashlib.sha256(job_description.strip().encode()).hexdigest(),
         track=track,
+        role=_role(title, job_description),
         top_needs=top,
         concerns=_concerns(resume, job_description),
         lead_with=lead,
+        projects=_projects(resume, corpus, needs, {p.name for p in projects if p.is_fork}),
         gaps=tuple(
             _gap(group)
             for group, need in zip(groups, needs, strict=True)
@@ -101,6 +128,45 @@ def build_plan(
         ),
         unknowns=_unknowns(resume, top, mentions.values()),
     )
+
+
+def _role(title: str | None, job_description: str) -> str | None:
+    if title is None:
+        first = next((line for line in job_description.splitlines() if line.strip()), "")
+        title = first if _reads_as_a_title(first) else ""
+    return roles.kind_of(title)
+
+
+def _reads_as_a_title(line: str) -> bool:
+    """Short, with its words in capitals: "Our data engineer left" is a sentence."""
+    words = line.split()
+    long = [word for word in words if len(word) > _SMALL_WORD and word[0].isalpha()]
+    return len(words) <= _MAX_TITLE_WORDS and all(word[0].isupper() for word in long)
+
+
+def _projects(
+    resume: ParsedResume, corpus: SourceCorpus, needs: Sequence[Need], forks: set[str]
+) -> tuple[RelevantProject, ...]:
+    """The projects the needs already cite, so nothing here is a new claim."""
+    titles = {entry_key(line): entry_name(line) for line in resume.section("projects")}
+    entries = {item.ref: titles.get(item.entry) for item in corpus.items if item.entry}
+    found: dict[str, RelevantProject] = {}
+    for need in needs:
+        for source in need.sources:
+            is_repository = source.kind in ("project_metadata", "repo_evidence")
+            name = source.ref if is_repository else entries.get(source.ref)
+            if name is None or name in forks:
+                continue
+            known = found.get(entry_key(name))
+            serves = (*(known.serves if known else ()), need.term)
+            found[entry_key(name)] = RelevantProject(
+                name=known.name if known else name,
+                serves=tuple(dict.fromkeys(serves)),
+                source=known.source if known else source,
+            )
+    required = {need.term for need in needs if need.required}
+    ranked = sorted(found.values(), key=lambda p: (-len(required & set(p.serves)), -len(p.serves)))
+    return tuple(ranked[:MAX_PROJECTS])
 
 
 def _in_posting_order(job_description: str, mentions: dict[str, SkillMention]) -> list[_Ask]:
@@ -181,7 +247,10 @@ def _need(
         term=skill.term,
         required=skill.required,
         status=term.status if sources else Status.GAP,
-        sources=sources,
+        sources=tuple(
+            source.model_copy(update={"excerpt": without_mark(source.excerpt)})
+            for source in sources
+        ),
     )
 
 
@@ -270,7 +339,10 @@ def _lead_lines(resume: ParsedResume, needs: Sequence[Need]) -> tuple[PlacedLine
             serves = tuple(term for term in said if term is not None)
             if serves:
                 placed = PlacedLine(
-                    line_id=f"{section}:{index}", section=section, text=text, serves=serves
+                    line_id=f"{section}:{index}",
+                    section=section,
+                    text=without_mark(text),
+                    serves=serves,
                 )
                 lines.setdefault(line_key(text), placed)
 

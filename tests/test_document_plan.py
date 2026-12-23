@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import uuid
 
+import pytest
+
+from packages.core.models import Project
 from packages.tailor import ats, recruiter
 from packages.tailor.document_plan import MAX_LEAD_LINES, build_plan
 from packages.tailor.guard import SourceCorpus
@@ -234,3 +237,96 @@ def test_every_named_skill_is_either_backed_or_a_gap() -> None:
     asks = ats.posting_skills(posting)
     found = plan(resume(), posting)
     assert len(found.top_needs) == min(3, len(asks))
+
+
+def titled(title: str | None, posting: str = POSTING) -> DocumentPlan:
+    parsed = resume()
+    return build_plan(
+        parsed,
+        SourceCorpus.from_resume(parsed),
+        posting,
+        classified=classify(parsed, posting),
+        resume_id=RESUME_ID,
+        track=RoleTrack.SWE,
+        title=title,
+    )
+
+
+def test_the_role_is_read_from_the_title_and_never_from_the_text() -> None:
+    posting = "You will work with every data engineer on the team.\n" + POSTING
+
+    assert titled("Senior Data Engineer, Platform", posting).role == "data engineer"
+    assert titled("Chief Happiness Officer", posting).role is None
+
+
+def test_a_pasted_postings_first_line_is_its_title_only_when_it_is_short() -> None:
+    long = "We are a freight company looking for people who like the work a data engineer does."
+
+    assert titled(None, f"\nData Engineer\n\n{POSTING}").role == "data engineer"
+    assert titled(None, f"{long}\n{POSTING}").role is None
+
+
+@pytest.mark.parametrize(
+    "line", ["Our data engineer left", "Data Engineer Weekly is hiring a cook"]
+)
+def test_a_short_sentence_is_not_a_title(line: str) -> None:
+    assert titled(None, f"{line}\n\n{POSTING}").role is None
+
+
+def test_the_project_that_backs_more_of_the_required_needs_comes_first() -> None:
+    parsed = resume(
+        experience=[EMPLOYER, PLAIN],
+        projects=[
+            "Yard Map",
+            "Drew depot maps in React for a class.",
+            "Parcel Stream — Tracking demo [GitHub]",
+            "Built a Kafka consumer that replays parcel scans.",
+            "Stored the parcel scans in PostgreSQL.",
+        ],
+    )
+    found = plan(parsed).projects
+
+    assert [(p.name, p.serves) for p in found] == [
+        ("Parcel Stream", ("Kafka", "PostgreSQL")),
+        ("Yard Map", ("React",)),
+    ]
+    assert found[0].source.ref.startswith("projects:")
+
+
+def test_an_employers_line_is_never_a_project() -> None:
+    found = plan(resume(), "Requirements:\n- Python required\n")
+
+    assert found.top_needs[0].sources and found.projects == ()
+
+
+def test_a_linked_repository_and_its_entry_are_one_project() -> None:
+    posting = "Requirements:\n- Terraform required\n- Kafka required\n"
+    found = plan(resume(), posting, **{PROJECT: "Terraform"}).projects
+
+    assert [(p.name, p.serves) for p in found] == [(PROJECT, ("Terraform", "Kafka"))]
+
+
+def test_a_fork_is_never_named() -> None:
+    parsed = resume(experience=[EMPLOYER, UNRELATED])
+    posting = "Requirements:\n- Terraform required\n"
+    for is_fork, names in ((False, ["yard-infra"]), (True, [])):
+        saved = [
+            Project(name="yard-infra", description="Depot servers in Terraform.", is_fork=is_fork)
+        ]
+        found = build_plan(
+            parsed,
+            SourceCorpus.from_resume(parsed),
+            posting,
+            classified=classify(parsed, posting, projects=saved),
+            resume_id=RESUME_ID,
+            track=RoleTrack.SWE,
+            projects=saved,
+        )
+        assert [p.name for p in found.projects] == names
+
+
+def test_a_plan_saved_before_role_and_projects_still_loads() -> None:
+    old = plan(resume()).model_dump(mode="json", exclude={"role", "projects"})
+
+    loaded = DocumentPlan.model_validate({**old, "plan_version": 1})
+    assert (loaded.role, loaded.projects) == (None, ())

@@ -50,8 +50,8 @@ fmt:
 
 typecheck:
 	$(PY)/mypy packages/core packages/ats packages/github packages/tailor \
-		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career \
-		apps/api apps/worker
+		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career packages/export \
+		apps/api apps/cli apps/worker
 
 # Isolate gate commands that run outside pytest's conftest.
 define with-test-controls
@@ -60,6 +60,11 @@ define with-test-controls
 	JOBRUNNER_WORKER_CONTROLS_TEST_DIR="$$test_controls_dir" \
 	JOBRUNNER_WORKER_CONTROLS_FILE="$$test_controls_dir/worker-controls.json" $(1)
 endef
+
+.PHONY: new-reader
+new-reader: export READER_SCAFFOLD_NAME := $(value name)
+new-reader:
+	$(PY)/python scripts/new_reader.py -- "$${READER_SCAFFOLD_NAME}"
 
 # Schema drift: the migrations must fully describe the models.
 check-migrations:
