@@ -208,6 +208,27 @@ standardizing test tested validate validated validating
 
 _COMMON_WORDS: frozenset[str] = frozenset(_COMMON_WORDS_TEXT.split())
 
+#: Plain verbs a line may open with, read for its first word only. Only the
+#: capital made "Fixed" a name; whether the work was done is
+#: `actions.new_actions`'s question. Verbs that claim rank ("supervised",
+#: "founded", "hired") stay out, and stay checked.
+_OPENING_VERBS_TEXT = """
+accelerated analysed analyzed archived assembled assessed audited authored
+began benchmarked boosted captured changed checked cleaned cleared collected
+combined compared connected constructed converted corrected debugged deleted
+documented drafted edited encrypted enhanced erased evaluated examined
+exercised explored extended extracted fixed gathered hardened ingested
+inspected investigated linked loaded logged lowered measured modified
+monitored moved normalised normalized observed optimised parsed ported
+prepared presented profiled programmed protected purged rebuilt recorded
+refined removed repaired reported researched resolved revised saved scheduled
+scraped shortened simplified started stored streamlined studied tracked
+transferred transformed tuned tutored updated upgraded validated verified
+watched wrote
+"""
+
+_OPENING_VERBS: frozenset[str] = frozenset(_OPENING_VERBS_TEXT.split())
+
 
 class EntityKind(StrEnum):
     NUMBER = "number"
@@ -463,12 +484,14 @@ def extract_entities(text: str) -> list[Entity]:
     seen: set[tuple[str, EntityKind]] = set()
     entities: list[Entity] = []
 
-    for match in _TOKEN_RE.finditer(text):
+    for position, match in enumerate(_TOKEN_RE.finditer(text)):
         token = match.group(0)
         kind = _classify(token)
         if kind is None:
             continue
         normalized = normalize(token)
+        if position == 0 and normalized in _OPENING_VERBS:
+            continue
         if not normalized:
             continue
         key = (normalized, kind)
@@ -537,6 +560,11 @@ class CorpusItem:
     def usable_evidence(self) -> frozenset[str]:
         """`evidence`, when its kind may back this unit's section (`may_back`)."""
         return self.evidence if may_back(self.evidence_kind, self.section) else frozenset()
+
+    @property
+    def usable_evidence_text(self) -> str:
+        """`evidence_text` as written, under the same rule."""
+        return self.evidence_text if self.usable_evidence else ""
 
 
 def _flat(text: str) -> str:

@@ -7,6 +7,7 @@ import {
 import { StatusPill, STATUS_ORDER } from "@/components/status";
 import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
+import { WeekActions } from "@/components/week-actions";
 import {
   LivePipeline, LiveWaitingCount, LiveWaitingHeadline, StatusStreamProvider, type StatusCounts,
 } from "@/components/status-stream";
@@ -105,7 +106,8 @@ export default async function DeskPage() {
           </Panel>
           <div className="desk-secondary">
             <Panel title="This week" href="/tracker" linkLabel="Tracker">
-              <dl className="space-y-2 text-sm">
+              <WeekActions actions={digest.actions} />
+              <dl className="mt-4 space-y-2 border-t border-rule-soft pt-4 text-sm">
                 {([
                   ["Applications created", digest.applications_created], ["Submitted", digest.applications_submitted],
                   ["Replies", digest.replies_received], ["Follow-ups due", digest.follow_ups_due],

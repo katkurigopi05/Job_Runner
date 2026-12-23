@@ -43,6 +43,7 @@ from packages.tailor.keywords import (
     split_terms,
 )
 from packages.tailor.recombination import find as find_recombinations
+from packages.tailor.scope import enlarges
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -353,13 +354,26 @@ LOWERCASE_NAMES = frozenset(
 )
 
 
+_ETL = re.compile(r"\b(?:etl|elt|extract[, ]+transform)\b", re.IGNORECASE)
+#: What an entry says when its pipeline changes the data it moves.
+_TRANSFORMS = re.compile(
+    r"\b(?:etl|elt|transform|clean(?:s|ed|ing)?\b|normali[sz]|aggregat|pars(?:e|ing)|enrich|"
+    r"de-?dup|join(?:s|ed|ing)?\b|merg|convert|reshap|featur)",
+    re.IGNORECASE,
+)
+
+
+#: "Without transforming them" shows no change.
+_NOT_CHANGED = re.compile(r"\b(?:without|not|never|no)\s{1,4}[a-z]{1,30}", re.IGNORECASE)
+
+
 def _unbacked_skills(
     original: str, candidate: str, corpus: SourceCorpus, *, section: str | None
 ) -> tuple[str, ...]:
     """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
     had = {skill.key for skill in find_skills(original)}
     scope = corpus.locate(original, section=section)
-    evidence = scope.evidence_text if scope and scope.usable_evidence else ""
+    evidence = scope.usable_evidence_text if scope else ""
     entry = "\n".join((original, scope.text if scope else "", evidence))
 
     def backed(name: str) -> bool:
@@ -377,11 +391,15 @@ def _unbacked_skills(
         if skill.key not in had and (match := skill.pattern.search(candidate))
     ]
     lowercase = [(w, w) for w in re.findall(r"[a-z]+", candidate) if w in LOWERCASE_NAMES]
-    return tuple(
-        dict.fromkeys(
-            name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
-        )
+    unbacked = (
+        name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
     )
+    # "Data pipelines" is another name for ETL (`aliases`), which a pipeline
+    # that only copies is not.
+    etl = _ETL.search(candidate)
+    changes = _NOT_CHANGED.sub(" ", entry)
+    copied = [etl.group(0)] if etl and not _TRANSFORMS.search(changes) else []
+    return tuple(dict.fromkeys((*unbacked, *copied)))
 
 
 def vet(
@@ -543,11 +561,8 @@ async def tailor_bullet(
     # Held to what this bullet's own entry backs, not the whole résumé: a
     # phrase only a project or a certification holds is still off-limits here
     # (`scoped_terms`; with the guard off it is offered and kept unverified).
-    own_terms = (
-        scoped_terms(terms, corpus, corpus.locate(bullet, section=section))
-        if terms is not None
-        else None
-    )
+    scope = corpus.locate(bullet, section=section)
+    own_terms = scoped_terms(terms, corpus, scope) if terms is not None else None
     try:
         with step(Step.MODEL_CALLS):
             raw = await provider.complete(
@@ -606,15 +621,28 @@ async def tailor_bullet(
             entities_checked=report.checked,
         )
 
-    if report.waived:
+    # `vet` traces tools, names and figures. "Ensuring system reliability" is
+    # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
+    # with the guard on (2026-12-22). The line editor's own check reads it.
+    wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
+    if wider and enforced:
+        log.info("tailor_rejected_wider_claim", reasons=len(wider))
+        return BulletRewrite(
+            original=bullet,
+            tailored=bullet,
+            rejected_reason=wider[0],
+            entities_checked=report.checked,
+        )
+    unverified = [*report.waived, *wider]
+    if unverified:
         # A count, never the reasons: they quote the rewrite (§10).
-        log.info("tailor_unverified_kept", reasons=len(report.waived))
+        log.info("tailor_unverified_kept", reasons=len(unverified))
     return BulletRewrite(
         original=bullet,
         tailored=candidate,
         changed=True,
         entities_checked=report.checked,
-        unverified=list(report.waived),
+        unverified=unverified,
     )
 
 

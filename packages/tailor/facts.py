@@ -20,6 +20,9 @@ _CLAUSE = re.compile(r"^\w+(?:ed|ing)\s+", re.IGNORECASE)
 _GROUP = re.compile(r"\(([^()]*)\)")
 _LABELLED_NAME = re.compile(r"\b([A-Za-z][\w.+/-]*)\s+(?:library|package|SDK|model|product)\b")
 
+#: Tools whose own name is lowercase, so no capital marks them as one.
+_LOWERCASE_TOOLS = frozenset(["dbt", "numpy", "pandas", "pytest"])
+
 
 def _items(original: str, *, sentence: bool = True) -> list[str]:
     """Short comma-list items, not whole subordinate clauses.
@@ -81,7 +84,7 @@ def dropped(original: str, candidate: str) -> tuple[str, ...]:
             and any(char.isupper() for char in raw)
             and (match.start() > 0 or any(char.isupper() for char in raw[1:]))
         )
-        if named or _COMPOUND.fullmatch(raw):
+        if named or word in _LOWERCASE_TOOLS or _COMPOUND.fullmatch(raw):
             facts.append(raw)
 
     lost: list[str] = []

@@ -13,13 +13,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from packages.core.enums import ResumeLayout
 from packages.core.schemas import ResumeContactEdit, ResumeOut
 from packages.tailor.code_evidence import CodeReview
+from packages.tailor.plan_contract import DocumentPlan, LineAsk
 
 RoleTrackName = Literal["swe", "fullstack", "data_ml", "ai_agentic", "cloud_devops", "fde_harness"]
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Bullet = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+#: The sections the owner can keep a model away from.
+LockableSection = Literal["experience", "projects"]
 Line = Annotated[str, StringConstraints(max_length=600)]
 Optional40 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None
 
@@ -98,6 +102,16 @@ class StudioRequest(BaseModel):
     live_code: bool = False
     model_provider: Literal["configured", "kaggle"] = "configured"
     replace_source_projects: bool = False
+    #: Also reword up to eight bullets for clarity and impact, missing keyword or
+    #: not. They go to the same provider, one at a time, without the posting.
+    editorial: bool = False
+    #: The owner's own prose, for `editorial` to match in style. It proves
+    #: nothing, and is never stored, logged or shown in a repr.
+    writing_sample: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2_000)] = (
+        Field(default="", repr=False)
+    )
+    #: No line of these is sent to a model.
+    locked_sections: list[LockableSection] = Field(default_factory=list, max_length=2)
 
 
 class StudioTarget(BaseModel):
@@ -123,6 +137,8 @@ class StudioLine(BaseModel):
     label: str = ""
     #: The line it replaced, for a rewrite.
     original: str | None = None
+    #: What `StudioLineRequest.ask` calls this line. None for one that may not be changed.
+    line_id: str | None = None
 
 
 class StudioTerm(BaseModel):
@@ -188,11 +204,38 @@ class StudioPreview(BaseModel):
     #: When the oldest saved project this draft chose was last synced. None
     #: for a live draft, or when no project was chosen.
     evidence_saved_at: datetime | None = None
+    #: What to put first for this posting, read before any word was changed.
+    plan: DocumentPlan | None = None
 
 
 class StudioRewrite(BaseModel):
     original: Line
     tailored: Line
+
+
+class StudioLineEdit(StudioRewrite):
+    """A one-line change the owner accepted. Judged again before it is saved."""
+
+    line_id: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+
+
+class StudioLineRequest(BaseModel):
+    """One line of a previewed draft to change, and what the draft was built from."""
+
+    candidate_id: uuid.UUID
+    profile_id: uuid.UUID | None = None
+    base_resume_id: uuid.UUID
+    job_description: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=25_000)
+    ]
+    selected_certification_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
+    include_internships: bool = True
+    model_provider: Literal["configured", "kaggle"] = "configured"
+    #: The draft was made from live code, where no linked repository backs a line.
+    live_code: bool = False
+    ask: LineAsk
+    #: The rewrite the draft shows in place of this line, if it shows one.
+    rewrite: StudioRewrite | None = None
 
 
 class StudioProjectRewrite(StudioRewrite):
@@ -228,9 +271,13 @@ class StudioSave(BaseModel):
     sections: dict[str, list[Line]]
     #: The rewrites the preview returned. Each is judged again before saving.
     rewrites: list[StudioRewrite] = Field(default_factory=list, max_length=100)
+    #: One-line changes the owner accepted. They need the `job_description`.
+    line_edits: list[StudioLineEdit] = Field(default_factory=list, max_length=100)
     #: Lines the owner typed on the studio screen. Theirs, so not judged.
     owner_edits: list[Line] = Field(default_factory=list, max_length=200)
     tailored_by: Annotated[str, StringConstraints(max_length=120)] | None = None
+    #: The layout of this version's file. None follows `RESUME_LAYOUT`.
+    layout: ResumeLayout | None = None
     #: Make it the profile's base résumé.
     adopt: bool = False
 
@@ -238,3 +285,5 @@ class StudioSave(BaseModel):
 class StudioSaved(BaseModel):
     resume: ResumeOut
     adopted: bool
+    #: The layout its PDF is in.
+    layout: ResumeLayout

@@ -15,6 +15,7 @@ import {
   ROLE_TRACKS,
   studioApi,
   type Evidence,
+  type LineEdit,
   type RoleTrack,
   type StudioPreview,
   type StudioCodeApproval,
@@ -32,10 +33,16 @@ import {
   wantsLive,
   type Destination,
 } from "@/lib/studio-refresh";
+import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
+import { LAYOUTS, layoutName, type LayoutChoice } from "@/lib/studio-layout";
+import { EDITORIAL_OFF, editorialEdits, editorialRequest } from "@/lib/studio-editorial";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
+import { EditorialOptions } from "./editorial-options";
 import { EvidenceEditor } from "./evidence-editor";
+import { PlanView } from "./plan-view";
 import { Readout } from "./readout";
+import { WritingModel } from "./writing-model";
 
 const SELECT =
   "rounded-[var(--radius)] border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink";
@@ -133,16 +140,24 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [skippedCerts, setSkippedCerts] = useState<string[]>([]);
   const [pickedProjects, setPickedProjects] = useState<string[]>([]);
   const [useModel, setUseModel] = useState(false);
+  const [editorial, setEditorial] = useState(EDITORIAL_OFF);
   const [liveCode, setLiveCode] = useState(false);
   const [codeApprovals, setCodeApprovals] = useState<StudioCodeApproval[]>([]);
   const [liveProjects, setLiveProjects] = useState(true);
   const [replaceProjects, setReplaceProjects] = useState(true);
-  const [modelProvider, setModelProvider] = useState<"configured" | "kaggle">("kaggle");
+  const [modelProvider, setModelProvider] = useState<ModelChoice>("kaggle");
+  // Null follows the page's choice. Kept apart from it: choosing here must not
+  // read as a changed request and drop a draft on its way.
+  const [ownLineModel, setOwnLineModel] = useState<ModelChoice | null>(null);
+  const lineModel = ownLineModel ?? modelProvider;
   const [asked, setAsked] = useState<StudioRequest | null>(null);
   const [preview, setPreview] = useState<StudioPreview | null>(null);
   const [sections, setSections] = useState<Record<string, string[]>>({});
   const [ownerEdits, setOwnerEdits] = useState<string[]>([]);
+  const [lineEdits, setLineEdits] = useState<LineEdit[]>([]);
+  const [draftNumber, setDraftNumber] = useState(0);
   const [adopt, setAdopt] = useState(false);
+  const [layout, setLayout] = useState<LayoutChoice>("");
   const [age, setAge] = useState<string | null>(null);
   const [offer, setOffer] = useState<Answer | null>(null);
   const [progress, setProgress] = useState<Progress>({ phase: "idle" });
@@ -182,6 +197,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     setAge(savedAge(result.evidence_saved_at, Date.now()));
     setSections(result.sections);
     setOwnerEdits([]);
+    setLineEdits(editorialEdits(result));
+    setDraftNumber((count) => count + 1);
     setCodeApprovals([]);
     save.reset();
     setOffer(null);
@@ -192,8 +209,10 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
       touch();
       return touches.current;
     },
-    mutationFn: () => {
+    mutationFn: (chosen: LayoutChoice) => {
       if (!preview || !asked) throw new Error("Synthesize a draft first.");
+      const changed = editsToSave(lineEdits, sections);
+      const editedBy = shownEdits(lineEdits, sections).at(-1)?.answered_by ?? null;
       return studioApi.save({
         candidate_id: candidateId,
         profile_id: profileId || null,
@@ -206,7 +225,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         live_projects: asked.live_projects,
         live_code: asked.live_code,
         code_approvals: codeApprovals,
-        job_description: asked.live_code ? asked.job_description : undefined,
+        job_description:
+          asked.live_code || changed.length > 0 ? asked.job_description : undefined,
         project_rewrites: preview.projects.filter((p) => p.chosen && !asked.live_code).map((p) => ({
           project_id: p.id,
           original: p.original_description,
@@ -218,8 +238,10 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         rewrites: preview.bullets
           .filter((b) => b.status === "rewritten")
           .map((b) => ({ original: b.original, tailored: b.tailored })),
+        line_edits: changed,
         owner_edits: ownerEdits,
-        tailored_by: preview.tailored_by,
+        tailored_by: preview.tailored_by ?? editedBy,
+        layout: chosen || null,
         adopt: adopt && Boolean(profileId),
       });
     },
@@ -252,6 +274,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     live_code: liveCode,
     model_provider: modelProvider,
     replace_source_projects: replaceProjects && !liveCode,
+    ...editorialRequest(editorial),
   };
   const wantedKey = requestKey(wanted);
   // Counted, so that a choice changed away and back still reads as changed.
@@ -492,15 +515,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               Each rewrite is checked against its own source; unsupported claims keep the original.
             </span>
           </label>
-          {useModel ? (
-            <label className="block text-xs">Writing model
-              <select className="ml-2 rounded border border-rule bg-paper p-2"
-                value={modelProvider}
-                onChange={(e) => setModelProvider(e.target.value as "configured" | "kaggle")}>
-                <option value="kaggle">Kaggle GPU (the model loaded in chat)</option>
-                <option value="configured">Configured tailoring model</option>
-              </select>
-            </label>
+          <EditorialOptions choice={editorial} onChange={setEditorial} />
+          {useModel || editorial.isOn ? (
+            <WritingModel value={modelProvider} onChange={setModelProvider} />
           ) : null}
           <SendNotice
             lead={
@@ -558,6 +575,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               }}
             />
           ) : null}
+          {preview.plan ? <PlanView plan={preview.plan} /> : null}
           <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <DraftView
               preview={preview}
@@ -568,6 +586,22 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 touch();
                 setSections(next);
                 setOwnerEdits(edits);
+              }}
+              lineEdits={lineEdits}
+              onTake={(next, edits) => {
+                touch();
+                setSections(next);
+                setLineEdits(edits);
+              }}
+              draftNumber={draftNumber}
+              lineModel={lineModel}
+              onLineModel={setOwnLineModel}
+              askForLine={(line, wish, signal) => {
+                if (!asked) throw new Error("Synthesize a draft first.");
+                return studioApi.changeLine(
+                  lineRequest(asked, preview.base_resume_id, lineModel, line, wish),
+                  signal,
+                );
               }}
             />
             <Readout preview={preview} />
@@ -611,10 +645,22 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               />
               Make it this profile&rsquo;s base résumé
             </label>
+            <label className="text-xs">Layout
+              <select
+                className="ml-2 max-w-full rounded border border-rule bg-paper p-2"
+                value={layout}
+                disabled={save.isPending}
+                onChange={(e) => setLayout(e.target.value as LayoutChoice)}
+              >
+                {LAYOUTS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
             <Button
               variant="default"
               disabled={save.isPending || codeApprovals.length > 12}
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(layout)}
             >
               {save.isPending ? "Saving…" : "Save as a new version"}
             </Button>
@@ -629,12 +675,18 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 {messageOf(save.error)}
               </p>
             ) : null}
-            {saved ? (
+            {saved && save.variables !== layout ? (
+              <p className="text-xs text-ink-soft" role="status">
+                v{saved.version} was saved before you changed the layout. Save again to get this one.
+              </p>
+            ) : null}
+            {saved && save.variables === layout ? (
               <div
                 className="flex flex-wrap items-center gap-3 text-xs"
                 role="status"
               >
                 <span>Saved as v{saved.version}.</span>
+                {save.data?.layout ? <span>{layoutName(save.data.layout)} layout.</span> : null}
                 <a
                   className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
                   href={`/api/resumes/${saved.id}/file`}
@@ -647,6 +699,16 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 >
                   <Download className="h-3 w-3" aria-hidden /> DOCX
                 </a>
+                <a
+                  className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                  href={`/api/resumes/${saved.id}/latex`}
+                  aria-describedby="latex-note"
+                >
+                  <Download className="h-3 w-3" aria-hidden /> Download LaTeX
+                </a>
+                <span id="latex-note" className="text-ink-soft">
+                  The LaTeX was not compiled here. Open it in Overleaf and check the PDF it makes.
+                </span>
                 {!adopt && profileId ? (
                   <Button
                     size="sm"

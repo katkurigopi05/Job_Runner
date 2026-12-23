@@ -25,6 +25,7 @@ from __future__ import annotations
 import html
 import re
 import uuid
+from collections.abc import Sequence
 
 import structlog
 from sqlalchemy import func, select
@@ -39,12 +40,25 @@ from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
+from packages.tailor.projects import LinkStyle
 from packages.tailor.rewrite import TailorResult, guard_enforced
 from packages.tailor.skills import reorder_skills
-from packages.tailor.style import COMPACT_STYLE, ResumeFont, ResumeStyle, letter_css, uses_face
+from packages.tailor.style import (
+    COMPACT_STYLE,
+    ResumeFont,
+    ResumeStyle,
+    letter_css,
+    unkerned_css,
+    uses_face,
+)
 
 #: The key beside `MODE_STAMP` that records how a stored résumé was set.
 STYLE_STAMP = "resume_style"
+#: The key that records which layout its file was made in.
+LAYOUT_STAMP = "resume_layout"
+#: Beside it when the owner picked that layout for this one draft, so an edit
+#: of the draft keeps it whatever `RESUME_LAYOUT` says.
+LAYOUT_PICKED_STAMP = "resume_layout_picked"
 
 log = structlog.get_logger(__name__)
 
@@ -147,32 +161,66 @@ async def _next_version(session: AsyncSession, candidate_id: uuid.UUID) -> int:
     return int(highest or 0) + 1
 
 
-def house_options(settings: Settings | None = None) -> AssemblyOptions:
+def house_options(
+    settings: Settings | None = None, *, layout: ResumeLayout | None = None
+) -> AssemblyOptions:
     """The face, and whether to fit, for a document an employer receives.
 
     From settings (`RESUME_FONT`, `RESUME_FIT_PAGES`, `RESUME_MAX_PAGES`), so
     a tailored résumé, an edit made at review and the cover letter beside
-    them are set alike.
+    them are set alike. `layout` is the owner's pick for one document, in
+    place of `RESUME_LAYOUT`.
     """
     configured = settings or get_settings()
-    if configured.resume_layout == ResumeLayout.COMPACT:
+    chosen = layout or configured.resume_layout
+    if chosen == ResumeLayout.COMPACT:
         return _compact_options(configured)
+    is_ats = chosen == ResumeLayout.ATS
     return AssemblyOptions(
-        style=ResumeStyle(font=configured.resume_font),
+        layout=chosen,
+        style=ResumeStyle(font=configured.resume_font, plain=is_ats),
         fit=configured.resume_fit_pages,
         max_pages=configured.resume_max_pages,
+        link_style=LinkStyle.FULL_URL if is_ats else LinkStyle.ICON_SLUG,
+        plain_structure=is_ats,
     )
+
+
+def studio_options(
+    projects: Sequence[Project], layout: ResumeLayout | None = None
+) -> AssemblyOptions:
+    """How a Studio version is set: its projects beside the résumé's own, never instead."""
+    return house_options(layout=layout).model_copy(
+        update={"include_projects": bool(projects), "replace_source_projects": False}
+    )
+
+
+def layout_stamps(layout: ResumeLayout, *, picked: bool) -> dict[str, object]:
+    """What a stored résumé records about its layout, beside its own fields."""
+    return {LAYOUT_STAMP: str(layout), **({LAYOUT_PICKED_STAMP: True} if picked else {})}
+
+
+def layout_of(resume: Resume) -> ResumeLayout | None:
+    """The layout a stored résumé's file was made in. None for one older than the record."""
+    stamp = (resume.parsed_json or {}).get(LAYOUT_STAMP)
+    return ResumeLayout(stamp) if stamp in set(ResumeLayout) else None
+
+
+def picked_layout(resume: Resume) -> ResumeLayout | None:
+    """The layout the owner picked for this one document, or None to follow the setting."""
+    return layout_of(resume) if (resume.parsed_json or {}).get(LAYOUT_PICKED_STAMP) else None
 
 
 def reshapes_untouched(settings: Settings | None = None) -> bool:
     """Whether publishing a résumé no rewrite touched still changes it.
 
-    The compact layout does: one page, the posting's skills in bold. Apply
+    The compact layout does: one page, the posting's skills in bold. The ATS
+    layout does too, whatever the uploaded base looks like. Apply
     then publishes a targeted run with nothing to gain instead of sending the
     base. The nightly batch still passes one over: apply publishes it, and a
     night's ceiling is for postings that need a model.
     """
-    return (settings or get_settings()).resume_layout == ResumeLayout.COMPACT
+    return (settings or get_settings()).resume_layout != ResumeLayout.STANDARD
 
 
 def _compact_options(configured: Settings) -> AssemblyOptions:
@@ -181,6 +229,7 @@ def _compact_options(configured: Settings) -> AssemblyOptions:
     if font is ResumeFont.DEFAULT:
         font = COMPACT_STYLE.font
     return AssemblyOptions(
+        layout=ResumeLayout.COMPACT,
         style=COMPACT_STYLE.model_copy(update={"font": font}),
         sections=COMPACT_SECTIONS,
         fit=configured.resume_fit_pages,
@@ -304,6 +353,7 @@ async def publish_tailored(
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
     stored_json[STYLE_STAMP] = rendered.stamp()
+    stored_json.update(layout_stamps(options.layout, picked=False))
     if source_resume_id is not None:
         stored_json[REVIEW_BASIS_KEY] = ReviewBasis(
             source_resume_id=source_resume_id,
@@ -370,11 +420,16 @@ def render_cover_letter(text: str, *, font: ResumeFont | None = None) -> bytes:
         for block in paragraphs
     )
     document = HTML(string=f"<body>{body}</body>")
-    pdf = bytes(document.write_pdf(stylesheets=[CSS(string=letter_css(chosen))]))
-    if uses_face(pdf, chosen):
+    css = letter_css(chosen)
+    pdf = bytes(document.write_pdf(stylesheets=[CSS(string=css)]))
+    if not uses_face(pdf, chosen):
+        log.warning("cover_letter_face_unavailable", font=str(chosen))
+        css = LETTER_CSS
+        pdf = bytes(document.write_pdf(stylesheets=[CSS(string=css)]))
+    unkerned = unkerned_css(pdf)
+    if not unkerned:
         return pdf
-    log.warning("cover_letter_face_unavailable", font=str(chosen))
-    return bytes(document.write_pdf(stylesheets=[CSS(string=LETTER_CSS)]))
+    return bytes(document.write_pdf(stylesheets=[CSS(string=css + unkerned)]))
 
 
 def publish_cover_letter(text: str, *, application_id: str) -> str | None:

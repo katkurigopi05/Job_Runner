@@ -1260,6 +1260,18 @@ class CadenceOut(BaseModel):
     latency: LatencyOut = Field(default_factory=LatencyOut)
 
 
+class DigestActionOut(BaseModel):
+    """One thing for the owner to do this week. A link, never an instruction to act."""
+
+    kind: str
+    sentence: str
+    count: int
+    why: str
+    #: A page of this site, as a path.
+    href: str
+    link_label: str
+
+
 class DigestOut(BaseModel):
     """Weekly digest of activity."""
 
@@ -1273,6 +1285,8 @@ class DigestOut(BaseModel):
     #: Named rather than left as six zeroes: a quiet week usually means the
     #: crawler stopped, not that the market did.
     quiet_week: bool = False
+    #: At most five, soonest first (`packages/analytics/actions.py`).
+    actions: list[DigestActionOut] = Field(default_factory=list)
     funnel: FunnelOut = Field(default_factory=FunnelOut)
     latency: LatencyOut = Field(default_factory=LatencyOut)
 

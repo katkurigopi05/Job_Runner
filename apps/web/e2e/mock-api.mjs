@@ -45,6 +45,9 @@ const defaultWorkerKinds = ["rescore", "apply", "crawl", "crawl_company", "disco
 let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
 let calls = [];
 let savedMatchFilters = {};
+let weekActions = [];
+const noContributions = { contributions: [], found: 0, complete: true };
+let contributions = noContributions;
 // A recurring-gap answer (`ChatReply.graph_gaps`): 37 jobs counted, the first
 // ten carried in full, the rest read again by id through POST /chat/gap-jobs.
 const gapSha = "0123456789abcdef0123456789abcdef01234567";
@@ -152,7 +155,7 @@ const server = createServer(async (req, res) => {
     studioProjects = [];
     calls = [];
     failures.length = 0;
-    savedMatchFilters = {};
+    savedMatchFilters = {}; weekActions = []; contributions = noContributions;
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
@@ -174,6 +177,8 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__live-insights-mode") {
     return json(interviewInsights.setMode(body));
   }
+  if (key === "POST /__week-actions") { weekActions = body; return json({ ok: true }); }
+  if (key === "POST /__contributions") { contributions = body; return json({ ok: true }); }
   if (key === "POST /__studio-projects") { studioProjects = body; return json({ ok: true }); }
   if (key === "POST /__coding-mode") return json(coding.setMode(body));
   if (key === "POST /__career-insights-mode") return json(careerInsights.setMode(body));
@@ -191,6 +196,10 @@ const server = createServer(async (req, res) => {
   if (key === "GET /resumes") return json([resume]);
   if (key === `GET /resumes/${resumeId}/parsed`) return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
   if (key === "GET /projects") return json(studioProjects);
+  if (key === "GET /projects/contributions") {
+    if (contributions.error) return json({ error: contributions.error }, contributions.status);
+    return json({ ...contributions, username: url.searchParams.get("username"), read_at: new Date().toISOString() });
+  }
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
   if (key === "GET /applications") return json(applications);
   if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);
@@ -215,7 +224,7 @@ const server = createServer(async (req, res) => {
   if (["GET /search-preferences/default", "PUT /search-preferences/default"].includes(key)) {
     return json({ name: "default", filters: savedMatchFilters });
   }
-  if (key === "GET /analytics/digest") return json({ window_days: 7, postings_seen: 1, applications_created: 0, applications_submitted: 0, replies_received: 0, awaiting_review: 0, follow_ups_due: 0, quiet_week: true });
+  if (key === "GET /analytics/digest") return json({ window_days: 7, postings_seen: 1, applications_created: 0, applications_submitted: 0, replies_received: 0, awaiting_review: 0, follow_ups_due: 0, quiet_week: true, actions: weekActions });
   if (["GET /inbox", "GET /inbox/unrouted", "GET /tasks"].includes(key)) return json([]);
   if (key === "GET /companies/status") return json({ companies_total: 0 });
   if (key === "GET /companies") return json({ items: [], next_offset: null });
@@ -298,7 +307,7 @@ const server = createServer(async (req, res) => {
     });
   }
   if (key === "POST /resumes/synthesize/save") {
-    return json({ resume: { ...resume, id: "00000000-0000-4000-8000-000000000004", version: 2, is_default: false }, adopted: body.adopt }, 201);
+    return json({ resume: { ...resume, id: "00000000-0000-4000-8000-000000000004", version: 2, is_default: false }, adopted: body.adopt, layout: body.layout ?? "standard" }, 201);
   }
   if (key === "POST /chat/stream") {
     res.writeHead(200, { "Content-Type": "application/x-ndjson" });

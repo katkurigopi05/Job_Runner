@@ -28,7 +28,14 @@ from packages.career.contracts import (
     SalaryPoint,
     SkillPoint,
 )
-from packages.core.schemas import CadenceOut, DigestOut, FunnelOut, LatencyOut, SilentOut
+from packages.core.schemas import (
+    CadenceOut,
+    DigestActionOut,
+    DigestOut,
+    FunnelOut,
+    LatencyOut,
+    SilentOut,
+)
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -138,6 +145,17 @@ async def read_digest(
         awaiting_review=report.awaiting_review,
         follow_ups_due=report.follow_ups_due,
         quiet_week=report.quiet_week,
+        actions=[
+            DigestActionOut(
+                kind=action.kind,
+                sentence=action.sentence,
+                count=action.count,
+                why=action.why,
+                href=action.href,
+                link_label=action.link_label,
+            )
+            for action in report.actions
+        ],
         funnel=_funnel_out(report.funnel),
         latency=_latency_out(report.latency),
     )

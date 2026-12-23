@@ -18,12 +18,13 @@ from packages.llm.quota import QuotaExceeded
 #: A digest change with the same version is the failure this catches — the
 #: trail would then label old and new output identically.
 PINNED = [
-    ("tailor.system", 2, "93d2208664a6e3895bd72b9a48ef6daa9dd255830b1a50345b15c201a226b31b"),
+    ("tailor.system", 3, "4a15d9f53a9bb0cffb3f28e6115b04a1a84bb7685415699eddd8234004328539"),
     (
         "tailor.targeted.system",
         1,
         "501f8669ea159196ebc82e9388e49a6b70660f9c11f67fb286fbb75ea28d3769",
     ),
+    ("tailor.line.system", 1, "781e24fb7a3c3ecab12e9ba4d9ef10f099f532a67e5b0507eae6f7c837612b62"),
     (
         "tailor.system.unguarded",
         1,
@@ -102,7 +103,7 @@ async def test_the_trail_records_which_prompt_ran(tmp_path, monkeypatch) -> None
 
     entry = audit.read_trail()[-1]
     assert entry.prompt_name == "tailor.system"
-    assert entry.prompt_version == 2
+    assert entry.prompt_version == 3
 
 
 async def test_an_unversioned_prompt_still_records(tmp_path, monkeypatch) -> None:

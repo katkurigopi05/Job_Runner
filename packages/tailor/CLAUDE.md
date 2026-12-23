@@ -1103,3 +1103,47 @@ What a later change could quietly undo:
   attached to nothing, so no picker, list or cache can mistake it for a
   résumé version. Storing CVs beside résumés needs a document-kind column,
   which belongs with sending one.
+
+## Added claims, and two names for one tool (2026-12-22)
+
+Qwen4 ran the three rewriting modes over the fictional set
+(`scripts/bench_writing.py`) with the guard on. Reading the output found what
+no score showed.
+
+- **Plain words were a way round the guard.** Ordinary mode added a claim to
+  at least 22 of its 35 changed lines ("ensuring system reliability across
+  all used integrations"). `scope._added` refuses a line that brings in more
+  content words than it lets go. It is part of `scope.enlarges`, which
+  `tailor_bullet` now asks too: refused with the guard on, listed as
+  unverified with it off. On that run's lines it refuses 31 of 35 ordinary
+  changes and 30 of 78 editorial ones.
+- **A verb may be swapped only for one that means the same** (`actions.py`,
+  2026-12-23). "Deployed" for "Tested" was one for one, so the count passed
+  it. A repository's files back a tool and never that something was done:
+  "deployment manifests" had backed "deployed it". A verb in no group is not
+  judged, and neither is a swapped noun ("laboratory" to "research").
+- **Groups are narrow on purpose.** A second review (248) got "scheduled" to
+  "automated", "checked" to "audited" and "tuned" to "raised" through wider
+  ones. Two verbs may not trade what each was done to (`swapped_work`).
+- **A "not" is neither dropped nor added**, and "only" may not go. An "only"
+  that moves to another part of the line is not seen.
+- **"Data pipelines" is ETL only where the entry says it changes the data**
+  (`rewrite._TRANSFORMS`). The alias table alone cannot say so.
+- **It costs some honest lines.** "Retry" to "implement retry logic" is
+  refused, and so is a new opening verb `guard.check` reads as a name
+  ("Corrected" for "Fixed").
+- **A tool from Skills may still be worked in** (§2.1). `rewrite.vet` asks
+  whether the résumé backs it.
+- **A linked repository's own words are not added claims.** The first version
+  read the bullet alone and refused "web services" on the one project whose
+  repository says it (`test_guard_review181.py`). `enlarges` takes the
+  entry's `usable_evidence_text`.
+- **The second run found two more.** "Reviewed and fixed" passed because the
+  line says "reviews" (`scope._second_action`), and "15 pytest tests" became
+  "15 tests" because `facts.dropped` knew a tool by its capitals
+  (`facts._LOWERCASE_TOOLS`). Still open: a one-for-one swap that changes a
+  fact ("laboratory experiments" to "research experiments").
+- **"PostgreSQL (Postgres)" is one fact.** `recombination.find` read the two
+  names as facts from different lines, so targeted mode had 8 of its 10
+  revisions refused. The source is now read under `aliases.py`'s other names,
+  in the place each word stands, so a tool still cannot move to another job.

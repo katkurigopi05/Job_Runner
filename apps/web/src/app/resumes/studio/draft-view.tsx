@@ -1,10 +1,24 @@
 "use client";
 
 import { Check, Pencil, Undo2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { StudioBullet, StudioLine, StudioPreview } from "@/lib/studio-api";
+import type {
+  LineEdit,
+  StudioBullet,
+  StudioLine,
+  StudioPreview,
+} from "@/lib/studio-api";
+import {
+  holdsBullets,
+  lineIn,
+  undoOf,
+  withEdit,
+  withoutEdit,
+  type ModelChoice,
+} from "@/lib/studio-line";
+import { LineChange, type AskForLine } from "./line-change";
 
 type Origin = StudioLine["origin"] | "edit";
 
@@ -31,6 +45,7 @@ const STATUS_VARIANT: Record<
   kept: "default",
   "not asked": "default",
   rewritten: "go",
+  edited: "go",
   refused: "stop",
   "provider failed": "wait",
 };
@@ -42,12 +57,95 @@ type DraftViewProps = {
   onChange: (sections: Record<string, string[]>, ownerEdits: string[]) => void;
   /** Called with 1 when a line editor opens, and -1 when it closes or goes away. */
   onEditorCount: (change: 1 | -1) => void;
+  lineEdits: LineEdit[];
+  /** Puts a proposal the owner took in the draft, or takes one out again. */
+  onTake: (sections: Record<string, string[]>, lineEdits: LineEdit[]) => void;
+  askForLine: AskForLine;
+  /** Who a line is sent to. The panel says so before it is. */
+  lineModel: ModelChoice;
+  onLineModel: (choice: ModelChoice) => void;
+  /** Counts drafts, so an answer for the last one never shows on this one. */
+  draftNumber: number;
 };
+
+type ChangeOptions = Pick<
+  DraftViewProps,
+  "askForLine" | "lineModel" | "onLineModel" | "draftNumber"
+> & {
+  line: StudioLine;
+  /** Its wording has just been changed or put back. */
+  hasFocus: boolean;
+  onUse: (edit: LineEdit) => void;
+  onUndo: (() => void) | null;
+};
+
+/** The button on one bullet, and the panel it opens. */
+function ChangeLine({
+  options,
+  onEditorCount,
+}: {
+  options: ChangeOptions;
+  onEditorCount: DraftViewProps["onEditorCount"];
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const { line, hasFocus, onUndo } = options;
+  // Taking a proposal or undoing one replaces the line, and the focused button with it.
+  useEffect(() => {
+    if (hasFocus) button.current?.focus();
+  }, [hasFocus]);
+  return (
+    <>
+      <Button
+        ref={button}
+        size="sm"
+        variant="ghost"
+        className="-ml-2.5 mt-1"
+        aria-label={`Change this line: ${line.text}`}
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? panelId : undefined}
+        onClick={() => setIsOpen((open) => !open)}
+      >
+        Change this line
+      </Button>
+      {onUndo ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-1"
+          aria-label={`Undo the change to this line: ${line.text}`}
+          onClick={onUndo}
+        >
+          Undo
+        </Button>
+      ) : null}
+      {isOpen ? (
+        <LineChange
+          key={options.draftNumber}
+          id={panelId}
+          line={line}
+          model={options.lineModel}
+          onModel={options.onLineModel}
+          ask={options.askForLine}
+          onEditorCount={onEditorCount}
+          onUse={options.onUse}
+          onClose={() => {
+            setIsOpen(false);
+            button.current?.focus();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
 
 function EditableLine({
   text,
   origin,
   original,
+  change,
+  isTyped,
   onEditorCount,
   onSave,
   onRemove,
@@ -56,6 +154,9 @@ function EditableLine({
   text: string;
   origin: Origin;
   original: string | null;
+  change: ChangeOptions | null;
+  /** A bullet the owner typed: there is no résumé line to check a change against. */
+  isTyped: boolean;
   onEditorCount: DraftViewProps["onEditorCount"];
   onSave: (text: string) => void;
   onRemove: () => void;
@@ -110,6 +211,15 @@ function EditableLine({
             {original}
           </p>
         ) : null}
+        {change ? (
+          <ChangeLine options={change} onEditorCount={onEditorCount} />
+        ) : null}
+        {isTyped ? (
+          <p className="mt-0.5 text-xs text-ink-faint">
+            You typed this line, so there is no résumé line to check a change
+            against.
+          </p>
+        ) : null}
       </div>
       <Badge
         variant={ORIGIN_VARIANT[origin]}
@@ -153,16 +263,14 @@ export function DraftView({
   ownerEdits,
   onChange,
   onEditorCount,
+  lineEdits,
+  onTake,
+  askForLine,
+  lineModel,
+  onLineModel,
+  draftNumber,
 }: DraftViewProps) {
-  const known = new Map<string, StudioLine>();
-  for (const lines of Object.values(preview.lines)) {
-    for (const line of lines) {
-      known.set(line.text, line);
-      if (line.original && !known.has(line.original)) {
-        known.set(line.original, { ...line, text: line.original, origin: "resume", original: null });
-      }
-    }
-  }
+  const [focused, setFocused] = useState<{ lineId: string; text: string } | null>(null);
   const edited = new Set(ownerEdits);
 
   const replaceLine = (section: string, index: number, text: string) => {
@@ -171,10 +279,23 @@ export function DraftView({
       ? lines.map((line, at) => (at === index ? text : line))
       : lines.filter((_, at) => at !== index);
     const nextEdits =
-      text && !known.has(text)
+      text && !lineIn(preview.lines, lineEdits, section, text)
         ? [...ownerEdits.filter((e) => e !== lines[index]), text]
         : ownerEdits;
     onChange({ ...sections, [section]: next }, nextEdits);
+  };
+
+  /** Puts `text` where a line was, with the changes that go with it. */
+  const swapLine = (
+    section: string,
+    index: number,
+    lineId: string,
+    text: string,
+    edits: LineEdit[],
+  ) => {
+    const next = (sections[section] ?? []).map((line, at) => (at === index ? text : line));
+    setFocused({ lineId, text });
+    onTake({ ...sections, [section]: next }, edits);
   };
 
   return (
@@ -189,10 +310,11 @@ export function DraftView({
           </h3>
           <ul className="mt-1 divide-y divide-rule">
             {lines.map((text, index) => {
-              const line = known.get(text);
+              const line = lineIn(preview.lines, lineEdits, section, text);
               const origin: Origin = edited.has(text)
                 ? "edit"
                 : (line?.origin ?? "edit");
+              const undo = undoOf(lineEdits, section, text);
               // Keyed by its text, not its place: removing a line above must not
               // close the editor in this one. The count tells repeats apart.
               return (
@@ -208,6 +330,39 @@ export function DraftView({
                       ? () => replaceLine(section, index, line.original ?? "")
                       : null
                   }
+                  change={
+                    origin !== "edit" && line?.line_id
+                      ? {
+                          line,
+                          askForLine,
+                          lineModel,
+                          onLineModel,
+                          draftNumber,
+                          hasFocus:
+                            focused?.lineId === line.line_id &&
+                            focused.text === text,
+                          onUse: (edit) =>
+                            swapLine(
+                              section,
+                              index,
+                              edit.line_id,
+                              edit.tailored,
+                              withEdit(lineEdits, edit, text),
+                            ),
+                          onUndo: undo
+                            ? () =>
+                                swapLine(
+                                  section,
+                                  index,
+                                  undo.line_id,
+                                  undo.before.text,
+                                  withoutEdit(lineEdits, undo),
+                                )
+                            : null,
+                        }
+                      : null
+                  }
+                  isTyped={origin === "edit" && holdsBullets(section)}
                   onEditorCount={onEditorCount}
                   onSave={(next) => replaceLine(section, index, next)}
                   onRemove={() => replaceLine(section, index, "")}

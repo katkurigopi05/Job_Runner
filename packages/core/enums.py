@@ -233,11 +233,14 @@ class ResumeLayout(StrEnum):
     `compact` is the owner's choice of 2026-12-10, from a résumé prompt nine
     friends were placed with: one page, Times New Roman at 8.4pt, Education
     first, dates flush right, hyphens for dashes (`packages/tailor/CLAUDE.md`).
+    `ats` is the template with what a résumé parser can trip on taken out. The
+    Resume Studio can pick another one for a single draft.
     """
 
     #: The template as it has always been.
     STANDARD = "standard"
     COMPACT = "compact"
+    ATS = "ats"
 
 
 class ResumeFont(StrEnum):
