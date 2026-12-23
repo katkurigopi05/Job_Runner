@@ -77,7 +77,17 @@ class JobrunnerClient:
         params: dict[str, Any] | None = None,
     ) -> Any:
         response = await self._send(method, path, json=json, params=params)
-        return response.json() if response.content else None
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ApiCallFailed(
+                "internal_error",
+                f"{self.base_url} gave an answer that is not JSON. "
+                "Another program may be using that address.",
+                response.status_code,
+            ) from exc
 
     async def download(self, path: str) -> bytes:
         """A file the API serves, as it is."""
