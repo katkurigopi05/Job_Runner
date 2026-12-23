@@ -1122,7 +1122,11 @@ no score showed.
   it. A repository's files back a tool and never that something was done:
   "deployment manifests" had backed "deployed it". A verb in no group is not
   judged, and neither is a swapped noun ("laboratory" to "research").
-- **A "not" is neither dropped nor added**, and "only" may not go.
+- **Groups are narrow on purpose.** A second review (248) got "scheduled" to
+  "automated", "checked" to "audited" and "tuned" to "raised" through wider
+  ones. Two verbs may not trade what each was done to (`swapped_work`).
+- **A "not" is neither dropped nor added**, and "only" may not go. An "only"
+  that moves to another part of the line is not seen.
 - **"Data pipelines" is ETL only where the entry says it changes the data**
   (`rewrite._TRANSFORMS`). The alias table alone cannot say so.
 - **It costs some honest lines.** "Retry" to "implement retry logic" is
