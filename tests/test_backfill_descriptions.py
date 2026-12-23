@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
 from sqlalchemy import select, update
 
-from packages.core.models import Posting
+from packages.core.models import Candidate, Company, Match, Posting, Profile, User
 from packages.crawler.backfill import (
     REFUSALS_BEFORE_STOP_SERVING,
     all_of,
@@ -32,6 +33,7 @@ from tests.test_workday import HOST, SLUG, FakeClock, _job
 
 SEED = CompanySeed(name="Acme", slug=SLUG, ats="workday", poll_interval_s=0)
 ALLOW = "User-agent: *\nDisallow:"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _board(
@@ -524,3 +526,90 @@ async def test_the_passes_are_bounded(monkeypatch):
     reports = [MatchingReport(scored=2000, kept=1)]
 
     assert await _run_index(monkeypatch, reports) == (MAX_PASSES, 1)
+
+
+PHENOM_BOARD = "https://careers.cisco.com/global/en"
+PAYLOCITY_BOARD = "0b5b4f1e-3a5c-4c4e-9d7a-2f1e6c8b9a10"
+
+
+async def _listed(db_session, ats: str, slug: str, url: str) -> Posting:
+    """One open posting as a list alone gives it: no description."""
+    company = Company(name=f"Example {ats}", ats_type=ats, slug=slug)
+    db_session.add(company)
+    await db_session.flush()
+    posting = Posting(
+        company_id=company.id,
+        external_id=url.rsplit("/", 1)[-1],
+        url=url,
+        title="Software Engineer",
+        location="San Jose, CA",
+        ats_type=ats,
+        content_hash="from-the-list",
+    )
+    db_session.add(posting)
+    await db_session.commit()
+    return posting
+
+
+@pytest.mark.parametrize(
+    ("ats", "slug", "url", "page"),
+    [
+        ("phenom", PHENOM_BOARD, f"{PHENOM_BOARD}/job/2011234", "phenom/cisco-job.html"),
+        (
+            "paylocity",
+            PAYLOCITY_BOARD,
+            "https://recruiting.paylocity.com/Recruiting/Jobs/Details/4365994",
+            "paylocity/cpt-detail.html",
+        ),
+    ],
+)
+async def test_phenom_and_paylocity_job_pages_are_read(db_session, ats, slug, url, page):
+    posting = await _listed(db_session, ats, slug, url)
+    body = (FIXTURES / page).read_text()
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ALLOW)
+        asked.append(str(request.url))
+        return httpx.Response(200, text=body)
+
+    clock = FakeClock()
+    fetcher = PoliteFetcher(
+        transport=httpx.MockTransport(handler),
+        rate_limiter=HostRateLimiter(clock=clock, sleeper=clock.sleep),
+    )
+    report = await backfill(fetcher, _sessions(db_session))
+
+    assert report.filled == 1 and asked == [url]
+    await db_session.refresh(posting)
+    assert len(posting.description_raw) > 200
+    assert posting.closed_at is None
+
+
+async def test_the_feed_alone_reads_only_postings_the_owner_is_shown(db_session):
+    shown = await _listed(db_session, "phenom", PHENOM_BOARD, f"{PHENOM_BOARD}/job/1")
+    other = "https://recruiting.paylocity.com/Recruiting/Jobs/Details/2"
+    await _listed(db_session, "paylocity", PAYLOCITY_BOARD, other)
+    user = User(email="person@example.com")
+    db_session.add(user)
+    await db_session.flush()
+    candidate = Candidate(user_id=user.id, name="Example Person", email="person@example.com")
+    db_session.add(candidate)
+    await db_session.flush()
+    profile = Profile(candidate_id=candidate.id, label="example")
+    db_session.add(profile)
+    await db_session.flush()
+    db_session.add(Match(posting_id=shown.id, profile_id=profile.id, score=0.5))
+    await db_session.commit()
+
+    assert {host for host in await find_pending(db_session)} == {
+        "careers.cisco.com",
+        "recruiting.paylocity.com",
+    }
+    assert set(await find_pending(db_session, in_feed=True)) == {"careers.cisco.com"}
+
+
+def test_the_command_can_read_the_feed_alone():
+    assert _args(["--in-feed"]).in_feed
+    assert not _args([]).in_feed
