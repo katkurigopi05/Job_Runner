@@ -25,11 +25,13 @@ def _row(application: dict[str, Any]) -> dict[str, Any]:
 async def review(_args: argparse.Namespace) -> Result:
     from packages.core.config import get_settings
 
-    waiting = [
-        _row(application)
+    found = [
+        application
         for status in _WAITING
         for application in await api.call(api.Route.APPLICATIONS, params={"status": status})
     ]
+    # Waiting longest first, as the review page lists them.
+    waiting = [_row(row) for row in sorted(found, key=lambda row: row["updated_at"])]
     page = f"{get_settings().dashboard_url.rstrip('/')}/review"
     data = {"waiting": waiting, "count": len(waiting), "decide_at": page}
     if not waiting:
