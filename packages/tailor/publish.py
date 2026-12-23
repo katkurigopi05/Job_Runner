@@ -43,7 +43,14 @@ from packages.tailor.parse import ParsedResume
 from packages.tailor.projects import LinkStyle
 from packages.tailor.rewrite import TailorResult, guard_enforced
 from packages.tailor.skills import reorder_skills
-from packages.tailor.style import COMPACT_STYLE, ResumeFont, ResumeStyle, letter_css, uses_face
+from packages.tailor.style import (
+    COMPACT_STYLE,
+    ResumeFont,
+    ResumeStyle,
+    letter_css,
+    unkerned_css,
+    uses_face,
+)
 
 #: The key beside `MODE_STAMP` that records how a stored résumé was set.
 STYLE_STAMP = "resume_style"
@@ -413,11 +420,16 @@ def render_cover_letter(text: str, *, font: ResumeFont | None = None) -> bytes:
         for block in paragraphs
     )
     document = HTML(string=f"<body>{body}</body>")
-    pdf = bytes(document.write_pdf(stylesheets=[CSS(string=letter_css(chosen))]))
-    if uses_face(pdf, chosen):
+    css = letter_css(chosen)
+    pdf = bytes(document.write_pdf(stylesheets=[CSS(string=css)]))
+    if not uses_face(pdf, chosen):
+        log.warning("cover_letter_face_unavailable", font=str(chosen))
+        css = LETTER_CSS
+        pdf = bytes(document.write_pdf(stylesheets=[CSS(string=css)]))
+    unkerned = unkerned_css(pdf)
+    if not unkerned:
         return pdf
-    log.warning("cover_letter_face_unavailable", font=str(chosen))
-    return bytes(document.write_pdf(stylesheets=[CSS(string=LETTER_CSS)]))
+    return bytes(document.write_pdf(stylesheets=[CSS(string=css + unkerned)]))
 
 
 def publish_cover_letter(text: str, *, application_id: str) -> str | None:
