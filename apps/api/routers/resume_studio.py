@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
 from functools import partial
 
 from fastapi import APIRouter, status
@@ -44,6 +45,7 @@ from packages.tailor.code_evidence import (
     claim_destination,
     retrieve_evidence,
 )
+from packages.tailor.editorial import EditorialMode
 from packages.tailor.evidence import linked_evidence
 from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
@@ -81,14 +83,22 @@ def _uses_kaggle(choice: str) -> bool:
     return choice == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle"
 
 
+def _line_provider(choice: str) -> Callable[[], LLMProvider]:
+    """Builds the provider for single lines, when there is a line to send."""
+    if _uses_kaggle(choice):
+        return partial(llm_router.build_provider, "kaggle")
+    return llm_router.tailor_resume
+
+
 @router.post("/synthesize", response_model=StudioPreview)
 async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPreview:
     """A draft for one pasted posting. Writes nothing.
 
     With `use_model` the bullets that can gain a term go to the provider set
     for tailoring, and so do the posting and the descriptions of the chosen
-    public projects that are not forks. The audit trail records it (CLAUDE.md
-    §2.8).
+    public projects that are not forks. With `editorial` up to eight bullets and
+    the owner's writing sample go there too, without the posting. The audit
+    trail records it (CLAUDE.md §2.8).
     """
     try:
         with step(Step.DATABASE_READS):
@@ -132,6 +142,11 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             targeted_provider = kaggle_provider
         else:
             provider = llm_router.tailor_resume()
+    editorial = (
+        EditorialMode(_line_provider(body.model_provider), body.writing_sample)
+        if body.editorial
+        else None
+    )
     if body.live_code:
         with step(Step.EVIDENCE_REFRESH):
             code = await retrieve_evidence(body.job_description, projects)
@@ -147,6 +162,8 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             project_limit=body.project_limit,
             provider=provider,
             targeted_provider=targeted_provider,
+            editorial=editorial,
+            locked_sections=body.locked_sections,
         )
     with step(Step.DATABASE_READS):
         linked = await linked_evidence(session, body.candidate_id)
@@ -172,6 +189,8 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         replace_source_projects=body.replace_source_projects,
         declared=declared,
         code_verified=None,
+        editorial=editorial,
+        locked_sections=body.locked_sections,
     )
     preview = preview_of(draft, base_row, track, body.job_description)
     preview.project_evidence = notice
@@ -219,11 +238,7 @@ async def change_line(body: StudioLineRequest, session: SessionDep) -> LinePropo
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from exc
     except LockedLine as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
-    provider = (
-        partial(llm_router.build_provider, "kaggle")
-        if _uses_kaggle(body.model_provider)
-        else llm_router.tailor_resume
-    )
+    provider = _line_provider(body.model_provider)
     return await propose(provider, source.resume, corpus, body.job_description, body.ask, line)
 
 

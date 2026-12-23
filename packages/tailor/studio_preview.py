@@ -8,7 +8,7 @@ importing FastAPI route code into `packages/`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeContactEdit
@@ -27,6 +27,7 @@ from packages.tailor.ats import AtsReport
 from packages.tailor.bullets import rewritable_indices, tailorable_sections
 from packages.tailor.code_evidence import review_evidence
 from packages.tailor.document_plan import build_plan
+from packages.tailor.editorial import EditorialMode
 from packages.tailor.guard import line_key
 from packages.tailor.parse import ParsedResume
 from packages.tailor.studio import ROLE_PRESETS, Draft, RoleTrack, synthesize
@@ -58,7 +59,11 @@ def _changeable(resume: ParsedResume) -> dict[tuple[str, str], list[str]]:
 
 def _lines(draft: Draft) -> dict[str, list[StudioLine]]:
     """Every draft line with where it came from. A rewrite names the line it replaced."""
-    rewritten = {line_key(b.tailored): b.original for b in draft.bullets if b.status == "rewritten"}
+    rewritten = {
+        line_key(b.tailored): b.original
+        for b in draft.bullets
+        if b.status in ("rewritten", "edited")
+    }
     changeable = _changeable(draft.source.resume)
     out: dict[str, list[StudioLine]] = {}
     for section, lines in draft.resume.sections.items():
@@ -161,6 +166,8 @@ async def assemble_live_code_preview(
     project_limit: int = 4,
     provider: LLMProvider | None = None,
     targeted_provider: Callable[[], LLMProvider] | None = None,
+    editorial: EditorialMode | None = None,
+    locked_sections: Collection[str] = (),
 ) -> StudioPreview:
     """Build the exact live-code StudioPreview from a verified SearchResult."""
     draft = await synthesize(
@@ -179,6 +186,8 @@ async def assemble_live_code_preview(
         replace_source_projects=False,
         declared=None,
         code_verified=code.implemented(),
+        editorial=editorial,
+        locked_sections=locked_sections,
     )
     preview = preview_of(draft, base_row, track, job_description)
     preview.project_evidence = f"Live code evidence checked {code.searched} GitHub repositories."

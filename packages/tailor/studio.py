@@ -14,6 +14,8 @@ Built 2026-11-14 at the owner's asking. Everything on the draft is one of:
   term (`targeted.revise`), held to `rewrite.vet` and the rest of the
   targeted checks. Selected project descriptions and eligible bullets reach a
   model only when asked.
+- **An editorial rewording** of up to eight bullets (`editorial.improve`), when
+  the owner turns it on.
 
 The role preset never reaches the page. Its words help rank projects for a
 short posting, nothing more: a headline written from a preset would be a claim
@@ -26,8 +28,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from packages.core.models import Project
 from packages.core.timing import Step, step
@@ -44,6 +47,7 @@ from packages.matching.requirements import Requirement, extract
 from packages.matching.skill_vocab import CODE_SKILLS
 from packages.tailor import ats
 from packages.tailor.assemble import AssemblyOptions, assemble_html
+from packages.tailor.bullets import tailorable_lines
 from packages.tailor.edit import rebuild_raw_lines
 from packages.tailor.evidence import comparable_name
 from packages.tailor.guard import SourceCorpus, line_key, project_names
@@ -60,6 +64,9 @@ from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult, vet
 from packages.tailor.studio_sources import Source, same_skills
 from packages.tailor.targeted import Plan, Revision, classify, judge, revise
+
+if TYPE_CHECKING:
+    from packages.tailor.editorial import EditorialMode, EditorialPass
 
 
 class RoleTrack(StrEnum):
@@ -230,7 +237,8 @@ class BulletTrace:
     ref: str
     original: str
     tailored: str
-    #: `kept`, `rewritten`, `refused`, `provider failed`, or `not asked`.
+    #: `kept`, `rewritten`, `refused`, `provider failed`, `not asked`, or
+    #: `edited` for one the editorial pass reworded.
     status: str
     reason: str | None = None
     #: (term, evidence, kind) per target. Kind is `bullet`, `practice` or `repository`.
@@ -299,6 +307,28 @@ def _traces(
     return traces
 
 
+def _unlocked(plan: Plan, resume: ParsedResume, locked: Collection[str]) -> Plan:
+    """`plan` with no target in a section the owner locked."""
+    sections = [section for section, _ in tailorable_lines(resume)]
+    targets = {i: found for i, found in plan.targets.items() if sections[i] not in locked}
+    return replace(plan, targets=targets)
+
+
+def _with_edits(result: TailorResult, edits: EditorialPass) -> TailorResult:
+    rewrites = [edits.rewrites.get(i, rewrite) for i, rewrite in enumerate(result.bullets)]
+    return result.model_copy(update={"bullets": rewrites})
+
+
+def _edited(traces: Sequence[BulletTrace], edits: EditorialPass) -> list[BulletTrace]:
+    """`traces` naming what the editorial pass changed, which a save judges as line edits."""
+    return [
+        replace(trace, status="edited")
+        if (rewrite := edits.rewrites.get(i)) is not None and rewrite.changed
+        else trace
+        for i, trace in enumerate(traces)
+    ]
+
+
 def project_lines(project: Project) -> list[str]:
     """How a generated project reads as text: for the ATS score and the DOCX."""
     entry = ProjectEntry.from_project(project)
@@ -340,8 +370,14 @@ async def synthesize(
     replace_source_projects: bool = False,
     declared: Mapping[uuid.UUID, Collection[str]] | None = None,
     code_verified: Mapping[uuid.UUID, Collection[str]] | None = None,
+    editorial: EditorialMode | None = None,
+    locked_sections: Collection[str] = (),
 ) -> Draft:
-    """A draft for one posting. Calls `provider` only for bullets that can gain a term."""
+    """A draft for one posting. Calls `provider` only for bullets that can gain a term.
+
+    `editorial` also rewords bullets that miss nothing. Nothing of a section in
+    `locked_sections` is sent by any pass.
+    """
     with step(Step.PLANNING):
         picks = pick_projects(
             projects,
@@ -374,6 +410,8 @@ async def synthesize(
             verified=source.verified,
             kinds=source.kinds,
         )
+    if locked_sections:
+        plan = _unlocked(plan, working, locked_sections)
     if targeted_provider is not None and plan.targets:
         provider = targeted_provider()
     revision: Revision | None = None
@@ -397,23 +435,45 @@ async def synthesize(
     project_rewrites: list[ProjectRewrite] = []
     project_calls = 0
     rewriter = provider
+    sends_projects = code_verified is None and "projects" not in locked_sections
     if (
         rewriter is None
         and targeted_provider is not None
-        and code_verified is None
+        and sends_projects
         and any(sends_to_model(project) for project in chosen)
     ):
         rewriter = targeted_provider()
-    if rewriter is not None and code_verified is None:
+    if rewriter is not None and sends_projects:
         project_rewrites, project_calls = await rewrite_projects(rewriter, chosen, job_description)
         descriptions = {item.project_id: item.tailored for item in project_rewrites}
         chosen = [with_description(project, descriptions[project.id]) for project in chosen]
 
+    edits: EditorialPass | None = None
+    if editorial is not None:
+        # Local import: `editorial` reads `document_plan`, which reads this module.
+        from packages.tailor.editorial import improve
+
+        edits = await improve(
+            editorial,
+            working,
+            corpus,
+            job_description,
+            plan,
+            track,
+            locked=locked_sections,
+            asked=plan.targets if provider is not None else (),
+            projects=plan_projects,
+            model=rewriter,
+        )
+        result = _with_edits(result, edits)
+        rewriter = rewriter or edits.model
+
     resume = apply_rewrites(working, result, posting_text=job_description)
-    calls = (revision.calls if revision else 0) + project_calls
+    calls = (revision.calls if revision else 0) + project_calls + (edits.calls if edits else 0)
     answered = getattr(rewriter, "answered_by", None) or getattr(rewriter, "name", None)
     with step(Step.CHECKS):
-        bullets = tuple(_traces(plan, result, corpus, provider is not None))
+        traces = _traces(plan, result, corpus, provider is not None)
+        bullets = tuple(_edited(traces, edits) if edits else traces)
         ats_before = ats.score(as_printed(base), job_description)
         ats_after = ats.score(as_printed(resume, chosen), job_description)
     with step(Step.HTML):

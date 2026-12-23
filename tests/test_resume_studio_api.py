@@ -847,3 +847,104 @@ async def test_only_a_bullet_that_describes_work_is_named_as_one_to_change(
     }
     assert LINE in named and all(i.startswith(("experience:", "projects:")) for i in named.values())
     assert not any("Acme Robotics" in text for text in named)
+
+
+SAMPLE = "Zanzibar mornings suit me. I ran Kubernetes and cut costs by 60%."
+
+
+async def _editorial(client, ids: dict, monkeypatch, answer: str, **changes) -> tuple[dict, dict]:  # noqa: ANN001, ANN003
+    """An editorial preview from a scripted model, and the save the page makes of it."""
+    from apps.api.routers import resume_studio
+
+    await _save_evidence(client, ids["profile_id"])
+    monkeypatch.setattr(resume_studio, "retrieve_evidence", AsyncMock(return_value=SearchResult()))
+
+    class Model:
+        name = "scripted"
+
+        async def complete(self, _system: str, user: str, **_options: object) -> str:
+            return answer if LINE in user else user.split("\n")[1]
+
+    monkeypatch.setattr(resume_studio.llm_router, "tailor_resume", Model)
+    asked = {**ids, "job_description": POSTING, **changes}
+    body = {**asked, "editorial": True, "writing_sample": SAMPLE}
+    response = await client.post("/resumes/synthesize", json=body)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    edited = {b["original"] for b in preview["bullets"] if b["status"] == "edited"}
+    save = {
+        **asked,
+        "base_resume_id": preview["base_resume_id"],
+        "contact": preview["contact"],
+        "sections": preview["sections"],
+        "rewrites": [],
+        "line_edits": [
+            {"line_id": row["line_id"], "original": row["original"], "tailored": row["text"]}
+            for rows in preview["lines"].values()
+            for row in rows
+            if row["original"] in edited
+        ],
+        "tailored_by": preview["tailored_by"],
+    }
+    return preview, save
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["saved evidence", "live code"])
+async def test_an_editorial_draft_saves_and_an_altered_one_is_refused(
+    client, complete_candidate, monkeypatch, live: bool
+) -> None:
+    preview, save = await _editorial(
+        client, complete_candidate, monkeypatch, BETTER, live_code=live
+    )
+    assert BETTER in preview["sections"]["experience"] and preview["tailored_by"] == "scripted"
+    [edit] = save["line_edits"]
+    altered = BETTER.replace("40%", "60%")
+    experience = [altered if t == BETTER else t for t in save["sections"]["experience"]]
+    for edits in ([edit], [{**edit, "tailored": altered}]):
+        sections = {**save["sections"], "experience": experience}
+        refused = await client.post(
+            "/resumes/synthesize/save", json={**save, "sections": sections, "line_edits": edits}
+        )
+        assert refused.status_code == 400
+
+    saved = await client.post("/resumes/synthesize/save", json=save)
+    assert saved.status_code == 201, saved.text
+    kept = (await client.get(f"/resumes/{saved.json()['resume']['id']}/parsed")).text
+    assert BETTER in kept and "Zanzibar" not in kept + str(preview)
+
+
+async def test_a_sample_is_not_evidence_for_a_draft(
+    client, complete_candidate, monkeypatch
+) -> None:
+    taken = f"{BETTER[:-1]} and costs by 60% on Kubernetes."
+    preview, _ = await _editorial(client, complete_candidate, monkeypatch, taken)
+    assert LINE in preview["sections"]["experience"]
+    assert "60%" not in str(preview["sections"]) + preview["html"]
+
+
+async def test_a_sample_too_long_is_refused_without_repeating_it(
+    client, complete_candidate
+) -> None:
+    body = {**complete_candidate, "job_description": POSTING, "editorial": True}
+    refused = await client.post(
+        "/resumes/synthesize", json={**body, "writing_sample": "Zanzibar " * 300}
+    )
+    assert refused.status_code in (400, 422) and "Zanzibar" not in refused.text
+
+
+async def test_with_the_mode_off_its_other_inputs_change_nothing(
+    client, complete_candidate, monkeypatch
+) -> None:
+    from apps.api.routers import resume_studio
+
+    def forbidden() -> None:
+        raise AssertionError("the mode is off")
+
+    monkeypatch.setattr(resume_studio.llm_router, "tailor_resume", forbidden)
+    await _save_evidence(client, complete_candidate["profile_id"])
+    body = {**complete_candidate, "job_description": POSTING}
+    plain = await client.post("/resumes/synthesize", json=body)
+    off = await client.post(
+        "/resumes/synthesize", json={**body, "editorial": False, "writing_sample": SAMPLE}
+    )
+    assert plain.status_code == 200 and plain.content == off.content

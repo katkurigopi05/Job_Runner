@@ -34,8 +34,10 @@ import {
   type Destination,
 } from "@/lib/studio-refresh";
 import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
+import { EDITORIAL_OFF, editorialEdits, editorialRequest } from "@/lib/studio-editorial";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
+import { EditorialOptions } from "./editorial-options";
 import { EvidenceEditor } from "./evidence-editor";
 import { PlanView } from "./plan-view";
 import { Readout } from "./readout";
@@ -137,6 +139,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [skippedCerts, setSkippedCerts] = useState<string[]>([]);
   const [pickedProjects, setPickedProjects] = useState<string[]>([]);
   const [useModel, setUseModel] = useState(false);
+  const [editorial, setEditorial] = useState(EDITORIAL_OFF);
   const [liveCode, setLiveCode] = useState(false);
   const [codeApprovals, setCodeApprovals] = useState<StudioCodeApproval[]>([]);
   const [liveProjects, setLiveProjects] = useState(true);
@@ -192,7 +195,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     setAge(savedAge(result.evidence_saved_at, Date.now()));
     setSections(result.sections);
     setOwnerEdits([]);
-    setLineEdits([]);
+    setLineEdits(editorialEdits(result));
     setDraftNumber((count) => count + 1);
     setCodeApprovals([]);
     save.reset();
@@ -268,6 +271,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     live_code: liveCode,
     model_provider: modelProvider,
     replace_source_projects: replaceProjects && !liveCode,
+    ...editorialRequest(editorial),
   };
   const wantedKey = requestKey(wanted);
   // Counted, so that a choice changed away and back still reads as changed.
@@ -508,7 +512,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               Each rewrite is checked against its own source; unsupported claims keep the original.
             </span>
           </label>
-          {useModel ? (
+          <EditorialOptions choice={editorial} onChange={setEditorial} />
+          {useModel || editorial.isOn ? (
             <WritingModel value={modelProvider} onChange={setModelProvider} />
           ) : null}
           <SendNotice

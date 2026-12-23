@@ -54,6 +54,8 @@ export interface Evidence {
   certifications: Certification[];
 }
 
+export type LockableSection = "experience" | "projects";
+
 export interface StudioRequest {
   candidate_id: string;
   profile_id: string | null;
@@ -68,6 +70,10 @@ export interface StudioRequest {
   live_code?: boolean;
   model_provider?: "configured" | "kaggle";
   replace_source_projects?: boolean;
+  /** These three are sent only with editorial mode on. */
+  editorial?: boolean;
+  writing_sample?: string;
+  locked_sections?: LockableSection[];
 }
 
 export interface StudioTarget {
@@ -80,7 +86,8 @@ export interface StudioBullet {
   ref: string;
   original: string;
   tailored: string;
-  status: "kept" | "rewritten" | "refused" | "provider failed" | "not asked";
+  /** `edited`: reworded by editorial mode, and saved as a line change. */
+  status: "kept" | "rewritten" | "edited" | "refused" | "provider failed" | "not asked";
   reason: string | null;
   targets: StudioTarget[];
 }

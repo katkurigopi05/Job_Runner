@@ -45,6 +45,7 @@ const STATUS_VARIANT: Record<
   kept: "default",
   "not asked": "default",
   rewritten: "go",
+  edited: "go",
   refused: "stop",
   "provider failed": "wait",
 };

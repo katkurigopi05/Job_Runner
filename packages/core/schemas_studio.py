@@ -21,6 +21,8 @@ RoleTrackName = Literal["swe", "fullstack", "data_ml", "ai_agentic", "cloud_devo
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Bullet = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+#: The sections the owner can keep a model away from.
+LockableSection = Literal["experience", "projects"]
 Line = Annotated[str, StringConstraints(max_length=600)]
 Optional40 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None
 
@@ -99,6 +101,16 @@ class StudioRequest(BaseModel):
     live_code: bool = False
     model_provider: Literal["configured", "kaggle"] = "configured"
     replace_source_projects: bool = False
+    #: Also reword up to eight bullets for clarity and impact, missing keyword or
+    #: not. They go to the same provider, one at a time, without the posting.
+    editorial: bool = False
+    #: The owner's own prose, for `editorial` to match in style. It proves
+    #: nothing, and is never stored, logged or shown in a repr.
+    writing_sample: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2_000)] = (
+        Field(default="", repr=False)
+    )
+    #: No line of these is sent to a model.
+    locked_sections: list[LockableSection] = Field(default_factory=list, max_length=2)
 
 
 class StudioTarget(BaseModel):

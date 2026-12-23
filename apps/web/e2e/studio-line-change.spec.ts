@@ -223,3 +223,41 @@ test("an answer for a line typed over meanwhile is dropped, and a typed line has
   await expect(page.getByText("Saved as v2.")).toBeVisible();
   expect(saved[0]).toMatchObject({ line_edits: [], owner_edits: [TYPED] });
 });
+
+test("editorial mode is off until it is ticked, and its lines save as line changes", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  const { saved } = await studio(page, scripted());
+  await page.route("**/api/resumes/synthesize", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    sent.push(body);
+    const draft = await (await route.fetch()).json();
+    const isOn = body.editorial === true;
+    const text = isOn ? BETTER : LINE;
+    await route.fulfill({ json: {
+      ...draft, tailored_by: isOn ? "kaggle" : null, calls: isOn ? 1 : 0,
+      sections: { experience: [text] },
+      lines: { experience: [{ text, origin: isOn ? "rewrite" : "resume", label: "", original: isOn ? LINE : null, line_id: "experience:1" }] },
+      bullets: isOn ? [{ ref: "experience:1", original: LINE, tailored: BETTER, status: "edited", reason: null, targets: [] }] : [],
+    } });
+  });
+  const mode = page.getByRole("checkbox", { name: /Improve wording even when no keyword is missing/ });
+  await expect(mode).not.toBeChecked();
+  await page.getByRole("button", { name: /Synthesize draft/ }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  for (const key of ["editorial", "writing_sample", "locked_sections"]) expect(sent[0]).not.toHaveProperty(key);
+  await expect(page.getByLabel(/A sample of your writing/)).toHaveCount(0);
+
+  await mode.focus();
+  await page.keyboard.press("Space");
+  await page.getByLabel(/A sample of your writing/).fill("Plain and short.");
+  await expect(page.getByLabel(/A sample of your writing/)).toHaveAccessibleDescription(/sent to the writing model you choose/);
+  await page.getByRole("group", { name: "Never send these to a model" }).getByRole("checkbox", { name: "Projects" }).check();
+  await expect(page.getByText(/Up to 8 résumé bullets to reword.*writing sample/)).toBeVisible();
+  await page.getByRole("button", { name: /Synthesize draft/ }).click();
+  await expect(open(page, BETTER)).toBeVisible();
+  expect(sent.at(-1)).toMatchObject({ editorial: true, writing_sample: "Plain and short.", locked_sections: ["projects"], use_model: false });
+  await page.getByRole("button", { name: "Save as a new version" }).click();
+  await expect(page.getByText("Saved as v2.")).toBeVisible();
+  expect(saved[0]).toMatchObject({ line_edits: [{ line_id: "experience:1", original: LINE, tailored: BETTER }], rewrites: [], owner_edits: [] });
+  expect(JSON.stringify(saved[0])).not.toContain("Plain and short.");
+});
