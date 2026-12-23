@@ -24,6 +24,7 @@ from packages.core.enums import ErrorCode
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeOut
 from packages.core.schemas_studio import (
+    EvidenceState,
     StudioPreview,
     StudioRequest,
     StudioSave,
@@ -75,7 +76,9 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
     """A draft for one pasted posting. Writes nothing.
 
     With `use_model` the bullets that can gain a term go to the provider set
-    for tailoring, which the audit trail records (CLAUDE.md §2.8).
+    for tailoring, and so do the posting and the descriptions of the chosen
+    public projects that are not forks. The audit trail records it (CLAUDE.md
+    §2.8).
     """
     try:
         profile = await resolve_profile(session, body.candidate_id, body.profile_id)
@@ -91,11 +94,13 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         certification_ids=body.selected_certification_ids,
     )
     track = RoleTrack(body.role_track)
-    projects = await candidate_projects(session, body.candidate_id)
+    saved_projects = await candidate_projects(session, body.candidate_id)
+    projects = saved_projects
+    evidence_state: EvidenceState = "saved"
     notice = "Imported GitHub metadata; live checking was not requested."
     if body.live_projects and not body.live_code:
         try:
-            projects, notice = await refresh_projects(projects)
+            projects, notice, evidence_state = await refresh_projects(saved_projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     provider = None
@@ -148,6 +153,13 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
     )
     preview = preview_of(draft, base_row, track)
     preview.project_evidence = notice
+    preview.evidence_state = evidence_state
+    if evidence_state == "saved":
+        chosen = {project.id for project in draft.projects}
+        preview.evidence_saved_at = min(
+            (project.synced_at for project in saved_projects if project.id in chosen),
+            default=None,
+        )
     return preview
 
 
@@ -205,7 +217,7 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     projects = await _printable(session, body.candidate_id, body.selected_project_ids)
     if body.live_projects and not body.live_code and projects:
         try:
-            checked, _ = await refresh_projects(projects)
+            checked, _, _ = await refresh_projects(projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
         by_id = {project.id: project for project in checked}

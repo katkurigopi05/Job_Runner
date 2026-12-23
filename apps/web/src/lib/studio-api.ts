@@ -189,6 +189,10 @@ export interface StudioPreview {
   tailored_by: string | null;
   calls: number;
   project_evidence: string;
+  /** What the live project check reached. Null for live code: see `code_review`. */
+  evidence_state?: "saved" | "checked" | "partial" | "unchecked" | null;
+  /** When the oldest chosen project was last synced; null for a live draft. */
+  evidence_saved_at?: string | null;
   code_review?: StudioCodeReview | null;
 }
 
@@ -224,9 +228,10 @@ export const studioApi = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  synthesize: (body: StudioRequest) =>
+  synthesize: (body: StudioRequest, signal?: AbortSignal) =>
     request<StudioPreview>("/resumes/synthesize", {
       method: "POST",
+      signal,
       body: JSON.stringify(body),
     }),
   save: (body: StudioSave) =>

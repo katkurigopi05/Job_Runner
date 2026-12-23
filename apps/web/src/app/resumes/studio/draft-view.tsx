@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Pencil, Undo2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { StudioBullet, StudioLine, StudioPreview } from "@/lib/studio-api";
@@ -40,12 +40,15 @@ type DraftViewProps = {
   sections: Record<string, string[]>;
   ownerEdits: string[];
   onChange: (sections: Record<string, string[]>, ownerEdits: string[]) => void;
+  /** Called with 1 when a line editor opens, and -1 when it closes or goes away. */
+  onEditorCount: (change: 1 | -1) => void;
 };
 
 function EditableLine({
   text,
   origin,
   original,
+  onEditorCount,
   onSave,
   onRemove,
   onRestore,
@@ -53,11 +56,18 @@ function EditableLine({
   text: string;
   origin: Origin;
   original: string | null;
+  onEditorCount: DraftViewProps["onEditorCount"];
   onSave: (text: string) => void;
   onRemove: () => void;
   onRestore: (() => void) | null;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const isOpen = draft !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    onEditorCount(1);
+    return () => onEditorCount(-1);
+  }, [isOpen, onEditorCount]);
   if (draft !== null) {
     return (
       <li className="flex items-start gap-2 py-1.5">
@@ -142,6 +152,7 @@ export function DraftView({
   sections,
   ownerEdits,
   onChange,
+  onEditorCount,
 }: DraftViewProps) {
   const known = new Map<string, StudioLine>();
   for (const lines of Object.values(preview.lines)) {
@@ -195,6 +206,7 @@ export function DraftView({
                       ? () => replaceLine(section, index, line.original ?? "")
                       : null
                   }
+                  onEditorCount={onEditorCount}
                   onSave={(next) => replaceLine(section, index, next)}
                   onRemove={() => replaceLine(section, index, "")}
                 />
