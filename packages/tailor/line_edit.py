@@ -10,7 +10,7 @@ quoted text and reaches no check.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 
@@ -104,6 +104,34 @@ def find_line(
     if rewrite is not None and not vet(original, shown, corpus, section=section)[0]:
         raise StaleLine("Your résumé no longer backs this line. Generate a new preview.")
     return DraftLine(section, original, shown, corpus.locate(original, section=section))
+
+
+def safe_edits(
+    resume: ParsedResume,
+    corpus: SourceCorpus,
+    job_description: str,
+    edits: Iterable[tuple[str, str, str]],
+) -> frozenset[tuple[str, str]]:
+    """The section and `line_key` of each accepted change that may be saved.
+
+    Each edit is a line's id, the owner's own line and the accepted wording.
+    They come back from the browser, so each is judged by the checks `propose`
+    used, and one that fails is left out.
+    """
+    terms = analyze(job_description, corpus)
+    enforced = guard_enforced()
+    safe = set()
+    for line_id, original, tailored in edits:
+        try:
+            ask = LineAsk(line_id=line_id, current=original, action="custom")
+            line = find_line(resume, corpus, ask)
+        except (StaleLine, LockedLine):
+            continue
+        off_limits = tuple(scoped_terms(terms, corpus, line.scope).missing)
+        candidate = " ".join(tailored.split())
+        if _judge(candidate, line, corpus, off_limits, enforced).refusal in (None, _SAME):
+            safe.add((line.section, line_key(candidate)))
+    return frozenset(safe)
 
 
 async def propose(

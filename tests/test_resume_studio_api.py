@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import io
 import uuid
+from unittest.mock import AsyncMock
 
+import pytest
 from docx import Document
 from pypdf import PdfReader
 from sqlalchemy import func, select
 
-from packages.core.models import Project
+from packages.core.models import Project, Resume
 from packages.core.models_skill_links import ResumeSkill
 from packages.github.client import GitHubClient
+from packages.github.code_search import SearchResult
 from packages.matching.skill_links import link_projects
 
 INTERNSHIP = {
@@ -635,8 +638,6 @@ async def test_a_repository_read_only_in_part_is_not_called_checked(
 async def test_a_live_code_check_that_reached_nothing_is_not_called_checked(
     client, complete_candidate, monkeypatch
 ) -> None:
-    from packages.github.code_search import SearchResult
-
     async def nothing(_text, _projects):
         return SearchResult(limitations=["GitHub could not be reached."])
 
@@ -759,3 +760,90 @@ async def test_a_locked_line_is_refused_without_a_call(
         client, complete_candidate, monkeypatch, locked="certifications"
     )
     assert response.status_code == 400 and calls == []
+
+
+BETTER = "Built a telemetry pipeline that reduced report time by 40%."
+#: The confirmed internship backs one of these postings' skills and not the other's.
+POSTINGS = {"targets": POSTING, "no targets": "Requirements:\nTerraform and Ansible.\n"}
+
+
+async def _line_draft(client, ids: dict, monkeypatch, *, live: bool, posting: str) -> dict:  # noqa: ANN001
+    """The save of a previewed draft whose internship bullet a scripted model changed."""
+    from apps.api.routers import resume_studio
+
+    await _save_evidence(client, ids["profile_id"])
+    monkeypatch.setattr(resume_studio, "retrieve_evidence", AsyncMock(return_value=SearchResult()))
+    asked = {**ids, "job_description": posting, "live_code": live}
+    preview = (await client.post("/resumes/synthesize", json=asked)).json()
+    line = next(row for row in preview["lines"]["experience"] if row["text"] == LINE)
+
+    class Model:
+        name = "scripted"
+
+        async def complete(self, *_prompt: str, **_options: object) -> str:
+            return BETTER
+
+    monkeypatch.setattr(resume_studio.llm_router, "tailor_resume", Model)
+    ask = {"line_id": line["line_id"], "current": LINE, "action": "clearer"}
+    asked = {**asked, "base_resume_id": preview["base_resume_id"]}
+    found = await client.post("/resumes/synthesize/line", json={**asked, "ask": ask})
+    assert found.json()["proposed"] == BETTER, found.text
+    experience = [BETTER if text == LINE else text for text in preview["sections"]["experience"]]
+    return {
+        **asked,
+        "contact": preview["contact"],
+        "sections": {**preview["sections"], "experience": experience},
+        "line_edits": [{"line_id": line["line_id"], "original": LINE, "tailored": BETTER}],
+        "tailored_by": "scripted",
+    }
+
+
+@pytest.mark.parametrize("posting", POSTINGS.values(), ids=POSTINGS)
+@pytest.mark.parametrize("live", [False, True], ids=["saved evidence", "live code"])
+async def test_an_accepted_line_saves_and_an_altered_one_does_not(
+    client, complete_candidate, committing_sessionmaker, monkeypatch, live: bool, posting: str
+) -> None:
+    save = await _line_draft(client, complete_candidate, monkeypatch, live=live, posting=posting)
+    before = await _resumes(client, complete_candidate["candidate_id"])
+    experience = save["sections"]["experience"]
+    [edit] = save["line_edits"]
+    for altered in (BETTER.replace("40%", "60%"), f"Used terraform. {BETTER}", "Led 40 teams."):
+        sections = {
+            **save["sections"],
+            "experience": [altered if text == BETTER else text for text in experience],
+        }
+        # Altered in the draft alone, and in the edit sent beside it too.
+        for edits in ([edit], [{**edit, "tailored": altered}], []):
+            refused = await client.post(
+                "/resumes/synthesize/save", json={**save, "sections": sections, "line_edits": edits}
+            )
+            assert refused.status_code == 400, altered
+    unread = await client.post("/resumes/synthesize/save", json={**save, "job_description": None})
+    assert unread.status_code == 400
+    assert await _resumes(client, complete_candidate["candidate_id"]) == before
+
+    saved = await client.post("/resumes/synthesize/save", json=save)
+    assert saved.status_code == 201, saved.text
+    resume = saved.json()["resume"]
+    async with committing_sessionmaker() as session:
+        row = await session.get(Resume, uuid.UUID(resume["id"]))
+        assert row.tailored_by == "scripted"
+    parsed = (await client.get(f"/resumes/{resume['id']}/parsed")).json()["parsed"]
+    assert BETTER in parsed["sections"]["experience"]
+    assert LINE not in parsed["sections"]["experience"]
+
+
+async def test_only_a_bullet_that_describes_work_is_named_as_one_to_change(
+    client, complete_candidate
+) -> None:
+    await _save_evidence(client, complete_candidate["profile_id"])
+    body = {**complete_candidate, "job_description": POSTING}
+    preview = (await client.post("/resumes/synthesize", json=body)).json()
+    named = {
+        row["text"]: row["line_id"]
+        for rows in preview["lines"].values()
+        for row in rows
+        if row["line_id"]
+    }
+    assert LINE in named and all(i.startswith(("experience:", "projects:")) for i in named.values())
+    assert not any("Acme Robotics" in text for text in named)

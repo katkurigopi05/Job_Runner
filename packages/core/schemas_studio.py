@@ -124,6 +124,8 @@ class StudioLine(BaseModel):
     label: str = ""
     #: The line it replaced, for a rewrite.
     original: str | None = None
+    #: What `StudioLineRequest.ask` calls this line. None for one that may not be changed.
+    line_id: str | None = None
 
 
 class StudioTerm(BaseModel):
@@ -198,6 +200,12 @@ class StudioRewrite(BaseModel):
     tailored: Line
 
 
+class StudioLineEdit(StudioRewrite):
+    """A one-line change the owner accepted. Judged again before it is saved."""
+
+    line_id: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+
+
 class StudioLineRequest(BaseModel):
     """One line of a previewed draft to change, and what the draft was built from."""
 
@@ -210,6 +218,8 @@ class StudioLineRequest(BaseModel):
     selected_certification_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
     include_internships: bool = True
     model_provider: Literal["configured", "kaggle"] = "configured"
+    #: The draft was made from live code, where no linked repository backs a line.
+    live_code: bool = False
     ask: LineAsk
     #: The rewrite the draft shows in place of this line, if it shows one.
     rewrite: StudioRewrite | None = None
@@ -248,6 +258,8 @@ class StudioSave(BaseModel):
     sections: dict[str, list[Line]]
     #: The rewrites the preview returned. Each is judged again before saving.
     rewrites: list[StudioRewrite] = Field(default_factory=list, max_length=100)
+    #: One-line changes the owner accepted. They need the `job_description`.
+    line_edits: list[StudioLineEdit] = Field(default_factory=list, max_length=100)
     #: Lines the owner typed on the studio screen. Theirs, so not judged.
     owner_edits: list[Line] = Field(default_factory=list, max_length=200)
     tailored_by: Annotated[str, StringConstraints(max_length=120)] | None = None

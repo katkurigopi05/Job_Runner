@@ -24,6 +24,7 @@ from packages.core.schemas_studio import (
 from packages.github.code_search import SearchResult
 from packages.llm.provider import LLMProvider
 from packages.tailor.ats import AtsReport
+from packages.tailor.bullets import rewritable_indices, tailorable_sections
 from packages.tailor.code_evidence import review_evidence
 from packages.tailor.document_plan import build_plan
 from packages.tailor.guard import line_key
@@ -45,19 +46,36 @@ def _ats(report: AtsReport) -> StudioAts:
     )
 
 
+def _changeable(resume: ParsedResume) -> dict[tuple[str, str], list[str]]:
+    """Each line `line_edit.find_line` accepts, by section and wording, with its ids in order."""
+    ids: dict[tuple[str, str], list[str]] = {}
+    for section in tailorable_sections(resume):
+        lines = resume.section(section)
+        for index in rewritable_indices(lines):
+            ids.setdefault((section, line_key(lines[index])), []).append(f"{section}:{index}")
+    return ids
+
+
 def _lines(draft: Draft) -> dict[str, list[StudioLine]]:
     """Every draft line with where it came from. A rewrite names the line it replaced."""
     rewritten = {line_key(b.tailored): b.original for b in draft.bullets if b.status == "rewritten"}
+    changeable = _changeable(draft.source.resume)
     out: dict[str, list[StudioLine]] = {}
     for section, lines in draft.resume.sections.items():
         rows = []
         for text in lines:
             original = rewritten.get(line_key(text))
+            ids = changeable.get((section, line_key(original or text)))
+            line_id = ids.pop(0) if ids else None
             if original is not None:
-                rows.append(StudioLine(text=text, origin="rewrite", original=original))
+                rows.append(
+                    StudioLine(text=text, origin="rewrite", original=original, line_id=line_id)
+                )
                 continue
             origin = draft.source.origin_of(text)
-            rows.append(StudioLine(text=text, origin=origin.kind, label=origin.label))
+            rows.append(
+                StudioLine(text=text, origin=origin.kind, label=origin.label, line_id=line_id)
+            )
         out[section] = rows
     return out
 

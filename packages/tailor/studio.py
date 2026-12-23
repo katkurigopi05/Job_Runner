@@ -445,6 +445,8 @@ def saved_lines_check(
     owner_edits: Sequence[str] = (),
     linked: Mapping[str, str] | None = None,
     live_posting: str | None = None,
+    line_edits: Sequence[tuple[str, str, str]] = (),
+    posting: str = "",
 ) -> list[str]:
     """Lines of a draft about to be saved that nothing backs. Empty means it may be saved.
 
@@ -452,7 +454,14 @@ def saved_lines_check(
     `rewrite.vet` again here, or one the owner typed. The draft comes back
     from the browser, so a rewrite is judged again rather than trusted, and a
     line that is none of the three is refused rather than saved.
+
+    `line_edits` are one-line changes the owner accepted, judged for `posting`
+    by `line_edit.safe_edits` whether or not the draft came from live code:
+    the owner may change a line the posting has no target on.
     """
+    # Local import: `line_edit` reads `document_plan`, which reads this module.
+    from packages.tailor.line_edit import safe_edits
+
     corpus = SourceCorpus.from_resume(
         source.resume, linked=linked, verified=source.verified, kinds=source.kinds
     )
@@ -485,9 +494,11 @@ def saved_lines_check(
             if line_key(original) in source_keys and vet(original, tailored, corpus)[0]
         ]
 
+    edited = safe_edits(source.resume, corpus, posting, line_edits) if line_edits else frozenset()
+
     def backed(section: str, line: str) -> bool:
         key = line_key(line)
-        if not key or key in authored:
+        if not key or key in authored or (section, key) in edited:
             return True
         local = source_by_section.get(section, set()) if live_posting is not None else source_keys
         if key in local or any(

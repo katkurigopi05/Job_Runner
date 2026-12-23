@@ -13,7 +13,7 @@ from packages.llm.provider import LLMError, StubProvider
 from packages.llm.quota import QuotaExceeded
 from packages.llm.router import FallbackProvider
 from packages.tailor.guard import SourceCorpus
-from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
+from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose, safe_edits
 from packages.tailor.parse import ParsedResume
 from packages.tailor.plan_contract import LineAsk, LineProposal
 
@@ -248,3 +248,40 @@ def test_the_same_words_back_are_no_change() -> None:
     same: Sequence[str] = (LINE, LINE + ".")
     found = run(Scripted(*same))
     assert found.proposed is None and "same" in found.reason
+
+
+EDIT = ("experience:1", LINE, REPHRASED)
+
+
+def saved(*edits: tuple[str, str, str], linked: dict[str, str] | None = None) -> frozenset:
+    return safe_edits(RESUME, SourceCorpus.from_resume(RESUME, linked=linked), POSTING, edits)
+
+
+def test_an_accepted_proposal_is_safe_to_save_in_its_own_section_only() -> None:
+    assert saved(EDIT) == {("experience", REPHRASED.casefold())}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        ("experience:1", LINE, WITH_KAFKA),
+        ("experience:1", LINE, f"{LINE} and terraform"),
+        ("experience:1", LINE, "Cut deployment time by 60% with Python scripts"),
+        ("experience:1", LINE, "Cut deployment time with Python scripts"),
+        ("experience:1", OTHER, REPHRASED),
+        ("experience:2", LINE, REPHRASED),
+        ("experience:0", EMPLOYER, EMPLOYER.replace("Platform", "Principal")),
+        ("skills:0", "Languages: Python, SQL", "Languages: Python, SQL, Go"),
+        ("experience:99", LINE, REPHRASED),
+        ("nonsense", LINE, REPHRASED),
+    ],
+)
+def test_an_altered_or_misplaced_edit_is_not_safe_to_save(edit: tuple[str, str, str]) -> None:
+    assert saved(edit) == frozenset()
+    assert saved(edit, EDIT) == saved(EDIT)
+
+
+def test_what_a_linked_repository_backs_is_safe_only_where_it_is_linked() -> None:
+    better = "Built a Kafka consumer in Terraform that replays parcel scans for local testing."
+    edit = ("projects:1", KAFKA_LINE, better)
+    assert saved(edit, linked={PROJECT: "Terraform"}) and not saved(edit)

@@ -15,6 +15,7 @@ import {
   ROLE_TRACKS,
   studioApi,
   type Evidence,
+  type LineEdit,
   type RoleTrack,
   type StudioPreview,
   type StudioCodeApproval,
@@ -32,6 +33,7 @@ import {
   wantsLive,
   type Destination,
 } from "@/lib/studio-refresh";
+import { editsToSave, goesTo as lineGoesTo, lineRequest, shownEdits } from "@/lib/studio-line";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EvidenceEditor } from "./evidence-editor";
@@ -143,6 +145,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [preview, setPreview] = useState<StudioPreview | null>(null);
   const [sections, setSections] = useState<Record<string, string[]>>({});
   const [ownerEdits, setOwnerEdits] = useState<string[]>([]);
+  const [lineEdits, setLineEdits] = useState<LineEdit[]>([]);
+  const [draftNumber, setDraftNumber] = useState(0);
   const [adopt, setAdopt] = useState(false);
   const [age, setAge] = useState<string | null>(null);
   const [offer, setOffer] = useState<Answer | null>(null);
@@ -183,6 +187,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     setAge(savedAge(result.evidence_saved_at, Date.now()));
     setSections(result.sections);
     setOwnerEdits([]);
+    setLineEdits([]);
+    setDraftNumber((count) => count + 1);
     setCodeApprovals([]);
     save.reset();
     setOffer(null);
@@ -195,6 +201,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     },
     mutationFn: () => {
       if (!preview || !asked) throw new Error("Synthesize a draft first.");
+      const changed = editsToSave(lineEdits, sections);
+      const lineModel = shownEdits(lineEdits, sections).at(-1)?.answered_by ?? null;
       return studioApi.save({
         candidate_id: candidateId,
         profile_id: profileId || null,
@@ -207,7 +215,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         live_projects: asked.live_projects,
         live_code: asked.live_code,
         code_approvals: codeApprovals,
-        job_description: asked.live_code ? asked.job_description : undefined,
+        job_description:
+          asked.live_code || changed.length > 0 ? asked.job_description : undefined,
         project_rewrites: preview.projects.filter((p) => p.chosen && !asked.live_code).map((p) => ({
           project_id: p.id,
           original: p.original_description,
@@ -219,8 +228,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         rewrites: preview.bullets
           .filter((b) => b.status === "rewritten")
           .map((b) => ({ original: b.original, tailored: b.tailored })),
+        line_edits: changed,
         owner_edits: ownerEdits,
-        tailored_by: preview.tailored_by,
+        tailored_by: preview.tailored_by ?? lineModel,
         adopt: adopt && Boolean(profileId),
       });
     },
@@ -570,6 +580,21 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 touch();
                 setSections(next);
                 setOwnerEdits(edits);
+              }}
+              lineEdits={lineEdits}
+              onTake={(next, edits) => {
+                touch();
+                setSections(next);
+                setLineEdits(edits);
+              }}
+              draftNumber={draftNumber}
+              lineGoesTo={lineGoesTo(modelProvider)}
+              askForLine={(line, wish, signal) => {
+                if (!asked) throw new Error("Synthesize a draft first.");
+                return studioApi.changeLine(
+                  lineRequest(asked, preview.base_resume_id, modelProvider, line, wish),
+                  signal,
+                );
               }}
             />
             <Readout preview={preview} />

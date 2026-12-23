@@ -90,6 +90,44 @@ export interface StudioLine {
   origin: "resume" | "internship" | "certification" | "rewrite";
   label: string;
   original: string | null;
+  /** What to call this line when asking to change it. Null when it may not be. */
+  line_id?: string | null;
+}
+
+export type LineAction = "clearer" | "shorter" | "stronger" | "add_term" | "custom";
+
+export interface LineRequest {
+  candidate_id: string;
+  profile_id: string | null;
+  base_resume_id: string;
+  job_description: string;
+  selected_certification_ids: string[] | null;
+  include_internships: boolean;
+  live_code: boolean;
+  model_provider: "configured" | "kaggle";
+  ask: { line_id: string; current: string; action: LineAction; instruction: string };
+  rewrite: { original: string; tailored: string } | null;
+}
+
+/** One proposed line. `proposed` is null when no safe change was found. */
+export interface LineProposal {
+  line_id: string;
+  original: string;
+  current: string;
+  proposed: string | null;
+  reason: string;
+  sources: StudioSource[];
+  unsupported: string[];
+  /** Every provider the line went to, in order. */
+  sent_to: string[];
+}
+
+/** A proposal the owner took. */
+export interface LineEdit {
+  line_id: string;
+  original: string;
+  tailored: string;
+  answered_by: string | null;
 }
 
 export interface StudioAts {
@@ -170,15 +208,17 @@ export interface StudioCodeReview {
   }[];
 }
 
+export interface StudioSource {
+  kind: "resume_entry" | "shared_section" | "project_metadata" | "repo_evidence";
+  ref: string;
+  excerpt: string;
+}
+
 export interface StudioPlanNeed {
   term: string;
   required: boolean;
   status: string;
-  sources: {
-    kind: "resume_entry" | "shared_section" | "project_metadata" | "repo_evidence";
-    ref: string;
-    excerpt: string;
-  }[];
+  sources: StudioSource[];
   /** The other choices when the posting takes any one of several. */
   or_any: string[];
 }
@@ -236,6 +276,8 @@ export interface StudioSave {
   contact: StudioContact;
   sections: Record<string, string[]>;
   rewrites: { original: string; tailored: string }[];
+  /** One-line changes the owner took. The API judges each again. */
+  line_edits?: { line_id: string; original: string; tailored: string }[];
   owner_edits: string[];
   tailored_by: string | null;
   adopt: boolean;
@@ -254,6 +296,12 @@ export const studioApi = {
     }),
   synthesize: (body: StudioRequest, signal?: AbortSignal) =>
     request<StudioPreview>("/resumes/synthesize", {
+      method: "POST",
+      signal,
+      body: JSON.stringify(body),
+    }),
+  changeLine: (body: LineRequest, signal?: AbortSignal) =>
+    request<LineProposal>("/resumes/synthesize/line", {
       method: "POST",
       signal,
       body: JSON.stringify(body),

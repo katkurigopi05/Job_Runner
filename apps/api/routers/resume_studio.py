@@ -208,7 +208,7 @@ async def change_line(body: StudioLineRequest, session: SessionDep) -> LinePropo
             include_internships=body.include_internships,
             certification_ids=body.selected_certification_ids,
         )
-        linked = await linked_evidence(session, body.candidate_id)
+        linked = None if body.live_code else await linked_evidence(session, body.candidate_id)
     corpus = SourceCorpus.from_resume(
         source.resume, linked=linked, verified=source.verified, kinds=source.kinds
     )
@@ -302,6 +302,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         body.live_code and (body.code_approvals or body.rewrites) and not body.job_description
     ):
         raise ApiError(ErrorCode.INVALID_REQUEST, "Generate a live GitHub code evidence preview.")
+    if body.line_edits and not body.job_description:
+        raise ApiError(ErrorCode.INVALID_REQUEST, "A changed line needs the job it was made for.")
     by_id = {project.id: project for project in projects}
     rewritten_ids = [item.project_id for item in body.project_rewrites]
     if len(set(rewritten_ids)) != len(rewritten_ids) or not set(rewritten_ids) <= set(by_id):
@@ -330,6 +332,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
             owner_edits=body.owner_edits,
             linked=linked,
             live_posting=(body.job_description or "") if body.live_code else None,
+            line_edits=[(e.line_id, e.original, e.tailored) for e in body.line_edits],
+            posting=body.job_description or "",
         )
     if refused:
         quoted = "; ".join(f"“{line[:120]}”" for line in refused[:QUOTED_REFUSALS])
@@ -497,7 +501,9 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         storage_ref=key,
         parsed_json=stored,
         is_default=False,
-        tailored_by=body.tailored_by if body.rewrites or body.project_rewrites else None,
+        tailored_by=(
+            body.tailored_by if body.rewrites or body.project_rewrites or body.line_edits else None
+        ),
     )
     session.add(resume)
     await session.flush()

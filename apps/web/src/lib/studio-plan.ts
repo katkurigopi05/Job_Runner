@@ -1,6 +1,6 @@
-import type { StudioPlan, StudioPlanNeed } from "./studio-api";
+import type { StudioPlan, StudioPlanNeed, StudioSource } from "./studio-api";
 
-function place(source: StudioPlanNeed["sources"][number]): string {
+export function place(source: StudioSource): string {
   if (source.kind === "project_metadata" || source.kind === "repo_evidence") {
     return `the GitHub project ${source.ref}`;
   }
