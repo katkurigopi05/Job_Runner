@@ -206,7 +206,25 @@ standardizing test tested validate validated validating
 # phrase. Removing either from the checked set would cost a real check to buy
 # a cosmetic one.
 
-_COMMON_WORDS: frozenset[str] = frozenset(_COMMON_WORDS_TEXT.split())
+#: Plain verbs a line may open with. Only the capital made "Fixed" a name.
+#: Whether the work was done is `actions.new_actions`'s question. Verbs that
+#: claim rank ("supervised", "founded", "hired") stay out, and stay checked.
+_OPENING_VERBS_TEXT = """
+accelerated analysed analyzed archived assembled assessed audited authored
+began benchmarked boosted captured changed checked cleaned cleared collected
+combined compared connected constructed converted corrected debugged deleted
+documented drafted edited encrypted enhanced erased evaluated examined
+exercised explored extended extracted fixed gathered hardened ingested
+inspected investigated linked loaded logged lowered measured modified
+monitored moved normalised normalized observed optimised parsed ported
+prepared presented profiled programmed protected purged rebuilt recorded
+refined removed repaired reported researched resolved revised saved scheduled
+scraped shortened simplified started stored streamlined studied tracked
+transferred transformed tuned tutored updated upgraded validated verified
+watched wrote
+"""
+
+_COMMON_WORDS: frozenset[str] = frozenset(f"{_COMMON_WORDS_TEXT} {_OPENING_VERBS_TEXT}".split())
 
 
 class EntityKind(StrEnum):

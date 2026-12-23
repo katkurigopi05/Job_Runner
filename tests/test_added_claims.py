@@ -376,6 +376,49 @@ def test_what_the_second_review_found_honest_is_kept(original: str, candidate: s
     assert not enlarges(original, candidate)
 
 
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        (
+            "The batch process could retry failed uploads.",
+            "The batch process retried failed uploads.",
+        ),
+        ("Wrote a tool that can export 4 reports.", "Wrote a tool that exports 4 reports."),
+        ("Built a queue able to hold 90 jobs.", "Built a queue holding 90 jobs."),
+    ],
+)
+def test_what_could_be_done_is_not_said_to_be_done(original: str, candidate: str) -> None:
+    assert enlarges(original, candidate)
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        ("Repaired a barcode scanner.", "Fixed a barcode scanner."),
+        (
+            "Removed duplicate records after each import.",
+            "Deleted duplicate records after every import.",
+        ),
+        ("Revised the invoice form after the pilot.", "Updated the invoice form after the pilot."),
+        ("Started weekly reviews of delays.", "Began weekly reviews of delays."),
+        ("Tested shipment labels every Friday.", "Tested shipment labels each Friday."),
+    ],
+)
+def test_an_honest_opening_verb_is_not_read_as_a_name(original: str, candidate: str) -> None:
+    corpus = SourceCorpus.from_texts(f"Experience\n- {original}")
+
+    accepted, reason, _ = vet(original, candidate, corpus, fabrication_guard=True)
+
+    assert accepted, reason
+
+
+@pytest.mark.parametrize("opening", ["Deployed", "Migrated", "Archived", "Logged"])
+def test_a_new_opening_verb_is_still_judged(opening: str) -> None:
+    line = "Tested the invoice form after the pilot."
+
+    assert enlarges(line, line.replace("Tested", opening))
+
+
 def test_a_long_line_is_read_quickly() -> None:
     """A model's answer is not trusted to be short. The slow part grew with its square."""
     long = "I did " + "not archive " * 2_000
