@@ -36,8 +36,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en" suppressHydrationWarning className={`${interfaceFont.variable} ${titleFont.variable} ${valueFont.variable}`}>
       <body className="transition-colors">
         <ReleaseWindowName />
-        {/* The Desk keeps its nested provider so a fresh page read remains its
-            fallback when the stream is disconnected. The API shares one watcher. */}
         <QueryProvider>
           <StatusStreamProvider initial={counts}>
             <DashboardShell initial={counts} countsKnown={applications !== null}
