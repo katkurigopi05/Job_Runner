@@ -150,6 +150,26 @@ for (const [what, change] of [
   });
 }
 
+test("a newer version is not called the base because the one before it is", async ({ page }) => {
+  await studio(page, { holdSaved: false });
+  let version = 1;
+  await page.route("**/api/resumes/synthesize/save", async (route) => {
+    const answer = await (await route.fetch()).json();
+    version += 1;
+    await route.fulfill({ json: { ...answer, resume: { ...answer.resume, id: `00000000-0000-4000-8000-00000000009${version}`, version } } });
+  });
+  await page.route("**/api/resumes/*/set-base?**", (route) => route.fulfill({ json: {} }));
+  await page.getByRole("checkbox", { name: /Check current public GitHub projects/ }).uncheck();
+  await start(page);
+  const save = page.getByRole("button", { name: "Save as a new version" });
+  const make = page.getByRole("button", { name: "Make it the profile's base" });
+  await save.click();
+  await make.click();
+  await expect(page.getByRole("button", { name: "Now the profile's base" })).toBeDisabled();
+  await save.click();
+  await expect(make).toBeEnabled();
+});
+
 test("cancel and a failed check both keep the saved draft, never marked checked", async ({ page }) => {
   const { release } = await studio(page, { status: 400 });
   await start(page);
