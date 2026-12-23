@@ -19,13 +19,16 @@ from packages.core.models import (
     Candidate,
     Company,
     InboundMessage,
+    Match,
     Posting,
     Profile,
     Resume,
     User,
 )
 from packages.core.storage import get_storage
+from packages.export.decision import plan_sources, render_decision, strings
 from packages.export.files import MANIFEST, OPTIONAL, canonical_json, sha256, write_files
+from packages.export.fit import Finding, SavedMatch, posting_findings, short_fit_lines
 from packages.export.redaction import RedactedFields, is_saved_answer, pattern_for
 from packages.inbox.alias import AliasError, reply_address
 from packages.tailor.document_plan import build_plan
@@ -97,6 +100,8 @@ class JobFolder(_Frozen):
     status: str
     next_action: str
     plan: DocumentPlan | None = Field(default=None, repr=False)
+    match: SavedMatch | None = None
+    findings: tuple[Finding, ...] = Field(default=(), repr=False)
     events: tuple[HistoryEvent, ...] = Field(default=(), repr=False)
     resume_versions: tuple[ResumeVersion, ...] = ()
     approved_resume: ApprovedResume | None = Field(default=None, repr=False)
@@ -104,56 +109,6 @@ class JobFolder(_Frozen):
 
     def write(self, path: Path, *, include_private: bool = False) -> Path:
         return write(self, path, include_private=include_private)
-
-
-def _strings(value: object) -> Iterable[str]:
-    if isinstance(value, str):
-        if value.strip():
-            yield value.strip()
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _strings(item)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _strings(item)
-    elif isinstance(value, (int, float)) and not isinstance(value, bool):
-        yield str(value)
-
-
-def _decision(
-    folder: JobFolder, redact: RedactedFields, sources: RedactedFields
-) -> tuple[str, dict[str, object]]:
-    plan = folder.plan
-    lines = ["# Decision", "", "## Next action", "", redact.text(folder.next_action)]
-    if plan is None:
-        lines += ["", "No decision plan is available."]
-        return "\n".join(lines) + "\n", {}
-    needs = []
-    for need in plan.top_needs:
-        priority = "required" if need.required else "preferred"
-        label = f"- {redact.text(need.term)} ({priority}, {need.status})"
-        if need.or_any:
-            label += " · alternatives: " + redact.text(", ".join(need.or_any))
-        needs.append(label)
-        needs.extend(
-            f"  - {redact.text(source.ref)}: {redact.text(source.excerpt)}"
-            for source in need.sources
-        )
-    sections = {
-        "Needs": needs,
-        "Gaps": [f"- {redact.text(gap)}" for gap in plan.gaps],
-        "Unknowns": [f"- {redact.text(unknown)}" for unknown in plan.unknowns],
-        "Concerns": [f"- {redact.text(concern)}" for concern in plan.concerns],
-        "Résumé lines": [f"- {redact.text(line.text)}" for line in plan.lead_with],
-    }
-    for heading, items in sections.items():
-        lines += ["", f"## {heading}", "", *(items or ["None recorded."])]
-    return "\n".join(lines) + "\n", {
-        "resume_id": str(plan.resume_id),
-        "needs": sources.json([need.model_dump(mode="json") for need in plan.top_needs]),
-        "resume_lines": sources.json([line.model_dump(mode="json") for line in plan.lead_with]),
-        "gaps_and_unknowns": "Comparison of the saved posting and the plan's source résumé",
-    }
 
 
 def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, bytes]:
@@ -171,7 +126,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
     title = job.text(folder.title)
     if folder.company:
         title += f" at {job.text(folder.company)}"
-    decision, plan_sources = _decision(folder, decisions, source_fields)
+    fit = "\n\n".join(short_fit_lines(folder.match, folder.findings, summary_fields))
     posting_date = folder.read_at.isoformat() if folder.read_at else "Unavailable"
     approved = folder.approved_resume
     history = {
@@ -193,15 +148,17 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
         "README.md": (
             f"# Summary\n\n{title}\n\n"
             f"Status: {summary_fields.text(folder.status)}\n\n"
-            f"Next action: {summary_fields.text(folder.next_action)}\n\n{approval}\n"
+            f"Next action: {summary_fields.text(folder.next_action)}\n\n{fit}\n\n{approval}\n"
         ).encode(),
         "job.md": (
             f"# {title}\n\nLink: {job.text(folder.url)}\n\n"
             f"Read: {posting_date}\n\n{job.text(folder.posting_text)}\n"
         ).encode(),
-        "decision.md": decision.encode(),
         "history.json": canonical_json(history),
     }
+    files["decision.md"] = render_decision(
+        folder, decisions, job_sha256=sha256(files["job.md"]), include_private=include_private
+    ).encode()
     if approved:
         files["resume.txt"] = resume.text(approved.text).encode()
         if approved.cover_letter is not None:
@@ -214,11 +171,11 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
         "application_id": str(folder.application_id) if folder.application_id else None,
         "posting_id": str(folder.posting_id) if folder.posting_id else None,
         "posting_url": source_fields.text(folder.url),
-        "decision": plan_sources,
+        "decision": plan_sources(folder.plan, source_fields),
         "origins": {
             "README.md": "Saved application and posting",
             "job.md": "Saved posting",
-            "decision.md": "Saved posting and source résumé",
+            "decision.md": "Saved posting, saved match and source résumé",
             "history.json": "Saved application, application events and résumé records",
             **{name: "Owner-approved submission packet" for name in files.keys() & OPTIONAL},
         },
@@ -365,15 +322,15 @@ def _private_details(
         email=candidate.email,
         phone=profile.phone,
         address=profile.location,
-        profile_links=tuple(_strings(profile.links_json)),
+        profile_links=tuple(strings(profile.links_json)),
         reply_alias=alias,
-        salary_answers=tuple(_strings(profile.salary_expectation)),
-        work_authorization_answers=tuple(_strings((profile.work_auth, profile.citizenship_status))),
+        salary_answers=tuple(strings(profile.salary_expectation)),
+        work_authorization_answers=tuple(strings((profile.work_auth, profile.citizenship_status))),
         recruiter_mail=tuple(
-            value for item in mail for value in _strings((item.from_addr, item.subject, item.body))
+            value for item in mail for value in strings((item.from_addr, item.subject, item.body))
         ),
         other_values=tuple(
-            _strings(
+            strings(
                 (
                     profile.answers_kv_json,
                     review.get("owner_answers"),
@@ -469,6 +426,8 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
         status=application.status,
         next_action=_next_action(application.status),
         plan=plan,
+        match=await _saved_match(session, profile, posting) if posting else None,
+        findings=posting_findings(posting) if posting else (),
         events=history,
         resume_versions=tuple(
             ResumeVersion(resume_id=resume.id, version=resume.version, created_at=resume.created_at)
@@ -479,6 +438,19 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
         private=_private_details(
             application, candidate, profile, account.email if account else None, mail, contacts
         ),
+    )
+
+
+async def _saved_match(
+    session: AsyncSession, profile: Profile, posting: Posting
+) -> SavedMatch | None:
+    match = await session.scalar(
+        select(Match).where(Match.profile_id == profile.id, Match.posting_id == posting.id)
+    )
+    if match is None:
+        return None
+    return SavedMatch.of(
+        match, posting_hash=posting.content_hash, threshold=profile.min_match_score
     )
 
 
