@@ -686,16 +686,8 @@ async def from_url(
     might be `acmecorp`, `acme-inc`, or `getacme` on Greenhouse, and only the
     page knows which.
     """
-    root = board_root(url)
-    if root:
-        return SiteReading(board=root)
-
-    # A link to one specific posting also names the board.
-    if detect_ats(url):
-        slug = slug_from_ats_url(url)
-        vendor = detect_ats(url)
-        if slug and vendor and SLUG_RE.match(slug):
-            return SiteReading(board=(vendor, slug))
+    if board := board_named_by(url):
+        return SiteReading(board=board)
 
     try:
         response = await fetcher.fetch(url)
@@ -927,6 +919,16 @@ async def resolve_one(
     """
     outcome, _ = await resolve_site(name, fetcher, url=url, vendors=vendors, guess=guess)
     return outcome
+
+
+def board_named_by(url: str) -> tuple[str, str] | None:
+    """`(vendor, slug)` when the URL alone says which board it is. Nothing is fetched."""
+    root = board_root(url)
+    if root:
+        return root
+    # A link to one specific posting also names the board.
+    vendor, slug = detect_ats(url), slug_from_ats_url(url)
+    return (vendor, slug) if vendor and slug and SLUG_RE.match(slug) else None
 
 
 async def resolve_site(

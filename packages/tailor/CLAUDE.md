@@ -1117,9 +1117,21 @@ no score showed.
   `tailor_bullet` now asks too: refused with the guard on, listed as
   unverified with it off. On that run's lines it refuses 31 of 35 ordinary
   changes and 30 of 78 editorial ones.
-- **A swap still passes, and a list cannot tell a stronger synonym.** "Study"
-  to "analyze" is one for one. It also costs some honest lines: "retry" to
-  "implement retry logic" is refused.
+- **A verb may be swapped only for one that means the same** (`actions.py`,
+  2026-12-23). "Deployed" for "Tested" was one for one, so the count passed
+  it. A repository's files back a tool and never that something was done:
+  "deployment manifests" had backed "deployed it". A verb in no group is not
+  judged, and neither is a swapped noun ("laboratory" to "research").
+- **Groups are narrow on purpose.** A second review (248) got "scheduled" to
+  "automated", "checked" to "audited" and "tuned" to "raised" through wider
+  ones. Two verbs may not trade what each was done to (`swapped_work`).
+- **A "not" is neither dropped nor added**, and "only" may not go. An "only"
+  that moves to another part of the line is not seen.
+- **"Data pipelines" is ETL only where the entry says it changes the data**
+  (`rewrite._TRANSFORMS`). The alias table alone cannot say so.
+- **It costs some honest lines.** "Retry" to "implement retry logic" is
+  refused, and so is a new opening verb `guard.check` reads as a name
+  ("Corrected" for "Fixed").
 - **A tool from Skills may still be worked in** (§2.1). `rewrite.vet` asks
   whether the résumé backs it.
 - **A linked repository's own words are not added claims.** The first version
