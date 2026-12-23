@@ -33,11 +33,11 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import structlog
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Company, Posting
-from packages.crawler import breezy, oracle, rippling, workday
+from packages.core.models import Company, Match, Posting
+from packages.crawler import breezy, oracle, paylocity, phenom, rippling, workday
 from packages.crawler.crawl import _store
 from packages.crawler.details import ReadDetail
 from packages.crawler.extract import ExtractedPosting
@@ -56,6 +56,8 @@ READERS: dict[str, tuple[DetailUrlFor, ReadDetail]] = {
     "rippling": (rippling.detail_url_for, rippling.read_detail),
     "breezy": (breezy.detail_url_for, breezy.read_detail),
     "oracle": (oracle.detail_url_for, oracle.read_detail),
+    "phenom": (phenom.detail_url_for, phenom.read_detail),
+    "paylocity": (paylocity.detail_url_for, paylocity.read_detail),
 }
 
 #: Hosts read at once. Each waits a minute between its own requests, so this
@@ -242,12 +244,14 @@ async def find_pending(
     ats: Iterable[str] = tuple(READERS),
     scope: ListingScope | None = None,
     locations: bool = False,
+    in_feed: bool = False,
 ) -> dict[str, list[Pending]]:
     """Open postings with no description, grouped by the host their pages are on.
 
     Newest first within a host, so a run that is stopped early has read the
     postings most likely to still be open. `scope` keeps only the listings it
-    accepts (`in_owner_area`).
+    accepts (`in_owner_area`). `in_feed` keeps only those the owner is shown: a
+    posting has a `Match` once it has passed the hard filters.
     """
     kinds = [kind for kind in ats if kind in READERS]
     missing: ColumnElement[bool] = Posting.description_raw.is_(None)
@@ -264,6 +268,7 @@ async def find_pending(
                 ),
             ),
         )
+    shown = Posting.id.in_(select(Match.posting_id)) if in_feed else true()
     rows = (
         await session.execute(
             select(
@@ -284,6 +289,7 @@ async def find_pending(
             .where(
                 Posting.closed_at.is_(None),
                 missing,
+                shown,
                 Posting.external_id.is_not(None),
                 Posting.ats_type.in_(kinds),
                 Company.slug.is_not(None),
@@ -467,6 +473,7 @@ async def backfill(
     pace: Pace | None = None,
     scope: ListingScope | None = None,
     locations: bool = False,
+    in_feed: bool = False,
 ) -> BackfillReport:
     """Fill every missing description on the given boards, hosts side by side.
 
@@ -478,7 +485,9 @@ async def backfill(
     nothing is written in their place, since an unknown stays NULL.
     """
     async with sessions() as session:
-        pending = await find_pending(session, ats=ats, scope=scope, locations=locations)
+        pending = await find_pending(
+            session, ats=ats, scope=scope, locations=locations, in_feed=in_feed
+        )
     semaphore = asyncio.Semaphore(max_hosts)
 
     async def one(host: str, items: list[Pending]) -> HostReport:

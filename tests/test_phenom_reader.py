@@ -282,6 +282,52 @@ def test_the_job_page_gives_the_text_and_changes_the_hash():
     assert result.content_hash != listing.content_hash
 
 
+def _script_filled_page(job: dict) -> str:
+    """A job page whose JobPosting block is empty until its script runs.
+
+    The shape seen on 2026-12-22 on careers.icf.com, jobs.sutterhealth.org and
+    three other sites: the block is there with nothing in it, and the job is in
+    the page's own data.
+    """
+    data = {"jobDetail": {"status": 200, "data": {"job": job}}}
+    return (
+        '<html><script type="application/ld+json"></script>'
+        '<script type="application/ld+json">{"@type": "WebPage", "name": "A job"}</script>'
+        f"<script>phApp.ddo = {json.dumps(data)}; /* end */</script></html>"
+    )
+
+
+def test_a_job_page_filled_by_script_is_read_from_the_pages_own_data():
+    listing = phenom.first_page(SEARCH, BASE)[0][0]
+    page = _script_filled_page(
+        {"jobId": listing.external_id, "description": "<p>Build data pipelines in Python.</p>"}
+    )
+
+    result = phenom.read_detail(page, listing)
+
+    assert result.description_raw == "Build data pipelines in Python."
+    assert result.published_at == listing.published_at
+    assert result.content_hash != listing.content_hash
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        {"jobId": "another-job", "description": "<p>Not this job.</p>"},
+        {"jobId": FIRST, "description": "<p> </p>"},
+        {"jobId": FIRST, "description": None},
+        {"jobId": FIRST},
+        {"description": "<p>No id.</p>"},
+        None,
+        ["not a job"],
+    ],
+)
+def test_page_data_that_is_not_this_jobs_text_is_refused(job):
+    listing = phenom.first_page(SEARCH, BASE)[0][0]
+    with pytest.raises(phenom.PhenomBoardError):
+        phenom.read_detail(_script_filled_page(job), listing)
+
+
 def test_a_page_without_a_job_posting_is_refused():
     listing = phenom.first_page(SEARCH, BASE)[0][0]
     with pytest.raises(phenom.PhenomBoardError):

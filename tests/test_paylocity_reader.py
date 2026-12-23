@@ -129,6 +129,32 @@ def test_the_job_page_gives_the_text_and_changes_the_hash():
     assert result.content_hash != listing.content_hash
 
 
+def test_a_job_page_without_a_job_posting_is_read_from_its_own_text():
+    """The shape of a public job page on 2026-12-22: no JobPosting block at all."""
+    listing = paylocity.parse_list(BOARD, BOARD_ID)[0][0]
+    page = """<div class="job-preview-header">Engineer</div><div class="job-preview-details">
+      <div class="mobile-apply-btn"><a href="/Apply/1">Apply</a></div>
+      <div class="job-listing-header">Description</div>
+      <div><p><strong>Position Summary</strong></p><p>Build <b>AI</b> apps.</p>
+      <ul><li>Python</li></ul></div>
+      <div class="job-listing-header">Requirements</div>
+      <div><p>U.S. citizen or green card holder</p></div>
+      <div class="preview-bottom-apply-btn"><a href="/Apply/1">Apply</a></div></div>
+      <div>Privacy</div>"""
+
+    result = paylocity.read_detail(page, listing)
+
+    assert (result.description_raw or "").splitlines() == [
+        "Description",
+        "Position Summary",
+        "Build AI apps.",
+        "Python",
+        "Requirements",
+        "U.S. citizen or green card holder",
+    ]
+    assert result.content_hash != listing.content_hash
+
+
 def test_a_page_without_a_job_posting_is_refused():
     listing = paylocity.parse_list(BOARD, BOARD_ID)[0][0]
     with pytest.raises(paylocity.PaylocityBoardError):

@@ -28,10 +28,11 @@ from urllib.parse import urlparse
 
 import structlog
 
-from packages.crawler import jsonld
 from packages.crawler.details import BoardPages, hydrate
-from packages.crawler.extract import ExtractedPosting, parse_timestamp, posting_hash, strip_html
+from packages.crawler.extract import ExtractedPosting, parse_timestamp, posting_hash
 from packages.crawler.fetch import PoliteFetcher
+from packages.crawler.html_board import section_text
+from packages.crawler.job_page import read_job_page
 
 log = structlog.get_logger(__name__)
 
@@ -124,21 +125,11 @@ def parse_list(body: str, company_slug: str) -> tuple[list[ExtractedPosting], in
 
 
 def read_detail(body: str, listing: ExtractedPosting) -> ExtractedPosting:
-    """The posting's text from its page's schema.org JobPosting."""
-    for node in jsonld.job_postings(body):
-        description = strip_html(
-            node.get("description") if isinstance(node.get("description"), str) else None
-        )
-        if description:
-            result = listing.model_copy(
-                update={
-                    "description_raw": description,
-                    "published_at": listing.published_at or parse_timestamp(node.get("datePosted")),
-                }
-            )
-            result.content_hash = posting_hash(result)
-            return result
-    raise BreezyBoardError("Breezy job page has no JobPosting description")
+    """The posting's text from its page's JobPosting, else from the text it shows."""
+    found = read_job_page(body, listing, lambda page: section_text(page, ".job-description"))
+    if found is None:
+        raise BreezyBoardError("Breezy job page has no description")
+    return found
 
 
 @dataclass
