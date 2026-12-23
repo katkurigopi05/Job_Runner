@@ -6,6 +6,7 @@ from apps.api.errors import STATUS_BY_CODE, ApiError
 from packages.core.enums import ErrorCode
 from packages.llm.audit import AuditUnavailable
 from packages.llm.provider import (
+    AnswerCutOff,
     LLMError,
     ModelMissing,
     ModelTimedOut,
@@ -36,6 +37,8 @@ def provider_error(
         if local:
             message += " OLLAMA_NUM_CTX sets the local model's context."
         message += " Nothing fell back to another model."
+    elif isinstance(exc, AnswerCutOff):
+        message = "The model's answer was cut off at its length limit. Try again, or ask for less."
     elif isinstance(exc, SelectionInsteadOfProse):
         message = "The model returned selection data instead of an answer. Ask again."
     elif isinstance(exc, QuotaExceeded):

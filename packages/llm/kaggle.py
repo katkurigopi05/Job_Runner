@@ -33,7 +33,7 @@ from packages.llm import timing
 from packages.llm.audit import record
 from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
 from packages.llm.prompts import identify
-from packages.llm.provider import DEFAULT_TEMPERATURE, LLMError, PromptTooLong
+from packages.llm.provider import DEFAULT_TEMPERATURE, AnswerCutOff, LLMError, PromptTooLong
 
 MODEL = "unsloth/Qwen3-8B-bnb-4bit"
 QWEN38_MODEL = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K"
@@ -76,6 +76,12 @@ DEFAULT_MODEL = QWEN4_MODEL
 #: on its first line in 176.4 s, leaving 3,171 and 3,775 MiB free. A helper
 #: reporting another size is not ready.
 CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 131072, MODEL: 4096}
+#: The longest answer each helper accepts. Qwen4's was 1,024 until 2026-12-22,
+#: which cut off every Coach report. Must equal the helper's own limit.
+MAX_ANSWER_TOKENS = {QWEN38_MODEL: 1024, QWEN4_MODEL: 4096, MODEL: 1024}
+#: The first Qwen4 `helper_revision` with that limit; older ones stop here.
+LONG_ANSWER_REVISION = 2
+OLDER_HELPER_ANSWER_TOKENS = 1024
 #: What a helper must report about its model, beyond name and context, before
 #: a prompt is sent. Compared by type too, so `True` is not a GPU count.
 IDENTITY: dict[str, dict[str, object]] = {
@@ -269,6 +275,10 @@ def _is_ready(row: dict[str, Any]) -> bool:
         # so Qwen4's helper is only ever used through its queue.
         and (model != QWEN4_MODEL or _queue_slots(row, model) > 0)
     )
+
+
+class HelperOutdated(LLMError):
+    """The notebook's helper is older than this request needs; nothing was sent."""
 
 
 class ConnectionFailure(LLMError):
@@ -482,12 +492,21 @@ class KaggleProvider:
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
         self._usage.set(None)
-        if not 1 <= max_tokens <= 1024 or not 0 <= temperature <= 2:
-            raise LLMError("Kaggle answer budget or temperature is outside the supported range.")
+        out_of_range = "Kaggle answer budget or temperature is outside the supported range."
+        if not 1 <= max_tokens <= max(MAX_ANSWER_TOKENS.values()) or not 0 <= temperature <= 2:
+            raise LLMError(out_of_range)
         health = await self.health()
         if health.state != "ready":
             raise LLMError(health.detail) from None
         assert self.model is not None and self._helper in HELPERS.values()
+        if max_tokens > MAX_ANSWER_TOKENS[self.model]:
+            raise LLMError(out_of_range)
+        if (
+            self.model == QWEN4_MODEL
+            and max_tokens > OLDER_HELPER_ANSWER_TOKENS
+            and (health.helper_revision or 0) < LONG_ANSWER_REVISION
+        ):
+            raise HelperOutdated("The Qwen4 helper in the notebook is older than this request.")
         prompt = identify(system)
         task = self._audit_task or (prompt.task if prompt else None)
         role = "resume" if task == "tailor_resume" else "assistant"
@@ -518,6 +537,8 @@ class KaggleProvider:
                 f"Kaggle's {CONTEXT_TOKENS[self.model]}-token context cannot fit the prompt "
                 "and answer."
             )
+        if result.get("status") == "truncated":
+            raise AnswerCutOff("The Kaggle model's answer was cut off at its token limit.")
         if result.get("status") in {"busy", "capacity", "expired"}:
             raise LLMError(
                 "The Kaggle inference queue has no available capacity. Try again shortly."

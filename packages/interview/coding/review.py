@@ -43,7 +43,9 @@ AUDIT_TASK = "interview_coding_review"
 #: The most points kept in one feedback list, and characters in one point.
 MAX_POINTS = 8
 MAX_POINT_CHARS = 400
-REVIEW_MAX_TOKENS = 1_500
+#: Every loadable Kaggle model accepts this. Five real Qwen4 reviews on
+#: 2026-12-22 took 184 to 495 tokens.
+REVIEW_MAX_TOKENS = 1_024
 REVIEW_TEMPERATURE = 0.1
 ID_PATTERN = r"^[a-z0-9-]{3,60}$"
 

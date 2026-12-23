@@ -37,11 +37,13 @@ from packages.interview.coach_schema import (
     TranscriptIssue,
     WordTiming,
 )
+from packages.interview.live.protected import flag_reason
 from packages.llm.audit import AuditUnavailable
 from packages.llm.kaggle import (
     DETAILS,
     MODEL_LABELS,
     QWEN4_MODEL,
+    HelperOutdated,
     KaggleProvider,
     connection_path,
     read_connection,
@@ -49,6 +51,7 @@ from packages.llm.kaggle import (
 from packages.llm.privacy import protect_provider
 from packages.llm.prompts import INTERVIEW_COACH_SYSTEM
 from packages.llm.provider import (
+    AnswerCutOff,
     LLMError,
     LLMProvider,
     ModelMissing,
@@ -61,6 +64,10 @@ from packages.tailor import placeholders
 from packages.tailor.guard import SourceCorpus, check
 
 SYSTEM_PROMPT = INTERVIEW_COACH_SYSTEM.text
+#: Qwen4's whole answer limit. On 2026-12-22 its reports on spoken answers of two
+#: to four minutes took 2,673 to 3,363 tokens. The prompt does not ask for the
+#: transcript back: `reconcile_report` fills it in, and the copy cut long ones off.
+COACH_MAX_TOKENS = 4_096
 COACH_MODEL = QWEN4_MODEL
 COACH_MODEL_LABEL = MODEL_LABELS[QWEN4_MODEL]
 CoachMode = Literal["kaggle_qwen4_35b", "offline_metrics", "stub"]
@@ -105,6 +112,21 @@ PROTECTED_NOTICE = (
     "and salary answers come from your profile word for word, not from a model. "
     "Local metrics only."
 )
+
+
+def _touches_protected(question: str, transcript: str) -> bool:
+    """§2.2 as chat reads it, and as an interviewer asks it.
+
+    Chat's rule needs the owner speaking ("what salary should I ask for?"). An
+    interviewer says "what salary do you expect?", which only the live
+    interview's rule reads. It is a filter, not a promise: pay can be worded
+    past any list.
+    """
+    return (
+        is_refused(question)
+        or is_refused(transcript)
+        or flag_reason("behavioral", question, transcript) is not None
+    )
 
 
 def question_key(question: str, application_id: UUID | None = None) -> str:
@@ -509,6 +531,13 @@ def _kaggle_notice(exc: Exception) -> str:
         return "The Kaggle model's usage limit has been reached. Showing offline metrics only."
     if isinstance(exc, AuditUnavailable):
         return "The Kaggle model is unavailable: its audit record could not be written."
+    if isinstance(exc, HelperOutdated):
+        return (
+            "The helper in your Kaggle notebook is out of date. On the chat page, choose Qwen4 "
+            "and press Load Kaggle model, then retry. Showing offline metrics only."
+        )
+    if isinstance(exc, AnswerCutOff):
+        return "The Kaggle model's report was cut off at its limit. Showing offline metrics only."
     if isinstance(exc, ModelUnreachable | ModelMissing | ModelTimedOut):
         return "The Kaggle model is unavailable right now. Showing offline metrics only."
     return "The Kaggle model could not complete the report. Showing offline metrics only."
@@ -692,9 +721,9 @@ async def evaluate_answer(
             guard=GuardCheckSummary(checked=0, ok=True),
         )
 
-    # §2.2 before any provider is built or a rewrite requested: the rule chat
-    # applies, on the question and the transcript as the model would see it.
-    if is_refused(body.question) or is_refused(sig.transcript):
+    # §2.2 before any provider is built or a rewrite requested, on the question
+    # and the transcript as the model would see it.
+    if _touches_protected(body.question, sig.transcript):
         return CoachRunOutcome(
             report=build_offline_report(body, sig, PROTECTED_NOTICE),
             signals=sig,
@@ -742,7 +771,7 @@ async def evaluate_answer(
             system=SYSTEM_PROMPT,
             max_retries=1,
             temperature=0.1,
-            max_tokens=3600,
+            max_tokens=COACH_MAX_TOKENS,
         )
     except (LLMError, AuditUnavailable, QuotaExceeded) as exc:
         notice = _kaggle_notice(exc)
