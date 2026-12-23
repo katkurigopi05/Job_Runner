@@ -6,6 +6,8 @@ guard was on and let every one of `ADDED` through.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from packages.llm.provider import StubProvider
@@ -312,6 +314,8 @@ def test_a_not_may_be_said_another_way(original: str, candidate: str) -> None:
     ("line", "backed"),
     [
         ("Built data pipelines that only copied readings into an archive.", False),
+        ("Built data pipelines that extracted readings into an archive.", False),
+        ("Built data pipelines that copied readings without transforming them.", False),
         ("Built data pipelines that cleaned readings for an archive.", True),
     ],
 )
@@ -322,6 +326,64 @@ def test_a_pipeline_that_only_copies_is_not_etl(line: str, backed: bool) -> None
     accepted, _, _ = vet(line, named, corpus, fabrication_guard=True)
 
     assert accepted is backed
+
+
+#: Codex's second review (248): untrue lines the first version kept.
+KEPT_WRONGLY = [
+    (PARSER, PARSER[:-1] + " and deployment.", MANIFESTS),
+    (
+        "I did not archive depot labels and removed depot notes.",
+        "I did archive depot labels and removed depot notes.",
+        "",
+    ),
+    ("I scheduled weekly parcel reports.", "I automated weekly parcel reports.", ""),
+    ("I checked parcel labels for codes.", "I audited parcel labels for codes.", ""),
+    ("I tuned the retry limit for imports.", "I raised the retry limit for imports.", ""),
+    ("I logged parcel records after imports.", "I purged parcel records after imports.", ""),
+    (
+        "I tested the parcel exporter and deployed the parcel importer.",
+        "I deployed the parcel exporter and tested the parcel importer.",
+        "",
+    ),
+    ("I never fixed parcel labels with delays.", "I resolved parcel labels without delays.", ""),
+    ("I led the testing of the exporter.", "I led the rollout of the exporter.", ""),
+]
+
+
+@pytest.mark.parametrize(("original", "candidate", "evidence"), KEPT_WRONGLY)
+def test_what_the_second_review_found_is_refused(
+    original: str, candidate: str, evidence: str
+) -> None:
+    assert enlarges(original, candidate, evidence)
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        ("I did not fix depot label errors.", "I never fixed depot label errors."),
+        ("I tested the parcel import form.", "I ran tests on the parcel import form."),
+        ("I ran load tests on the import form.", "I load tested the import form."),
+        ("I led the depot migration.", "I oversaw the depot migration."),
+        ("Designed and built a parcel index.", "Built and designed a parcel index."),
+        (
+            "Tested the exporter and fixed the importer.",
+            "Fixed the importer and tested the exporter.",
+        ),
+        ("Improved load time by 40%.", "Reduced load time by 40%."),
+    ],
+)
+def test_what_the_second_review_found_honest_is_kept(original: str, candidate: str) -> None:
+    assert not enlarges(original, candidate)
+
+
+def test_a_long_line_is_read_quickly() -> None:
+    """A model's answer is not trusted to be short. The slow part grew with its square."""
+    long = "I did " + "not archive " * 2_000
+
+    started = time.perf_counter()
+    enlarges(long, long.replace("not archive", "archive", 1))
+
+    assert time.perf_counter() - started < 1.0
 
 
 class Says(StubProvider):

@@ -7,10 +7,16 @@ save that judges both again (`line_edit._judge`).
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from packages.matching.skill_vocab import Skill, find_skills
-from packages.tailor.actions import is_action, new_actions
+from packages.tailor.actions import (
+    as_verbs,
+    is_action,
+    new_actions,
+    same_action,
+    swapped_work,
+)
 from packages.tailor.aliases import equivalents
 from packages.tailor.bullets import _IRREGULAR_PAST
 from packages.tailor.figures import _CLAUSE, _LINKING
@@ -77,6 +83,7 @@ _NOT = re.compile(r"\b(?:not|never|no|without|cannot|nor|neither|none|zero)\b|n[
 _KEPT_OUT = re.compile(r"\b(?:avoid|prevent|eliminat|exclud|block|stop|refus|remov|skip)\w*")
 #: Words between "not" and what it denies: "did not store addresses".
 _DENIED_WITHIN = 6
+_DENIED_CHARS = 120
 
 
 #: Words that join a sentence and claim nothing, beside `_LINKING`.
@@ -210,25 +217,29 @@ def _denies_otherwise(original: str, candidate: str) -> list[str]:
     was, now = original.lower(), candidate.lower()
     if _NOT.search(now) and not (_NOT.search(was) or _KEPT_OUT.search(was)):
         return ["says something was not done, which your line does not say"]
-    denied = [word for word in map(_denied_by(was), _NOT.finditer(was)) if word]
-    if not _NOT.search(now) and not _KEPT_OUT.search(now):
-        lost = _NOT.search(was)
-        return [f"leaves out {lost.group(0)!r}, which turns your line around"] if lost else []
-    still = {near for found in _NOT.finditer(now) for near in _after(now, found)}
-    said = _WORD.findall(now)
-    turned = next((w for w in denied if w in said and w not in still), None)
-    if turned is None or _KEPT_OUT.search(now):
+    # A word like "removed" says "not" another way only when it is new.
+    if set(_KEPT_OUT.findall(now)) - set(_KEPT_OUT.findall(was)):
         return []
-    return [f"says {turned!r} was so, where your line says it was not"]
+    lost = _NOT.search(was)
+    if lost and not _NOT.search(now):
+        return [f"leaves out {lost.group(0)!r}, which turns your line around"]
+    denied = {word for found in _NOT.finditer(was) if (word := _denied_by(was, found))}
+    still = {near for found in _NOT.finditer(now) for near in _after(now, found)}
+    said = set(_WORD.findall(now)) - still
+    for word in sorted(denied):
+        if any(same_action(word, w) for w in said) and not any(same_action(word, w) for w in still):
+            return [f"says {word!r} was so, where your line says it was not"]
+    return []
 
 
-def _denied_by(text: str) -> Callable[[re.Match[str]], str | None]:
-    return lambda found: next((w for w in _after(text, found) if w not in _JOINING), None)
+def _denied_by(text: str, found: re.Match[str]) -> str | None:
+    return next((word for word in _after(text, found) if word not in _JOINING), None)
 
 
 def _after(text: str, found: re.Match[str]) -> list[str]:
     """The words a "not" can reach: the next few in its own clause."""
-    return _WORD.findall(_CLAUSE.split(text[found.end() :], maxsplit=1)[0])[:_DENIED_WITHIN]
+    near = text[found.end() : found.end() + _DENIED_CHARS]
+    return _WORD.findall(_CLAUSE.split(near, maxsplit=1)[0])[:_DENIED_WITHIN]
 
 
 def _done_instead(original: str, candidate: str) -> list[str]:
@@ -242,10 +253,11 @@ def _done_instead(original: str, candidate: str) -> list[str]:
             *_practices_shown(original, candidate),
         ]
     )
-    return [
-        f"says {word!r}, which your line does not say you did"
-        for word in new_actions(original, candidate, named)
-    ]
+    new = new_actions(original, candidate, named)
+    if new:
+        return [f"says {word!r}, which your line does not say you did" for word in new]
+    moved = swapped_work(_CLAUSE.split(original), _CLAUSE.split(candidate))
+    return [f"says you {moved!r} what your line says you did something else to"] if moved else []
 
 
 def _second_action(original: str, candidate: str) -> list[str]:
@@ -280,7 +292,7 @@ def _added(original: str, candidate: str, evidence: str) -> list[str]:
     "ensuring system reliability", "Designed and built". A known tool is left
     to `rewrite.vet`, which asks whether the résumé backs it.
     """
-    had, has = _content(original), _content(_IT_RAN.sub(" ", candidate))
+    had, has = _content(as_verbs(original)), _content(as_verbs(_IT_RAN.sub(" ", candidate)))
     shown = [word for word in _content(evidence) if not is_action(word)]
     backed = [*shown, *_practices_shown(original, candidate)]
     tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}

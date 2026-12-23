@@ -60,6 +60,7 @@ from packages.crawler.find_boards import (
     BoardFilter,
     Resolved,
     SiteReading,
+    board_named_by,
     fetch_board,
     resolve_site,
 )
@@ -143,15 +144,16 @@ def _directory_candidates(
     return [candidate for candidate in found if candidate.vendor in vendors]
 
 
-def _first_board_url(candidates: list[Candidate]) -> str | None:
-    """The first address the directory step asks for, or None if it has none."""
-    extractor = extractor_for(candidates[0].vendor) if candidates else None
-    if extractor is None:
+def _first_board_url(named: tuple[str, str] | None, candidates: list[Candidate]) -> str | None:
+    """The first address the search asks for, or None if it is the company's own site."""
+    first = named or next(((c.vendor, c.slug) for c in candidates), None)
+    extractor = extractor_for(first[0]) if first else None
+    if first is None or extractor is None:
         return None
     try:
-        return extractor.board_url(candidates[0].slug)
+        return extractor.board_url(first[1])
     except ValueError:
-        # A malformed id in a directory file. `fetch_board` reads it as no board.
+        # A malformed id. `fetch_board` reads it as no board.
         return None
 
 
@@ -453,8 +455,16 @@ async def handle_discover_company(session: AsyncSession, claimed: ClaimedTask) -
         # hosts (a 2s floor) rather than the company's own (60s), and on the
         # trial it proposed 23 of the 33 boards found. A miss costs at most
         # MAX_CANDIDATES probes and falls through to the site unchanged.
-        candidates = _directory_candidates(company, lead, (*vendors, *DIRECTORY_ONLY_VENDORS))
-        if first_board := _first_board_url(candidates):
+        #
+        # Unless the link names a board itself. The directory reads the link's
+        # host as the company's website, so `job-boards.greenhouse.io/acme` had
+        # Greenhouse's own board asked for first: 2,106 of the 2,107 Greenhouse
+        # boards confirmed on 2026-12-22, half of all that night's requests. And
+        # ten companies were given a namesake's board instead of their link's.
+        named = board_named_by(lead) if lead else None
+        listed = (*vendors, *DIRECTORY_ONLY_VENDORS)
+        candidates = [] if named else _directory_candidates(company, lead, listed)
+        if first_board := _first_board_url(named, candidates):
             # Before the first request, so nothing is asked for twice.
             await defer_if_host_busy(session, claimed, fetcher, first_board)
         found = await _from_directory(fetcher, company, lead, candidates, accept=accept)
