@@ -15,7 +15,9 @@ from typing import NamedTuple
 from urllib.parse import unquote
 
 _ESCAPED = re.compile(
-    r"(?:%[0-9a-f]{2})+|&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,30});", re.IGNORECASE
+    # A browser reads a numbered entity without its semicolon as well.
+    r"(?:%[0-9a-f]{2})+|&(?:#\d{1,7};?|#x[0-9a-f]{1,6};?|[a-z][a-z0-9]{1,30};)",
+    re.IGNORECASE,
 )
 #: A link inside a link is encoded twice. The final check reads deeper than this.
 _DECODE_PASSES = 3

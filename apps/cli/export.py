@@ -15,7 +15,13 @@ from zipfile import BadZipFile, ZipFile
 
 from apps.cli import api
 from apps.cli.output import CommandError, ExitCode, Result
-from packages.export.files import summary, write_files
+from packages.export.files import (
+    UnfinishedWrite,
+    linked_parent,
+    summary,
+    write_file,
+    write_files,
+)
 
 FORMATS = ("pdf", "docx", "txt", "latex")
 #: The API parses the approved résumé again, or lays one out as Word.
@@ -39,12 +45,25 @@ def _read(folder: Path) -> Result:
     return Result({"folder": str(folder), "summary": text}, text.rstrip())
 
 
+def _refuse_link(path: Path) -> None:
+    if (link := linked_parent(path)) is not None:
+        raise CommandError(f"{link} is a link. Name the folder it leads to. Nothing was written.")
+
+
+def _not_written(path: Path, exc: OSError) -> CommandError:
+    said = f"Cannot write {path}: {exc.strerror or 'failed'}."
+    if isinstance(exc, UnfinishedWrite):
+        said += f" {exc.left} could not be removed. It may hold your details: delete it."
+    return CommandError(said)
+
+
 def _wanted(args: argparse.Namespace) -> tuple[uuid.UUID, Path]:
     if args.application is None or args.dir is None:
         raise CommandError(
             "Give an application's id and a new folder, or --read with a folder.",
             ExitCode.WRONG_USE,
         )
+    _refuse_link(args.dir)
     if args.dir.exists() or args.dir.is_symlink():
         raise CommandError(f"{args.dir} already exists, and an export is never written over one.")
     if not args.dir.parent.is_dir():
@@ -85,7 +104,7 @@ async def export(args: argparse.Namespace) -> Result:
     except FileExistsError as exc:
         raise CommandError(f"{folder} already exists. Nothing was written.") from exc
     except OSError as exc:
-        raise CommandError(f"Cannot write {folder}: {exc.strerror or 'failed'}.") from exc
+        raise _not_written(folder, exc) from exc
     except ValueError as exc:
         raise CommandError(f"{exc}. Nothing was written.") from exc
     names = sorted(files)
@@ -165,18 +184,21 @@ async def _rendered(resume: uuid.UUID, wanted: str) -> bytes:
 
 async def render(args: argparse.Namespace) -> Result:
     out: Path = args.out
+    _refuse_link(out)
+    if args.force and out.is_symlink():
+        raise CommandError(f"{out} is a link. Name the file it leads to. Nothing was written.")
     if out.is_dir():
         raise CommandError(f"{out} is a folder. Name a file.")
     if not args.force and (out.exists() or out.is_symlink()):
         raise CommandError(f"{out} already exists. Add --force to replace it.")
     data = await _rendered(args.resume, args.format)
     try:
-        # "x" and not a second look: a file made since the first one is kept too.
-        with out.open("wb" if args.force else "xb") as stream:
-            stream.write(data)
+        write_file(data, out, replace=args.force)
     except FileExistsError as exc:
         raise CommandError(f"{out} already exists. Add --force to replace it.") from exc
     except OSError as exc:
-        raise CommandError(f"Cannot write {out}: {exc.strerror or 'failed'}.") from exc
+        raise _not_written(out, exc) from exc
+    except ValueError as exc:
+        raise CommandError(f"{exc}. Nothing was written.") from exc
     written = {"file": str(out), "format": args.format, "bytes": len(data)}
     return Result(written, f"Wrote {out} ({len(data)} bytes). It holds your contact details.")
