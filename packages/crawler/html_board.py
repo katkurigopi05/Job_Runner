@@ -11,6 +11,7 @@ from packages.core.careers import public_url_host
 from packages.crawler.details import BoardPages
 from packages.crawler.extract import (
     ExtractedPosting,
+    _TextExtractor,
     employment_label,
     posting_hash,
     workplace_label,
@@ -37,7 +38,8 @@ _VOID = frozenset(
         "wbr",
     ]
 )
-_HIDDEN = frozenset({"script", "style", "template", "noscript", "svg"})
+_HIDDEN = _TextExtractor.SKIP
+_BLOCK = _TextExtractor.BLOCK
 _MAX_PAGES = 20
 
 
@@ -84,6 +86,19 @@ class Element:
     def text(self) -> str:
         return " ".join(self._text().split())
 
+    def lines(self, without: frozenset[str] = frozenset()) -> str:
+        """The visible text, a line per block, leaving out elements of these classes."""
+        parts: list[str] = []
+        for child in self.children:
+            if isinstance(child, str):
+                parts.append(child)
+            elif child.tag not in _HIDDEN and without.isdisjoint(
+                child.attrs.get("class", "").split()
+            ):
+                edge = "\n" if child.tag in _BLOCK else ""
+                parts.append(f"{edge}{child.lines(without)}{edge}")
+        return "".join(parts)
+
 
 class _Document(HTMLParser):
     def __init__(self, body: str) -> None:
@@ -108,6 +123,15 @@ class _Document(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         self.stack[-1].children.append(data)
+
+
+def section_text(body: str, selector: str, *, without: frozenset[str] = frozenset()) -> str | None:
+    """The text of the page's first element matching `selector`, or None."""
+    section = _Document(body).root.first(selector)
+    if section is None:
+        return None
+    lines = (" ".join(line.split()) for line in section.lines(without).splitlines())
+    return "\n".join(line for line in lines if line) or None
 
 
 def posting(

@@ -38,10 +38,10 @@ from urllib.parse import urlparse
 import structlog
 
 from packages.core.schemas_search import WorkArrangement
-from packages.crawler import jsonld
 from packages.crawler.details import BoardPages, hydrate
 from packages.crawler.extract import ExtractedPosting, parse_timestamp, posting_hash, strip_html
 from packages.crawler.fetch import Blocked, PoliteFetcher
+from packages.crawler.job_page import read_job_page
 
 log = structlog.get_logger(__name__)
 
@@ -280,22 +280,28 @@ def is_board_page(body: str, page_url: str) -> bool:
     return True
 
 
+def _described(job: object, listing: ExtractedPosting) -> str | None:
+    """This listing's text from the job a page's own data holds, or None."""
+    if not isinstance(job, dict) or str(job.get("jobId")) != listing.external_id:
+        return None
+    description = job.get("description")
+    return strip_html(description) if isinstance(description, str) else None
+
+
+def _page_job(body: str) -> object:
+    """The job in a job page's own data (`phApp.ddo`), when it carries one."""
+    found: object = _object_after(body, _DDO_RE)
+    for key in ("jobDetail", "data", "job"):
+        found = found.get(key) if isinstance(found, dict) else None
+    return found
+
+
 def read_detail(body: str, listing: ExtractedPosting) -> ExtractedPosting:
-    """The posting's text from its page's schema.org JobPosting."""
-    for node in jsonld.job_postings(body):
-        description = strip_html(
-            node.get("description") if isinstance(node.get("description"), str) else None
-        )
-        if description:
-            result = listing.model_copy(
-                update={
-                    "description_raw": description,
-                    "published_at": listing.published_at or parse_timestamp(node.get("datePosted")),
-                }
-            )
-            result.content_hash = posting_hash(result)
-            return result
-    raise PhenomBoardError("Phenom job page has no JobPosting description")
+    """The posting's text from its page's JobPosting, else from the page's own data."""
+    found = read_job_page(body, listing, lambda page: _described(_page_job(page), listing))
+    if found is None:
+        raise PhenomBoardError("Phenom job page has no description")
+    return found
 
 
 def detail_url_for(company_slug: str, item: ExtractedPosting) -> str:
