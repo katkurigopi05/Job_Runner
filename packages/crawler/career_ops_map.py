@@ -60,9 +60,12 @@ PAGE_SIZE = 50
 MAX_PAGES_PER_SEARCH = 4
 #: Requests per run, over every search together: career-ops' own cap.
 MAX_REQUESTS = 24
-#: How far back a run asks for postings first seen: career-ops' first window.
+#: How far back a search never read in full asks: career-ops' first window.
 FIRST_SEEN_WINDOW = timedelta(days=7)
+#: After a full read, the next asks from this long before that read began.
 FIRST_SEEN_OVERLAP = timedelta(days=1)
+#: A read older than this starts again, whatever its cursor still answers.
+MAX_READ_AGE = timedelta(days=14)
 #: Words per title, and characters per query, the server takes.
 MAX_QUERY_WORDS = 10
 MAX_QUERY_CHARS = 200
@@ -80,21 +83,16 @@ class MapStop(Exception):
     """The server refused the search, is busy, or asked not to be called again."""
 
 
-class MapCursorRefused(MapStop):
-    """The server rejected the cursor itself."""
+class MapBusy(MapStop):
+    """The server cannot answer now, which says nothing about the request."""
 
 
-_CURSOR_REFUSAL = re.compile(
-    r"\b(?:invalid|bad|expired|malformed|unknown|rejected)\s+(?:pagination\s+)?cursor\b"
-    r"|\bcursor (?:is )?(?:invalid|expired|malformed|unknown|rejected|not valid)\b"
-    r"|\bcursor (?:does not match|mismatch)\b",
-    re.IGNORECASE,
-)
+_BUSY = re.compile(r"\b(?:busy|paused)\b", re.IGNORECASE)
 
 
 def _refusal(value: object) -> MapStop:
     reason = _said(value)
-    error = MapCursorRefused if _CURSOR_REFUSAL.search(reason) else MapStop
+    error = MapBusy if _BUSY.search(reason) else MapStop
     return error(f"refused: {reason}")
 
 
@@ -175,16 +173,22 @@ def parse_page(body: str) -> MapPage:
     if not isinstance(result, dict):
         raise ValueError("no result")
     content = _content(result)
-    if result.get("isError") is True:
-        raise _refusal(content.get("error"))
     if content.get("paused") is True:
-        raise MapStop("paused for now")
+        raise MapBusy("paused for now")
+    if result.get("isError") is True:
+        raise _refusal(content.get("error") or " ".join(_text_blocks(result)))
     cards = content.get("results")
     if not isinstance(cards, list):
         raise ValueError("no results list")
-    cursor = content.get("next_cursor")
     postings = [p for p in (card_posting(card) for card in cards) if p is not None]
-    return MapPage(postings, cursor if isinstance(cursor, str) and cursor else None)
+    if not postings and not all(_is_delisted(card) for card in cards):
+        raise ValueError("no readable card")
+    cursor = content.get("next_cursor")
+    if not isinstance(cursor, str) or not cursor:
+        return MapPage(postings, None)
+    if _CONTROL.search(cursor):
+        raise ValueError("control characters in the cursor")
+    return MapPage(postings, cursor)
 
 
 def _content(result: dict[str, Any]) -> dict[str, Any]:
@@ -192,15 +196,19 @@ def _content(result: dict[str, Any]) -> dict[str, Any]:
     structured = result.get("structuredContent")
     if isinstance(structured, dict):
         return structured
-    for block in result.get("content") or []:
-        if isinstance(block, dict) and isinstance(block.get("text"), str):
-            try:
-                parsed = json.loads(block["text"])
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                return parsed
+    for text in _text_blocks(result):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
     return {}
+
+
+def _text_blocks(result: dict[str, Any]) -> list[str]:
+    blocks = result.get("content") or []
+    return [b["text"] for b in blocks if isinstance(b, dict) and isinstance(b.get("text"), str)]
 
 
 def _said(value: object) -> str:
@@ -209,9 +217,13 @@ def _said(value: object) -> str:
     return text[:200] or "no reason given"
 
 
+def _is_delisted(card: object) -> bool:
+    return isinstance(card, dict) and card.get("listed") is False
+
+
 def card_posting(card: object) -> AggregatorPosting | None:
     """One card as an aggregator posting, or None when it cannot be trusted."""
-    if not isinstance(card, dict) or card.get("listed") is False:
+    if not isinstance(card, dict) or _is_delisted(card):
         return None
     employer = card.get("employer")
     company = _text(employer.get("name")) if isinstance(employer, dict) else ""
@@ -273,7 +285,11 @@ class CareerOpsMapSource:
         return dict.fromkeys(q for q in map(title_query, self.titles) if q is not None)
 
     async def with_saved_searches(self, session: AsyncSession) -> CareerOpsMapSource:
-        """Lock this source's progress until discovery commits the cards and cursors."""
+        """This source with the searches no other run holds, locked until discovery commits.
+
+        New rows are committed first: another run's insert of the same search
+        would wait on an uncommitted one, which `skip_locked` cannot skip.
+        """
         keys = sorted((query, self.country) for query in self._queries())
         if not keys:
             return self
@@ -283,21 +299,22 @@ class CareerOpsMapSource:
             .values([{"query": query, "country": country} for query, country in keys])
             .on_conflict_do_nothing(index_elements=["query", "country"])
         )
+        await session.commit()
         rows = await session.scalars(
             select(CareerOpsMapSearchState)
             .where(table_key.in_(keys))
-            .order_by(CareerOpsMapSearchState.query, CareerOpsMapSearchState.country)
-            .with_for_update()
+            .with_for_update(skip_locked=True)
             .execution_options(populate_existing=True)
         )
-        return replace(self, states={(row.query, row.country): row for row in rows})
+        states = {(row.query, row.country): row for row in rows}
+        titles = tuple(t for t in self.titles if (title_query(t), self.country) in states)
+        return replace(self, titles=titles, states=states)
 
     async def fetch(
         self, fetcher: PoliteFetcher, *, limit: int = DEFAULT_LIMIT, now: datetime | None = None
     ) -> SourceResult:
         """Read each search for up to four pages, giving the longest waiting first turn."""
         started_at = (now or datetime.now(UTC)).astimezone(UTC)
-        floor = started_at - FIRST_SEEN_WINDOW
         searches = []
         for query in self._queries():
             key = (query, self.country)
@@ -313,10 +330,9 @@ class CareerOpsMapSource:
             budget = MAX_REQUESTS - sent
             if budget <= 0 or len(found) >= limit:
                 break
-            since = state.first_seen_since or floor
-            if state.first_seen_since is None and state.last_full_read_started_at is not None:
-                since = max(floor, state.last_full_read_started_at - FIRST_SEEN_OVERLAP)
-            since_filter = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if state.read_started_at and started_at - state.read_started_at > MAX_READ_AGE:
+                state.clear_progress()
+            since_filter = _first_seen_since(state, started_at).strftime("%Y-%m-%dT%H:%M:%SZ")
             arguments = {
                 "query": state.query,
                 "candidate_country": state.country,
@@ -325,7 +341,7 @@ class CareerOpsMapSource:
             }
             state.last_attempt_at = started_at
             used, failure = await _read_search(
-                fetcher, arguments, budget, state, found, limit, since, started_at
+                fetcher, arguments, budget, state, found, limit, started_at
             )
             sent += used
             if used:
@@ -334,9 +350,18 @@ class CareerOpsMapSource:
                 break
         receipt = _receipt(len(searches), sent, self.country, sent_dates)
         log.info("career_ops_map_done", requests=sent, postings=len(found), failure=failure)
-        if failure is None and not found:
+        if not searches:
+            failure = "no search to run: another run holds them, or no title is usable"
+        elif failure is None and not found:
             failure = "parsed cleanly but returned no postings"
         return SourceResult(self.name, postings=list(found.values()), failure=failure, sent=receipt)
+
+
+def _first_seen_since(state: CareerOpsMapSearchState, started_at: datetime) -> datetime:
+    """The date a read asks from: the same on every run that continues it."""
+    if state.last_full_read_started_at is not None:
+        return state.last_full_read_started_at - FIRST_SEEN_OVERLAP
+    return (state.read_started_at or started_at) - FIRST_SEEN_WINDOW
 
 
 async def _read_search(
@@ -346,14 +371,16 @@ async def _read_search(
     state: CareerOpsMapSearchState,
     found: dict[str, AggregatorPosting],
     limit: int,
-    since: datetime,
     started_at: datetime,
 ) -> tuple[int, str | None]:
     """Advance only after a readable page whose cards are included in the run."""
     page_cap = min(budget, MAX_PAGES_PER_SEARCH)
+    used_cursors: set[str] = set()
     for used in range(page_cap):
         cursor = state.next_cursor
         page_arguments = {**arguments, **({"cursor": cursor} if cursor else {})}
+        if cursor:
+            used_cursors.add(cursor)
         log.info("career_ops_map_request", **page_arguments)
         try:
             response = await fetcher.fetch(
@@ -363,25 +390,26 @@ async def _read_search(
             return used, f"blocked: {exc}"
         except Exception as exc:  # noqa: BLE001 - one bad source must not end the run
             return used + 1, f"fetch failed: {type(exc).__name__}"
-        if not response.ok and response.status not in {400, 410, 422}:
-            detail = "rate limited" if response.status == 429 else "http error"
-            return used + 1, f"{detail}: HTTP {response.status}"
+        if response.status == 429:
+            return used + 1, "rate limited: HTTP 429"
+        if response.status >= 500:
+            return used + 1, f"http error: HTTP {response.status}"
+        refusal = None if response.ok else f"http error: HTTP {response.status}"
         try:
             page = parse_page(response.text)
-        except MapCursorRefused as exc:
-            if cursor is not None:
-                state.clear_progress()
+        except MapBusy as exc:
             return used + 1, str(exc)
         except MapStop as exc:
-            return used + 1, str(exc)
+            refusal = str(exc)
         except (ValueError, TypeError, KeyError) as exc:
-            if response.ok:
+            if refusal is None:
                 return used + 1, f"unreadable payload: {type(exc).__name__}"
-            return used + 1, f"http error: HTTP {response.status}"
-        if not response.ok:
-            return used + 1, f"http error: HTTP {response.status}"
+        if refusal is not None:
+            # A saved cursor refused on its first use is dead, however that is worded.
+            if used == 0 and cursor:
+                state.clear_progress()
+            return used + 1, refusal
 
-        state.first_seen_since = since
         state.read_started_at = state.read_started_at or started_at
         already_returned = set(state.page_seen_ids or [])
         seen = already_returned.copy()
@@ -397,6 +425,11 @@ async def _read_search(
 
         state.page_seen_ids = []
         state.next_cursor = page.next_cursor
+        if page.next_cursor in used_cursors:
+            # Pages past a loop were never seen, so this is not a full read.
+            log.warning("career_ops_map_cursor_repeated", query=state.query)
+            state.clear_progress()
+            return used + 1, None
         if page.next_cursor is None:
             state.last_full_read_started_at = state.read_started_at
             state.clear_progress()

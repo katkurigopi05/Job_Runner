@@ -16,7 +16,6 @@ def upgrade() -> None:
         sa.Column("query", sa.Text(), primary_key=True),
         sa.Column("country", sa.Text(), primary_key=True),
         sa.Column("next_cursor", sa.Text()),
-        sa.Column("first_seen_since", sa.DateTime(timezone=True)),
         sa.Column("read_started_at", sa.DateTime(timezone=True)),
         sa.Column("last_full_read_started_at", sa.DateTime(timezone=True)),
         sa.Column("last_attempt_at", sa.DateTime(timezone=True)),
