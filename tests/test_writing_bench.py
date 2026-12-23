@@ -92,6 +92,27 @@ async def test_scores_attempted_damage_and_what_was_actually_kept(job: bench.Job
     assert "strong" in bench.render(results)
 
 
+async def test_runs_side_by_side_give_the_same_rows_in_the_same_order(job: bench.Job) -> None:
+    jobs = tuple(replace(job, id=f"parcel-{number}") for number in range(3))
+    heard: list[tuple[str, str]] = []
+    alone = await bench.compare(jobs, Writer(), call_limit=24)
+    together = await bench.compare(
+        jobs,
+        Writer(),
+        call_limit=24,
+        parallel=4,
+        finished=lambda row: heard.append((row.job.id, row.mode)),
+    )
+
+    def timeless(rows: tuple[bench.Result, ...]) -> list[bench.Result]:
+        return [replace(row, seconds=0) for row in rows]
+
+    assert timeless(together.rows) == timeless(alone.rows)
+    assert sorted(heard) == sorted((row.job.id, row.mode) for row in alone.rows)
+    with pytest.raises(ValueError):
+        await bench.compare(jobs, Writer(), call_limit=24, parallel=0)
+
+
 async def test_equal_inputs_and_real_call_budget(
     job: bench.Job, monkeypatch: pytest.MonkeyPatch
 ) -> None:

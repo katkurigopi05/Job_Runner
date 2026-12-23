@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import random
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from statistics import median
@@ -353,9 +354,23 @@ async def _run(
     )
 
 
-async def compare(jobs: Sequence[Job], provider: LLMProvider, *, call_limit: int) -> Comparison:
+async def compare(
+    jobs: Sequence[Job],
+    provider: LLMProvider,
+    *,
+    call_limit: int,
+    parallel: int = 1,
+    finished: Callable[[Result], None] = lambda _: None,
+) -> Comparison:
+    """Every job in every mode, `parallel` at a time, in the order given.
+
+    `finished` hears of each result as it lands, so a run that dies keeps what
+    it had. Above 1, the seconds include waiting for the other runs.
+    """
     if call_limit < 0:
         raise ValueError("The call limit must be nonnegative.")
+    if parallel < 1:
+        raise ValueError("Run at least one at a time.")
     if not guard_enforced():
         raise ValueError("Set TAILOR_FABRICATION_GUARD=true to run the benchmark.")
     settings = Settings(
@@ -365,15 +380,22 @@ async def compare(jobs: Sequence[Job], provider: LLMProvider, *, call_limit: int
         call_limit,
         True,
     )
-    rows = []
+    slots = asyncio.Semaphore(parallel)
+
+    async def one(mode: Mode, job: Job, base: ParsedResume, before: Scores) -> Result:
+        async with slots:
+            row = await _run(mode, job, base, before, provider, settings)
+        finished(row)
+        return row
+
+    runs = []
     for job in jobs:
         # These fictional sources have no contact block. The text parser can
         # mistake the first heading for a name when there is no such block.
         base = parse_text("\n".join(job.original)).model_copy(update={"contact": Contact()})
         before = _scores(as_printed(base), job.ad)
-        for mode in MODES:
-            rows.append(await _run(mode, job, base, before, provider, settings))
-    return Comparison(settings, tuple(rows))
+        runs += [one(mode, job, base, before) for mode in MODES]
+    return Comparison(settings, tuple(await asyncio.gather(*runs)))
 
 
 def _totals(scores: Iterable[Retention]) -> Retention:
