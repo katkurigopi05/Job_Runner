@@ -23,7 +23,7 @@ const chosen = {
 };
 
 /** Answers saved requests at once and holds each live one, or with `holdSaved` each saved one, until `release`. */
-async function studio(page: Page, live: { status?: number; state?: string; holdSaved?: boolean } = {}) {
+async function studio(page: Page, live: { status?: number; state?: string; holdSaved?: boolean; also?: string } = {}) {
   const sent: Sent[] = [];
   let release = () => {};
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -37,12 +37,12 @@ async function studio(page: Page, live: { status?: number; state?: string; holdS
       await route.fulfill({ status: live.status, json: { error: { code: "invalid_request", message: "Live GitHub checking failed." } } }).catch(() => {});
       return;
     }
-    const text = isLive ? LIVE : SAVED;
+    const texts = [isLive ? LIVE : SAVED, ...(live.also ? [live.also] : [])];
     await route.fulfill({ json: {
       ...answer,
-      sections: { experience: [text] },
+      sections: { experience: texts },
       projects: [chosen],
-      lines: { experience: [{ text, origin: "resume", label: "", original: null }] },
+      lines: { experience: texts.map((text) => ({ text, origin: "resume", label: "", original: null })) },
       project_evidence: isLive ? "Checked 2 of 2." : "Imported GitHub metadata.",
       evidence_state: isLive ? (live.state ?? "checked") : "saved",
       evidence_saved_at: isLive ? null : new Date(Date.now() - 3 * 86_400_000).toISOString(),
@@ -135,6 +135,17 @@ test("text typed in an open line survives a save and a new run", async ({ page }
   await expect(page.getByRole("button", { name: /Use the new draft/ })).toBeVisible();
   await expect(page.getByLabel("Edit line")).toHaveValue(EDIT);
   expect(sent).toHaveLength(3);
+});
+
+test("removing a line keeps the text being typed in the line below it", async ({ page }) => {
+  const below = "Wrote the on-call guide.";
+  await studio(page, { also: below });
+  await start(page);
+  await page.getByRole("button", { name: `Edit: ${below}` }).click();
+  await page.getByLabel("Edit line").fill(EDIT);
+  await page.getByRole("button", { name: `Remove: ${SAVED}` }).click();
+  await expect(line(page, SAVED)).toHaveCount(0);
+  await expect(page.getByLabel("Edit line")).toHaveValue(EDIT);
 });
 
 test("a saved version with nothing left open makes way for the next draft", async ({ page }) => {
