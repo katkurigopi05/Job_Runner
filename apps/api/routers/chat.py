@@ -1674,7 +1674,7 @@ async def selected_reply(ready: Ready) -> ChatReply:
     reply = selection_reply_for(ready, actual_model, raw)
     if ready.selected != "kaggle" or not get_settings().chat_kaggle_prose:
         return reply
-    selection = constrain_selection(parse_selection(raw, evidence), ready.question)
+    selection, _ = _selection_for(ready, raw)
     if not selection.valid or not selection.items:
         return reply
     from apps.api.chat_prose import NOTE, computed_context, generate_prose
@@ -1723,11 +1723,41 @@ async def selected_reply(ready: Ready) -> ChatReply:
     )
 
 
+def _selection_for(ready: Ready, raw: str) -> tuple[SelectionResult, str | None]:
+    """The postings chosen, and the title asked for when no job found has it.
+
+    Asked for an exact title, the model cites a near one ("Senior Financial
+    Analyst" for "Senior Financial Analyst, AI Transformation"): 33 of the 54
+    wrong citations on the 500-question benchmark answered a question that
+    names one. A posting whose title is not known is kept.
+    """
+    from packages.matching.asked_title import asked_title, has_title
+
+    evidence = ready.selection_evidence
+    assert evidence is not None
+    selection = constrain_selection(parse_selection(raw, evidence), ready.question)
+    title = asked_title(ready.question) if ready.graph_result is None else None
+    if title is None or not selection.valid:
+        return selection, None
+
+    known = {
+        passage.label: passage.title
+        for passage in (*ready.earlier, *ready.found.passages)
+        if passage.title and passage.title.strip()
+    }
+    without = {label for label, name in known.items() if not has_title(title, name)}
+    items = tuple(item for item in selection.items if item.source_label not in without)
+    # A model that chose nothing says nothing about a job on the list that does
+    # have the title, so its absence is claimed only from every title found.
+    absent = all(item.source_label in without for item in evidence)
+    return SelectionResult(items=items), title if absent else None
+
+
 def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
     """Render captured selections through the same validation as live replies."""
     evidence = ready.selection_evidence
     assert evidence is not None
-    selection = constrain_selection(parse_selection(raw, evidence), ready.question)
+    selection, title = _selection_for(ready, raw)
     # Nothing chosen: an abstention ("none of these answers it") or output that
     # did not validate. The closest excerpts are still shown, so the answer keeps
     # its coverage, but they are reference and none is cited. Marking them cited
@@ -1736,9 +1766,11 @@ def selection_reply_for(ready: Ready, model: str | None, raw: str) -> ChatReply:
     chosen = selection.valid and bool(selection.items)
     if not chosen:
         lead = (
-            "No answer to the requested task was established by this selection. "
-            "Closest retrieved source excerpts follow."
+            f'No job found in this search has the title "{title}".'
+            if title is not None
+            else "No answer to the requested task was established by this selection."
         )
+        lead += " Closest retrieved source excerpts follow."
         selection = SelectionResult(items=evidence[:8])
     else:
         lead = (

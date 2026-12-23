@@ -221,3 +221,97 @@ def test_a_graph_abstention_keeps_showing_its_computed_relationships(raw):
     reply = chat.selection_reply_for(ready, "test", raw)
     assert "[P1]" in reply.reply
     assert [source.label for source in reply.sources if source.cited] == ["P1"]
+
+
+@pytest.mark.parametrize(
+    ("question", "title", "expected_cited", "expected_none"),
+    [
+        (
+            "Is Okta hiring a Senior Financial Analyst, AI Transformation?",
+            "Senior Financial Analyst",
+            [],
+            True,
+        ),
+        (
+            "Is Okta hiring a Senior Financial Analyst, AI Transformation?",
+            "Sr. Financial Analyst - AI Transformation",
+            ["P1"],
+            False,
+        ),
+        ("senior data engineer roles", "Engineer", ["P1"], False),
+    ],
+)
+async def test_asked_title_agrees_in_live_stream_and_captured_replies(
+    monkeypatch, question, title, expected_cited, expected_none
+):
+    from dataclasses import replace
+
+    from packages.core.schemas import ChatReply
+
+    ready = _ready()
+    passage = replace(ready.found.passages[0], title=title, company="Okta")
+    ready = replace(ready, found=replace(ready.found, passages=(passage,)), question=question)
+    raw = '{"ids":["P1"]}'
+    prepared = AsyncMock(return_value=ready)
+    monkeypatch.setattr(chat, "prepare", prepared)
+    monkeypatch.setattr(chat_stream, "_prepared", prepared)
+    monkeypatch.setattr(chat.get_settings(), "chat_kaggle_prose", True)
+    prose = AsyncMock(return_value="Selected posting [P1].")
+    monkeypatch.setattr("apps.api.chat_prose.generate_prose", prose)
+    provider = type("Provider", (), {"model": "test", "complete": AsyncMock(return_value=raw)})()
+    monkeypatch.setattr(chat.llm_router, "build_provider", lambda name: provider)
+
+    body = ChatRequest(message=question, provider="kaggle")
+    live = await chat.chat(body, None)
+    response = await chat_stream.chat_stream(body)
+    frames = [json.loads(part) async for part in response.body_iterator]
+    assert [frame["type"] for frame in frames] == ["done"]
+    streamed = ChatReply.model_validate(frames[0]["reply"])
+    captured = chat.selection_reply_for(ready, "test", raw)
+    assert live.reply == streamed.reply
+    for result in (live, streamed, captured):
+        assert [source.label for source in result.sources if source.cited] == expected_cited
+        assert chat.cited_labels(result.reply) == set(expected_cited)
+        assert ("No job found in this search has the title" in result.reply) is expected_none
+    assert prose.await_count == (0 if expected_none else 2)
+    if expected_none:
+        assert "Senior Financial Analyst" in live.reply
+        assert "Build LLM orchestration tools." in live.reply
+
+
+@pytest.mark.parametrize(
+    ("earlier_title", "expected_cited"),
+    [("Senior Financial Analyst", []), ("", ["P1"])],
+)
+def test_asked_title_checks_earlier_postings_and_keeps_unknown_titles(
+    earlier_title, expected_cited
+):
+    from dataclasses import replace
+
+    ready = _ready()
+    earlier = replace(ready.found.passages[0], title=earlier_title)
+    ready = replace(
+        ready,
+        question="Is Okta hiring a Senior Financial Analyst, AI Transformation?",
+        earlier=(earlier,),
+        found=replace(ready.found, passages=()),
+    )
+    reply = chat.selection_reply_for(ready, "test", '{"ids":["P1"]}')
+    assert [source.label for source in reply.sources if source.cited] == expected_cited
+
+
+@pytest.mark.parametrize("title", ["Senior Data Engineer, Billing Platform", None])
+def test_a_title_on_the_list_is_never_said_to_be_missing(title: str | None) -> None:
+    """The model choosing nothing is not evidence that no job has the title."""
+    ready = _ready()
+    passage = replace(ready.found.passages[0], title=title)
+    ready = replace(
+        ready,
+        found=replace(ready.found, passages=(passage,)),
+        question="Is Okta hiring a Senior Data Engineer, Billing Platform?",
+    )
+
+    reply = chat.selection_reply_for(ready, "test", '{"ids": []}')
+
+    assert "has the title" not in reply.reply
+    assert not any(source.cited for source in reply.sources)
