@@ -46,6 +46,13 @@ stderr, and a command that ends in an error prints nothing on stdout.
 | 3 | The API is not running |
 | 4 | Waiting for the owner: `review` found something, `setup` has a step left, or `propose` or `export --include-private` needs `--yes` |
 
+## The same answers as the dashboard
+
+`shortlist` leaves out jobs you already applied to, as the Matches page does;
+`explain` still reads one by its id. `plan` is the plan the résumé studio opens
+with, except that it never reads GitHub live. `review` lists what the review
+page lists, waiting longest first. `tests/test_one_job_both_ways.py` compares them.
+
 ## Files it writes
 
 `export` makes a new folder and never writes over an existing one. It holds the

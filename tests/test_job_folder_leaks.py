@@ -2,7 +2,13 @@
 
 import pytest
 
-from packages.export.job_folder import ApprovedResume, JobFolder, PrivateDetails, render
+from packages.export.job_folder import (
+    ApprovedResume,
+    JobFolder,
+    PrivateContact,
+    PrivateDetails,
+    render,
+)
 from packages.export.redaction import RedactedFields, pattern_for
 
 OWNER = PrivateDetails(
@@ -64,7 +70,10 @@ OWNER_FILES = {
     "answer, curly quote": "Orion\u2019s clearance",
     "answer, tagged email": "refs+me@example.test",
     "recruiter address": "robin@recruiter.test",
-    "ZIP code": "90000",
+    "ZIP code, state": "CA 90000",
+    "ZIP code, city": "Oakridge 90000",
+    "ZIP code, state spelled out": "Oakridge, California 90000",
+    "ZIP code, label": "ZIP code: 90000",
 }
 
 
@@ -110,3 +119,89 @@ def test_the_owners_files_hold_no_answer(line: str) -> None:
     job, resume = exported(line)
     assert line in job
     assert line not in resume and "[redacted]" in resume
+
+
+WILDER = PrivateDetails(
+    name="Grace Wilder",
+    email="cedar@owl.example",
+    address="19 Fogbank Crescent, Seaport, ME 04001",
+    profile_links=("https://www.linkedin.com/in/noisy-linnet",),
+    additional_contacts=(PrivateContact(email="plum@reed.example"),),
+    work_authorization_answers=("TN",),
+    recruiter_mail=(" Mira <mira@dune.example> asks to call before dawn.",),
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cedar (at) owl (dot) example",
+        "cedar[at]owl[dot]example",
+        "plum&#64reed.example",
+        "plum&#x40reed.example",
+        "19 Fogbank Cres",
+        "https://linkedin.com/in/noisy_linnet",
+        "G. Wilder",
+        "G Wilder",
+    ],
+)
+def test_other_spellings_leave_in_no_file(line: str) -> None:
+    assert exported(line, WILDER) == ("Start. [redacted] . End.",) * 2
+
+
+@pytest.mark.parametrize(
+    ("saved", "written"),
+    [("7 Moss Trl", "7 Moss Trail"), ("7 Park View Road", "7 Park View Rd")],
+)
+def test_a_street_ending_is_found_long_or_short(saved: str, written: str) -> None:
+    private = PrivateDetails(address=f"{saved}, Seaport, ME 04001")
+    assert exported(written, private) == ("Start. [redacted] . End.",) * 2
+
+
+@pytest.mark.parametrize("line", ["TN", "asks to call before dawn"])
+def test_short_answers_and_quoted_mail_leave_the_owners_files_only(line: str) -> None:
+    assert exported(line, WILDER) == (f"Start. {line} . End.", "Start. [redacted] . End.")
+
+
+def test_a_short_answer_is_not_an_ordinary_word_in_small_letters() -> None:
+    private = PrivateDetails(work_authorization_answers=("OPT", "US", "No", "5"))
+    line = "Contact us to opt in. NO 5"
+    assert exported(line, private)[1] == f"Start. {line} . End."
+    assert exported("OPT, US", private)[1] == "Start. [redacted], [redacted] . End."
+
+
+KETTER = PrivateDetails(
+    name="Grace Will Mark Ketter", address="19 Fogbank Crescent, Seaport, ME 08320"
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Grace period",
+        "Will provide",
+        "Mark tasks done",
+        "Use Grace Hopper GPUs",
+        "Requisition 08320",
+        "e.g. Will",
+        "Grace. Will provide",
+    ],
+)
+def test_ordinary_words_and_numbers_stay(line: str) -> None:
+    assert exported(line, KETTER) == (f"Start. {line} . End.",) * 2
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Grace Ketter", "Ketter, Grace", "Grace W. Ketter", "Grace W Ketter", "Grace K.", "Ketter"],
+)
+def test_an_ordinary_word_beside_the_rest_of_the_name_is_hidden(line: str) -> None:
+    resume = exported(line, KETTER)[1]
+    assert "[redacted]" in resume
+    assert not any(part in resume for part in ("Grace", "Ketter"))
+
+
+def test_an_initial_and_an_ordinary_last_name_need_the_full_stop() -> None:
+    private = PrivateDetails(name="Ivan Will")
+    assert exported("I will build", private) == ("Start. I will build . End.",) * 2
+    assert exported("I. Will", private) == ("Start. [redacted] . End.",) * 2
