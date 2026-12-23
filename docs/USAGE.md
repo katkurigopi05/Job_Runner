@@ -809,7 +809,7 @@ check.
 | `application_tracking` | One application's tasks, and its contacts by name and role. Read only |
 | `audit_trail` | What left this machine in the last N days: how many calls, to whom, for which task. Counts and sizes only |
 | `setup_health` | What is not working in this installation, with the steps to try |
-| `weekly_digest` | The week in numbers: postings seen, applications made, replies, what is waiting |
+| `weekly_digest` | The week in numbers, and at most five things to do about it, soonest first |
 | `crawl_status` | Whether the crawler is working and how fresh the postings are |
 | `start_crawl` | Queue one crawl of the registry. Asks you first, every time |
 | `next_to_grade` | The next few postings for you to grade, without the ranker's opinion of them |

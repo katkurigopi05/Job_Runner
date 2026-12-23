@@ -464,6 +464,16 @@ export interface InboundMessage {
 }
 
 /** A scored posting, with the breakdown that produced the score. */
+/** One thing to do this week. `href` is a page of this site. */
+export interface DigestAction {
+  kind: string;
+  sentence: string;
+  count: number;
+  why: string;
+  href: string;
+  link_label: string;
+}
+
 /** A week's activity, composed from the funnel and cadence reports. */
 export interface Digest {
   window_days: number;
@@ -476,6 +486,8 @@ export interface Digest {
   /** Named rather than left as six zeroes: a quiet week usually means the
    *  crawler stopped, not that the market did. */
   quiet_week: boolean;
+  /** At most five, soonest first. Empty when nothing needs the owner. */
+  actions: DigestAction[];
 }
 
 /** Counts, not a page — `GET /matches` caps at 200. */

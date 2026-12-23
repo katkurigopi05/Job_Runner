@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.analytics import cadence, funnel
+from packages.analytics import actions, cadence, funnel
 from packages.core.enums import ApplicationStatus
 from packages.core.models import Application, Posting
 
@@ -33,11 +33,14 @@ class Digest:
     applications_created: int = 0
     applications_submitted: int = 0
     replies_received: int = 0
-    #: Waiting on the owner right now — the only actionable count here.
+    #: Waiting on the owner right now.
     awaiting_review: int = 0
     follow_ups_due: int = 0
     funnel: funnel.FunnelReport = field(default_factory=funnel.FunnelReport)
     latency: cadence.LatencyReport = field(default_factory=cadence.LatencyReport)
+    #: What to do about it, soonest first, at most five. Empty when nothing needs
+    #: the owner. A week ahead, whatever the window looks back over.
+    actions: list[actions.Action] = field(default_factory=list)
     generated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
@@ -89,6 +92,7 @@ async def build(
     )
 
     silence = await cadence.silence(session, now=current, profile_id=profile_id)
+    follow_ups = await actions.follow_ups_due(session, silence, now=current, profile_id=profile_id)
 
     return Digest(
         window_days=window_days,
@@ -99,7 +103,15 @@ async def build(
         ),
         replies_received=replies,
         awaiting_review=awaiting,
-        follow_ups_due=len(silence.due),
+        follow_ups_due=len(follow_ups),
         funnel=await funnel.build(session, profile_id=profile_id),
         latency=await cadence.latency(session, profile_id=profile_id),
+        actions=await actions.build(
+            session,
+            now=current,
+            awaiting_review=awaiting,
+            follow_ups=follow_ups,
+            silence=silence,
+            profile_id=profile_id,
+        ),
     )
