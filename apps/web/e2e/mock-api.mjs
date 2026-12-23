@@ -114,6 +114,7 @@ const designPrompts = [
   },
 ];
 let designSessions = [];
+let studioProjects = [];
 let designSessionSeq = 0;
 
 const failures = [];
@@ -148,6 +149,7 @@ const server = createServer(async (req, res) => {
     career.reset();
     designSessions = [];
     designSessionSeq = 0;
+    studioProjects = [];
     calls = [];
     failures.length = 0;
     savedMatchFilters = {};
@@ -172,6 +174,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__live-insights-mode") {
     return json(interviewInsights.setMode(body));
   }
+  if (key === "POST /__studio-projects") { studioProjects = body; return json({ ok: true }); }
   if (key === "POST /__coding-mode") return json(coding.setMode(body));
   if (key === "POST /__career-insights-mode") return json(careerInsights.setMode(body));
   if (key === "POST /__followups-mode") return json(followups.setMode(body));
@@ -187,7 +190,7 @@ const server = createServer(async (req, res) => {
   if (key === `PATCH /profiles/${profileId}`) return json({ ...profile, ...body });
   if (key === "GET /resumes") return json([resume]);
   if (key === `GET /resumes/${resumeId}/parsed`) return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
-  if (key === "GET /projects") return json([]);
+  if (key === "GET /projects") return json(studioProjects);
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
   if (key === "GET /applications") return json(applications);
   if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);

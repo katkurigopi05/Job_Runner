@@ -6,13 +6,18 @@ from mcp.client import Client
 
 from apps.mcp.github import server
 from packages.core.models import Project
+from packages.core.schemas_studio import EvidenceState
 from packages.github.live import LiveProjectEvidence, eligible
 from packages.llm.provider import LLMError
 
 INVENTORY_LIMIT = 20
 
 
-async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str]:
+async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str, EvidenceState]:
+    """The projects read again, a notice on what was read, and how far the check got.
+
+    The state is `checked` only when every eligible project was read whole.
+    """
     allowed = sorted(
         (project for project in projects if eligible(project)),
         key=lambda project: (not bool(project.pinned), str(project.id)),
@@ -74,4 +79,9 @@ async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str]
     )
     if len(allowed) > INVENTORY_LIMIT:
         notice += f" This preview is limited to {INVENTORY_LIMIT} repositories, with pins first."
-    return checked, notice
+    state: EvidenceState = "checked"
+    if not checked:
+        state = "unchecked"
+    elif partial or len(checked) < len(allowed):
+        state = "partial"
+    return checked, notice, state

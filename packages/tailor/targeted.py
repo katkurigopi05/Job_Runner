@@ -64,6 +64,7 @@ from functools import partial
 import structlog
 
 from packages.core.models import Project
+from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_TARGETED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
@@ -641,12 +642,13 @@ async def _revise_bullet(
     for _ in range(MAX_ATTEMPTS):
         attempts += 1
         try:
-            raw = await provider.complete(
-                SYSTEM_PROMPT,
-                _prompt(bullet, targets, refusals[-1] if refusals and not failed else None),
-                max_tokens=300,
-                temperature=temperature_for("tailor_resume"),
-            )
+            with step(Step.MODEL_CALLS):
+                raw = await provider.complete(
+                    SYSTEM_PROMPT,
+                    _prompt(bullet, targets, refusals[-1] if refusals and not failed else None),
+                    max_tokens=300,
+                    temperature=temperature_for("tailor_resume"),
+                )
         except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
             log.warning("targeted_provider_failed", error=type(exc).__name__, attempt=attempts)
             refusals.append(f"provider error: {type(exc).__name__}")
@@ -655,7 +657,8 @@ async def _revise_bullet(
 
         failed = False
         candidate = _clean(raw, bullet)
-        added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
+        with step(Step.CHECKS):
+            added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
         if added:
             return (
                 BulletRewrite(
@@ -695,7 +698,8 @@ def _spelled_out(
     candidate = expand_acronyms(bullet, targets)
     if candidate is None:
         return None
-    added, _, _, checked = judge(bullet, candidate, targets, corpus, off_limits)
+    with step(Step.CHECKS):
+        added, _, _, checked = judge(bullet, candidate, targets, corpus, off_limits)
     if set(added) != {target.term for target in targets}:
         return None
     return (
@@ -715,8 +719,12 @@ async def run_rewrites[T](
     slots = asyncio.Semaphore(concurrency)
 
     async def run(rewrite: Callable[[], Awaitable[T]]) -> T:
-        async with slots:
+        with step(Step.SLOT_WAIT):
+            await slots.acquire()
+        try:
             return await rewrite()
+        finally:
+            slots.release()
 
     try:
         async with asyncio.TaskGroup() as group:

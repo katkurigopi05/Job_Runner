@@ -8,6 +8,7 @@ nothing here has a default that would read as a claim.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -88,9 +89,10 @@ class StudioRequest(BaseModel):
     selected_certification_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
     include_internships: bool = True
     project_limit: int = Field(default=4, ge=1, le=8)
-    #: Ask the tailoring model to revise the bullets that can gain a term.
-    #: Off by default: it sends those bullets to the provider set for
-    #: tailoring (CLAUDE.md §2.8).
+    #: Ask the tailoring model to revise the bullets that can gain a term and
+    #: the chosen projects' descriptions. Off by default: it sends those
+    #: bullets, the descriptions of chosen public projects that are not forks,
+    #: and the posting to the provider set for tailoring (CLAUDE.md §2.8).
     use_model: bool = False
     live_projects: bool = False
     live_code: bool = False
@@ -156,6 +158,9 @@ class StudioAts(BaseModel):
     skills_missing: list[str] = Field(default_factory=list)
 
 
+EvidenceState = Literal["saved", "checked", "partial", "unchecked"]
+
+
 class StudioPreview(BaseModel):
     role_track: RoleTrackName
     role_label: str
@@ -176,6 +181,13 @@ class StudioPreview(BaseModel):
     calls: int = 0
     code_review: CodeReview | None = None
     project_evidence: str = "Imported GitHub metadata; live checking was not requested."
+    #: What the live check of this draft reached. `saved`: none was asked for.
+    #: `unchecked`: one was, and it read no repository. None for live code,
+    #: where `code_review` states its own findings and limits.
+    evidence_state: EvidenceState | None = None
+    #: When the oldest saved project this draft chose was last synced. None
+    #: for a live draft, or when no project was chosen.
+    evidence_saved_at: datetime | None = None
 
 
 class StudioRewrite(BaseModel):
