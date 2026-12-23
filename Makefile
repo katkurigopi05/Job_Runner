@@ -77,13 +77,14 @@ api:
 worker:
 	$(PY)/python -m apps.worker.run
 
-# make workers n=4 — one process, n independent claimants. The queue was
-# always safe for this (SKIP LOCKED); nothing could start more than one.
+# make workers — one process, 100 independent claimants (the owner's default,
+# 2026-12-22); `n=4` for fewer. The queue was always safe for this (SKIP
+# LOCKED); nothing could start more than one.
 # Each claimant holds a database connection for its task and takes a second
 # beside it, so the pool is sized to the count; the worker refuses a count
 # its pool cannot hold.
 workers:
-	DB_POOL_SIZE=$(shell expr 2 \* $(or $(n),4)) $(PY)/python -m apps.worker.run --workers $(or $(n),4)
+	DB_POOL_SIZE=$(shell expr 2 \* $(or $(n),100)) $(PY)/python -m apps.worker.run --workers $(or $(n),100)
 
 # Speaks MCP over stdio; Claude Code launches it itself via .mcp.json.
 # Run it by hand only to check it starts. It needs `make api` running.
@@ -619,9 +620,9 @@ query-embedder-check:
 	$(PY)/python -m scripts.check_query_embedder
 
 # make backfill-descriptions — read every missing job description on Workday,
-# Rippling and Breezy boards, whose lists carry none (a crawl reads five a
-# board). One request a minute per host, robots.txt honoured; hours on a big
-# backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
+# Rippling, Breezy, Oracle, Phenom and Paylocity boards, whose lists carry none
+# (a crawl reads five a board). ats=phenom,paylocity reads only those. One request
+# a minute per host, robots.txt honoured; hours on a big backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
 # dry=1 counts per host and stops; limit=N reads at most N pages a host;
 # hosts=N reads N hosts at once (48), each still one page a minute;
 # no_retry=1 leaves pages that failed before without text instead of asking again.
@@ -629,12 +630,13 @@ query-embedder-check:
 # refuse; without it the crawler's configured delay (5 to 60 s, §2.6) applies.
 # area=1 reads only listings that can be in the owner's area: a California office,
 # Workday's "2 Locations", or remote in the title or location.
+# feed=1 reads only postings already in the feed: those that passed the filters.
 # it=1 reads only listings whose title is an IT role (packages/matching/it_titles.py);
 # it_include=product_program,tech_sales_consulting adds IT-adjacent groups (and
 # implies it=1). The owner's run of 2026-11-09:
 #   make backfill-descriptions area=1 it_include=product_program,tech_sales_consulting pace=5,10,15,20
 backfill-descriptions:
-	$(PY)/python -m scripts.backfill_descriptions $(if $(dry),--dry-run) $(if $(limit),--limit $(limit)) $(if $(hosts),--max-hosts $(hosts)) $(if $(no_retry),--no-retry) $(if $(pace),--pace $(pace)) $(if $(area),--owner-area) $(if $(it),--it-roles) $(if $(it_include),--it-include $(it_include))
+	$(PY)/python -m scripts.backfill_descriptions $(if $(dry),--dry-run) $(if $(limit),--limit $(limit)) $(if $(hosts),--max-hosts $(hosts)) $(if $(no_retry),--no-retry) $(if $(pace),--pace $(pace)) $(if $(ats),--ats $(ats)) $(if $(feed),--in-feed) $(if $(area),--owner-area) $(if $(it),--it-roles) $(if $(it_include),--it-include $(it_include))
 
 # make audit-locations — how the search area reads every open posting's
 # location, read-only. Lists the places no rule recognized and the strings most

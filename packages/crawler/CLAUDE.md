@@ -747,6 +747,16 @@ page at once:
   longest first; the largest board decides the run's length (552 pages, a
   little over nine hours). Every Rippling company shares `ats.rippling.com`,
   so those 265 are one queue.
+- **Oracle, Phenom and Paylocity are read too** (owner, 2026-12-22). Every
+  Paylocity company shares `recruiting.paylocity.com`, so they are one queue at
+  the 5 s floor. `ats=` names the systems to read, and `feed=1` reads only what
+  passed the hard filters, which is what the owner is shown.
+- **A job page may hold its text outside the JobPosting.** In the owner's run of
+  2026-12-22, 122 Phenom, 26 Paylocity and 7 Breezy pages answered 200 with the
+  whole text and no JobPosting, or an empty one a script fills. `job_page.py`
+  reads the JobPosting first, then where that system keeps the text: Phenom's
+  `phApp.ddo`, only when its `jobId` is this posting's, and the shown job section
+  on Paylocity and Breezy. A page with neither is still refused.
 - **Not a crawl.** It reads no list, so it opens and closes nothing. A page
   that fails (a 404 for a job closed since the list) leaves that posting
   waiting; the next read of the list decides whether it closed. robots.txt
@@ -943,8 +953,8 @@ the way their own search page does.
   job pages allowed; `*/apply` and `*/px-widgets` refused and never read.
   Each site is the employer's own host, so the 5 s floor applies.
 
-Not added to `backfill.READERS` (§2.6's amendment names Workday, Rippling
-and Breezy). `tests/test_phenom_reader.py`, in gate 5. Applying remains
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_phenom_reader.py`, in gate 5. Applying remains
 unsupported.
 
 ## Oracle Recruiting public reader (2026-11-18)
@@ -991,8 +1001,8 @@ job's page, `/Recruiting/Jobs/Details/<id>`, carries a schema.org JobPosting.
 - Descriptions use `details.hydrate`, five job pages a crawl, and a bad job
   page leaves its posting pending (`strict=False`, as Breezy).
 
-Not added to `backfill.READERS`: §2.6's backfill amendment names Workday,
-Rippling and Breezy. `tests/test_paylocity_reader.py`, in gate 5. Applying
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_paylocity_reader.py`, in gate 5. Applying
 remains unsupported.
 
 SmartRecruiters was looked at the same day and not built:
@@ -1053,6 +1063,21 @@ never reach every tenant at once again.
   directory request too: 836 of 1,117 waiting checks asked Ashby first, and
   280 that needed only their own site waited behind them.
   `tests/test_busy_host_line.py`.
+- **A link that names a board is that board** (2026-12-22). The directory
+  took the link's host for the company's website, so every
+  `job-boards.greenhouse.io/...` row had Greenhouse's own board asked for
+  first: 2,106 of the 2,107 Greenhouse boards confirmed that night, half its
+  requests. Ten companies got a same-named board instead of their link's.
+  `find_boards.board_named_by` is asked before the directory, and the line
+  joined is that board's API, not the host the link opens.
+- **A turn is the first free one, not the end of the line**
+  (`defer._free_turn`). Counted from the line's length, a task that lost its
+  turn went to the back and left a hole. Nothing was due for 17 minutes with
+  2,800 checks waiting.
+- **robots.txt is read once an hour a site, not once a task**
+  (`robots._shared`). Each task's fetcher read it again, one request a check
+  that the per-host spacing never counted. Only rules that were read are
+  shared: a Mac that was offline must not refuse every site for an hour.
 - **A new board is read once** (`handoff.py`). Discovery keeps the page it
   confirmed the board with, in this process for five minutes, and the first
   crawl uses it. It was asked for twice, and Ashby's 2 s floor (§2.6) is what

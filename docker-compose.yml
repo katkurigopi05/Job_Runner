@@ -18,6 +18,10 @@ services:
     # measuring possible. tests/test_database_settings.py holds the list.
     command:
       - postgres
+      # `make workers` starts 100 claimants of two connections each. The image
+      # allows 100 connections in all.
+      - -c
+      - max_connections=260
       - -c
       - shared_buffers=768MB
       - -c
