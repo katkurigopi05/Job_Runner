@@ -22,7 +22,7 @@ from packages.tailor.dates import trailing_date
 from packages.tailor.docx_export import render_docx
 from packages.tailor.latex_export import render_latex
 from packages.tailor.parse import ParsedResume, extract_text
-from packages.tailor.publish import studio_options
+from packages.tailor.publish import render_cover_letter, studio_options
 from packages.tailor.studio import as_printed
 from packages.tailor.style import resume_css, uses_face
 from packages.tailor.verify import check_pdf
@@ -170,6 +170,26 @@ def test_the_pdf_holds_every_line(name: str, layout: ResumeLayout) -> None:
     face = ResumeFont.TIMES if layout is ResumeLayout.COMPACT else ResumeFont.HELVETICA
     if uses_face(pdf, face):
         assert check.pages == PAGES[name]
+
+
+@pytest.mark.parametrize("font", ResumeFont)
+def test_no_face_splits_a_word_in_two(font: ResumeFont) -> None:
+    """`Te` set close read back as `T e` in DejaVu Sans, which a Linux machine
+    sets every face it does not have in."""
+    lines = ["Tools: TypeScript, Terraform, Trino, Vault, AWS", "Terraform and Tableau"]
+    resume = _resume(CONTACT, summary=lines, experience=_experience(1))
+    options = studio_options([], ResumeLayout.STANDARD)
+    style = options.style.model_copy(update={"font": font})
+    options = options.model_copy(update={"style": style})
+
+    pdfs = [
+        render_resume(resume, [], options).pdf,
+        render_cover_letter("\n\n".join(lines), font=font),
+    ]
+
+    for pdf in pdfs:
+        said = [line.strip() for line in extract_text(pdf, "printed.pdf").splitlines()]
+        assert [line for line in lines if line not in said] == []
 
 
 @pytest.mark.parametrize("name", RESUMES)

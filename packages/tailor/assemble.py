@@ -39,6 +39,7 @@ from packages.tailor.style import (
     fit_to_pages,
     page_count,
     resume_css,
+    unkerned_css,
     uses_face,
 )
 
@@ -674,8 +675,10 @@ def render_resume(
     body = assemble_html(resume, projects, opts)
     document = HTML(string=f"<body>{body}</body>")
 
+    unkerned = ""
+
     def render(style: ResumeStyle) -> bytes:
-        return bytes(document.write_pdf(stylesheets=[CSS(string=resume_css(style))]))
+        return bytes(document.write_pdf(stylesheets=[CSS(string=resume_css(style) + unkerned)]))
 
     style = opts.style
     first = render(style)
@@ -684,6 +687,9 @@ def render_resume(
         missing_face = FONT_FACES[style.font].label
         log.warning("resume_face_unavailable", font=str(style.font))
         style = style.model_copy(update={"font": ResumeFont.DEFAULT})
+        first = render(style)
+    unkerned = unkerned_css(first)
+    if unkerned:
         first = render(style)
 
     if opts.fit:

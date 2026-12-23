@@ -303,6 +303,17 @@ def uses_face(pdf: bytes, font: ResumeFont) -> bool:
     return any(_letters(name).startswith(prefix) for name in embedded_fonts(pdf))
 
 
+#: DejaVu Sans, which a Linux machine sets the default face in, pulls `Te` closer
+#: than half its space. A PDF reader takes the gap for a space: `T erraform`.
+_UNKERNED = "\nbody { font-kerning: none; }\n"
+
+
+def unkerned_css(pdf: bytes) -> str:
+    """The rule to add to `pdf`'s stylesheet so its words read back whole, or ''."""
+    names = embedded_fonts(pdf)
+    return _UNKERNED if any(_letters(name).startswith("dejavusans") for name in names) else ""
+
+
 @cache
 def face_available(font: ResumeFont) -> bool:
     """Whether WeasyPrint on this machine sets text in `font`."""
@@ -481,5 +492,6 @@ __all__ = [
     "page_count",
     "resume_css",
     "tightened",
+    "unkerned_css",
     "uses_face",
 ]
