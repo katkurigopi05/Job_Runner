@@ -23,6 +23,7 @@ wrong for most of them. See `TEMPERATURES` below.
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable
 from typing import TypeVar
 
 import structlog
@@ -44,6 +45,7 @@ log = structlog.get_logger(__name__)
 
 #: Matches `LLMProvider.complete_json`'s schema parameter.
 T = TypeVar("T", bound=BaseModel)
+A = TypeVar("A")
 
 
 class ProtectedFieldError(LLMError):
@@ -247,6 +249,14 @@ def _chosen(task: str) -> str | None:
     return None if value in ("", "auto") else value
 
 
+def _refused_before_sending(exc: Exception) -> bool:
+    """Whether the call stopped on this computer: no audit row, or no allowance left."""
+    from packages.llm.audit import AuditUnavailable
+    from packages.llm.quota import QuotaExceeded
+
+    return isinstance(exc, (AuditUnavailable, QuotaExceeded))
+
+
 class FallbackProvider:
     """A remote provider with the local model behind it.
 
@@ -268,15 +278,26 @@ class FallbackProvider:
         self.task = task
         self.name = getattr(primary, "name", "unknown")
         self.answered_by = self.name
+        #: Every provider the last call's text went to, in order. A primary
+        #: that failed after it was asked still received it.
+        self.sent_to: tuple[str, ...] = ()
+
+    async def _hand(self, name: str, asked: Awaitable[A]) -> A:
+        """Await one provider's answer, recording that the text went to it."""
+        before = self.sent_to
+        self.sent_to = (*before, name)
+        try:
+            return await asked
+        except Exception as exc:
+            if _refused_before_sending(exc):
+                self.sent_to = before
+            raise
 
     def _local(self) -> LLMProvider:
         return build_provider(LOCAL_PROVIDER)
 
     def _should_retry(self, exc: Exception) -> bool:
-        from packages.llm.audit import AuditUnavailable
-        from packages.llm.quota import QuotaExceeded
-
-        return isinstance(exc, (AuditUnavailable, QuotaExceeded, LLMError))
+        return _refused_before_sending(exc) or isinstance(exc, LLMError)
 
     def _note(self, exc: Exception, local: LLMProvider) -> None:
         log.warning(
@@ -296,29 +317,33 @@ class FallbackProvider:
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
         self.answered_by = self.name
+        self.sent_to = ()
         try:
-            return await self.primary.complete(
-                system, user, max_tokens=max_tokens, temperature=temperature
+            return await self._hand(
+                self.name,
+                self.primary.complete(system, user, max_tokens=max_tokens, temperature=temperature),
             )
         except Exception as exc:
             if not self._should_retry(exc):
                 raise
             local = self._local()
             self._note(exc, local)
-            return await local.complete(
-                system, user, max_tokens=max_tokens, temperature=temperature
+            return await self._hand(
+                self.answered_by,
+                local.complete(system, user, max_tokens=max_tokens, temperature=temperature),
             )
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
         self.answered_by = self.name
+        self.sent_to = ()
         try:
-            return await self.primary.complete_json(system, user, schema)
+            return await self._hand(self.name, self.primary.complete_json(system, user, schema))
         except Exception as exc:
             if not self._should_retry(exc):
                 raise
             local = self._local()
             self._note(exc, local)
-            return await local.complete_json(system, user, schema)
+            return await self._hand(self.answered_by, local.complete_json(system, user, schema))
 
 
 def _for_task(task: str, preferred: str | None = None) -> LLMProvider:

@@ -8,7 +8,7 @@ importing FastAPI route code into `packages/`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeContactEdit
@@ -24,7 +24,10 @@ from packages.core.schemas_studio import (
 from packages.github.code_search import SearchResult
 from packages.llm.provider import LLMProvider
 from packages.tailor.ats import AtsReport
+from packages.tailor.bullets import rewritable_indices, tailorable_sections
 from packages.tailor.code_evidence import review_evidence
+from packages.tailor.document_plan import build_plan
+from packages.tailor.editorial import EditorialMode
 from packages.tailor.guard import line_key
 from packages.tailor.parse import ParsedResume
 from packages.tailor.studio import ROLE_PRESETS, Draft, RoleTrack, synthesize
@@ -44,24 +47,45 @@ def _ats(report: AtsReport) -> StudioAts:
     )
 
 
+def _changeable(resume: ParsedResume) -> dict[tuple[str, str], list[str]]:
+    """Each line `line_edit.find_line` accepts, by section and wording, with its ids in order."""
+    ids: dict[tuple[str, str], list[str]] = {}
+    for section in tailorable_sections(resume):
+        lines = resume.section(section)
+        for index in rewritable_indices(lines):
+            ids.setdefault((section, line_key(lines[index])), []).append(f"{section}:{index}")
+    return ids
+
+
 def _lines(draft: Draft) -> dict[str, list[StudioLine]]:
     """Every draft line with where it came from. A rewrite names the line it replaced."""
-    rewritten = {line_key(b.tailored): b.original for b in draft.bullets if b.status == "rewritten"}
+    rewritten = {
+        line_key(b.tailored): b.original
+        for b in draft.bullets
+        if b.status in ("rewritten", "edited")
+    }
+    changeable = _changeable(draft.source.resume)
     out: dict[str, list[StudioLine]] = {}
     for section, lines in draft.resume.sections.items():
         rows = []
         for text in lines:
             original = rewritten.get(line_key(text))
+            ids = changeable.get((section, line_key(original or text)))
+            line_id = ids.pop(0) if ids else None
             if original is not None:
-                rows.append(StudioLine(text=text, origin="rewrite", original=original))
+                rows.append(
+                    StudioLine(text=text, origin="rewrite", original=original, line_id=line_id)
+                )
                 continue
             origin = draft.source.origin_of(text)
-            rows.append(StudioLine(text=text, origin=origin.kind, label=origin.label))
+            rows.append(
+                StudioLine(text=text, origin=origin.kind, label=origin.label, line_id=line_id)
+            )
         out[section] = rows
     return out
 
 
-def preview_of(draft: Draft, base: Resume, track: RoleTrack) -> StudioPreview:
+def preview_of(draft: Draft, base: Resume, track: RoleTrack, job_description: str) -> StudioPreview:
     rewrites = {item.project_id: item for item in draft.project_rewrites}
     return StudioPreview(
         role_track=track.value,
@@ -117,6 +141,15 @@ def preview_of(draft: Draft, base: Resume, track: RoleTrack) -> StudioPreview:
         skipped=list(draft.source.skipped),
         tailored_by=draft.tailored_by,
         calls=draft.calls,
+        plan=build_plan(
+            draft.before,
+            draft.corpus,
+            job_description,
+            classified=draft.plan,
+            resume_id=base.id,
+            track=track,
+            projects=draft.plan_projects,
+        ),
     )
 
 
@@ -133,6 +166,8 @@ async def assemble_live_code_preview(
     project_limit: int = 4,
     provider: LLMProvider | None = None,
     targeted_provider: Callable[[], LLMProvider] | None = None,
+    editorial: EditorialMode | None = None,
+    locked_sections: Collection[str] = (),
 ) -> StudioPreview:
     """Build the exact live-code StudioPreview from a verified SearchResult."""
     draft = await synthesize(
@@ -151,8 +186,10 @@ async def assemble_live_code_preview(
         replace_source_projects=False,
         declared=None,
         code_verified=code.implemented(),
+        editorial=editorial,
+        locked_sections=locked_sections,
     )
-    preview = preview_of(draft, base_row, track)
+    preview = preview_of(draft, base_row, track, job_description)
     preview.project_evidence = f"Live code evidence checked {code.searched} GitHub repositories."
     preview.code_review = review_evidence(
         job_description,

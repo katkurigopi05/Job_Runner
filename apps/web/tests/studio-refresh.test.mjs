@@ -28,6 +28,24 @@ test("the saved request turns every live option off and keeps the rest", () => {
   assert.equal(body.use_model, true, "the request it was given is unchanged");
 });
 
+const editorial = { editorial: true, writing_sample: "Short.", locked_sections: ["projects"] };
+
+test("the saved request says nothing about editorial mode", () => {
+  assert.equal(wantsLive({ ...savedRequest(body), editorial: true }), true);
+  assert.deepEqual(savedRequest({ ...body, ...editorial }), savedRequest(body));
+});
+
+test("editorial mode says what it sends, and a locked Projects section is not in it", () => {
+  const alone = destinations({ ...savedRequest(body), ...editorial, model_provider: "kaggle" });
+  assert.deepEqual(alone.map((d) => d.to), ["Your Kaggle GPU"]);
+  assert.match(alone[0].what, /^Up to 8 résumé bullets.*writing sample/);
+  assert.doesNotMatch(alone[0].what, /job description/);
+  assert.doesNotMatch(destinations({ ...savedRequest(body), editorial: true })[0].what, /sample/);
+  const both = destinations({ ...savedRequest(body), ...editorial, use_model: true });
+  assert.match(both[0].what, /gain a term.*Up to 8/);
+  assert.doesNotMatch(both[0].what, /descriptions/);
+});
+
 test("each live option alone counts as live", () => {
   for (const option of ["use_model", "live_projects", "live_code"]) {
     assert.equal(wantsLive({ ...savedRequest(body), [option]: true }), true, option);

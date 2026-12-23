@@ -34,6 +34,9 @@ class Need(_Frozen):
     status: Status
     #: Empty for a gap, and only then.
     sources: tuple[InsightSource, ...] = ()
+    #: The other choices when the posting takes any one of several ("Python or
+    #: Go"). One of them backed meets the need, and the rest are not gaps.
+    or_any: tuple[str, ...] = ()
 
 
 class PlacedLine(_Frozen):
@@ -91,6 +94,6 @@ class LineProposal(_Frozen):
     unsupported: tuple[str, ...] = ()
     #: Figures, tools and names the proposal would drop. Always refused.
     lost: tuple[str, ...] = ()
-    #: The provider that was sent the line, or None when none was called.
-    sent_to: str | None = None
+    #: Every provider the line went to, in order: one that failed is in it too.
+    sent_to: tuple[str, ...] = ()
     guard: GuardMode

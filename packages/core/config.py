@@ -253,6 +253,7 @@ class Settings(BaseSettings):
     #: `compact` sets a tailored résumé on one page in Times New Roman at 8.4pt,
     #: Education first, dates flush right and hyphens for dashes. It ignores
     #: `RESUME_MAX_PAGES`; a `RESUME_FONT` other than the default outranks its face.
+    #: `ats` is the template without icons, letter spacing or capitals.
     resume_layout: ResumeLayout = ResumeLayout.STANDARD
     #: Tighten a tailored résumé's type, within fixed limits, when a few lines
     #: spill onto a last page. Spacing and size change; words never do.

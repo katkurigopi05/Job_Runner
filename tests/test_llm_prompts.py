@@ -24,6 +24,7 @@ PINNED = [
         1,
         "501f8669ea159196ebc82e9388e49a6b70660f9c11f67fb286fbb75ea28d3769",
     ),
+    ("tailor.line.system", 1, "781e24fb7a3c3ecab12e9ba4d9ef10f099f532a67e5b0507eae6f7c837612b62"),
     (
         "tailor.system.unguarded",
         1,

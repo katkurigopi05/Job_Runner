@@ -70,6 +70,12 @@ GUARD_OFF_MARKER = "fabrication-guard-off"
 #: the template is not served once compact is on, or the reverse. Absent in
 #: the standard layout, which keeps every key from before compact existed.
 COMPACT_LAYOUT_MARKER = "layout-compact"
+#: The same for the ATS layout.
+ATS_LAYOUT_MARKER = "layout-ats"
+_LAYOUT_MARKERS = {
+    ResumeLayout.COMPACT: COMPACT_LAYOUT_MARKER,
+    ResumeLayout.ATS: ATS_LAYOUT_MARKER,
+}
 #: In the key of a tailoring whose summary was rewritten for the posting
 #: (`TAILOR_SUMMARY`). Absent while it is off, which keeps every older key.
 SUMMARY_MARKER = "summary-tailored"
@@ -108,6 +114,7 @@ def tailoring_key(
         return None
 
     settings = get_settings()
+    layout_marker = _LAYOUT_MARKERS.get(settings.resume_layout)
     project_ids = [str(project.id) for project in (projects or [])]
     # A targeted document must never be served as an ordinary one, or the
     # reverse, so the two modes are written under different prompts and the
@@ -137,7 +144,7 @@ def tailoring_key(
             ",".join(project_ids),
             *([evidence] if evidence else []),
             *([] if settings.tailor_fabrication_guard else [GUARD_OFF_MARKER]),
-            *([COMPACT_LAYOUT_MARKER] if settings.resume_layout == ResumeLayout.COMPACT else []),
+            *([layout_marker] if layout_marker else []),
             *([SUMMARY_MARKER] if settings.tailor_summary else []),
         ]
     )

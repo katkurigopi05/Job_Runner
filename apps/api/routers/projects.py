@@ -22,7 +22,8 @@ from packages.core.schemas import (
     SyncResultOut,
 )
 from packages.core.schemas_graph import ProjectJobOut, ProjectJobsOut
-from packages.github.client import GitHubError, RateLimited
+from packages.github.client import GitHubClient, GitHubError, RateLimited
+from packages.github.contributions import MergedContributions, read_merged_contributions
 from packages.github.live import LiveProjectEvidence, read_live_project
 from packages.github.select import score, select_projects
 from packages.github.sync import sync_from_github
@@ -182,6 +183,32 @@ async def live_project_evidence(project_id: uuid.UUID, session: SessionDep) -> L
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
             "Live GitHub evidence is unavailable; cached evidence was not substituted.",
+        ) from exc
+
+
+@router.get("/contributions", response_model=MergedContributions)
+async def merged_contributions(username: str) -> MergedContributions:
+    """The owner's merged pull requests in repositories they do not own. Never stored.
+
+    Read from GitHub each time the owner asks. It backs no résumé line: see
+    `packages/github/contributions.py`.
+    """
+    try:
+        async with asyncio.timeout(LIVE_CHECK_TIMEOUT_S):
+            return await read_merged_contributions(
+                GitHubClient(token=get_settings().github_token), username.strip()
+            )
+    except RateLimited as exc:
+        raise ApiError(
+            ErrorCode.RATE_LIMITED,
+            "GitHub's rate limit is reached, so nothing was read. Try again later, or set "
+            "GITHUB_TOKEN for a higher limit.",
+        ) from exc
+    except GitHubError as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    except TimeoutError as exc:
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, "GitHub took too long to answer, so nothing was read."
         ) from exc
 
 

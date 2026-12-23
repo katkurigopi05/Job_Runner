@@ -7,12 +7,25 @@ import type { StudioPreview, StudioRequest } from "./studio-api.ts";
 
 /** Whether this request reaches GitHub or a model. */
 export function wantsLive(body: StudioRequest): boolean {
-  return Boolean(body.live_projects || body.live_code || body.use_model);
+  return Boolean(body.live_projects || body.live_code || body.use_model || body.editorial);
 }
 
 /** The same request answered from this computer alone. */
 export function savedRequest(body: StudioRequest): StudioRequest {
-  return { ...body, live_projects: false, live_code: false, use_model: false };
+  return {
+    ...withoutEditorial(body),
+    live_projects: false,
+    live_code: false,
+    use_model: false,
+  };
+}
+
+function withoutEditorial(body: StudioRequest): StudioRequest {
+  const rest = { ...body };
+  delete rest.editorial;
+  delete rest.writing_sample;
+  delete rest.locked_sections;
+  return rest;
 }
 
 /** Two requests with one key ask for the same draft. */
@@ -118,8 +131,8 @@ export function destinations(body: StudioRequest): Destination[] {
           what: "the names of up to 20 of your public projects that are not forks. The job description is not sent.",
         }]
       : [];
-  if (!body.use_model) return github;
-  const bullets = "résumé bullets that can gain a term, with the evidence for it";
+  const sent = [...(body.use_model ? [forTerms(body)] : []), ...(body.editorial ? [forWording(body)] : [])];
+  if (sent.length === 0) return github;
   return [
     ...github,
     {
@@ -127,9 +140,19 @@ export function destinations(body: StudioRequest): Destination[] {
         body.model_provider === "kaggle"
           ? "Your Kaggle GPU"
           : "The model set for tailoring, which may be a cloud service",
-      what: body.live_code
-        ? `${bullets}.`
-        : `${bullets}; the job description; and the descriptions of the chosen projects that are public and not forks.`,
+      what: sent.join(" "),
     },
   ];
+}
+
+function forTerms(body: StudioRequest): string {
+  const bullets = "résumé bullets that can gain a term, with the evidence for it";
+  return body.live_code || body.locked_sections?.includes("projects")
+    ? `${bullets}.`
+    : `${bullets}; the job description; and the descriptions of the chosen projects that are public and not forks.`;
+}
+
+function forWording(body: StudioRequest): string {
+  const sample = body.writing_sample ? ", and your writing sample with each" : "";
+  return `Up to 8 résumé bullets to reword, one at a time, with the job’s terms each can back${sample}.`;
 }

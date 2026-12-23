@@ -88,6 +88,9 @@ class ResumeStyle(BaseModel):
     item_gap_pt: float = Field(default=3.0, ge=0.5, le=6.0)
     #: An entry's dates against the right margin rather than after its name.
     dates_flush_right: bool = False
+    #: The ATS layout: no letter spacing, capitals or colored links, and "|"
+    #: before a date, so the text layer is what a person would type.
+    plain: bool = False
     #: The compact layout's limits instead of `READABLE_LIMITS`.
     compact: bool = False
 
@@ -182,11 +185,23 @@ li::before { content: "\\2022  "; color: #555; }
 _COMPACT_PAGE = """body { margin: 0; }
 """
 
-#: Dates against the right margin, on the line of the entry they belong to. The
-#: span stays after the name in the text, so a parser still reads the employer
-#: first (`assemble._entry_head`).
-_FLUSH_RIGHT_DATES = """.entry-date { float: right; }
+#: Dates against the right margin, on the line of the entry they belong to. A
+#: flex row and not `float: right`: a float is written to the PDF before the
+#: page's text, so a parser read every date first and none beside its job
+#: (`tests/test_resume_read_back.py`). A flex item drops its leading space, so
+#: the location's separator keeps its own.
+_FLUSH_RIGHT_DATES = """.entry { display: flex; align-items: flex-start; }
+.entry-name, .entry-location { align-self: baseline; }
+.entry-date { margin-left: auto; padding-left: 6pt; white-space: nowrap; }
 .entry-date::before { content: none; }
+.entry-location::before { content: " \\00b7  "; white-space: pre; }
+"""
+
+_PLAIN = """h1, h2 { letter-spacing: 0; text-transform: none; }
+h2 { font-size: 1.1em; }
+.contact, .contact a, .project-link, .entry-date, .entry-location, .entry-meta { color: #111; }
+.project-link { white-space: normal; overflow-wrap: anywhere; }
+.entry-date::before, .entry-location::before { content: " | "; color: #111; }
 """
 
 #: A letter is prose, not a résumé: no rules, no small caps, wider leading.
@@ -238,6 +253,8 @@ def resume_css(style: ResumeStyle) -> str:
     )
     if style.compact:
         css += _COMPACT_PAGE
+    if style.plain:
+        css += _PLAIN
     return css + _FLUSH_RIGHT_DATES if style.dates_flush_right else css
 
 

@@ -74,6 +74,41 @@ test("shows the saved draft first, then the checked one", async ({ page }) => {
   expect(sent.map((body) => body.live_projects)).toEqual([false, true]);
 });
 
+test("the plan sits above the draft and says what is and is not in the résumé", async ({ page }) => {
+  await page.route("**/api/resumes/synthesize", async (route) => {
+    const answer = await (await route.fetch()).json();
+    await route.fulfill({ json: {
+      ...answer,
+      sections: { experience: [SAVED] },
+      lines: { experience: [{ text: SAVED, origin: "resume", label: "", original: null }] },
+      plan: {
+        top_needs: [
+          { term: "Python", required: true, status: "covered", sources: [{ kind: "resume_entry", ref: "experience:0", excerpt: SAVED }], or_any: [] },
+          { term: "Kubernetes", required: true, status: "gap", sources: [], or_any: ["Nomad"] },
+        ],
+        lead_with: [{ line_id: "experience:0", section: "experience", text: SAVED, serves: ["Python"] }],
+        concerns: ["No link to your work was found"],
+        gaps: ["The posting requires any one of Kubernetes or Nomad. Your résumé says none of them."],
+        unknowns: ["The posting names these without asking for them: Go"],
+      },
+    } });
+  });
+  await page.goto("/resumes/studio");
+  await page.getByLabel("Paste the job description").fill("Requirements: Python and Kubernetes.");
+  await page.getByRole("checkbox", { name: /Check current public GitHub projects/ }).uncheck();
+  await start(page);
+  const plan = page.getByRole("region", { name: "What this job most asks for" });
+  await expect(plan.getByText("you have this in Experience")).toBeVisible();
+  await expect(plan.getByText("not in your résumé")).toBeVisible();
+  await expect(plan.getByText("Kubernetes or Nomad", { exact: true })).toBeVisible();
+  await expect(plan.getByRole("heading", { name: "What a recruiter may ask about" })).toBeVisible();
+  await expect(plan.getByText("No link to your work was found")).toBeVisible();
+  await expect(plan.getByRole("listitem").filter({ hasText: SAVED }).last()).toContainText("Python");
+  await expect(plan.getByText(/without asking for them: Go/)).toBeVisible();
+  const draft = page.getByRole("heading", { name: "The draft, line by line" });
+  expect((await plan.boundingBox())!.y).toBeLessThan((await draft.boundingBox())!.y);
+});
+
 test("an edited bullet survives the refresh until the owner takes the new draft", async ({ page }) => {
   const { release } = await studio(page);
   await start(page);
