@@ -144,6 +144,8 @@ WORD = render_docx(parse_text("Avery Fiction\n\nSkills\nPython\n"))
         ("docx", "docx", WORD, WORD),
         ("latex", "latex", b"\\documentclass{article}", b"\\documentclass{article}"),
         ("txt", "file", b"Avery Fiction\n", b"Avery Fiction\n"),
+        # An older encoding is still a résumé.
+        ("txt", "file", b"Ren\xe9 Fiction\n", "Ren\ufffd Fiction\n".encode()),
     ],
 )
 async def test_render_saves_each_format(
@@ -154,6 +156,46 @@ async def test_render_saves_each_format(
     assert await run(["render", ID, "--format", wanted, "--out", str(out)]) == 0
     assert out.read_bytes() == expected
     assert [r.url.path for r in asked] == [f"/resumes/{ID}/{path}"]
+
+
+PAGE = b"\n<!DOCTYPE html><html><body>Another program</body></html>"
+
+
+@pytest.mark.parametrize(
+    ("wanted", "path"), [("pdf", "file"), ("txt", "file"), ("docx", "docx"), ("latex", "latex")]
+)
+@pytest.mark.parametrize(
+    "answer",
+    [PAGE, b'{"status": "ok"}', b"", b"PK\x03\x04 not a Word file", b"\x89PNG\r\n\x1a\n\xff"],
+    ids=["web page", "json", "empty", "broken zip", "picture"],
+)
+async def test_an_answer_that_is_no_resume_is_not_saved(
+    answer, wanted, path, served, tmp_path, capsys
+) -> None:
+    served(**{path: answer})
+    out = tmp_path / "resume"
+    out.write_bytes(b"mine")
+    assert await run(["render", ID, "--format", wanted, "--out", str(out), "--force"]) == 1
+    said = capsys.readouterr()
+    assert said.out == "" and f"not a résumé as {wanted}" in said.err
+    assert "Another program" in said.err and out.read_bytes() == b"mine"
+
+
+async def test_another_format_than_the_one_asked_for_is_not_saved(served, tmp_path) -> None:
+    served(docx=PDF, latex=b"Avery Fiction")
+    for wanted in ("docx", "latex"):
+        out = tmp_path / wanted
+        assert await run(["render", ID, "--format", wanted, "--out", str(out)]) == 1
+        assert not out.exists()
+
+
+async def test_a_text_resume_cannot_be_a_pdf(served, tmp_path, capsys) -> None:
+    served(file=b"Avery Fiction\n")
+    out = tmp_path / "resume.pdf"
+    assert await run(["render", ID, "--format", "pdf", "--out", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "stored as plain text" in err and "cannot be turned into a PDF" in err
+    assert not out.exists()
 
 
 async def test_the_text_of_a_word_file_is_read(served, tmp_path) -> None:
@@ -180,6 +222,7 @@ async def test_a_failed_render_leaves_the_old_file(served, tmp_path, capsys) -> 
     out: Path = tmp_path / "resume.pdf"
     out.write_bytes(b"mine")
     assert await run(["render", ID, "--format", "pdf", "--out", str(out), "--force"]) == 1
-    assert "not saved as a PDF" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "stored as a Word file" in err and "cannot be turned into a PDF" in err
     assert await run(["render", ID, "--format", "latex", "--out", str(out), "--force"]) == 1
     assert out.read_bytes() == b"mine"
