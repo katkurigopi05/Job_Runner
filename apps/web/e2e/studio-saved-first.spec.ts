@@ -1,0 +1,115 @@
+// A slow live refresh must never replace what the owner did while it ran.
+// Fictional data only; the live response is held open by the route below.
+import { expect, test, type Page } from "@playwright/test";
+
+const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
+const SAVED = "Kept a Python service running.";
+const LIVE = "Kept a Python and Kubernetes service running.";
+const EDIT = "Ran the Python service alone for a year.";
+
+type Sent = { live_projects: boolean; use_model: boolean; job_description: string };
+
+const project = (id: number, name: string) => ({
+  id: `00000000-0000-4000-8600-00000000000${id}`, name, url: `https://github.com/owner/${name}`,
+  description: "A Python service.", language: "Python", is_fork: false, is_archived: false,
+  is_private: false, include: null, pinned: false, pushed_at: null, dependency_technologies: [],
+  resume_entry: null, resume_listed: true,
+});
+
+/** Answers saved requests at once and holds each live one until `release`. */
+async function studio(page: Page, live: { status?: number; state?: string } = {}) {
+  const sent: Sent[] = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/resumes/synthesize", async (route) => {
+    const body = route.request().postDataJSON() as Sent;
+    sent.push(body);
+    const isLive = body.live_projects || body.use_model;
+    const answer = await (await route.fetch()).json();
+    if (isLive) await gate;
+    if (isLive && live.status) {
+      await route.fulfill({ status: live.status, json: { error: { code: "invalid_request", message: "Live GitHub checking failed." } } }).catch(() => {});
+      return;
+    }
+    const text = isLive ? LIVE : SAVED;
+    await route.fulfill({ json: {
+      ...answer,
+      sections: { experience: [text] },
+      lines: { experience: [{ text, origin: "resume", label: "", original: null }] },
+      project_evidence: isLive ? "Checked 2 of 2." : "Imported GitHub metadata.",
+      evidence_state: isLive ? (live.state ?? "checked") : "saved",
+      evidence_saved_at: isLive ? null : new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    } }).catch(() => {}); // The page cancelled it.
+  });
+  await page.goto("/resumes/studio");
+  await page.getByLabel("Paste the job description").fill("Requirements: Python and Kubernetes.");
+  return { sent, release };
+}
+
+const line = (page: Page, text: string) => page.locator("li p").filter({ hasText: text }).first();
+const start = (page: Page) => page.getByRole("button", { name: /Synthesize draft/ }).click();
+
+test.beforeEach(async ({ request }) => {
+  await request.post(`${apiOrigin}/__reset`);
+  await request.post(`${apiOrigin}/__studio-projects`, { data: [project(1, "alpha"), project(2, "beta")] });
+});
+
+test("shows the saved draft first, then the checked one", async ({ page }) => {
+  const { sent, release } = await studio(page);
+  await expect(page.getByText(/api\.github\.com/)).toBeVisible();
+  await start(page);
+  await expect(line(page, SAVED)).toBeVisible();
+  await expect(page.getByText(/synced 3 days ago/)).toBeVisible();
+  await expect(page.getByText(/Checking/)).toBeVisible();
+  release();
+  await expect(line(page, LIVE)).toBeVisible();
+  await expect(page.getByText(/Checked live for this draft/)).toBeVisible();
+  expect(sent.map((body) => body.live_projects)).toEqual([false, true]);
+});
+
+test("an edited bullet survives the refresh until the owner takes the new draft", async ({ page }) => {
+  const { release } = await studio(page);
+  await start(page);
+  await page.getByRole("button", { name: `Edit: ${SAVED}` }).click();
+  // Still typing when the answer lands: unsaved text counts as an edit.
+  await page.getByLabel("Edit line").fill(EDIT);
+  release();
+  const take = page.getByRole("button", { name: /Use the new draft/ });
+  await expect(take).toBeVisible();
+  await expect(page.getByLabel("Edit line")).toHaveValue(EDIT);
+  await page.getByRole("button", { name: "Keep this edit" }).click();
+  await expect(line(page, EDIT)).toBeVisible();
+  await take.click();
+  await expect(line(page, LIVE)).toBeVisible();
+});
+
+for (const [what, change] of [
+  ["job text", (page: Page) => page.getByLabel("Paste the job description").fill("Requirements: Go.")],
+  ["chosen projects", (page: Page) => page.getByRole("checkbox", { name: "beta" }).check()],
+] as const) {
+  test(`a refresh for an older ${what} is not applied`, async ({ page }) => {
+    const { release } = await studio(page);
+    await start(page);
+    await expect(line(page, SAVED)).toBeVisible();
+    await change(page);
+    release();
+    await expect(page.getByText(/You changed the job or your choices/)).toBeVisible();
+    await expect(line(page, SAVED)).toBeVisible();
+    await expect(line(page, LIVE)).toHaveCount(0);
+    if (what === "job text") await expect(page.getByLabel("Paste the job description")).toHaveValue("Requirements: Go.");
+    else await expect(page.getByRole("checkbox", { name: "beta" })).toBeChecked();
+  });
+}
+
+test("cancel and a failed check both keep the saved draft, never marked checked", async ({ page }) => {
+  const { release } = await studio(page, { status: 400 });
+  await start(page);
+  await expect(line(page, SAVED)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel check" }).click();
+  await expect(page.getByText(/Cancelled/)).toBeVisible();
+  release();
+  await start(page);
+  await expect(page.getByRole("alert").filter({ hasText: "Live GitHub checking failed." })).toBeVisible();
+  await expect(line(page, SAVED)).toBeVisible();
+  await expect(page.getByText(/Checked live for this draft/)).toHaveCount(0);
+});

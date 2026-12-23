@@ -16,6 +16,8 @@ from sqlalchemy import func, select
 
 from packages.core.models import Project
 from packages.core.models_skill_links import ResumeSkill
+from packages.github.client import GitHubClient
+from packages.matching.skill_links import link_projects
 
 INTERNSHIP = {
     "company": "Acme Robotics",
@@ -470,3 +472,199 @@ async def test_live_code_invalid_pdf_is_never_saved(
         },
     )
     assert rejected.status_code >= 400 and await _resumes(client, candidate_id) == before
+
+
+# ---- Saved evidence first (brief 211) ----
+
+#: The real one, so a second `_github` in a test replaces the first.
+_GITHUB_INIT = GitHubClient.__init__
+
+
+def _github(monkeypatch, repos: dict[str, dict]) -> list:
+    """GitHub answering for each repository by full name; anything else is a 404."""
+    import httpx
+
+    from tests.test_github_live import handler_factory
+
+    handlers = {name: handler_factory(repo=repo)[0] for name, repo in repos.items()}
+    requests: list = []
+
+    def handle(request):
+        requests.append(request)
+        for name, handler in handlers.items():
+            if f"/{name}" in request.url.path:
+                return handler(request)
+        return httpx.Response(404, json={})
+
+    def patched(self, token=None, **kwargs):
+        _GITHUB_INIT(self, token, transport=httpx.MockTransport(handle))
+
+    monkeypatch.setattr(GitHubClient, "__init__", patched)
+    return requests
+
+
+async def _add_projects(sessionmaker, candidate_id: str, **external_ids: str) -> dict[str, str]:
+    async with sessionmaker() as session:
+        rows = [
+            Project(
+                candidate_id=uuid.UUID(candidate_id),
+                external_id=external_id,
+                name=name,
+                full_name=f"owner/{name}",
+                url=f"https://github.com/owner/{name}",
+                description="A Python and FastAPI service.",
+                language="Python",
+                topics_json=[],
+                dependency_technologies=["FastAPI"],
+            )
+            for name, external_id in external_ids.items()
+        ]
+        session.add_all(rows)
+        await session.flush()
+        await link_projects(session, uuid.UUID(candidate_id))
+        await session.commit()
+        return {row.name: str(row.id) for row in rows}
+
+
+def _repo(name: str, external_id: int, **changes) -> dict:
+    from tests.test_github_live import REPO
+
+    return {
+        **REPO,
+        "id": external_id,
+        "name": name,
+        "full_name": f"owner/{name}",
+        "html_url": f"https://github.com/owner/{name}",
+        "description": "A Python and FastAPI service.",
+        **changes,
+    }
+
+
+async def test_with_live_options_off_nothing_leaves_the_machine(
+    client, complete_candidate, committing_sessionmaker, monkeypatch
+) -> None:
+    import httpx
+
+    from apps.api.routers import resume_studio
+
+    candidate_id = complete_candidate["candidate_id"]
+    await _add_projects(committing_sessionmaker, candidate_id, example="17")
+    calls: list[str] = []
+
+    def forbid(name: str):
+        def forbidden(*_args, **_kwargs):
+            calls.append(name)
+            raise AssertionError(f"{name} was called with every live option off")
+
+        return forbidden
+
+    monkeypatch.setattr(resume_studio, "refresh_projects", forbid("refresh_projects"))
+    monkeypatch.setattr(resume_studio, "retrieve_evidence", forbid("retrieve_evidence"))
+    monkeypatch.setattr(resume_studio.llm_router, "build_provider", forbid("build_provider"))
+    monkeypatch.setattr(resume_studio.llm_router, "tailor_resume", forbid("tailor_resume"))
+    # The test client speaks ASGI, so any real transport is a call out.
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbid("async http"))
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbid("http"))
+
+    response = await client.post(
+        "/resumes/synthesize",
+        json={
+            "candidate_id": candidate_id,
+            "profile_id": complete_candidate["profile_id"],
+            "job_description": POSTING,
+            "model_provider": "kaggle",
+            "replace_source_projects": True,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert calls == [] and preview["calls"] == 0
+    assert [p["name"] for p in preview["projects"] if p["chosen"]] == ["example"]
+    assert preview["evidence_state"] == "saved"
+    assert preview["evidence_saved_at"] is not None
+
+
+async def test_a_failed_live_check_is_never_shown_as_checked(
+    client, complete_candidate, committing_sessionmaker, monkeypatch
+) -> None:
+    candidate_id = complete_candidate["candidate_id"]
+    await _add_projects(committing_sessionmaker, candidate_id, good="17", gone="18")
+    body = {"candidate_id": candidate_id, "job_description": POSTING, "live_projects": True}
+
+    _github(monkeypatch, {"owner/good": _repo("good", 17)})
+    partial = (await client.post("/resumes/synthesize", json=body)).json()
+    assert [p["name"] for p in partial["projects"]] == ["good"]
+    assert partial["evidence_state"] == "partial"
+    assert "1 failed" in partial["project_evidence"]
+
+    _github(monkeypatch, {})
+    none = (await client.post("/resumes/synthesize", json=body)).json()
+    assert none["projects"] == [] and none["evidence_state"] == "unchecked"
+
+    _github(monkeypatch, {"owner/good": _repo("good", 17), "owner/gone": _repo("gone", 18)})
+    whole = (await client.post("/resumes/synthesize", json=body)).json()
+    assert whole["evidence_state"] == "checked"
+
+
+async def test_a_live_code_check_that_reached_nothing_is_not_called_checked(
+    client, complete_candidate, monkeypatch
+) -> None:
+    from packages.github.code_search import SearchResult
+
+    async def nothing(_text, _projects):
+        return SearchResult(limitations=["GitHub could not be reached."])
+
+    monkeypatch.setattr("apps.api.routers.resume_studio.retrieve_evidence", nothing)
+    response = await client.post(
+        "/resumes/synthesize",
+        json={
+            "candidate_id": complete_candidate["candidate_id"],
+            "job_description": POSTING,
+            "live_code": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["evidence_state"] is None
+    assert preview["code_review"]["findings"] == []
+    assert preview["code_review"]["limitations"] == ["GitHub could not be reached."]
+
+
+async def test_saving_a_live_draft_checks_each_repository_is_still_the_same_one(
+    client, complete_candidate, committing_sessionmaker, monkeypatch
+) -> None:
+    candidate_id = complete_candidate["candidate_id"]
+    ids = await _add_projects(committing_sessionmaker, candidate_id, good="17")
+    _github(monkeypatch, {"owner/good": _repo("good", 17)})
+    preview = (
+        await client.post(
+            "/resumes/synthesize",
+            json={"candidate_id": candidate_id, "job_description": POSTING, "live_projects": True},
+        )
+    ).json()
+    body = {
+        "candidate_id": candidate_id,
+        "base_resume_id": preview["base_resume_id"],
+        "selected_project_ids": [ids["good"]],
+        "contact": preview["contact"],
+        "sections": preview["sections"],
+        "live_projects": True,
+    }
+    before = await _resumes(client, candidate_id)
+
+    # The same name now belongs to another repository, then it goes private.
+    for changed in (_repo("good", 99), _repo("good", 17, private=True)):
+        requests = _github(monkeypatch, {"owner/good": changed})
+        refused = await client.post("/resumes/synthesize/save", json=body)
+        assert refused.status_code == 400, refused.text
+        assert requests, "the save must ask GitHub again"
+        assert await _resumes(client, candidate_id) == before
+
+    # A draft from saved evidence still needs the project to be the owner's.
+    foreign = {**body, "live_projects": False, "selected_project_ids": [str(uuid.uuid4())]}
+    assert (await client.post("/resumes/synthesize/save", json=foreign)).status_code == 400
+
+    _github(monkeypatch, {"owner/good": _repo("good", 17)})
+    saved = await client.post("/resumes/synthesize/save", json=body)
+    assert saved.status_code == 201, saved.text

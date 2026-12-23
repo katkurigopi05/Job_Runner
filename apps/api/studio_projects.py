@@ -6,10 +6,19 @@ from mcp.client import Client
 
 from apps.mcp.github import server
 from packages.core.models import Project
+from packages.core.schemas_studio import EvidenceState
 from packages.github.live import LiveProjectEvidence, eligible
 from packages.llm.provider import LLMError
 
 INVENTORY_LIMIT = 20
+
+
+def check_state(projects: list[Project], checked: list[Project]) -> EvidenceState:
+    """What a refresh of `projects` reached. Never `checked` when one was missed."""
+    if not checked:
+        return "unchecked"
+    asked = sum(eligible(project) for project in projects)
+    return "checked" if len(checked) == asked else "partial"
 
 
 async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str]:

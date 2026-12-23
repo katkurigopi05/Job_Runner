@@ -40,12 +40,15 @@ type DraftViewProps = {
   sections: Record<string, string[]>;
   ownerEdits: string[];
   onChange: (sections: Record<string, string[]>, ownerEdits: string[]) => void;
+  /** The owner opened a line to edit it: unsaved typing counts as their work. */
+  onEditStart: () => void;
 };
 
 function EditableLine({
   text,
   origin,
   original,
+  onEditStart,
   onSave,
   onRemove,
   onRestore,
@@ -53,6 +56,7 @@ function EditableLine({
   text: string;
   origin: Origin;
   original: string | null;
+  onEditStart: () => void;
   onSave: (text: string) => void;
   onRemove: () => void;
   onRestore: (() => void) | null;
@@ -111,7 +115,10 @@ function EditableLine({
         size="icon"
         variant="ghost"
         aria-label={`Edit: ${text}`}
-        onClick={() => setDraft(text)}
+        onClick={() => {
+          onEditStart();
+          setDraft(text);
+        }}
       >
         <Pencil aria-hidden />
       </Button>
@@ -142,6 +149,7 @@ export function DraftView({
   sections,
   ownerEdits,
   onChange,
+  onEditStart,
 }: DraftViewProps) {
   const known = new Map<string, StudioLine>();
   for (const lines of Object.values(preview.lines)) {
@@ -195,6 +203,7 @@ export function DraftView({
                       ? () => replaceLine(section, index, line.original ?? "")
                       : null
                   }
+                  onEditStart={onEditStart}
                   onSave={(next) => replaceLine(section, index, next)}
                   onRemove={() => replaceLine(section, index, "")}
                 />

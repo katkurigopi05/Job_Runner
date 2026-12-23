@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Lock, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ApiError,
@@ -20,6 +20,17 @@ import {
   type StudioCodeApproval,
   type StudioRequest,
 } from "@/lib/studio-api";
+import {
+  destinations,
+  evidenceLine,
+  isEmptyCheck,
+  requestKey,
+  savedAge,
+  savedRequest,
+  verdictOn,
+  wantsLive,
+  type Destination,
+} from "@/lib/studio-refresh";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EvidenceEditor } from "./evidence-editor";
@@ -38,12 +49,83 @@ type StudioWorkspaceProps = {
   initialEvidence: Evidence | null;
 };
 
+type Answer = { body: StudioRequest; key: string; preview: StudioPreview };
+
+type Progress =
+  | { phase: "idle" | "changed" | "cancelled" }
+  | { phase: "drafting" | "checking"; key: string }
+  | { phase: "failed"; message: string };
+
 function messageOf(error: unknown): string {
   return error instanceof ApiError ? error.message : "Something went wrong.";
 }
 
 function printable(project: Project): boolean {
   return project.resume_listed !== false && project.include !== false;
+}
+
+/** What leaves this computer when the draft is made, said before it does. */
+function SendNotice({ goesTo }: { goesTo: Destination[] }) {
+  if (goesTo.length === 0) {
+    return (
+      <p className="text-xs text-ink-soft">
+        Made from saved evidence. Nothing leaves this computer.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-1 text-xs text-ink-soft">
+      <p>You get a draft from saved evidence first. Then this is sent:</p>
+      <ul className="list-disc space-y-1 pl-4">
+        {goesTo.map(({ to, what }) => (
+          <li key={to}>
+            <span className="font-medium text-ink">{to}:</span> {what}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProgressNote({
+  progress,
+  hasDraft,
+  onCancel,
+}: {
+  progress: Progress;
+  hasDraft: boolean;
+  onCancel: () => void;
+}) {
+  if (progress.phase === "idle") return null;
+  if (progress.phase === "failed") {
+    return (
+      <p className="text-xs text-stop" role="alert">
+        {progress.message}
+        {hasDraft ? " The draft below was kept." : ""}
+      </p>
+    );
+  }
+  if (progress.phase === "drafting" || progress.phase === "checking") {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
+        <span role="status">
+          {progress.phase === "drafting"
+            ? "Drafting from saved evidence…"
+            : "Checking… You can edit the draft below while this runs."}
+        </span>
+        <Button size="sm" onClick={onCancel}>
+          {progress.phase === "drafting" ? "Cancel" : "Cancel check"}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <p className="text-xs text-ink-soft" role="status">
+      {progress.phase === "cancelled"
+        ? "Cancelled. Anything already sent may still finish, but its answer is ignored."
+        : "You changed the job or your choices, so that answer was not used. Synthesize again for a new one."}
+    </p>
+  );
 }
 
 export function StudioWorkspace(props: StudioWorkspaceProps) {
@@ -67,6 +149,19 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [ownerEdits, setOwnerEdits] = useState<string[]>([]);
   const [adopt, setAdopt] = useState(false);
   const [saved, setSaved] = useState<Resume | null>(null);
+  const [age, setAge] = useState<string | null>(null);
+  const [offer, setOffer] = useState<Answer | null>(null);
+  const [progress, setProgress] = useState<Progress>({ phase: "idle" });
+  const inFlight = useRef<AbortController | null>(null);
+  // Every change the owner makes to a draft counts up. An answer may replace
+  // the draft by itself only while nothing was changed since it was settled.
+  const touches = useRef(0);
+  const settledAt = useRef(0);
+  const hasDraft = useRef(false);
+  const touch = () => {
+    touches.current += 1;
+  };
+  useEffect(() => () => inFlight.current?.abort(), []);
 
   const evidence = useQuery({
     queryKey: ["studio-evidence", profileId],
@@ -81,19 +176,25 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     (c) => c.verified && c.id,
   );
 
-  const synthesize = useMutation({
-    mutationFn: (body: StudioRequest) => studioApi.synthesize(body),
-    onSuccess: (result, body) => {
-      setAsked(body);
-      setPreview(result);
-      setSections(result.sections);
-      setOwnerEdits([]);
-      setCodeApprovals([]);
-      setSaved(null);
-    },
-  });
+  const apply = ({ body, preview: result }: Answer) => {
+    settledAt.current = touches.current;
+    hasDraft.current = true;
+    setAsked(body);
+    setPreview(result);
+    setAge(savedAge(result.evidence_saved_at, Date.now()));
+    setSections(result.sections);
+    setOwnerEdits([]);
+    setCodeApprovals([]);
+    setSaved(null);
+    setOffer(null);
+  };
 
+  const savedAtTouch = useRef<number | null>(null);
   const save = useMutation({
+    onMutate: () => {
+      touch();
+      return touches.current;
+    },
     mutationFn: () => {
       if (!preview || !asked) throw new Error("Synthesize a draft first.");
       return studioApi.save({
@@ -125,7 +226,10 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         adopt: adopt && Boolean(profileId),
       });
     },
-    onSuccess: (result) => setSaved(result.resume),
+    onSuccess: (result, _input, savedTouch) => {
+      setSaved(result.resume);
+      savedAtTouch.current = savedTouch;
+    },
   });
 
   const makeBase = useMutation({
@@ -138,24 +242,78 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
       ),
   });
 
-  const run = () =>
-    synthesize.mutate({
-      candidate_id: candidateId,
-      profile_id: profileId || null,
-      base_resume_id: baseResumeId || null,
-      job_description: posting,
-      role_track: track,
-      selected_project_ids: pickedProjects.length > 0 ? pickedProjects : null,
-      selected_certification_ids: confirmedCerts
-        .map((c) => c.id as string)
-        .filter((id) => !skippedCerts.includes(id)),
-      include_internships: includeInternships,
-      use_model: useModel,
-      live_projects: liveProjects && !liveCode,
-      live_code: liveCode,
-      model_provider: modelProvider,
-      replace_source_projects: replaceProjects && !liveCode,
+  const wanted: StudioRequest = {
+    candidate_id: candidateId,
+    profile_id: profileId || null,
+    base_resume_id: baseResumeId || null,
+    job_description: posting,
+    role_track: track,
+    selected_project_ids: pickedProjects.length > 0 ? pickedProjects : null,
+    selected_certification_ids: confirmedCerts
+      .map((c) => c.id as string)
+      .filter((id) => !skippedCerts.includes(id)),
+    include_internships: includeInternships,
+    use_model: useModel,
+    live_projects: liveProjects && !liveCode,
+    live_code: liveCode,
+    model_provider: modelProvider,
+    replace_source_projects: replaceProjects && !liveCode,
+  };
+  const wantedKey = requestKey(wanted);
+  const latestKey = useRef(wantedKey);
+  useEffect(() => {
+    latestKey.current = wantedKey;
+  }, [wantedKey]);
+
+  /** Shows, offers or drops one answer. False when the owner has moved on. */
+  const settle = (answer: Answer): boolean => {
+    const verdict = verdictOn({
+      askedKey: answer.key,
+      currentKey: latestKey.current,
+      hasDraft: hasDraft.current,
+      hasOwnerWork: touches.current !== settledAt.current,
+      isEmptyCheck: isEmptyCheck(answer.preview),
     });
+    if (verdict === "apply") apply(answer);
+    if (verdict === "offer") setOffer(answer);
+    return verdict !== "drop";
+  };
+
+  const run = async () => {
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const key = wantedKey;
+    // A saved version already keeps the owner's work: a new draft may follow.
+    if (savedAtTouch.current === touches.current) settledAt.current = touches.current;
+    setOffer(null);
+    const steps = wantsLive(wanted) ? [savedRequest(wanted), wanted] : [wanted];
+    try {
+      for (const body of steps) {
+        setProgress({ phase: wantsLive(body) ? "checking" : "drafting", key });
+        const result = await studioApi.synthesize(body, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!settle({ body, key, preview: result })) {
+          setProgress({ phase: "changed" });
+          return;
+        }
+      }
+      setProgress({ phase: "idle" });
+    } catch (error) {
+      // Cancelled, or replaced by a newer run, which reports for itself.
+      if (controller.signal.aborted) return;
+      setProgress({ phase: "failed", message: messageOf(error) });
+    }
+  };
+
+  const cancel = () => {
+    inFlight.current?.abort();
+    setProgress({ phase: "cancelled" });
+  };
+
+  const isBusy = progress.phase === "drafting" || progress.phase === "checking";
+  const isRepeat = isBusy && "key" in progress && progress.key === wantedKey;
+  const goesTo = destinations(wanted);
 
   const toggle = (list: string[], id: string) =>
     list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
@@ -323,7 +481,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               onChange={(e) => setUseModel(e.target.checked)}
             />
             <span>
-              {liveCode || modelProvider === "kaggle"
+              {liveCode
                 ? "Revise supported résumé bullets for this job."
                 : "Rewrite selected project descriptions for this job and revise supported résumé bullets."}
               Each rewrite is checked against its own source; unsupported claims keep the original.
@@ -339,30 +497,53 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               </select>
             </label>
           ) : null}
+          <SendNotice goesTo={goesTo} />
           <Button
             variant="accent"
             size="lg"
-            disabled={!posting.trim() || synthesize.isPending}
-            onClick={run}
+            disabled={!posting.trim() || isRepeat}
+            onClick={() => void run()}
           >
             <Sparkles aria-hidden />{" "}
-            {synthesize.isPending ? "Working…" : "Synthesize draft"}
+            {isRepeat ? "Working…" : "Synthesize draft"}
           </Button>
-          {synthesize.error ? (
-            <p className="text-xs text-stop" role="alert">
-              {messageOf(synthesize.error)}
-            </p>
-          ) : null}
+          <ProgressNote
+            progress={progress}
+            hasDraft={preview !== null}
+            onCancel={cancel}
+          />
         </div>
       </section>
 
       {preview ? (
         <>
+          <div className="space-y-2 border-t border-rule pt-4 text-xs text-ink-soft">
+            <p>{evidenceLine(preview, age)}</p>
+            {offer && offer.key === wantedKey ? (
+              <div className="flex flex-wrap items-center gap-3" role="status">
+                <span>
+                  {isEmptyCheck(offer.preview)
+                    ? "The live check found nothing to use, so this draft was kept."
+                    : "A new draft is ready. This one was kept because you worked on it."}
+                </span>
+                <Button
+                  size="sm"
+                  disabled={save.isPending}
+                  onClick={() => apply(offer)}
+                >
+                  Use the new draft (replaces this one)
+                </Button>
+              </div>
+            ) : null}
+          </div>
           {preview.code_review ? (
             <CodeEvidenceReview
               review={preview.code_review}
               approvals={codeApprovals}
-              onChange={setCodeApprovals}
+              onChange={(next) => {
+                touch();
+                setCodeApprovals(next);
+              }}
             />
           ) : null}
           <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -370,7 +551,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               preview={preview}
               sections={sections}
               ownerEdits={ownerEdits}
+              onEditStart={touch}
               onChange={(next, edits) => {
+                touch();
                 setSections(next);
                 setOwnerEdits(edits);
               }}
@@ -418,7 +601,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
             </label>
             <Button
               variant="default"
-              disabled={save.isPending || synthesize.isPending || codeApprovals.length > 12}
+              disabled={save.isPending || codeApprovals.length > 12}
               onClick={() => save.mutate()}
             >
               {save.isPending ? "Saving…" : "Save as a new version"}
