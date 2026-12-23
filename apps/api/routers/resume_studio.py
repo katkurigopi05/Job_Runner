@@ -179,6 +179,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             targeted_provider=targeted_provider,
             editorial=editorial,
             locked_sections=body.locked_sections,
+            title=body.job_title,
         )
     with step(Step.DATABASE_READS):
         linked = await linked_evidence(session, body.candidate_id)
@@ -207,7 +208,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         editorial=editorial,
         locked_sections=body.locked_sections,
     )
-    preview = preview_of(draft, base_row, track, body.job_description)
+    preview = preview_of(draft, base_row, track, body.job_description, title=body.job_title)
     preview.project_evidence = notice
     preview.evidence_state = evidence_state
     if evidence_state == "saved":
