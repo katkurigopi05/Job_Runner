@@ -18,6 +18,7 @@ from packages.core.models import (
     Candidate,
     Company,
     InboundMessage,
+    Match,
     Posting,
     Profile,
     Resume,
@@ -223,6 +224,36 @@ async def test_a_deleted_posting_leaves_the_rest(worker_session, saved) -> None:
     assert folder.url == "https://jobs.example.test/1" and folder.approved_resume is not None
     files = render(folder)
     assert b"Untitled job" in files["README.md"] and b"Read: Unavailable" in files["job.md"]
+
+
+async def test_the_saved_match_of_this_profile_is_read(worker_session, saved) -> None:
+    assert (await load(worker_session, saved.application_id)).match is None
+    application = await worker_session.get(Application, saved.application_id)
+    other = Profile(candidate_id=application.candidate_id, label="other")
+    worker_session.add(other)
+    await worker_session.flush()
+    posting = await worker_session.get(Posting, saved.posting_id)
+    posting.content_hash = "new"
+    worker_session.add_all(
+        [
+            Match(profile_id=other.id, posting_id=posting.id, score=0.9),
+            Match(
+                profile_id=application.profile_id,
+                posting_id=posting.id,
+                score=0.27,
+                reasons_json={"title_similarity": 0.5, "missing_terms": ["docker"]},
+                content_hash="old",
+            ),
+        ]
+    )
+    await worker_session.commit()
+    folder = await load(worker_session, saved.application_id)
+    assert folder.match is not None and folder.match.score == 0.27
+    assert folder.match.is_outdated and not folder.match.is_above_threshold
+    files = render(folder)
+    assert b"27% similar." in files["README.md"]
+    assert b"Work authorization: Unknown" in files["decision.md"]
+    assert b"since this plan was made" not in files["decision.md"]
 
 
 def _stored(root: Path) -> dict[str, bytes]:
