@@ -45,6 +45,30 @@ def test_a_database_password_never_reaches_the_output() -> None:
     assert "jobrunner" in redacted
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://localhost:5433/jobrunner?password=hunter2",
+        "postgresql://jobrunner@localhost:5433/jobrunner?user=jobrunner&password=hunter2",
+        "postgresql://jobrunner:other@localhost:5433/jobrunner?PASSWORD=hunter2",
+        "postgresql://localhost:5433/jobrunner?sslpassword=hunter2",
+        "postgresql://localhost:5433/jobrunner#hunter2",
+    ],
+)
+def test_a_password_after_the_address_never_reaches_the_output(url: str) -> None:
+    """Postgres also takes the password as `?password=`."""
+    redacted = _redacted(url)
+
+    assert "hunter2" not in redacted
+    assert "localhost:5433/jobrunner" in redacted
+
+
+@pytest.mark.parametrize("mark", ["/", "?", "#"])
+def test_a_password_that_splits_the_address_is_not_shown(mark: str) -> None:
+    """Digits before the mark read as a port, so nothing raised."""
+    assert _redacted(f"postgresql://me:12{mark}34@localhost/jobrunner") == "<unparseable>"
+
+
 def test_a_url_without_a_password_is_left_alone() -> None:
     url = "postgresql://localhost:5433/jobrunner"
 
@@ -58,6 +82,20 @@ def test_an_unparseable_url_does_not_fall_back_to_printing_it() -> None:
     failed, so nothing has been redacted.
     """
     assert "://" not in _redacted("postgresql://user:pw@[bad")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "FAKE_DB_PASSWORD_38=opaque",
+        "https://fake.example/FAKE_DB_PASSWORD_38",
+        "postgresql-fake://FAKE_DB_PASSWORD_38",
+        "postgresql:FAKE_DB_PASSWORD_38",
+        "postgresql://localhost:notaport/db",
+    ],
+)
+def test_non_postgresql_urls_and_bad_ports_are_hidden(url: str) -> None:
+    assert _redacted(url) == "<unparseable>"
 
 
 def test_a_bad_port_is_redacted_rather_than_raising() -> None:

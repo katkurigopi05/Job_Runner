@@ -192,17 +192,29 @@ async def _outcome(args: argparse.Namespace) -> Result:
 
 async def run(argv: Sequence[str] | None = None) -> int:
     try:
-        args = build_parser().parse_args(argv)
-    except SystemExit as exc:  # argparse has printed its own help or error
-        return int(exc.code or 0)
-    try:
+        try:
+            args = build_parser().parse_args(argv)
+        except SystemExit as exc:  # argparse has printed its own help or error
+            return int(exc.code or 0)
         # A library that logs to stdout would break the JSON.
         with contextlib.redirect_stdout(sys.stderr):
             result = await _outcome(args)
+        print(json.dumps(result.data, indent=2, ensure_ascii=False) if args.json else result.text)
     except CommandError as exc:
         print(f"jobrunner: {exc}", file=sys.stderr)
         return exc.code
-    print(json.dumps(result.data, indent=2, ensure_ascii=False) if args.json else result.text)
+    except Exception as exc:
+        origin = exc.__traceback__
+        while origin is not None and origin.tb_next is not None:
+            origin = origin.tb_next
+        where = (
+            f"{Path(origin.tb_frame.f_code.co_filename).name}:{origin.tb_lineno}"
+            if origin is not None
+            else "an unknown location"
+        )
+        # Not the error's own text: it can quote a setting or a résumé.
+        print(f"jobrunner: unexpected error, {type(exc).__name__} at {where}.", file=sys.stderr)
+        return ExitCode.FAILED
     return result.code
 
 

@@ -13,10 +13,13 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport
+from structlog.testing import capture_logs
 
 from apps.cli import api, machine, tailoring
 from apps.cli.main import build_parser, run
@@ -291,6 +294,64 @@ async def test_a_bad_setting_is_named_and_its_value_is_not(monkeypatch, capsys) 
     assert await run(["doctor", "--json"]) == 1
     out, err = capsys.readouterr()
     assert out == "" and "llm_daily_remote_calls" in err and "sk-secret" not in err
+
+
+@pytest.mark.parametrize("output", [[], ["--json"]])
+async def test_unexpected_command_failure_only_shows_type_and_origin(
+    output: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from apps.cli import setup
+
+    async def fail(*args: object, **kwargs: object) -> Report:
+        raise RuntimeError("FAKE_SETUP_SECRET_87")
+
+    monkeypatch.setattr(setup, "setup", fail)
+    assert await run(["setup", *output]) == 1
+    out, err = capsys.readouterr()
+
+    assert out == ""
+    assert err == (
+        f"jobrunner: RuntimeError at {Path(__file__).name}:{fail.__code__.co_firstlineno + 1}.\n"
+    )
+
+
+@pytest.mark.parametrize("stage", ["load", "render"])
+async def test_application_export_contains_unexpected_errors(
+    stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from apps.api.deps import db_session
+    from apps.api.errors import register_error_handlers
+    from apps.api.routers import application_export
+
+    secret = "FAKE_RENDER_ERROR_21"
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError(secret)
+
+    session = AsyncMock()
+    session.get.return_value = object()
+    app = FastAPI()
+    app.include_router(application_export.router)
+    register_error_handlers(app)
+    app.dependency_overrides[db_session] = lambda: session
+    monkeypatch.setattr(
+        application_export, "load", AsyncMock(side_effect=fail if stage == "load" else None)
+    )
+    if stage == "render":
+        monkeypatch.setattr(application_export, "render", fail)
+
+    with capture_logs() as logs:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://localhost"
+        ) as client:
+            response = await client.get(f"/applications/{uuid.uuid4()}/export")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "ValueError" in response.json()["error"]["message"]
+    assert any(entry.get("error_type") == "ValueError" for entry in logs)
+    assert secret not in response.text
+    assert secret not in str(logs)
 
 
 # --------------------------------------------------------------------------
