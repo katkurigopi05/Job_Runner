@@ -61,6 +61,9 @@ test.beforeEach(async ({ request }) => {
   await request.post(`${apiOrigin}/__studio-projects`, { data: [project(1, "alpha"), project(2, "beta")] });
 });
 
+// A test may end while the live answer is still being read.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 test("shows the saved draft first, then the checked one", async ({ page }) => {
   const { sent, release } = await studio(page);
   await expect(page.getByText(/api\.github\.com/)).toBeVisible();
