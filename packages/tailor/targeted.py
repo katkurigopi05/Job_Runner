@@ -722,8 +722,10 @@ async def run_rewrites[T](
         async with asyncio.TaskGroup() as group:
             tasks = [group.create_task(run(rewrite)) for rewrite in pending]
     except ExceptionGroup as failed:
-        # A caller handles the error itself, as it does when the cap is one.
-        raise failed.exceptions[0] from failed
+        # A caller handles the error itself, as it does when the cap is one. No
+        # `from`: that would replace the error's own cause. The group stays on
+        # it as the context, with any second error.
+        raise failed.exceptions[0]  # noqa: B904
     return [task.result() for task in tasks]
 
 

@@ -802,7 +802,8 @@ async def test_an_error_no_fallback_covers_reaches_the_caller_as_itself(cap: int
         REWRITE_CONCURRENCY = cap
 
     async def fails() -> None:
-        raise LLMError("the reason the owner can act on")
+        raise LLMError("the reason the owner can act on") from ConnectionError("refused")
 
-    with pytest.raises(LLMError, match="can act on"):
+    with pytest.raises(LLMError, match="can act on") as caught:
         await targeted.run_rewrites(Capped(), [fails])
+    assert isinstance(caught.value.__cause__, ConnectionError)
