@@ -25,7 +25,6 @@ export function MatchControls() {
   const crawl = useQuery({
     queryKey: ["crawl-status"],
     queryFn: api.crawlStatus,
-    refetchInterval: 5000,
   });
   const rescore = useQuery({
     queryKey: ["rescore-status"],

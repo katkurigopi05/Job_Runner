@@ -9,7 +9,7 @@ import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
 import { WeekActions } from "@/components/week-actions";
 import {
-  LivePipeline, LiveWaitingCount, LiveWaitingHeadline, StatusStreamProvider, type StatusCounts,
+  LivePipeline, LiveWaitingCount, LiveWaitingHeadline, type StatusCounts,
 } from "@/components/status-stream";
 
 export const dynamic = "force-dynamic";
@@ -83,66 +83,64 @@ export default async function DeskPage() {
   }).format(new Date());
 
   return (
-    <StatusStreamProvider initial={counts}>
-      <div className="desk">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="desk-eyebrow">Desk, {date}</p>
-            <LiveWaitingHeadline initial={counts} />
-          </div>
-          <RefreshButton />
-        </header>
-        <div className="desk-stats">
-          <Stat value={digest.applications_submitted.toLocaleString("en-US")} label="Sent" detail="last 7 days" href="/applications" />
-          <Stat value={matchCounts.total.toLocaleString("en-US")} label="Matches" detail="scored against your profile" href="/matches" />
-          <Stat value={digest.postings_seen.toLocaleString("en-US")} label="Postings" detail="seen in the last 7 days" />
-          <Stat value={<LiveWaitingCount initial={counts} />} label="Waiting on you" detail="in review or awaiting a code" href="/finish" />
+    <div className="desk">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="desk-eyebrow">Desk, {date}</p>
+          <LiveWaitingHeadline initial={counts} />
         </div>
-        <div className="desk-grid">
-          <Panel title="Top matches" href="/matches" linkLabel="All matches">
-            <Suspense fallback={<p role="status" className="text-ink-soft">Loading matches…</p>}>
-              <TopMatches />
-            </Suspense>
-          </Panel>
-          <div className="desk-secondary">
-            <Panel title="This week" href="/tracker" linkLabel="Tracker">
-              <WeekActions actions={digest.actions} />
-              <dl className="mt-4 space-y-2 border-t border-rule-soft pt-4 text-sm">
-                {([
-                  ["Applications created", digest.applications_created], ["Submitted", digest.applications_submitted],
-                  ["Replies", digest.replies_received], ["Follow-ups due", digest.follow_ups_due],
-                ] as const).map(([label, value]) => (
-                  <div key={label} className="flex justify-between gap-4">
-                    <dt className="text-ink-soft">{label}</dt>
-                    <dd className="font-sans text-sm tabular-nums">{value.toLocaleString("en-US")}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Panel>
-            <Panel title="Score calibration" href="/swipe" linkLabel="Rate">
-              {calibration.enough_data ? (
-                <dl className="space-y-2 text-sm">
-                  <div className="flex justify-between gap-4"><dt className="text-ink-soft">Suggested min score</dt><dd className="font-mono text-xs tabular-nums">{(calibration.suggested_min_score)?.toLocaleString("en-US")}</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-soft">Kept vs skipped</dt><dd className="font-mono text-xs tabular-nums">{(calibration.interested_mean)?.toLocaleString("en-US")} vs {(calibration.skipped_mean)?.toLocaleString("en-US")}</dd></div>
-                </dl>
-              ) : <p className="text-sm text-ink-soft">{calibration.decided.toLocaleString("en-US")} rated so far. The match threshold is set once you have kept ten postings, since fewer would be noise.</p>}
-            </Panel>
-          </div>
-        </div>
-        <Panel title="Pipeline" href="/applications" linkLabel="All applications">
-          <LivePipeline initial={counts} order={STATUS_ORDER} />
-          {recent.length ? (
-            <ul className="mt-2 divide-y divide-rule-soft">
-              {recent.map((application) => (
-                <li key={application.id} className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                  <Link href={`/applications/${application.id}`} className="min-w-0 flex-1 basis-full truncate font-mono text-xs text-ink-soft hover:text-ink sm:basis-0">{application.url.replace(/^https?:\/\//, "")}</Link>
-                  <StatusPill status={application.status} reason={application.failure_reason} />
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </Panel>
+        <RefreshButton />
+      </header>
+      <div className="desk-stats">
+        <Stat value={digest.applications_submitted.toLocaleString("en-US")} label="Sent" detail="last 7 days" href="/applications" />
+        <Stat value={matchCounts.total.toLocaleString("en-US")} label="Matches" detail="scored against your profile" href="/matches" />
+        <Stat value={digest.postings_seen.toLocaleString("en-US")} label="Postings" detail="seen in the last 7 days" />
+        <Stat value={<LiveWaitingCount initial={counts} />} label="Waiting on you" detail="in review or awaiting a code" href="/finish" />
       </div>
-    </StatusStreamProvider>
+      <div className="desk-grid">
+        <Panel title="Top matches" href="/matches" linkLabel="All matches">
+          <Suspense fallback={<p role="status" className="text-ink-soft">Loading matches…</p>}>
+            <TopMatches />
+          </Suspense>
+        </Panel>
+        <div className="desk-secondary">
+          <Panel title="This week" href="/tracker" linkLabel="Tracker">
+            <WeekActions actions={digest.actions} />
+            <dl className="mt-4 space-y-2 border-t border-rule-soft pt-4 text-sm">
+              {([
+                ["Applications created", digest.applications_created], ["Submitted", digest.applications_submitted],
+                ["Replies", digest.replies_received], ["Follow-ups due", digest.follow_ups_due],
+              ] as const).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4">
+                  <dt className="text-ink-soft">{label}</dt>
+                  <dd className="font-sans text-sm tabular-nums">{value.toLocaleString("en-US")}</dd>
+                </div>
+              ))}
+            </dl>
+          </Panel>
+          <Panel title="Score calibration" href="/swipe" linkLabel="Rate">
+            {calibration.enough_data ? (
+              <dl className="space-y-2 text-sm">
+                <div className="flex justify-between gap-4"><dt className="text-ink-soft">Suggested min score</dt><dd className="font-mono text-xs tabular-nums">{(calibration.suggested_min_score)?.toLocaleString("en-US")}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="text-ink-soft">Kept vs skipped</dt><dd className="font-mono text-xs tabular-nums">{(calibration.interested_mean)?.toLocaleString("en-US")} vs {(calibration.skipped_mean)?.toLocaleString("en-US")}</dd></div>
+              </dl>
+            ) : <p className="text-sm text-ink-soft">{calibration.decided.toLocaleString("en-US")} rated so far. The match threshold is set once you have kept ten postings, since fewer would be noise.</p>}
+          </Panel>
+        </div>
+      </div>
+      <Panel title="Pipeline" href="/applications" linkLabel="All applications">
+        <LivePipeline initial={counts} order={STATUS_ORDER} />
+        {recent.length ? (
+          <ul className="mt-2 divide-y divide-rule-soft">
+            {recent.map((application) => (
+              <li key={application.id} className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+                <Link href={`/applications/${application.id}`} className="min-w-0 flex-1 basis-full truncate font-mono text-xs text-ink-soft hover:text-ink sm:basis-0">{application.url.replace(/^https?:\/\//, "")}</Link>
+                <StatusPill status={application.status} reason={application.failure_reason} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Panel>
+    </div>
   );
 }
