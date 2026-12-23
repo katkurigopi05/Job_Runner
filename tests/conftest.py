@@ -501,6 +501,16 @@ def search_reservations(request, monkeypatch) -> list[tuple[str, int]]:
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_board_pages() -> Iterator[None]:
+    """A board page one test read must not answer another test's crawl."""
+    from packages.crawler import handoff
+
+    handoff.clear()
+    yield
+    handoff.clear()
+
+
+@pytest.fixture(autouse=True)
 def _tmp_kaggle_choice(tmp_path, monkeypatch):
     """The model the owner loaded on Kaggle must not decide a test's model."""
     from packages.llm import kaggle_choice
