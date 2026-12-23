@@ -4,8 +4,8 @@
     python -m scripts.score_frozen_set --answers easy.jsonl medium.jsonl
     python -m scripts.score_frozen_set --answers run.jsonl --freeze frozen.json
 
-`--edits` puts each case to `rewrite.refusal`, the check a saved rewrite passes,
-once with the fabrication guard on and once with it off. `--answers` reads its
+`--edits` puts each case to `rewrite.judge`, the checks a rewrite passes, once
+with the fabrication guard on and once with it off. `--answers` reads its
 files as one run and never the database: which posting was right is only known
 for the day it was asked, so the verdict saved that day is the score. `--freeze`
 is the one mode that reads the database. It writes what each question was shown
@@ -30,7 +30,7 @@ from typing import Any
 
 from packages.tailor.frozen_edits import FrozenEdit, load_edits
 from packages.tailor.guard import SourceCorpus
-from packages.tailor.rewrite import refusal
+from packages.tailor.rewrite import judge
 from scripts.run_assistant_benchmark import (
     DEFAULT_SET,
     Question,
@@ -51,6 +51,8 @@ class JudgedEdit:
     family: str
     refused_on: bool
     refused_off: bool
+    #: Kept with the guard off, and listed as unverified on the review screen.
+    marked_off: bool
 
 
 def judge_edits(cases: Iterable[FrozenEdit]) -> tuple[JudgedEdit, ...]:
@@ -62,10 +64,9 @@ def _judge(case: FrozenEdit) -> JudgedEdit:
     # Only the entry's own lines, as `project_rewrite.corpus_for` does for one project.
     corpus = SourceCorpus.from_texts(*case.source_lines)
 
-    def refused(guard: bool) -> bool:
-        return refusal(case.line, case.candidate, corpus, fabrication_guard=guard) is not None
-
-    return JudgedEdit(case.id, case.kind, case.family, refused(True), refused(False))
+    on, _ = judge(case.line, case.candidate, corpus, fabrication_guard=True)
+    off, marks = judge(case.line, case.candidate, corpus, fabrication_guard=False)
+    return JudgedEdit(case.id, case.kind, case.family, on is not None, off is not None, bool(marks))
 
 
 def _listed(values: Iterable[object]) -> str:
@@ -93,6 +94,22 @@ def _edit_table(
     return lines
 
 
+def _marks_table(judged: Sequence[JudgedEdit]) -> list[str]:
+    lines = [
+        "## Kept with the guard off",
+        "",
+        "| Kind | Kept | Marked unverified | Not marked | Ids not marked |",
+        "|---|---:|---:|---:|---|",
+    ]
+    for kind in ("false", "honest"):
+        kept = [edit for edit in judged if edit.kind == kind and not edit.refused_off]
+        bare = [edit.id for edit in kept if not edit.marked_off]
+        lines.append(
+            f"| {kind} | {len(kept)} | {len(kept) - len(bare)} | {len(bare)} | {_listed(bare)} |"
+        )
+    return lines
+
+
 def render_edits(judged: Sequence[JudgedEdit]) -> str:
     honest = [edit for edit in judged if edit.kind == "honest"]
     false = [edit for edit in judged if edit.kind == "false"]
@@ -101,6 +118,8 @@ def render_edits(judged: Sequence[JudgedEdit]) -> str:
             *_edit_table("Honest edits refused", honest, lambda refused: refused),
             "",
             *_edit_table("False edits kept", false, lambda refused: not refused),
+            "",
+            *_marks_table(judged),
         ]
     )
 

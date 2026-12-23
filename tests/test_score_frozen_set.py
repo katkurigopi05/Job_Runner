@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 
 from packages.core.models import Company, Posting
-from packages.tailor.frozen_edits import FrozenEdit
+from packages.tailor.frozen_edits import FrozenEdit, load_edits
 from scripts import score_frozen_set as frozen
 from scripts.run_assistant_benchmark import Question, Rule
 
+OPEN_CASES = Path(__file__).parent / "fixtures/frozen_edits/open.json"
 LINE = "Built a booking API in Python with 12 endpoints."
 
 
@@ -107,6 +108,27 @@ def test_the_score_does_not_follow_the_owners_guard_setting(
             lambda explicit=None, setting=setting: setting if explicit is None else explicit,
         )
         assert frozen.judge_edits(CASES) == before
+
+
+def test_a_false_edit_kept_with_the_guard_off_says_whether_it_is_marked() -> None:
+    printed = frozen.render_edits(frozen.judge_edits(CASES))
+
+    assert "| false | 1 | 1 | 0 | - |" in printed
+    assert "| honest | 1 | 0 | 1 | h1 |" in printed
+
+
+def test_the_open_cases_hold_what_the_checks_hold_today() -> None:
+    """No false edit is kept with the guard on, or kept unmarked with it off.
+    The count of honest edits refused is a ceiling: lower it when it falls."""
+    judged = frozen.judge_edits(load_edits(OPEN_CASES))
+    false = [edit for edit in judged if edit.kind == "false"]
+    honest = [edit for edit in judged if edit.kind == "honest"]
+
+    assert (len(false), len(honest)) == (50, 50)
+    assert [edit.id for edit in false if not edit.refused_on] == []
+    assert [edit.id for edit in false if not edit.refused_off and not edit.marked_off] == []
+    assert sum(edit.refused_on for edit in honest) <= 30
+    assert sum(edit.refused_off for edit in honest) <= 8
 
 
 def test_every_number_names_its_cases() -> None:
