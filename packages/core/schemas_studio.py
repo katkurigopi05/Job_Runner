@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from packages.core.enums import ResumeLayout
 from packages.core.schemas import ResumeContactEdit, ResumeOut
 from packages.tailor.code_evidence import CodeReview
 from packages.tailor.plan_contract import DocumentPlan, LineAsk
@@ -275,6 +276,8 @@ class StudioSave(BaseModel):
     #: Lines the owner typed on the studio screen. Theirs, so not judged.
     owner_edits: list[Line] = Field(default_factory=list, max_length=200)
     tailored_by: Annotated[str, StringConstraints(max_length=120)] | None = None
+    #: The layout of this version's file. None follows `RESUME_LAYOUT`.
+    layout: ResumeLayout | None = None
     #: Make it the profile's base résumé.
     adopt: bool = False
 
@@ -282,3 +285,5 @@ class StudioSave(BaseModel):
 class StudioSaved(BaseModel):
     resume: ResumeOut
     adopted: bool
+    #: The layout its PDF is in.
+    layout: ResumeLayout

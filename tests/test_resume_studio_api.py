@@ -948,3 +948,52 @@ async def test_with_the_mode_off_its_other_inputs_change_nothing(
         "/resumes/synthesize", json={**body, "editorial": False, "writing_sample": SAMPLE}
     )
     assert plain.status_code == 200 and plain.content == off.content
+
+
+async def _save_in(client, ids: dict, preview: dict, layout: str | None) -> dict:  # noqa: ANN001
+    saved = await client.post(
+        "/resumes/synthesize/save",
+        json={
+            **ids,
+            "base_resume_id": preview["base_resume_id"],
+            "contact": preview["contact"],
+            "sections": preview["sections"],
+            "layout": layout,
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    return saved.json()
+
+
+async def test_a_draft_is_saved_and_later_edited_in_the_layout_picked_for_it(
+    client, complete_candidate
+) -> None:
+    await _save_evidence(client, complete_candidate["profile_id"])
+    asked = {**complete_candidate, "job_description": POSTING}
+    preview = (await client.post("/resumes/synthesize", json=asked)).json()
+
+    files, records = {}, {}
+    for picked in (None, "standard", "compact", "ats"):
+        saved = await _save_in(client, complete_candidate, preview, picked)
+        resume_id = saved["resume"]["id"]
+        assert saved["layout"] == (picked or "standard")
+        files[picked] = (await client.get(f"/resumes/{resume_id}/file")).content
+        records[picked] = (await client.get(f"/resumes/{resume_id}/parsed")).json()["parsed"]
+        assert records[picked]["resume_layout"] == saved["layout"]
+        assert records[picked].get("resume_layout_picked", False) is (picked is not None)
+    text = {name: PdfReader(io.BytesIO(pdf)).pages[0].extract_text() for name, pdf in files.items()}
+    assert text[None] == text["standard"]
+    assert len({text["standard"], text["compact"], text["ats"]}) == 3
+
+    edited = await client.post(
+        f"/resumes/{resume_id}/edit",
+        json={"contact": preview["contact"], "sections": preview["sections"]},
+    )
+    assert edited.status_code == 201, edited.text
+    again = (await client.get(f"/resumes/{edited.json()['id']}/parsed")).json()["parsed"]
+    assert (again["resume_layout"], again["resume_layout_picked"]) == ("ats", True)
+
+    unknown = await client.post(
+        "/resumes/synthesize/save", json={**complete_candidate, "layout": "poster"}
+    )
+    assert unknown.is_client_error

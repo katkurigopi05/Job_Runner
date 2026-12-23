@@ -298,7 +298,7 @@ const server = createServer(async (req, res) => {
     });
   }
   if (key === "POST /resumes/synthesize/save") {
-    return json({ resume: { ...resume, id: "00000000-0000-4000-8000-000000000004", version: 2, is_default: false }, adopted: body.adopt }, 201);
+    return json({ resume: { ...resume, id: "00000000-0000-4000-8000-000000000004", version: 2, is_default: false }, adopted: body.adopt, layout: body.layout ?? "standard" }, 201);
   }
   if (key === "POST /chat/stream") {
     res.writeHead(200, { "Content-Type": "application/x-ndjson" });

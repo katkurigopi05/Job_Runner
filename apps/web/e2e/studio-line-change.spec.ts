@@ -9,7 +9,7 @@ const BETTER = "Wrote a parcel scanner in Python.";
 const TYPED = "Ran the night shift alone.";
 
 type Asked = { model_provider: string; ask: { line_id: string; current: string; action: string; instruction: string }; rewrite: unknown };
-type Saved = { sections: Record<string, string[]>; line_edits: unknown[]; owner_edits: string[]; job_description?: string };
+type Saved = { sections: Record<string, string[]>; line_edits: unknown[]; owner_edits: string[]; job_description?: string; layout: string | null };
 
 const proposal = (changes: object = {}) => ({
   line_id: "experience:1", original: LINE, current: LINE, proposed: BETTER,
@@ -260,4 +260,21 @@ test("editorial mode is off until it is ticked, and its lines save as line chang
   await expect(page.getByText("Saved as v2.")).toBeVisible();
   expect(saved[0]).toMatchObject({ line_edits: [{ line_id: "experience:1", original: LINE, tailored: BETTER }], rewrites: [], owner_edits: [] });
   expect(JSON.stringify(saved[0])).not.toContain("Plain and short.");
+});
+
+test("a layout picked for the draft is saved with it, and changing it hides the old file", async ({ page }) => {
+  const { saved } = await studio(page, scripted());
+  const layout = page.getByRole("combobox", { name: "Layout" });
+  const save = page.getByRole("button", { name: "Save as a new version" });
+  const pdf = page.getByRole("link", { name: "PDF" });
+  await save.click();
+  await expect(page.getByText("in the standard layout.")).toBeVisible();
+  expect(saved[0].layout).toBeNull();
+  await layout.selectOption("ats");
+  await expect(pdf).toHaveCount(0);
+  await expect(page.getByText(/Save again to get this one/)).toBeVisible();
+  await save.click();
+  await expect(page.getByText("in the ATS-friendly layout.")).toBeVisible();
+  await expect(pdf).toBeVisible();
+  expect(saved[1].layout).toBe("ats");
 });

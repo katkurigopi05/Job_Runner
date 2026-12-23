@@ -34,6 +34,7 @@ import {
   type Destination,
 } from "@/lib/studio-refresh";
 import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
+import { LAYOUTS, savedAs, type LayoutChoice } from "@/lib/studio-layout";
 import { EDITORIAL_OFF, editorialEdits, editorialRequest } from "@/lib/studio-editorial";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
@@ -156,6 +157,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [lineEdits, setLineEdits] = useState<LineEdit[]>([]);
   const [draftNumber, setDraftNumber] = useState(0);
   const [adopt, setAdopt] = useState(false);
+  const [layout, setLayout] = useState<LayoutChoice>("");
   const [age, setAge] = useState<string | null>(null);
   const [offer, setOffer] = useState<Answer | null>(null);
   const [progress, setProgress] = useState<Progress>({ phase: "idle" });
@@ -207,7 +209,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
       touch();
       return touches.current;
     },
-    mutationFn: () => {
+    mutationFn: (chosen: LayoutChoice) => {
       if (!preview || !asked) throw new Error("Synthesize a draft first.");
       const changed = editsToSave(lineEdits, sections);
       const editedBy = shownEdits(lineEdits, sections).at(-1)?.answered_by ?? null;
@@ -239,6 +241,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         line_edits: changed,
         owner_edits: ownerEdits,
         tailored_by: preview.tailored_by ?? editedBy,
+        layout: chosen || null,
         adopt: adopt && Boolean(profileId),
       });
     },
@@ -642,10 +645,22 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               />
               Make it this profile&rsquo;s base résumé
             </label>
+            <label className="text-xs">Layout
+              <select
+                className="ml-2 max-w-full rounded border border-rule bg-paper p-2"
+                value={layout}
+                disabled={save.isPending}
+                onChange={(e) => setLayout(e.target.value as LayoutChoice)}
+              >
+                {LAYOUTS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
             <Button
               variant="default"
               disabled={save.isPending || codeApprovals.length > 12}
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(layout)}
             >
               {save.isPending ? "Saving…" : "Save as a new version"}
             </Button>
@@ -660,12 +675,17 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 {messageOf(save.error)}
               </p>
             ) : null}
-            {saved ? (
+            {saved && save.variables !== layout ? (
+              <p className="text-xs text-ink-soft" role="status">
+                v{saved.version} was saved before you changed the layout. Save again to get this one.
+              </p>
+            ) : null}
+            {saved && save.variables === layout ? (
               <div
                 className="flex flex-wrap items-center gap-3 text-xs"
                 role="status"
               >
-                <span>Saved as v{saved.version}.</span>
+                <span>{savedAs(saved.version, save.data?.layout)}</span>
                 <a
                   className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
                   href={`/api/resumes/${saved.id}/file`}

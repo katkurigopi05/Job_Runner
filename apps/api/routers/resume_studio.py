@@ -54,7 +54,7 @@ from packages.tailor.parse import Contact, ParsedResume
 from packages.tailor.plan_contract import LineProposal
 from packages.tailor.project_rewrite import validate_description, with_description
 from packages.tailor.project_selection import saved_declarations
-from packages.tailor.publish import house_options
+from packages.tailor.publish import layout_stamps, studio_options
 from packages.tailor.studio import (
     STUDIO_STAMP,
     RoleTrack,
@@ -451,9 +451,7 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
             *(edit for edit in body.owner_edits if line_key(edit) in printed),
         ],
     )
-    options = house_options().model_copy(
-        update={"include_projects": bool(projects), "replace_source_projects": False}
-    )
+    options = studio_options(projects, body.layout)
     try:
         with step(Step.PDF):
             pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
@@ -487,7 +485,9 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ApiError(ErrorCode.INTERNAL_ERROR, f"could not store the draft: {exc}") from exc
 
-    stored = final.model_dump(mode="json")
+    stored = final.model_dump(mode="json") | layout_stamps(
+        options.layout, picked=body.layout is not None
+    )
     stored[STUDIO_STAMP] = {
         "role_track": body.role_track,
         "project_ids": [str(p.id) for p in projects],
@@ -527,4 +527,6 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         profile.base_resume_id = resume.id
     await session.commit()
     await session.refresh(resume)
-    return StudioSaved(resume=ResumeOut.model_validate(resume), adopted=body.adopt)
+    return StudioSaved(
+        resume=ResumeOut.model_validate(resume), adopted=body.adopt, layout=options.layout
+    )

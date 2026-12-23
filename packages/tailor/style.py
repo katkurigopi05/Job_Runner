@@ -88,6 +88,9 @@ class ResumeStyle(BaseModel):
     item_gap_pt: float = Field(default=3.0, ge=0.5, le=6.0)
     #: An entry's dates against the right margin rather than after its name.
     dates_flush_right: bool = False
+    #: The ATS layout: no letter spacing, capitals or colored links, and "|"
+    #: before a date, so the text layer is what a person would type.
+    plain: bool = False
     #: The compact layout's limits instead of `READABLE_LIMITS`.
     compact: bool = False
 
@@ -189,6 +192,13 @@ _FLUSH_RIGHT_DATES = """.entry-date { float: right; }
 .entry-date::before { content: none; }
 """
 
+_PLAIN = """h1, h2 { letter-spacing: 0; text-transform: none; }
+h2 { font-size: 1.1em; }
+.contact, .contact a, .project-link, .entry-date, .entry-location, .entry-meta { color: #111; }
+.project-link { white-space: normal; overflow-wrap: anywhere; }
+.entry-date::before, .entry-location::before { content: " | "; color: #111; }
+"""
+
 #: A letter is prose, not a résumé: no rules, no small caps, wider leading.
 #: Same face as the résumé, so the two documents an employer opens together
 #: do not look like they came from different people.
@@ -238,6 +248,8 @@ def resume_css(style: ResumeStyle) -> str:
     )
     if style.compact:
         css += _COMPACT_PAGE
+    if style.plain:
+        css += _PLAIN
     return css + _FLUSH_RIGHT_DATES if style.dates_flush_right else css
 
 

@@ -7,6 +7,7 @@
  */
 
 import { request, type Resume } from "@/lib/api";
+import type { Layout } from "@/lib/studio-layout";
 
 export type RoleTrack =
   | "swe"
@@ -289,6 +290,8 @@ export interface StudioSave {
   line_edits?: { line_id: string; original: string; tailored: string }[];
   owner_edits: string[];
   tailored_by: string | null;
+  /** The layout of this version's file. Null follows the `RESUME_LAYOUT` setting. */
+  layout: Layout | null;
   adopt: boolean;
 }
 
@@ -316,7 +319,7 @@ export const studioApi = {
       body: JSON.stringify(body),
     }),
   save: (body: StudioSave) =>
-    request<{ resume: Resume; adopted: boolean }>("/resumes/synthesize/save", {
+    request<{ resume: Resume; adopted: boolean; layout?: Layout }>("/resumes/synthesize/save", {
       method: "POST",
       body: JSON.stringify(body),
     }),
