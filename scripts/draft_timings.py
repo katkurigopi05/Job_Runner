@@ -309,7 +309,7 @@ def cost(steps: int) -> str:
 
 async def measure(url: str, runs: int, provider: FixedDelay) -> list[tuple[Run, Run]]:
     """`runs` drafts after a first one, in a transaction that is rolled back."""
-    engine = create_async_engine(url)
+    engine = create_async_engine(url, hide_parameters=True)
     try:
         async with engine.connect() as connection:
             transaction = await connection.begin()
