@@ -61,6 +61,7 @@ from urllib.parse import urljoin, urlparse
 import structlog
 
 from packages.ats.registry import detect_ats
+from packages.crawler import handoff
 from packages.crawler.discover import slug_from_ats_url
 from packages.crawler.extract import ExtractedPosting, extractor_for
 from packages.crawler.fetch import Blocked, PoliteFetcher, fetch_log_host
@@ -389,6 +390,8 @@ async def fetch_board(
     except Exception:  # noqa: BLE001 - a body we cannot parse is not a board
         return None, url, None
 
+    if postings:
+        handoff.keep(url, response)
     return postings, url, None
 
 
