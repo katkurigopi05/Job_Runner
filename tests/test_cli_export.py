@@ -11,6 +11,7 @@ import pytest
 from apps.cli import api
 from apps.cli.main import run
 from apps.mcp.client import JobrunnerClient
+from packages.export.files import UnfinishedWrite
 from packages.export.job_folder import ApprovedResume, JobFolder, PrivateDetails, render
 from packages.tailor.docx_export import render_docx
 from packages.tailor.parse import parse_text
@@ -226,3 +227,40 @@ async def test_a_failed_render_leaves_the_old_file(served, tmp_path, capsys) -> 
     assert "stored as a Word file" in err and "cannot be turned into a PDF" in err
     assert await run(["render", ID, "--format", "latex", "--out", str(out), "--force"]) == 1
     assert out.read_bytes() == b"mine"
+
+
+async def test_nothing_is_asked_for_or_written_through_a_link(served, tmp_path, capsys) -> None:
+    asked = served(export=_export(FILES), file=PDF)
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "alias").symlink_to(real)
+    (real / "mine.pdf").write_bytes(b"mine")
+    (tmp_path / "resume.pdf").symlink_to(real / "mine.pdf")
+    render_to = ["render", ID, "--format", "pdf", "--force", "--out"]
+    for argv in (
+        ["export", ID, str(tmp_path / "alias" / "acme")],
+        [*render_to, str(tmp_path / "alias" / "new.pdf")],
+        [*render_to, str(tmp_path / "resume.pdf")],
+    ):
+        assert await run(argv) == 1
+        assert "is a link" in capsys.readouterr().err
+    assert asked == [] and [path.name for path in real.iterdir()] == ["mine.pdf"]
+    assert (real / "mine.pdf").read_bytes() == b"mine"
+
+
+async def test_what_a_failed_write_left_is_named(served, tmp_path, capsys, monkeypatch) -> None:
+    served(export=_export(FILES), file=PDF)
+    left = tmp_path / ".left"
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise UnfinishedWrite(28, "No space left on device", left)
+
+    monkeypatch.setattr("apps.cli.export.write_files", fail)
+    monkeypatch.setattr("apps.cli.export.write_file", fail)
+    for argv in (
+        ["export", ID, str(tmp_path / "acme")],
+        ["render", ID, "--format", "pdf", "--out", str(tmp_path / "resume.pdf")],
+    ):
+        assert await run(argv) == 1
+        err = capsys.readouterr().err
+        assert "No space left" in err and str(left) in err
