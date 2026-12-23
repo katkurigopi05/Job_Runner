@@ -1,8 +1,9 @@
 """Resume Studio routes: preview a role-targeted draft, then keep it as a version.
 
-`packages/tailor/studio.py` says what a draft may contain. Two routes, so a
-preview never writes anything: `POST /resumes/synthesize` returns the draft,
-the evidence behind each bullet and the ATS reading before and after, and
+`packages/tailor/studio.py` says what a draft may contain. A preview never
+writes anything: `POST /resumes/synthesize` returns the draft, the evidence
+behind each bullet and the ATS reading before and after,
+`POST /resumes/synthesize/line` proposes a change to one line of it, and
 `POST /resumes/synthesize/save` keeps what the owner approved, after judging
 every line again (`studio.saved_lines_check`).
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from functools import partial
 
 from fastapi import APIRouter, status
 from sqlalchemy import func, select
@@ -25,6 +27,7 @@ from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeOut
 from packages.core.schemas_studio import (
     EvidenceState,
+    StudioLineRequest,
     StudioPreview,
     StudioRequest,
     StudioSave,
@@ -42,9 +45,11 @@ from packages.tailor.code_evidence import (
     retrieve_evidence,
 )
 from packages.tailor.evidence import linked_evidence
-from packages.tailor.guard import line_key
+from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
+from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
 from packages.tailor.parse import Contact, ParsedResume
+from packages.tailor.plan_contract import LineProposal
 from packages.tailor.project_rewrite import validate_description, with_description
 from packages.tailor.project_selection import saved_declarations
 from packages.tailor.publish import house_options
@@ -70,6 +75,10 @@ router = APIRouter(prefix="/resumes", tags=["resume studio"])
 
 #: How many unbacked lines a refusal quotes. The rest are counted.
 QUOTED_REFUSALS = 3
+
+
+def _uses_kaggle(choice: str) -> bool:
+    return choice == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle"
 
 
 @router.post("/synthesize", response_model=StudioPreview)
@@ -112,7 +121,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
     provider = None
     targeted_provider = None
     if body.use_model:
-        if body.model_provider == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle":
+        if _uses_kaggle(body.model_provider):
 
             def kaggle_provider() -> LLMProvider:
                 try:
@@ -174,6 +183,48 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             default=None,
         )
     return preview
+
+
+@router.post("/synthesize/line", response_model=LineProposal)
+async def change_line(body: StudioLineRequest, session: SessionDep) -> LineProposal:
+    """One proposed change to one line of a draft. Writes nothing.
+
+    That line, the posting's asks it has evidence of and the owner's note go to
+    the provider set for tailoring, and the audit trail records it (CLAUDE.md
+    §2.8). A line that has moved on is a 409, and a locked one is refused
+    before any provider is built.
+    """
+    try:
+        with step(Step.DATABASE_READS):
+            await resolve_profile(session, body.candidate_id, body.profile_id)
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
+    except StudioInputError as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            ParsedResume.model_validate(base_row.parsed_json),
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
+        linked = await linked_evidence(session, body.candidate_id)
+    corpus = SourceCorpus.from_resume(
+        source.resume, linked=linked, verified=source.verified, kinds=source.kinds
+    )
+    rewrite = (body.rewrite.original, body.rewrite.tailored) if body.rewrite else None
+    try:
+        line = find_line(source.resume, corpus, body.ask, rewrite=rewrite)
+    except StaleLine as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from exc
+    except LockedLine as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    provider = (
+        partial(llm_router.build_provider, "kaggle")
+        if _uses_kaggle(body.model_provider)
+        else llm_router.tailor_resume
+    )
+    return await propose(provider, source.resume, corpus, body.job_description, body.ask, line)
 
 
 async def _printable(

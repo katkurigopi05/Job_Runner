@@ -693,3 +693,69 @@ async def test_saving_a_live_draft_checks_each_repository_is_still_the_same_one(
     _github(monkeypatch, {"owner/good": _repo("good", 17)})
     saved = await client.post("/resumes/synthesize/save", json=body)
     assert saved.status_code == 201, saved.text
+
+
+LINE = "Built a telemetry pipeline that cut report time by 40%."
+
+
+async def _line_request(client, ids: dict, monkeypatch, *answers: str, locked: str = "", **changes):  # noqa: ANN001, ANN202
+    """Ask for one change to the confirmed internship's bullet, with a scripted model."""
+    from apps.api.routers import resume_studio
+
+    await _save_evidence(client, ids["profile_id"])
+    draft = await client.post("/resumes/synthesize", json={**ids, "job_description": POSTING})
+    preview = draft.json()
+    index = preview["sections"]["experience"].index(LINE)
+    if locked:
+        changes = {"line_id": f"{locked}:0", "current": preview["sections"][locked][0]}
+    calls: list[str] = []
+
+    class Model:
+        name = "scripted"
+
+        async def complete(self, _system: str, user: str, **_options: object) -> str:
+            calls.append(user)
+            return answers[len(calls) - 1]
+
+    monkeypatch.setattr(resume_studio.llm_router, "tailor_resume", Model)
+    ask = {"line_id": f"experience:{index}", "current": LINE, "action": "clearer"}
+    response = await client.post(
+        "/resumes/synthesize/line",
+        json={
+            **ids,
+            "base_resume_id": preview["base_resume_id"],
+            "job_description": POSTING,
+            "ask": {**ask, **changes},
+        },
+    )
+    return response, calls
+
+
+async def test_one_line_is_proposed_and_nothing_is_saved(
+    client, complete_candidate, monkeypatch
+) -> None:
+    before = await _resumes(client, complete_candidate["candidate_id"])
+    better = "Built a telemetry pipeline that reduced report time by 40%."
+    response, calls = await _line_request(client, complete_candidate, monkeypatch, better)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    assert (found["original"], found["proposed"]) == (LINE, better)
+    assert found["sent_to"] == "scripted" and len(calls) == 1
+    assert await _resumes(client, complete_candidate["candidate_id"]) == before
+
+
+async def test_a_line_that_moved_on_is_a_conflict(client, complete_candidate, monkeypatch) -> None:
+    response, calls = await _line_request(
+        client, complete_candidate, monkeypatch, current="Built a pipeline."
+    )
+    assert response.status_code == 409 and calls == []
+    assert response.json()["error"]["code"] == "invalid_state"
+
+
+async def test_a_locked_line_is_refused_without_a_call(
+    client, complete_candidate, monkeypatch
+) -> None:
+    response, calls = await _line_request(
+        client, complete_candidate, monkeypatch, locked="certifications"
+    )
+    assert response.status_code == 400 and calls == []

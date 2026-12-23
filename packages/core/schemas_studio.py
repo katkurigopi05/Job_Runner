@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from packages.core.schemas import ResumeContactEdit, ResumeOut
 from packages.tailor.code_evidence import CodeReview
-from packages.tailor.plan_contract import DocumentPlan
+from packages.tailor.plan_contract import DocumentPlan, LineAsk
 
 RoleTrackName = Literal["swe", "fullstack", "data_ml", "ai_agentic", "cloud_devops", "fde_harness"]
 
@@ -196,6 +196,23 @@ class StudioPreview(BaseModel):
 class StudioRewrite(BaseModel):
     original: Line
     tailored: Line
+
+
+class StudioLineRequest(BaseModel):
+    """One line of a previewed draft to change, and what the draft was built from."""
+
+    candidate_id: uuid.UUID
+    profile_id: uuid.UUID | None = None
+    base_resume_id: uuid.UUID
+    job_description: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=25_000)
+    ]
+    selected_certification_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
+    include_internships: bool = True
+    model_provider: Literal["configured", "kaggle"] = "configured"
+    ask: LineAsk
+    #: The rewrite the draft shows in place of this line, if it shows one.
+    rewrite: StudioRewrite | None = None
 
 
 class StudioProjectRewrite(StudioRewrite):
