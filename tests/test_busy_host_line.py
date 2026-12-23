@@ -75,7 +75,7 @@ async def worker(committing_sessionmaker, monkeypatch):
     return committing_sessionmaker, asked
 
 
-async def _company(session, name: str, *, website: str, **values) -> Company:
+async def _company(session, name: str, *, website: str | None, **values) -> Company:
     company = Company(
         name=name,
         supplied_website=website,
@@ -175,6 +175,78 @@ async def test_jobs_for_one_busy_host_each_get_their_own_turn(worker, monkeypatc
     gaps = [(later - earlier).total_seconds() for earlier, later in pairwise(turns)]
     assert all(gap >= MIN_SHARED_API_DELAY_SECONDS * 0.9 for gap in gaps), gaps
     assert all(gap <= MIN_SHARED_API_DELAY_SECONDS * 2 for gap in gaps), gaps
+
+
+async def test_a_free_turn_in_the_line_is_taken_before_its_end(worker, monkeypatch) -> None:
+    """Counted from its length, the line grew at the end and left holes.
+
+    On 2026-12-22 nothing was due for 17 minutes with 2,800 checks waiting.
+    """
+    sessions, _ = worker
+    _lists_on_ashby(monkeypatch, "Acme")
+    start = datetime.now(UTC) + timedelta(seconds=LINE_S)
+    seconds = [0, 2, 4, *range(600, 700, 2)]
+    async with sessions() as session:
+        for index, later in enumerate(seconds):
+            await enqueue(
+                session,
+                DISCOVER_COMPANY_TASK_KIND,
+                {"company_id": f"00000000-0000-0000-0000-{index:012d}", "waiting_for": ASHBY},
+                run_after=start + timedelta(seconds=later),
+            )
+        acme = await _company(session, "Acme", website="https://acme.com")
+        await session.commit()
+    await _queue(sessions, DISCOVER_COMPANY_TASK_KIND, acme)
+    await _busy(sessions)
+
+    assert await _run_once()
+
+    turn = (await _task_of(sessions, acme, DISCOVER_COMPANY_TASK_KIND)).run_after
+    assert 5 <= (turn - start).total_seconds() <= 9
+
+
+def _board_link(slug: str) -> str:
+    return f"https://jobs.ashbyhq.com/{slug}"
+
+
+async def test_a_link_that_names_a_board_reads_that_board_and_no_other(worker, monkeypatch) -> None:
+    """Read as a website, the link named the job system's own board, asked for first.
+
+    2,106 of the 2,107 Greenhouse boards confirmed on 2026-12-22 cost two requests.
+    """
+    sessions, asked = worker
+    _lists_on_ashby(monkeypatch, "ashbyhq", "Acme")
+    async with sessions() as session:
+        acme = await _company(
+            session, "Acme", website=None, supplied_career_url=_board_link("acme-robots")
+        )
+        await session.commit()
+    await _queue(sessions, DISCOVER_COMPANY_TASK_KIND, acme)
+
+    assert await _run_once()
+
+    assert [httpx.URL(url).path.rsplit("/", 1)[-1] for url in asked] == ["acme-robots"]
+    async with sessions() as session:
+        stored = await session.get(Company, acme.id)
+    assert (stored.source_status, stored.slug) == (SourceStatus.VERIFIED.value, "acme-robots")
+
+
+async def test_a_link_that_names_a_board_waits_its_turn_without_a_worker(worker) -> None:
+    """The line to join is the board's API, not the page the link opens."""
+    sessions, asked = worker
+    async with sessions() as session:
+        acme = await _company(
+            session, "Acme", website=None, supplied_career_url=_board_link("acme")
+        )
+        await session.commit()
+    await _queue(sessions, DISCOVER_COMPANY_TASK_KIND, acme)
+    await _busy(sessions)
+
+    assert await _run_once()
+
+    waiting = await _task_of(sessions, acme, DISCOVER_COMPANY_TASK_KIND)
+    assert (asked, waiting.status) == ([], QueueTaskStatus.PENDING.value)
+    assert waiting.payload_json["waiting_for"] == ASHBY
 
 
 async def test_a_retry_hours_away_does_not_push_the_line_back(worker, monkeypatch) -> None:
