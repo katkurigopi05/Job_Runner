@@ -10,7 +10,6 @@ from __future__ import annotations
 import ast
 import difflib
 import io
-import re
 import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -71,8 +70,6 @@ UNPINNED = ("", "auto")
 TASK_SETTINGS = ("LLM_TASK_TAILOR", "LLM_TASK_COVER_LETTER", "LLM_TASK_OPEN_ENDED")
 
 NEAREST_CUTOFF = 0.6
-MAX_NAME = 48
-_NAME = re.compile(r"[A-Z][A-Z0-9_]*|[a-z][a-z0-9_]*")
 
 Kind = Literal["unreadable", "unknown", "duplicate", "refused", "conflict"]
 
@@ -164,17 +161,11 @@ def _unknown(entries: Sequence[Entry], known: set[str]) -> list[Finding]:
             findings.append(Finding("unknown", message, line=entry.line))
             continue
         near = difflib.get_close_matches(name, sorted(known), n=1, cutoff=NEAREST_CUTOFF)
-        shown = _shown(entry.name or "", has_neighbour=bool(near))
         hint = f" The nearest is {near[0]}." if near else ""
-        message = f"no setting is called {shown}." if shown else "no setting has this name."
-        findings.append(Finding("unknown", message + hint, tuple(near), entry.line))
+        findings.append(
+            Finding("unknown", "no setting has this name." + hint, tuple(near), entry.line)
+        )
     return findings
-
-
-def _shown(name: str, *, has_neighbour: bool) -> str | None:
-    """The name, or None when it could be a key pasted where a name belongs."""
-    looks_like_a_name = len(name) <= MAX_NAME and _NAME.fullmatch(name)
-    return name if looks_like_a_name and (has_neighbour or "_" in name) else None
 
 
 def _duplicates(entries: Sequence[Entry], known: set[str]) -> list[Finding]:
