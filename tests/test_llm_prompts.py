@@ -53,8 +53,8 @@ PINNED = [
     ),
     (
         "interview.coach.system",
-        1,
-        "2282e2f47e40afc39a5124c21e26d18da59f738e58dbfb40f824a57030905988",
+        2,
+        "e5958f4367e85d85a5f6f194a11c10c91776b68eb0c48e14272ec15095a5c2f4",
     ),
 ]
 

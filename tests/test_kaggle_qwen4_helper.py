@@ -408,7 +408,7 @@ def test_chat_goes_before_queued_rewrites():
     [
         {"model": kaggle.QWEN38_MODEL},
         {"max_tokens": 0},
-        {"max_tokens": 1025},
+        {"max_tokens": helper.MAX_ANSWER_TOKENS + 1},
         {"temperature": 3},
         {"role": "other"},
         {"user": 7},

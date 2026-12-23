@@ -618,6 +618,17 @@ SPONSORSHIP_WORDS = ["I", "would", "need", "sponsorship", "for", "an", "H-1B", "
     [
         ("What salary should I ask for?", "I would aim for the posted band.", []),
         ("Tell me about yourself.", "My salary expectation is 150k base.", []),
+        # As an interviewer asks: no "I" or "my" for chat's rule to read.
+        ("What salary do you expect?", "The middle of the band.", []),
+        ("How much are you looking to make?", "The middle of the band.", []),
+        ("What are your pay requirements?", "The middle of the band.", []),
+        ("What are you hoping to earn?", "The middle of the band.", []),
+        ("What is your current base?", "The middle of the band.", []),
+        ("What range are you targeting?", "The middle of the band.", []),
+        ("Do you need visa sponsorship?", "Yes.", []),
+        ("Are you authorized to work in the US?", "Yes.", []),
+        ("Walk me through your employment dates.", "Three years in all.", []),
+        ("Tell me about yourself.", "I'm looking for around 150 thousand a year.", []),
         # Normalised: no transcript field, only the words it is built from.
         (
             "Tell me about yourself.",
@@ -640,3 +651,27 @@ async def test_a_protected_question_or_answer_never_reaches_the_provider(
     assert provider.calls == []
     assert outcome.mode == "offline_metrics"
     assert outcome.kaggle_notice is not None and "§2.2" in outcome.kaggle_notice
+
+
+@pytest.mark.parametrize(
+    ("question", "transcript"),
+    [
+        ("Tell me about a hard project.", "I cut the nightly load from two hours to ten minutes."),
+        ("How would you design a payroll system?", "I would split out a ledger and a queue."),
+        ("How do you pay attention to detail?", "I read every diff twice."),
+        ("How would you build a payment service?", "I would make each charge idempotent."),
+        ("How did you earn their trust?", "I shipped the small fixes first."),
+        ("How much testing did you do?", "At my last internship I tested each step."),
+        ("What range of tools have you used?", "Mostly Python and Postgres."),
+    ],
+)
+async def test_an_ordinary_answer_still_reaches_the_provider(
+    question: str, transcript: str
+) -> None:
+    provider = ScriptedProvider([_sample_llm_report_json()])
+
+    await coach.evaluate_answer(
+        CoachInput(question=question, transcript=transcript), use_kaggle=True, provider=provider
+    )
+
+    assert provider.calls

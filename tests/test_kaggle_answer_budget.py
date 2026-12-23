@@ -91,6 +91,7 @@ async def test_coach_reaches_qwen4(monkeypatch, connect):
     await _coach(monkeypatch, connect(notebook))
 
     assert notebook.sent, "the request was refused before it was sent"
+    assert notebook.sent[0]["max_tokens"] == coach.COACH_MAX_TOKENS
 
 
 def test_the_helper_takes_what_the_client_may_ask_for():
@@ -126,3 +127,13 @@ async def test_a_cut_off_answer_says_so(monkeypatch, connect):
 
     assert "cut off" in provider_error(failed.value).message
     assert "cut off" in (outcome.kaggle_notice or "")
+
+
+def test_coach_does_not_ask_for_the_transcript_back():
+    assert "original_answer" not in coach.SYSTEM_PROMPT
+
+
+async def test_the_report_still_carries_the_transcript(monkeypatch, connect):
+    outcome = await _coach(monkeypatch, connect(Notebook(text="not a report")))
+
+    assert outcome.report.original_answer.startswith("I built a data pipeline")

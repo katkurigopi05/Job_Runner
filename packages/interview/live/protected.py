@@ -95,7 +95,17 @@ _PAY = re.compile(
     rf"{_HEDGE}{_AMOUNT}\s*{_PAY_UNIT}"
     r"|\b(?:make|makes|making|get|gets|getting|bring in|take home)\s+"
     rf"{_HEDGE}(?:\$\s?)?(?:\d{{1,3}}(?:,\d{{3}})+|\d{{5,}})"
-    rf"|{_AMOUNT}\s*grand\b|\b\d[\d,.]*\s+(?:a|an|per)\s+(?:year|hour|annum|month)\b",
+    rf"|{_AMOUNT}\s*grand\b|\b\d[\d,.]*\s+(?:thousand\s+)?(?:a|an|per)\s+(?:year|hour|annum|month)\b",
+    re.I,
+)
+
+#: An interviewer asking for pay without a word from the list above. Questions only.
+_ASKS_FOR_PAY = re.compile(
+    r"\bhow much (?:money )?(?:do|did|are|were|would|will) you (?:\w+ ){0,3}?"
+    r"(?:make|making|earn|earning|paid)\b"
+    r"|\bpay\b(?! attention\b)|\bearnings?\b|\bearn\b(?=\s*(?:[?.!,;]|$))"
+    r"|\b(?:current|expected|target) base\b"
+    r"|\bwhat (?:\w+ )?(?:range|number|figure) (?:are|were|do|would) you\b",
     re.I,
 )
 
@@ -375,6 +385,8 @@ def _question_reason(text: str) -> FlagReason | None:
     """An interviewer's question, ours or a model's, that touches §2.2."""
     if reason := _stated_reason(text):
         return reason
+    if _ASKS_FOR_PAY.search(text):
+        return "pay"
     if _ASKS_FOR_HISTORY.search(text):
         return "employment_history"
     return _shared_reason(text, touches_a_protected_topic(text))
