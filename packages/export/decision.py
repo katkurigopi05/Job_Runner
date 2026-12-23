@@ -6,8 +6,9 @@ import hashlib
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from packages.export.fit import fit_lines, unmarked
+from packages.export.fit import fit_lines
 from packages.export.redaction import RedactedFields
+from packages.tailor.bullets import without_mark
 from packages.tailor.interview_prep import Prep, prepare
 from packages.tailor.plan_contract import DocumentPlan, Need
 from packages.tailor.targeted import Status
@@ -63,7 +64,7 @@ def plan_sources(plan: DocumentPlan | None, redact: RedactedFields) -> dict[str,
 
 
 def _bullets(items: Iterable[str], redact: RedactedFields) -> list[str]:
-    return [f"- {redact.text(unmarked(item))}" for item in items] or ["None recorded."]
+    return [f"- {redact.text(without_mark(item))}" for item in items] or ["None recorded."]
 
 
 def _posting(folder: JobFolder, redact: RedactedFields, job_sha256: str) -> list[str]:
@@ -98,9 +99,10 @@ def _plan_sections(
 ) -> dict[str, list[str]]:
     met = [need for need in plan.top_needs if need.status is not Status.GAP]
     return {
-        **_later_fields(plan, redact),
+        "Kind of role": [redact.text(plan.role or "The title names none Jobrunner knows.")],
         "Needs met": _needs(met, redact),
         "Gaps": _bullets(plan.gaps, redact),
+        "Your projects that fit": _projects(plan, redact),
         "Unknowns": _bullets([*_open_questions(folder), *plan.unknowns], redact),
         "Concerns": _bullets(plan.concerns, redact),
         "Résumé lines": _bullets([line.text for line in plan.lead_with], redact),
@@ -126,11 +128,8 @@ def _interviews(preps: Iterable[Prep], redact: RedactedFields) -> list[str]:
     return ["\n\n".join("\n".join(part) for part in parts)]
 
 
-def _later_fields(plan: DocumentPlan, redact: RedactedFields) -> dict[str, list[str]]:
-    """`role` and `projects`, once a plan has them."""
-    stored = plan.model_dump(mode="json")
-    found = {name: list(strings(stored.get(name))) for name in ("role", "projects")}
-    return {name.capitalize(): _bullets(said, redact) for name, said in found.items() if said}
+def _projects(plan: DocumentPlan, redact: RedactedFields) -> list[str]:
+    return _bullets((f"{item.name}: {', '.join(item.serves)}" for item in plan.projects), redact)
 
 
 def _needs(needs: Sequence[Need], redact: RedactedFields) -> list[str]:
@@ -142,7 +141,7 @@ def _needs(needs: Sequence[Need], redact: RedactedFields) -> list[str]:
             label += " · alternatives: " + redact.text(", ".join(need.or_any))
         lines.append(label)
         lines += [
-            f"  - {redact.text(source.ref)}: {redact.text(unmarked(source.excerpt))}"
+            f"  - {redact.text(source.ref)}: {redact.text(without_mark(source.excerpt))}"
             for source in need.sources
         ]
     return lines or ["None recorded."]

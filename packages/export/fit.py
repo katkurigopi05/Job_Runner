@@ -7,7 +7,6 @@ work authorization and years findings come from the same readers as the page.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -17,6 +16,7 @@ from packages.core.models import Match, Posting
 from packages.export.redaction import RedactedFields
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.legitimacy import Tier, Weight
+from packages.tailor.bullets import without_mark
 
 NO_MATCH = "No match is saved for this job, so there is no score."
 _NOT_FOR_SHARING = (
@@ -32,8 +32,6 @@ _LIVE_DOUBTS = {
         "Several ghost-job signals — worth checking before you spend time on it"
     ),
 }
-#: The mark a line was listed with, which would show twice in a list.
-_MARK = re.compile(r"^\s*[-–—*•·▪]\s+")
 _MIXED_SIGNALS = "Mixed signals on whether this posting is live"
 
 
@@ -106,11 +104,6 @@ class SavedMatch(_Frozen):
         return f"{_percent(self.score)} similar{above}."
 
 
-def unmarked(line: str) -> str:
-    """`line` without the list mark in front of it."""
-    return _MARK.sub("", line)
-
-
 def _percent(value: float) -> str:
     # Halves go up, as the page rounds them.
     return f"{math.floor(value * 100 + 0.5)}%"
@@ -169,7 +162,7 @@ def fit_lines(
     lines = _match_lines(match, redact, include_private=include_private) if match else [NO_MATCH]
     for finding in findings:
         lines += ["", f"{finding.label}: {redact.text(finding.said)}"]
-        lines += [f"- “{redact.text(unmarked(quote))}”" for quote in finding.quotes]
+        lines += [f"- “{redact.text(without_mark(quote))}”" for quote in finding.quotes]
         lines += [f"- {redact.text(note)}" for note in finding.notes]
     return lines
 

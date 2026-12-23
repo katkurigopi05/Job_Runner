@@ -14,7 +14,7 @@ from packages.export.fit import SavedMatch, posting_findings
 from packages.export.job_folder import JobFolder, PrivateDetails, render, write
 from packages.matching.filters import eligibility_of, experience_of
 from packages.tailor.insights import InsightSource
-from packages.tailor.plan_contract import DocumentPlan, Need, PlacedLine
+from packages.tailor.plan_contract import DocumentPlan, Need, PlacedLine, RelevantProject
 from packages.tailor.studio import RoleTrack
 from packages.tailor.targeted import Status
 
@@ -297,16 +297,14 @@ def test_a_match_saved_with_few_reasons_still_reads(reasons) -> None:
     assert "27% similar" in said and "Held back by" not in said
 
 
-def test_role_and_projects_are_printed_only_when_a_plan_has_them() -> None:
-    class Later(DocumentPlan):
-        role: str = "Backend"
-        projects: tuple[str, ...] = ("Imaginary Greenhouse",)
-
-    later = Later(**plan_for(POSTING).model_dump())
-    said = decision(example(plan=later))
-    assert "Backend" in section(said, "Role")
-    assert "Imaginary Greenhouse" in section(said, "Projects")
-    assert "## Role" not in decision(example()) and "## Projects" not in decision(example())
+def test_the_role_and_the_projects_that_fit_are_named() -> None:
+    source = plan_for(POSTING).top_needs[0].sources[0]
+    project = RelevantProject(name="Greenhouse Map", serves=("Python", "Kafka"), source=source)
+    plan = plan_for(POSTING).model_copy(update={"role": "data engineer", "projects": (project,)})
+    said = decision(example(plan=plan))
+    assert section(said, "Kind of role").strip() == "data engineer"
+    assert "- Greenhouse Map: Python, Kafka" in section(said, "Your projects that fit")
+    assert "names none" in section(decision(example()), "Kind of role")
 
 
 def test_each_interviewer_gets_a_part_in_the_same_redaction() -> None:

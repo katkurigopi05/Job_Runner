@@ -410,6 +410,7 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
             resume_id=base.id,
             track=RoleTrack.SWE,
             posting_id=posting.id if posting else None,
+            title=posting.title if posting else None,
         )
     approved, approved_version = _approved(application, reversed(resumes))
     contacts = [parsed for resume in resumes if (parsed := _parsed(resume)) is not None]
