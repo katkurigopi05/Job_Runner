@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -24,6 +26,11 @@ TARGETS = set(re.findall(r"^([a-z][a-z0-9-]*):", MAKEFILE, re.MULTILINE))
 SYSTEM = {"brew", "sudo", "cp", "mkdir", "curl", "docker", "git", "source"}
 
 
+#: A script in brackets, run as one: a line of it is not a command by itself.
+SCRIPT_RE = re.compile(r"^\(\n(.*?)^\)$", re.S | re.M)
+SCRIPTS = SCRIPT_RE.findall(TEXT)
+
+
 def _commands(text: str) -> list[list[str]]:
     """Each command line in the fenced blocks, and each inline span that starts one of ours."""
     blocks = "\n".join(re.findall(r"```bash\n(.*?)```", text, re.S)).replace("\\\n", " ")
@@ -35,12 +42,24 @@ def _commands(text: str) -> list[list[str]]:
     return [shlex.split(line) for line in [*blocks.splitlines(), *spans] if line.strip()]
 
 
-COMMANDS = _commands(TEXT)
+COMMANDS = _commands(SCRIPT_RE.sub("", TEXT))
 
 
 def test_there_are_commands_to_check() -> None:
     programs = {command[0] for command in COMMANDS}
-    assert {"make", "jobrunner", ".venv/bin/jobrunner", "docker"} <= programs
+    assert {"make", "jobrunner", ".venv/bin/jobrunner"} <= programs
+    assert any("docker exec" in script for script in SCRIPTS)
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize("script", SCRIPTS, ids=lambda script: script.split("\n")[0].strip())
+def test_a_script_reads_as_shell_and_its_make_commands_exist(script: str, shell: str) -> None:
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} is not installed")
+    checked = subprocess.run([shell, "-n"], input=script, capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stderr
+    targets = re.findall(r"^\s*make (\S+)", script, re.M)
+    assert targets and set(targets) <= TARGETS
 
 
 @pytest.mark.parametrize("command", COMMANDS, ids=" ".join)
