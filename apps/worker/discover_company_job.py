@@ -55,6 +55,7 @@ from packages.crawler.find_boards import (
     BoardFilter,
     Resolved,
     SiteReading,
+    board_named_by,
     fetch_board,
     resolve_site,
 )
@@ -436,11 +437,18 @@ async def handle_discover_company(session: AsyncSession, claimed: ClaimedTask) -
         # hosts (a 2s floor) rather than the company's own (60s), and on the
         # trial it proposed 23 of the 33 boards found. A miss costs at most
         # MAX_CANDIDATES probes and falls through to the site unchanged.
-        candidates = _directory_candidates(company, lead, vendors)
-        if candidates and (extractor := extractor_for(candidates[0].vendor)):
+        #
+        # Unless the link names a board itself. The directory reads the link's
+        # host as the company's website, so `job-boards.greenhouse.io/acme` had
+        # Greenhouse's own board asked for first: 2,106 of the 2,107 Greenhouse
+        # boards confirmed on 2026-12-22, half of all that night's requests. And
+        # ten companies were given a namesake's board instead of their link's.
+        named = board_named_by(lead) if lead else None
+        candidates = [] if named else _directory_candidates(company, lead, vendors)
+        first = named or next(((c.vendor, c.slug) for c in candidates), None)
+        if first and (extractor := extractor_for(first[0])):
             # Before the first request, so nothing is asked for twice.
-            first_board = extractor.board_url(candidates[0].slug)
-            await defer_if_host_busy(session, claimed, fetcher, first_board)
+            await defer_if_host_busy(session, claimed, fetcher, extractor.board_url(first[1]))
         found = await _from_directory(fetcher, company, lead, candidates, accept=accept)
         if found.resolved is not None:
             outcome = found.resolved
