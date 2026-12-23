@@ -739,6 +739,10 @@ page at once:
   longest first; the largest board decides the run's length (552 pages, a
   little over nine hours). Every Rippling company shares `ats.rippling.com`,
   so those 265 are one queue.
+- **Oracle, Phenom and Paylocity are read too** (owner, 2026-12-22). Every
+  Paylocity company shares `recruiting.paylocity.com`, so they are one queue at
+  the 5 s floor. `ats=` names the systems to read, and `feed=1` reads only what
+  passed the hard filters, which is what the owner is shown.
 - **Not a crawl.** It reads no list, so it opens and closes nothing. A page
   that fails (a 404 for a job closed since the list) leaves that posting
   waiting; the next read of the list decides whether it closed. robots.txt
