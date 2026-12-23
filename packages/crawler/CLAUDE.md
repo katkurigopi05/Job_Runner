@@ -1037,6 +1037,18 @@ never reach every tenant at once again.
   requests a minute, and 197 boards (about 1,670 pages) took 2.5 to 3.5 hours
   while Cloudflare refused 4 times in an afternoon. Each company now keeps
   §2.6's 5 s on its own counter, which is §2.6 as written.
+- **A task for a busy host gets a turn of its own and gives its worker back**
+  (`defer.defer_if_host_busy`, 2026-12-22). Turns are the host's delay apart,
+  counted per kind, so a board read never queues behind company checks (§24).
+  Sent back to one moment instead, they met again until each hit
+  `MAX_DEFERRALS` and slept in the line. Discovery asks this before its first
+  directory request too: 836 of 1,117 waiting checks asked Ashby first, and
+  280 that needed only their own site waited behind them.
+  `tests/test_busy_host_line.py`.
+- **A new board is read once** (`handoff.py`). Discovery keeps the page it
+  confirmed the board with, in this process for five minutes, and the first
+  crawl uses it. It was asked for twice, and Ashby's 2 s floor (§2.6) is what
+  bounds how many boards an hour can be read. No worker count changes that.
 - **At most `defer.zone_boards_at_once()` Workday boards are read at once**
   (`CRAWLER_ZONE_BOARDS_AT_ONCE`, 8; 2 until 2026-12-08). This is what keeps
   the 2026-11-23 burst (about 210 tenants within a second) from recurring: 8

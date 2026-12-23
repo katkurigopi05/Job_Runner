@@ -35,6 +35,7 @@ from packages.core.posting_identity import (
     postings_by_employer_key,
 )
 from packages.core.queue import ClaimOwnershipLost
+from packages.crawler import handoff
 from packages.crawler.extract import CompanySeed, ExtractedPosting, extractor_for, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher, content_hash
 
@@ -1035,7 +1036,7 @@ async def _poll_board(
         )
 
     try:
-        response = await fetcher.fetch(url)
+        response = handoff.take(url) or await fetcher.fetch(url)
     except Blocked as exc:
         # Being told no is a normal outcome, not an error to work around.
         log.info("crawl_blocked", company=seed.name, reason=str(exc))
