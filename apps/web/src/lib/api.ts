@@ -1,4 +1,3 @@
-import { cache } from "react";
 import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
 
 /**
@@ -1148,103 +1147,22 @@ function companyPath(id: string) {
   return `/companies/${encodeURIComponent(id)}`;
 }
 
-type PendingRead = {
-  result: Promise<unknown>;
-  controller: AbortController;
-  callers: number;
-};
-
-const browserReads = new Map<string, PendingRead>();
-// React scopes this map to the current server render. A refresh after a write
-// must not join an older render's reads, even if the write used the API proxy.
-const renderReads = cache(() => new Map<string, PendingRead>());
-const shareableOptions = new Set(["method", "headers", "signal", "cache"]);
-
-function unreachableApi() {
-  return new ApiError(
-    503,
-    "api_unreachable",
-    `Cannot reach the jobrunner API at ${API}. Start it with \`make api\`.`,
-  );
-}
-
-function dropRead(reads: Map<string, PendingRead>, key: string, read: PendingRead) {
-  if (reads.get(key) === read) reads.delete(key);
-}
-
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const server = typeof window === "undefined";
-  const url = `${server ? API : "/api"}${path}`;
-  const pendingReads = server ? renderReads() : browserReads;
-  const headers = new Headers(init?.headers);
-  if (!headers.has("content-type")) headers.set("content-type", "application/json");
-  const options: RequestInit = { ...init, headers, cache: "no-store" };
-  const method = (init?.method ?? "GET").toUpperCase();
-  const signal = init?.signal;
-  if (signal?.aborted) throw unreachableApi();
-
-  if (method !== "GET" || Object.keys(init ?? {}).some((key) => !shareableOptions.has(key))) {
-    if (["GET", "HEAD", "OPTIONS"].includes(method)) return fetchJson<T>(url, options);
-
-    // Writes can affect lists and summaries at other URLs. Readers who already
-    // started may finish, but new readers must not join across a write.
-    pendingReads.clear();
-    try {
-      return await fetchJson<T>(url, options);
-    } finally {
-      pendingReads.clear();
-    }
-  }
-
-  const key = JSON.stringify([url, Array.from(headers.entries())]);
-  let read = pendingReads.get(key);
-  if (!read) {
-    const controller = new AbortController();
-    const entry: PendingRead = {
-      controller,
-      callers: 0,
-      result: fetchJson(url, { ...options, signal: controller.signal }).finally(() => dropRead(pendingReads, key, entry)),
-    };
-    pendingReads.set(key, entry);
-    read = entry;
-  }
-  const entry = read;
-  entry.callers += 1;
-  if (!signal) return entry.result as Promise<T>;
-
-  return new Promise<T>((resolve, reject) => {
-    const cancel = () => {
-      entry.callers -= 1;
-      if (entry.callers === 0) {
-        dropRead(pendingReads, key, entry);
-        entry.controller.abort();
-      }
-      reject(unreachableApi());
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    if (signal.aborted) {
-      signal.removeEventListener("abort", cancel);
-      cancel();
-    }
-    entry.result.then(
-      (value) => {
-        signal.removeEventListener("abort", cancel);
-        resolve(value as T);
-      },
-      (error) => {
-        signal.removeEventListener("abort", cancel);
-        reject(error);
-      },
-    );
-  });
-}
-
-async function fetchJson<T>(url: string, init: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(`${typeof window === "undefined" ? API : "/api"}${path}`, {
+      ...init,
+      headers: { "content-type": "application/json", ...init?.headers },
+      cache: "no-store",
+    });
   } catch {
-    throw unreachableApi();
+    // The API not running is the single most likely failure on a local tool,
+    // and "fetch failed" tells the owner nothing about how to fix it.
+    throw new ApiError(
+      503,
+      "api_unreachable",
+      `Cannot reach the jobrunner API at ${API}. Start it with \`make api\`.`,
+    );
   }
 
   if (!response.ok) {
