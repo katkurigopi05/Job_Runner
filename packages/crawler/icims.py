@@ -168,6 +168,7 @@ class IcimsExtractor:
         pages = BoardPages()
         seen: set[str] = set()
         expected: int | None = None
+        rows = 0
         for page in range(1, MAX_PAGES + 1):
             response = await fetcher.fetch(list_url(company_slug, page))
             pages.waited_seconds += response.waited
@@ -177,16 +178,18 @@ class IcimsExtractor:
             pages.bodies.append(response.text)
             if expected is None:
                 expected = total
-            if total != expected:
-                pages.truncated = True
-                break
+            pages.truncated = pages.truncated or total != expected
+            # A job listed mid-read pushes one onto the next page. The rest is
+            # still read, unless a page has nothing new; nothing may close.
+            known = len(seen)
             for item in jobs:
                 if item.external_id in seen:
                     pages.truncated = True
                 else:
                     seen.add(item.external_id)
                     pages.postings.append(item)
-            if pages.truncated or len(seen) >= total or len(jobs) < PAGE_SIZE:
+            rows += len(jobs)
+            if len(seen) == known or rows >= total or len(jobs) < PAGE_SIZE:
                 pages.truncated = pages.truncated or len(seen) != total
                 return pages
         pages.truncated = True
