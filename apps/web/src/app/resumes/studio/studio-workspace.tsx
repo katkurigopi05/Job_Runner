@@ -34,7 +34,7 @@ import {
   type Destination,
 } from "@/lib/studio-refresh";
 import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
-import { LAYOUTS, savedAs, type LayoutChoice } from "@/lib/studio-layout";
+import { LAYOUTS, layoutName, type LayoutChoice } from "@/lib/studio-layout";
 import { EDITORIAL_OFF, editorialEdits, editorialRequest } from "@/lib/studio-editorial";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
@@ -685,7 +685,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 className="flex flex-wrap items-center gap-3 text-xs"
                 role="status"
               >
-                <span>{savedAs(saved.version, save.data?.layout)}</span>
+                <span>Saved as v{saved.version}.</span>
+                {save.data?.layout ? <span>{layoutName(save.data.layout)} layout.</span> : null}
                 <a
                   className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
                   href={`/api/resumes/${saved.id}/file`}

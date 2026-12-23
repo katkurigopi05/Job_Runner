@@ -268,13 +268,13 @@ test("a layout picked for the draft is saved with it, and changing it hides the 
   const save = page.getByRole("button", { name: "Save as a new version" });
   const pdf = page.getByRole("link", { name: "PDF" });
   await save.click();
-  await expect(page.getByText("in the standard layout.")).toBeVisible();
+  await expect(page.getByText("Standard layout.")).toBeVisible();
   expect(saved[0].layout).toBeNull();
   await layout.selectOption("ats");
   await expect(pdf).toHaveCount(0);
   await expect(page.getByText(/Save again to get this one/)).toBeVisible();
   await save.click();
-  await expect(page.getByText("in the ATS-friendly layout.")).toBeVisible();
+  await expect(page.getByText("ATS-friendly layout.")).toBeVisible();
   await expect(pdf).toBeVisible();
   expect(saved[1].layout).toBe("ats");
   const latex = page.getByRole("link", { name: "Download LaTeX" });
