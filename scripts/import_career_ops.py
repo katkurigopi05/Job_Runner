@@ -74,7 +74,7 @@ async def run(argv: list[str] | None = None) -> int:
     path = write_directory(read.boards, args.out or directory_root())
     usable = len(BoardDirectory.from_files([path]))
     print(f"\nwrote {len(read.boards):,} boards to {path}")
-    print(f"  discovery can propose {usable:,} of them (Greenhouse, Lever, Ashby, Workable)")
+    print(f"  discovery can propose {usable:,} of them")
 
     rows, _ = read_rows(path)
     boards = [entry for entry in triage(rows).promotable if entry.ats in _KEPT_ATS]

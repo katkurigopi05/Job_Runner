@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from packages.crawler import jazzhr, paylocity, workday
+
 #: career-ops' name for each system the crawler reads, and ours. Workday is
 #: left out: its boards are blocked by Cloudflare as often as not, and
 #: evading that is out of scope (CLAUDE.md §2.5).
@@ -44,6 +46,13 @@ READABLE_ATS: dict[str, str] = {
     "oraclecloud": "oracle",
     "rippling": "rippling",
     "breezy": "breezy",
+    "paylocity": "paylocity",
+    "jazzhr": "jazzhr",
+}
+
+_BOARD_SLUG_READERS = {
+    "paylocity": paylocity.slug_for,
+    "jazzhr": jazzhr.slug_for,
 }
 
 #: Regions the owner never searches: the feed is the US and Canada.
@@ -160,6 +169,13 @@ def parse_line(line: str) -> tuple[RegistryBoard | None, str]:
         return None, "control characters"
     if not _is_web_url(careers_url):
         return None, "no usable careers URL"
+    if slug_reader := _BOARD_SLUG_READERS.get(source_ats):
+        slug = slug_reader(careers_url)
+        if slug is None:
+            return None, "careers URL is not a board on this system"
+        if slug != board.lower():
+            return None, "board does not match careers URL"
+        board = slug
     return (
         RegistryBoard(
             ats=READABLE_ATS[source_ats],
@@ -171,6 +187,19 @@ def parse_line(line: str) -> tuple[RegistryBoard | None, str]:
         ),
         "",
     )
+
+
+def workday_site(board: str, careers_url: str) -> tuple[str, str, str] | None:
+    """Convert a career-ops Workday key when the URL names the same site."""
+    parsed = workday.parse_site(careers_url)
+    if parsed is None:
+        return None
+    host, _, site = parsed
+    board_host, _, board_site = board.rpartition("/")
+    source_host = board_host.lower().replace("/", ".") + ".myworkdayjobs.com"
+    if board_host.count("/") != 1 or source_host != host or board_site != site:
+        return None
+    return parsed
 
 
 def _text(value: object) -> str:
@@ -227,5 +256,6 @@ __all__ = [
     "boards_root",
     "parse_line",
     "read_registry",
+    "workday_site",
     "write_directory",
 ]
