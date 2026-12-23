@@ -12,7 +12,7 @@ from packages.llm.provider import LLMProvider
 from packages.tailor.evidence import repository_technologies_text
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.keywords import analyze
-from packages.tailor.rewrite import tailor_bullet, vet
+from packages.tailor.rewrite import refusal, tailor_bullet
 from packages.tailor.targeted import run_rewrites
 
 
@@ -40,8 +40,7 @@ def validate_description(project: Project, original: str, tailored: str) -> str 
         return None
     if not original.strip():
         return "A project without a source description cannot have a generated description."
-    accepted, reason, _ = vet(original, tailored, corpus_for(project))
-    return None if accepted else reason or "Unsupported project description."
+    return refusal(original, tailored, corpus_for(project))
 
 
 def with_description(project: Project, description: str) -> Project:

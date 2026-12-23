@@ -542,6 +542,20 @@ def vet(
     return True, None, report
 
 
+def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
+    """Why `tailor_bullet` would not have given `candidate` for `original`, or None.
+
+    For a rewrite that comes back to be saved: the two checks it passed when it
+    was made, so a claim the first one cannot see is refused here as well.
+    """
+    accepted, reason, _ = vet(original, candidate, corpus)
+    if not accepted:
+        return reason or "it could not be used"
+    scope = corpus.locate(original)
+    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
+    return wider[0] if wider and guard_enforced() else None
+
+
 async def tailor_bullet(
     provider: LLMProvider,
     bullet: str,
