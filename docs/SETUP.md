@@ -10,7 +10,9 @@ Two commands tell you where you are at any time. Neither changes anything.
 | whether this computer can still do everything | `jobrunner doctor` |
 
 `make install` puts the command at `.venv/bin/jobrunner`. Type that path, or run
-`source .venv/bin/activate` first. None of them prints a setting's value.
+`source .venv/bin/activate` first. Settings checks report line numbers and
+known setting names. Database diagnostics can show the connection address
+with the password removed.
 
 ## What you need
 
@@ -127,31 +129,45 @@ saved, then deletes both. It never touches your real data. It ends with
 
 ### Restoring
 
-Do this on a new computer, or with an empty database. It adds to the database it
-is given and does not empty it first.
+Do this on a new computer. It refuses to start if there is anything to overwrite.
 
 1. Do the first run above as far as `make up`. Stop before `make migrate`: the
    backup brings its own tables.
-2. Load the database, copy the files back, and bring the tables up to date:
-
-```bash
-B=$HOME/jobrunner-backups/jobrunner-20260914T180000Z
-docker exec -i jobrunner-postgres pg_restore -U jobrunner --no-owner --exit-on-error --dbname jobrunner < $B/database.dump
-mkdir -p storage
-cp -R $B/artifacts/. storage/
-make migrate
-```
-
-3. If the backup has a `vault` folder, copy its files too:
-
-```bash
-mkdir -p .secrets
-cp -R $B/vault/. .secrets/
-```
-
-4. Put your original `VAULT_KEY` in `.env`. Do not make a new one: it cannot read
+2. Put your original `VAULT_KEY` in `.env`. Do not make a new one: it cannot read
    the saved passwords.
-5. Run `jobrunner setup`.
+3. Change `B` to your backup's folder, and paste this in the project folder. If
+   your `.env` names another database, storage or vault folder, change `DB`,
+   `storage` or `.secrets` to match.
+
+```bash
+(
+  set -eu
+  B="$HOME/jobrunner-backups/jobrunner-20260914T180000Z"
+  DB=jobrunner
+  inside() { docker exec -i jobrunner-postgres "$@"; }
+
+  ls "$B/database.dump" "$B/artifacts" > /dev/null
+  tables=$(inside psql -U jobrunner -d "$DB" -XAtc \
+    "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')")
+  files=$(find storage .secrets -type f 2> /dev/null | head -n 1)
+  if [ "$tables" != 0 ] || [ -n "$files" ]; then
+    echo "Nothing was restored: the database, storage or .secrets is not empty."
+    exit 1
+  fi
+
+  inside pg_restore -U jobrunner -d "$DB" --no-owner --single-transaction < "$B/database.dump"
+  mkdir -p storage
+  mkdir -p -m 700 .secrets
+  cp -R "$B/artifacts/." storage/
+  if [ -d "$B/vault" ]; then cp -R "$B/vault/." .secrets/; fi
+  make migrate
+)
+```
+
+It stops at the first error. If the database could not be loaded, it is left as
+empty as it was, and no file has been copied.
+
+4. Run `jobrunner setup`.
 
 ## Updating
 
@@ -175,7 +191,7 @@ jobrunner doctor
 | What you see | What to do |
 |---|---|
 | `jobrunner: command not found` | Run `make install`, then use `.venv/bin/jobrunner`. |
-| The database does not answer | Run `make up`. If it is already running, the port in `DATABASE_URL` differs from the one Docker publishes: 5432, unless a `docker-compose.override.yml` changes it. |
+| The database does not answer | Run `make up`. If Docker is running, check the `DATABASE_URL` syntax, credentials and published port. The port defaults to 5432 unless `docker-compose.override.yml` changes it. |
 | Docker says port 5432 is already in use | Another database has it. Publish another port in `docker-compose.override.yml`, keep `127.0.0.1:` in front of it, and put the same port in `DATABASE_URL`. |
 | The migrations are behind | Run `make migrate`. |
 | `These settings are not valid` | Run `jobrunner settings --check`. It says what each one allows. |
