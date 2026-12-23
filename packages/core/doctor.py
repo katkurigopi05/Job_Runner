@@ -114,33 +114,27 @@ class Report:
 
 
 def _redacted(url: str) -> str:
-    """A connection string with the password removed.
-
-    Printed in diagnostics, which get pasted into issues and chat windows.
-
-    Every read happens inside the `try`, not just `urlparse`. The parse is lazy
-    — `.port`, `.hostname` and `.password` are properties that do the work, and
-    `.port` raises on anything that is not an integer in range. With only the
-    parse guarded, `DATABASE_URL=...@localhost:notaport/...` made this raise
-    from inside the caller's own `except` block, so `make doctor` ended in a
-    traceback instead of a report. That is the one input where it is least
-    affordable: the caller's `fix` string is "check DATABASE_URL's port", so
-    the check that exists to name a bad port was the thing a bad port broke.
-    """
+    """Show a PostgreSQL URL without its password, query, or fragment."""
     try:
         parsed = urlparse(url)
-        # `?password=` is a password too, so nothing after the path is shown.
-        if parsed.password is None:
-            return url.partition("?")[0].partition("#")[0]
         scheme = parsed.scheme
-        host = parsed.hostname or ""
-        port = f":{parsed.port}" if parsed.port else ""
+        if not re.fullmatch(r"postgresql(?:\+[a-z][a-z0-9]*)?", scheme):
+            return "<unparseable>"
+        if url[: len(scheme) + 3].lower() != f"{scheme}://":
+            return "<unparseable>"
+        # A password with an unescaped `/`, `?` or `#` ends the host too early:
+        # "u:12/34@host" reads as host "u", port 12, and shows the password.
+        if "@" in url.partition(parsed.netloc)[2]:
+            return "<unparseable>"
+        # The port is parsed lazily, including on URLs without a password.
+        _ = parsed.port
+        if parsed.password is None:
+            return f"{scheme}://{parsed.netloc}{parsed.path}"
+        host = parsed.netloc.rpartition("@")[2]
         user = f"{parsed.username}:" if parsed.username else ""
     except ValueError:
-        # Not "show the raw string" — the parser failed, so nothing has been
-        # redacted and the password is still in there.
         return "<unparseable>"
-    return f"{scheme}://{user}***@{host}{port}{parsed.path}"
+    return f"{scheme}://{user}***@{host}{parsed.path}"
 
 
 async def check_database() -> Check:
@@ -733,7 +727,7 @@ async def check_ollama() -> Check:
         return Check(
             "ollama",
             Health.FAIL,
-            f"not reachable at {base} ({type(exc).__name__})",
+            f"not reachable at OLLAMA_BASE_URL ({type(exc).__name__})",
             fix="ollama serve",
             required=False,
         )

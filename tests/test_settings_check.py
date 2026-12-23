@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SECRET = "sk-Planted9SecretValue"
 #: The shape `make vault-key` prints. Alone on a line it parses as a name.
 FERNET = "zPlantedKey0" + "fake" * 7 + "fak="
+TOKEN_AS_NAME = "FAKE_TOKEN_X7"
 
 
 def _check(text: str, environ: dict[str, str] | None = None) -> list[Finding]:
@@ -63,10 +64,10 @@ def test_the_shipped_example_has_nothing_wrong() -> None:
         ("crawler_min_delay", "CRAWLER_MIN_DELAY_S"),
     ],
 )
-def test_a_misspelled_name_is_named_with_the_right_one(typed, meant) -> None:
+def test_a_misspelled_name_is_reported_by_line_and_known_hint(typed: str, meant: str) -> None:
     (finding,) = _check(f"\n# a comment\n{typed}={SECRET}\n")
     assert (finding.kind, finding.line, finding.settings) == ("unknown", 3, (meant,))
-    assert typed in finding.message and meant in finding.message
+    assert typed not in finding.message and meant in finding.message
 
 
 def test_a_name_only_the_shell_reads_is_said_to_do_nothing_here() -> None:
@@ -189,6 +190,7 @@ PLANTED = [
     SECRET,
     f"{SECRET}=",
     FERNET,
+    f"{TOKEN_AS_NAME}=dummy",
     f"GEMINI_API_KEY{SECRET}=",
     f"GEMINI_API_KEY {SECRET}",
     f'VAULT_KEY="{SECRET}',
@@ -205,7 +207,7 @@ async def test_a_planted_secret_is_never_printed(text, argv, env_file, capsys) -
     for command in (argv, [*argv, "--json"]):
         await run(command)
         out, err = capsys.readouterr()
-        for secret in (SECRET, FERNET.rstrip("=")):
+        for secret in (SECRET, FERNET.rstrip("="), TOKEN_AS_NAME):
             assert secret not in out + err
         assert out or err
 
