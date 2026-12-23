@@ -85,6 +85,8 @@ test("the plan sits above the draft and says what is and is not in the résumé"
       sections: { experience: [SAVED] },
       lines: { experience: [{ text: SAVED, origin: "resume", label: "", original: null }] },
       plan: {
+        role: "data engineer",
+        projects: [{ name: "Parcel Stream", serves: ["Kafka"], source: { kind: "resume_entry", ref: "projects:1", excerpt: "x" } }],
         top_needs: [
           { term: "Python", required: true, status: "covered", sources: [{ kind: "resume_entry", ref: "experience:0", excerpt: SAVED }], or_any: [] },
           { term: "Kubernetes", required: true, status: "gap", sources: [], or_any: ["Nomad"] },
@@ -103,6 +105,8 @@ test("the plan sits above the draft and says what is and is not in the résumé"
   const plan = page.getByRole("region", { name: "What this job most asks for" });
   await expect(plan.getByText("you have this in Experience")).toBeVisible();
   await expect(plan.getByText("not in your résumé")).toBeVisible();
+  await expect(plan.getByText("Kind of role: data engineer")).toBeVisible();
+  await expect(plan.getByRole("listitem").filter({ hasText: "Parcel Stream" })).toContainText("Kafka");
   await expect(plan.getByText("Kubernetes or Nomad", { exact: true })).toBeVisible();
   await expect(plan.getByRole("heading", { name: "What a recruiter may ask about" })).toBeVisible();
   await expect(plan.getByText("No link to your work was found")).toBeVisible();

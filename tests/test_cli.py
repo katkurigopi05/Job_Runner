@@ -45,7 +45,9 @@ PREVIEW = {
     },
     "plan": {
         "track": "swe",
+        "role": None,
         "top_needs": [{"term": "Python", "required": True, "status": "supported", "or_any": []}],
+        "projects": [{"name": "Parcel Stream", "serves": ["Python"]}],
         "lead_with": [{"line_id": "experience:1", "text": LINE, "serves": ["Python"]}],
         "concerns": [],
         "gaps": ["Terraform"],
@@ -310,9 +312,8 @@ async def test_unexpected_command_failure_only_shows_type_and_origin(
     out, err = capsys.readouterr()
 
     assert out == ""
-    assert err == (
-        f"jobrunner: RuntimeError at {Path(__file__).name}:{fail.__code__.co_firstlineno + 1}.\n"
-    )
+    where = f"{Path(__file__).name}:{fail.__code__.co_firstlineno + 1}"
+    assert err == f"jobrunner: unexpected error, RuntimeError at {where}.\n"
 
 
 @pytest.mark.parametrize("stage", ["load", "render"])
