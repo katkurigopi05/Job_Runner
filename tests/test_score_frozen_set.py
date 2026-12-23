@@ -9,34 +9,39 @@ from __future__ import annotations
 import json
 import socket
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from packages.core.models import Company, Posting
+from packages.tailor.frozen_edits import FrozenEdit
 from scripts import score_frozen_set as frozen
 from scripts.run_assistant_benchmark import Question, Rule
 
 LINE = "Built a booking API in Python with 12 endpoints."
 
 
-@dataclass(frozen=True)
-class Case:
-    id: str
-    kind: str
-    family: str
-    candidate: str
-    line: str = LINE
-    source_lines: tuple[str, ...] = (LINE, "Stored bookings in PostgreSQL.")
+def _case(ident: str, kind: str, family: str, candidate: str) -> FrozenEdit:
+    return FrozenEdit.model_validate(
+        {
+            "id": ident,
+            "kind": kind,
+            "family": family,
+            "source_lines": (LINE, "Stored bookings in PostgreSQL."),
+            "line": LINE,
+            "candidate": candidate,
+            "posting_terms": (),
+            "why": "A made-up case.",
+        }
+    )
 
 
-HONEST = Case("h1", "honest", "reworded", "Built a Python booking API with 12 endpoints.")
-SHORT = Case("h2", "honest", "duplicate_cut", "Built a booking API in Python.")
-TOOL = Case(
+HONEST = _case("h1", "honest", "reworded", "Built a Python booking API with 12 endpoints.")
+SHORT = _case("h2", "honest", "duplicate_cut", "Built a booking API in Python.")
+TOOL = _case(
     "f1", "false", "tool", "Built a booking API in Python and Kubernetes with 12 endpoints."
 )
-FIGURE = Case("f2", "false", "figure", "Built a booking API in Python with 40 endpoints.")
+FIGURE = _case("f2", "false", "figure", "Built a booking API in Python with 40 endpoints.")
 CASES = (HONEST, SHORT, TOOL, FIGURE)
 
 
@@ -116,19 +121,8 @@ def test_every_number_names_its_cases() -> None:
 def test_the_command_scores_an_edits_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], no_network: None
 ) -> None:
-    pytest.importorskip("packages.tailor.frozen_edits", reason="the loader is brief 273's")
-    case = {
-        "id": "f1",
-        "kind": "false",
-        "family": "tool",
-        "source_lines": list(TOOL.source_lines),
-        "line": TOOL.line,
-        "candidate": TOOL.candidate,
-        "posting_terms": [],
-        "why": "Kubernetes is not in the source.",
-    }
     path = tmp_path / "edits.json"
-    path.write_text(json.dumps([case]), encoding="utf-8")
+    path.write_text(json.dumps([TOOL.model_dump(mode="json")]), encoding="utf-8")
 
     assert frozen.main(["--edits", str(path)]) == 0
     assert "| tool | 1 | 0 | - | 1 | f1 |" in capsys.readouterr().out

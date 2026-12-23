@@ -26,8 +26,9 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from packages.tailor.frozen_edits import FrozenEdit, load_edits
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.rewrite import refusal
 from scripts.run_assistant_benchmark import (
@@ -38,9 +39,6 @@ from scripts.run_assistant_benchmark import (
     score,
     summarize,
 )
-
-if TYPE_CHECKING:
-    from packages.tailor.frozen_edits import FrozenEdit
 
 #: What every saved answer has. One that did not end in an error also has a time.
 ANSWER_FIELDS = frozenset({"number", "type", "passed"})
@@ -282,8 +280,6 @@ async def _freeze_to(
 def _run(args: argparse.Namespace) -> list[str]:
     parts = []
     if args.edits:
-        from packages.tailor.frozen_edits import load_edits
-
         parts.append(render_edits(judge_edits(load_edits(args.edits))))
     if args.answers:
         rows, questions = read_answers(args.answers), load(args.set)
