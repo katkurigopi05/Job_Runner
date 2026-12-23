@@ -33,12 +33,13 @@ import {
   wantsLive,
   type Destination,
 } from "@/lib/studio-refresh";
-import { editsToSave, goesTo as lineGoesTo, lineRequest, shownEdits } from "@/lib/studio-line";
+import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EvidenceEditor } from "./evidence-editor";
 import { PlanView } from "./plan-view";
 import { Readout } from "./readout";
+import { WritingModel } from "./writing-model";
 
 const SELECT =
   "rounded-[var(--radius)] border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink";
@@ -140,7 +141,11 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [codeApprovals, setCodeApprovals] = useState<StudioCodeApproval[]>([]);
   const [liveProjects, setLiveProjects] = useState(true);
   const [replaceProjects, setReplaceProjects] = useState(true);
-  const [modelProvider, setModelProvider] = useState<"configured" | "kaggle">("kaggle");
+  const [modelProvider, setModelProvider] = useState<ModelChoice>("kaggle");
+  // Null follows the page's choice. Kept apart from it: choosing here must not
+  // read as a changed request and drop a draft on its way.
+  const [ownLineModel, setOwnLineModel] = useState<ModelChoice | null>(null);
+  const lineModel = ownLineModel ?? modelProvider;
   const [asked, setAsked] = useState<StudioRequest | null>(null);
   const [preview, setPreview] = useState<StudioPreview | null>(null);
   const [sections, setSections] = useState<Record<string, string[]>>({});
@@ -202,7 +207,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     mutationFn: () => {
       if (!preview || !asked) throw new Error("Synthesize a draft first.");
       const changed = editsToSave(lineEdits, sections);
-      const lineModel = shownEdits(lineEdits, sections).at(-1)?.answered_by ?? null;
+      const editedBy = shownEdits(lineEdits, sections).at(-1)?.answered_by ?? null;
       return studioApi.save({
         candidate_id: candidateId,
         profile_id: profileId || null,
@@ -230,7 +235,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
           .map((b) => ({ original: b.original, tailored: b.tailored })),
         line_edits: changed,
         owner_edits: ownerEdits,
-        tailored_by: preview.tailored_by ?? lineModel,
+        tailored_by: preview.tailored_by ?? editedBy,
         adopt: adopt && Boolean(profileId),
       });
     },
@@ -504,14 +509,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
             </span>
           </label>
           {useModel ? (
-            <label className="block text-xs">Writing model
-              <select className="ml-2 rounded border border-rule bg-paper p-2"
-                value={modelProvider}
-                onChange={(e) => setModelProvider(e.target.value as "configured" | "kaggle")}>
-                <option value="kaggle">Kaggle GPU (the model loaded in chat)</option>
-                <option value="configured">Configured tailoring model</option>
-              </select>
-            </label>
+            <WritingModel value={modelProvider} onChange={setModelProvider} />
           ) : null}
           <SendNotice
             lead={
@@ -588,11 +586,12 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 setLineEdits(edits);
               }}
               draftNumber={draftNumber}
-              lineGoesTo={lineGoesTo(modelProvider)}
+              lineModel={lineModel}
+              onLineModel={setOwnLineModel}
               askForLine={(line, wish, signal) => {
                 if (!asked) throw new Error("Synthesize a draft first.");
                 return studioApi.changeLine(
-                  lineRequest(asked, preview.base_resume_id, modelProvider, line, wish),
+                  lineRequest(asked, preview.base_resume_id, lineModel, line, wish),
                   signal,
                 );
               }}

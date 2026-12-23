@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  answersLine, editsToSave, goesTo, isMissingNote, lineIn, lineRequest, wentTo, withEdit,
+  answersLine, editsToSave, goesTo, isMissingNote, lineIn, lineRequest, undoOf, wentTo, withEdit, withoutEdit,
 } from "../src/lib/studio-line.ts";
 
 const LINE = "Built a scanner in Python.";
@@ -38,8 +38,8 @@ test("an accepted line reads as a rewrite that can be changed again or restored"
 
 test("a second change to a line replaces the first, and only what is in the draft is saved", () => {
   const again = { ...edit, tailored: "Made a scanner in Python." };
-  const edits = withEdit([edit], again);
-  assert.deepEqual(edits, [again]);
+  const edits = withEdit([edit], again, BETTER);
+  assert.deepEqual(edits.map((item) => item.tailored), [again.tailored]);
   assert.deepEqual(editsToSave(edits, { experience: [again.tailored] }), [
     { line_id: "experience:1", original: LINE, tailored: again.tailored },
   ]);
@@ -75,4 +75,29 @@ test("only the two actions that read the note need one", () => {
   assert.deepEqual(["clearer", "shorter", "stronger", "add_term", "custom"].map((a) => isMissingNote(a, " ")),
     [false, false, false, true, true]);
   assert.equal(isMissingNote("custom", "x"), false);
+});
+
+test("undo goes back one change at a time, to the line as it was before each", () => {
+  const first = withEdit([], edit, LINE);
+  assert.deepEqual(undoOf(first, "experience", BETTER)?.before, { text: LINE, edit: null });
+  const again = { ...edit, tailored: "Made a scanner in Python." };
+  const second = withEdit(first, again, BETTER);
+  const step = undoOf(second, "experience", again.tailored);
+  assert.equal(step.before.text, BETTER);
+  const back = withoutEdit(second, step);
+  assert.deepEqual(back, first);
+  assert.deepEqual(withoutEdit(back, undoOf(back, "experience", BETTER)), []);
+});
+
+test("a line the draft itself rewrote goes back to that rewrite, not to the original", () => {
+  const [taken] = withEdit([], { ...edit, tailored: "Made a scanner in Python." }, BETTER);
+  assert.deepEqual(taken.before, { text: BETTER, edit: null });
+});
+
+test("a change put aside is not what a later one goes back to, and undo stays in its section", () => {
+  const [later] = withEdit(withEdit([], edit, LINE), { ...edit, tailored: "Made a scanner in Python." }, LINE);
+  assert.deepEqual(later.before, { text: LINE, edit: null });
+  const edits = withEdit([], edit, LINE);
+  assert.equal(undoOf(edits, "projects", BETTER), null);
+  assert.equal(undoOf(edits, "experience", LINE), null);
 });

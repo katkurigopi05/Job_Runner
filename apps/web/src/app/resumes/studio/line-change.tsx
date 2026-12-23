@@ -13,10 +13,13 @@ import {
   LINE_ACTIONS,
   MAX_NOTE,
   answersLine,
+  goesTo,
   isMissingNote,
   wentTo,
+  type ModelChoice,
 } from "@/lib/studio-line";
 import { place } from "@/lib/studio-plan";
+import { WritingModel } from "./writing-model";
 
 export type AskForLine = (
   line: StudioLine,
@@ -107,7 +110,8 @@ function Proposal({
 export function LineChange({
   id,
   line,
-  goesTo,
+  model,
+  onModel,
   ask,
   onEditorCount,
   onUse,
@@ -115,7 +119,8 @@ export function LineChange({
 }: {
   id: string;
   line: StudioLine;
-  goesTo: string;
+  model: ModelChoice;
+  onModel: (choice: ModelChoice) => void;
   ask: AskForLine;
   onEditorCount: (change: 1 | -1) => void;
   onUse: (edit: LineEdit) => void;
@@ -221,8 +226,9 @@ export function LineChange({
               onChange={(event) => setNote(event.target.value)}
             />
           </label>
+          <WritingModel value={model} isLocked={isAsking} onChange={onModel} />
           <p id={`${id}-goes-to`} className="text-xs text-ink-soft">
-            {goesTo}
+            {goesTo(model)}
           </p>
           <div className="flex flex-wrap gap-2">
             {/* Not `disabled`: that would drop the keyboard's place. */}

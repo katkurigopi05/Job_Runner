@@ -128,6 +128,8 @@ export interface LineEdit {
   original: string;
   tailored: string;
   answered_by: string | null;
+  /** The line this took the place of, and the change that had made it. Never sent. */
+  before?: { text: string; edit: LineEdit | null };
 }
 
 export interface StudioAts {

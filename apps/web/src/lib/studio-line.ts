@@ -27,6 +27,12 @@ export const MAX_NOTE = 300;
 const TAILORED_SECTIONS = ["experience", "projects"];
 
 export type ModelChoice = "configured" | "kaggle";
+
+export const WRITING_MODELS: { value: ModelChoice; label: string }[] = [
+  { value: "kaggle", label: "Kaggle GPU (the model loaded in chat)" },
+  { value: "configured", label: "Configured tailoring model" },
+];
+
 type Lines = Record<string, StudioLine[]>;
 
 export function holdsBullets(section: string): boolean {
@@ -70,8 +76,27 @@ export function lineIn(
   return { text, origin: "rewrite", label: "", original: edit.original, line_id: edit.line_id };
 }
 
-export function withEdit(edits: LineEdit[], edit: LineEdit): LineEdit[] {
-  return [...edits.filter((item) => item.line_id !== edit.line_id), edit];
+/** `edits` with `edit` taken in place of `replaced`, the wording on the screen until now. */
+export function withEdit(edits: LineEdit[], edit: LineEdit, replaced: string): LineEdit[] {
+  const last = edits.find((item) => item.line_id === edit.line_id && item.tailored === replaced);
+  return [
+    ...edits.filter((item) => item.line_id !== edit.line_id),
+    { ...edit, before: { text: replaced, edit: last ?? null } },
+  ];
+}
+
+type Undoable = LineEdit & Required<Pick<LineEdit, "before">>;
+
+/** The change that made this line, when it can be undone. */
+export function undoOf(edits: LineEdit[], section: string, text: string): Undoable | null {
+  const edit = edits.find((item) => sectionOf(item) === section && item.tailored === text);
+  return edit?.before ? { ...edit, before: edit.before } : null;
+}
+
+/** `edits` as they were before `undone`. */
+export function withoutEdit(edits: LineEdit[], undone: Undoable): LineEdit[] {
+  const others = edits.filter((item) => item.line_id !== undone.line_id);
+  return undone.before.edit ? [...others, undone.before.edit] : others;
 }
 
 /** The accepted changes the draft still shows. One undone or typed over is not sent. */

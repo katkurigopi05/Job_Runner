@@ -10,7 +10,14 @@ import type {
   StudioLine,
   StudioPreview,
 } from "@/lib/studio-api";
-import { holdsBullets, lineIn, withEdit } from "@/lib/studio-line";
+import {
+  holdsBullets,
+  lineIn,
+  undoOf,
+  withEdit,
+  withoutEdit,
+  type ModelChoice,
+} from "@/lib/studio-line";
 import { LineChange, type AskForLine } from "./line-change";
 
 type Origin = StudioLine["origin"] | "edit";
@@ -50,22 +57,25 @@ type DraftViewProps = {
   /** Called with 1 when a line editor opens, and -1 when it closes or goes away. */
   onEditorCount: (change: 1 | -1) => void;
   lineEdits: LineEdit[];
-  /** Puts a proposal the owner took in the draft. */
+  /** Puts a proposal the owner took in the draft, or takes one out again. */
   onTake: (sections: Record<string, string[]>, lineEdits: LineEdit[]) => void;
   askForLine: AskForLine;
-  /** Where a line would be sent, said before it is. */
-  lineGoesTo: string;
+  /** Who a line is sent to. The panel says so before it is. */
+  lineModel: ModelChoice;
+  onLineModel: (choice: ModelChoice) => void;
   /** Counts drafts, so an answer for the last one never shows on this one. */
   draftNumber: number;
 };
 
 type ChangeOptions = Pick<
   DraftViewProps,
-  "askForLine" | "lineGoesTo" | "draftNumber"
+  "askForLine" | "lineModel" | "onLineModel" | "draftNumber"
 > & {
   line: StudioLine;
-  wasJustTaken: boolean;
+  /** Its wording has just been changed or put back. */
+  hasFocus: boolean;
   onUse: (edit: LineEdit) => void;
+  onUndo: (() => void) | null;
 };
 
 /** The button on one bullet, and the panel it opens. */
@@ -79,11 +89,11 @@ function ChangeLine({
   const [isOpen, setIsOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const { line, wasJustTaken } = options;
-  // Taking a proposal replaces the line, and the focused button with it.
+  const { line, hasFocus, onUndo } = options;
+  // Taking a proposal or undoing one replaces the line, and the focused button with it.
   useEffect(() => {
-    if (wasJustTaken) button.current?.focus();
-  }, [wasJustTaken]);
+    if (hasFocus) button.current?.focus();
+  }, [hasFocus]);
   return (
     <>
       <Button
@@ -98,12 +108,24 @@ function ChangeLine({
       >
         Change this line
       </Button>
+      {onUndo ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-1"
+          aria-label={`Undo the change to this line: ${line.text}`}
+          onClick={onUndo}
+        >
+          Undo
+        </Button>
+      ) : null}
       {isOpen ? (
         <LineChange
           key={options.draftNumber}
           id={panelId}
           line={line}
-          goesTo={options.lineGoesTo}
+          model={options.lineModel}
+          onModel={options.onLineModel}
           ask={options.askForLine}
           onEditorCount={onEditorCount}
           onUse={options.onUse}
@@ -243,10 +265,11 @@ export function DraftView({
   lineEdits,
   onTake,
   askForLine,
-  lineGoesTo,
+  lineModel,
+  onLineModel,
   draftNumber,
 }: DraftViewProps) {
-  const [taken, setTaken] = useState<LineEdit | null>(null);
+  const [focused, setFocused] = useState<{ lineId: string; text: string } | null>(null);
   const edited = new Set(ownerEdits);
 
   const replaceLine = (section: string, index: number, text: string) => {
@@ -261,12 +284,17 @@ export function DraftView({
     onChange({ ...sections, [section]: next }, nextEdits);
   };
 
-  const takeLine = (section: string, index: number, edit: LineEdit) => {
-    const next = (sections[section] ?? []).map((line, at) =>
-      at === index ? edit.tailored : line,
-    );
-    setTaken(edit);
-    onTake({ ...sections, [section]: next }, withEdit(lineEdits, edit));
+  /** Puts `text` where a line was, with the changes that go with it. */
+  const swapLine = (
+    section: string,
+    index: number,
+    lineId: string,
+    text: string,
+    edits: LineEdit[],
+  ) => {
+    const next = (sections[section] ?? []).map((line, at) => (at === index ? text : line));
+    setFocused({ lineId, text });
+    onTake({ ...sections, [section]: next }, edits);
   };
 
   return (
@@ -285,6 +313,7 @@ export function DraftView({
               const origin: Origin = edited.has(text)
                 ? "edit"
                 : (line?.origin ?? "edit");
+              const undo = undoOf(lineEdits, section, text);
               // Keyed by its text, not its place: removing a line above must not
               // close the editor in this one. The count tells repeats apart.
               return (
@@ -305,12 +334,30 @@ export function DraftView({
                       ? {
                           line,
                           askForLine,
-                          lineGoesTo,
+                          lineModel,
+                          onLineModel,
                           draftNumber,
-                          wasJustTaken:
-                            taken?.line_id === line.line_id &&
-                            taken.tailored === text,
-                          onUse: (edit) => takeLine(section, index, edit),
+                          hasFocus:
+                            focused?.lineId === line.line_id &&
+                            focused.text === text,
+                          onUse: (edit) =>
+                            swapLine(
+                              section,
+                              index,
+                              edit.line_id,
+                              edit.tailored,
+                              withEdit(lineEdits, edit, text),
+                            ),
+                          onUndo: undo
+                            ? () =>
+                                swapLine(
+                                  section,
+                                  index,
+                                  undo.line_id,
+                                  undo.before.text,
+                                  withoutEdit(lineEdits, undo),
+                                )
+                            : null,
                         }
                       : null
                   }

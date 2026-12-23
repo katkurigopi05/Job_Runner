@@ -8,7 +8,7 @@ const OTHER = "Wrote the on-call guide.";
 const BETTER = "Wrote a parcel scanner in Python.";
 const TYPED = "Ran the night shift alone.";
 
-type Asked = { ask: { line_id: string; current: string; action: string; instruction: string }; rewrite: unknown };
+type Asked = { model_provider: string; ask: { line_id: string; current: string; action: string; instruction: string }; rewrite: unknown };
 type Saved = { sections: Record<string, string[]>; line_edits: unknown[]; owner_edits: string[]; job_description?: string };
 
 const proposal = (changes: object = {}) => ({
@@ -53,6 +53,8 @@ const scripted = (changes: object = {}) => (route: Route) => route.fulfill({ jso
 const open = (page: Page, text = LINE) => page.getByRole("button", { name: `Change this line: ${text}` });
 const panel = (page: Page) => page.getByRole("group", { name: "Change this line" });
 const send = (page: Page) => panel(page).getByRole("button", { name: /Ask/ });
+const menu = (page: Page) => panel(page).getByRole("combobox", { name: "Writing model" });
+const undo = (page: Page, text: string) => page.getByRole("button", { name: `Undo the change to this line: ${text}` });
 const draftLine = (page: Page, text: string) => page.locator("li p").filter({ hasText: text }).first();
 
 test.beforeEach(async ({ request }) => {
@@ -76,6 +78,8 @@ test("by keyboard: ask, read the answer, use it, and only then save it", async (
   await expect(panel(page).getByRole("radio", { name: "Shorter" })).toBeChecked();
   await page.keyboard.press("Tab");
   await page.keyboard.type("keep Python");
+  await page.keyboard.press("Tab");
+  await expect(menu(page)).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(panel(page).getByRole("heading", { name: "A proposed change" })).toBeFocused();
@@ -124,6 +128,47 @@ test("a changed line can be changed again, or put back", async ({ page }) => {
   await expect(panel(page).getByRole("status")).toContainText("the answer was not used");
   await page.getByRole("button", { name: `Restore original: ${LINE}` }).click();
   await expect(open(page)).toBeVisible();
+});
+
+test("the panel has its own writing model, which the page's request does not follow", async ({ page }) => {
+  const { asked } = await studio(page, scripted());
+  await open(page).click();
+  await expect(menu(page)).toHaveValue("kaggle");
+  await expect(menu(page).getByRole("option")).toHaveText([/Kaggle GPU/, "Configured tailoring model"]);
+  await menu(page).selectOption("configured");
+  await expect(send(page)).toHaveAccessibleDescription(/may be a cloud service/);
+  await send(page).click();
+  await expect.poll(() => asked[0]?.model_provider).toBe("configured");
+  await panel(page).getByRole("button", { name: "Keep mine" }).click();
+  await open(page, OTHER).click();
+  await expect(menu(page)).toHaveValue("configured");
+  await page.getByRole("checkbox", { name: /revise supported résumé bullets/ }).check();
+  await expect(page.getByRole("combobox", { name: "Writing model" }).first()).toHaveValue("kaggle");
+});
+
+test("undo, by keyboard, goes back one change at a time and none of it is saved", async ({ page }) => {
+  const again = "Made a parcel scanner in Python.";
+  const answers = [{}, { current: BETTER, proposed: again }];
+  const { saved } = await studio(page, (route) => route.fulfill({ json: proposal(answers.shift()) }));
+  for (const text of [LINE, BETTER]) {
+    await expect(undo(page, LINE)).toHaveCount(0);
+    await open(page, text).click();
+    await send(page).click();
+    await panel(page).getByRole("button", { name: "Use this line" }).click();
+  }
+  await expect(open(page, again)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(undo(page, again)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(open(page, BETTER)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(open(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save as a new version" }).click();
+  await expect(page.getByText("Saved as v2.")).toBeVisible();
+  expect(saved[0].sections.experience).toEqual([HEADING, LINE, OTHER]);
+  expect(saved[0]).toMatchObject({ line_edits: [], owner_edits: [] });
 });
 
 for (const [what, answer, says] of [
