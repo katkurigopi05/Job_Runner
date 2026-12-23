@@ -347,7 +347,10 @@ async def test_the_plan_is_the_studios(client, job, terminal) -> None:
     assert code == 0
     needs = found["plan"]["top_needs"]
     assert [need["term"] for need in needs] == ["Python", "Docker", "Terraform"]
+    # The terminal knows the posting's title. The Studio has only pasted text.
+    assert (found["plan"].pop("role"), draft["plan"].pop("role")) == ("platform engineer", None)
     assert found["plan"] == draft["plan"]
+    assert [p["name"] for p in found["plan"]["projects"]] == ["mill-deploy"]
     assert needs[1]["sources"][0]["ref"] == "mill-deploy"
     (gap,) = found["plan"]["gaps"]
     assert "Terraform" in gap

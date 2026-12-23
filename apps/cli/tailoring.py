@@ -38,7 +38,13 @@ async def _draft(args: argparse.Namespace, track: str) -> tuple[dict[str, Any], 
     draft = await api.call(
         api.Route.PREVIEW_DRAFT,
         # As the Studio opens: chosen repositories stand in for the résumé's own Projects.
-        json={**asked, "role_track": track, "replace_source_projects": True, **switches},
+        json={
+            **asked,
+            "job_title": posting["title"],
+            "role_track": track,
+            "replace_source_projects": True,
+            **switches,
+        },
         timeout=PREVIEW_TIMEOUT_S,
     )
     return asked, draft
@@ -58,6 +64,10 @@ def _need(need: dict[str, Any]) -> str:
     return f"{wanted} ({'required' if need['required'] else 'preferred'}): {need['status']}"
 
 
+def _project(project: dict[str, Any]) -> str:
+    return f"{project['name']}: {', '.join(project['serves'])}"
+
+
 async def plan(args: argparse.Namespace) -> Result:
     _, draft = await _draft(args, args.track)
     found = draft["plan"]
@@ -66,8 +76,10 @@ async def plan(args: argparse.Namespace) -> Result:
     lines = _changeable(draft)
     text = [
         f"Plan from résumé version {draft['base_version']}. Nothing was changed or sent.",
+        f"Kind of role: {found['role'] or 'the title does not name one Jobrunner knows'}",
         *bullets("It asks for", [_need(need) for need in found["top_needs"]]),
         *bullets("Lead with", [f"[{x['line_id']}] {x['text']}" for x in found["lead_with"]]),
+        *bullets("Your projects that fit", [_project(p) for p in found["projects"]]),
         *bullets("Not in your résumé", found["gaps"]),
         *bullets("May be questioned", found["concerns"]),
         *bullets("Not stated", found["unknowns"]),

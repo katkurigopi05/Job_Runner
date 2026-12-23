@@ -85,7 +85,14 @@ def _lines(draft: Draft) -> dict[str, list[StudioLine]]:
     return out
 
 
-def preview_of(draft: Draft, base: Resume, track: RoleTrack, job_description: str) -> StudioPreview:
+def preview_of(
+    draft: Draft,
+    base: Resume,
+    track: RoleTrack,
+    job_description: str,
+    *,
+    title: str | None = None,
+) -> StudioPreview:
     rewrites = {item.project_id: item for item in draft.project_rewrites}
     return StudioPreview(
         role_track=track.value,
@@ -149,6 +156,7 @@ def preview_of(draft: Draft, base: Resume, track: RoleTrack, job_description: st
             resume_id=base.id,
             track=track,
             projects=draft.plan_projects,
+            title=title,
         ),
     )
 
@@ -168,6 +176,7 @@ async def assemble_live_code_preview(
     targeted_provider: Callable[[], LLMProvider] | None = None,
     editorial: EditorialMode | None = None,
     locked_sections: Collection[str] = (),
+    title: str | None = None,
 ) -> StudioPreview:
     """Build the exact live-code StudioPreview from a verified SearchResult."""
     draft = await synthesize(
@@ -189,7 +198,7 @@ async def assemble_live_code_preview(
         editorial=editorial,
         locked_sections=locked_sections,
     )
-    preview = preview_of(draft, base_row, track, job_description)
+    preview = preview_of(draft, base_row, track, job_description, title=title)
     preview.project_evidence = f"Live code evidence checked {code.searched} GitHub repositories."
     preview.code_review = review_evidence(
         job_description,
