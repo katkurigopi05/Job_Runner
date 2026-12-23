@@ -22,13 +22,12 @@ from packages.llm.prompts import TAILOR_LINE_SYSTEM
 from packages.llm.provider import LLMProvider, ModelTimedOut
 from packages.llm.quota import QuotaExceeded
 from packages.llm.router import temperature_for
-from packages.matching.skill_vocab import find_skills
 from packages.tailor import facts, figures, technologies
 from packages.tailor.bullets import rewritable_indices, tailorable_sections
 from packages.tailor.document_plan import _linked_source
 from packages.tailor.guard import CorpusItem, SourceCorpus, extract_entities, line_key
 from packages.tailor.insights import InsightSource, _has, _source_for
-from packages.tailor.keywords import analyze, scoped_terms, split_terms
+from packages.tailor.keywords import analyze, scoped_terms
 from packages.tailor.parse import ParsedResume
 from packages.tailor.plan_contract import LineAsk, LineProposal
 from packages.tailor.rewrite import _clean, guard_enforced, is_substantive, vet
@@ -219,7 +218,7 @@ def _judge(
         line.original,
         candidate,
         corpus,
-        tuple(dict.fromkeys((*off_limits, *_unbacked_skills(candidate, line, corpus)))),
+        off_limits,
         fabrication_guard=enforced,
         section=line.section,
     )
@@ -231,18 +230,6 @@ def _judge(
     if not is_substantive(line.current, candidate):
         return _Judged(_SAME)
     return _Judged(None, unsupported=report.waived)
-
-
-def _unbacked_skills(candidate: str, line: DraftLine, corpus: SourceCorpus) -> tuple[str, ...]:
-    """Skills `candidate` names that this line's entry does not back, as written.
-
-    `vet` reads a lowercase "kafka" as an ordinary word unless it is told the
-    term is off-limits, and the owner's note can name a skill the posting does
-    not.
-    """
-    matches = (skill.pattern.search(candidate) for skill in find_skills(candidate))
-    named = [match.group(0) for match in matches if match]
-    return tuple(scoped_terms(split_terms(named, corpus), corpus, line.scope).missing)
 
 
 def _lost(candidate: str, line: DraftLine, corpus: SourceCorpus) -> tuple[str, ...]:

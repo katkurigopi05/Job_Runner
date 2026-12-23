@@ -24,6 +24,7 @@ from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
+from packages.matching.skill_vocab import find_skills
 from packages.tailor import facts, figures, placeholders
 from packages.tailor.guard import (
     _COMMON_WORDS,
@@ -34,7 +35,13 @@ from packages.tailor.guard import (
     normalize,
     slash_members,
 )
-from packages.tailor.keywords import TermReport, analyze, borrowed_terms, scoped_terms
+from packages.tailor.keywords import (
+    TermReport,
+    analyze,
+    borrowed_terms,
+    scoped_terms,
+    split_terms,
+)
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.technologies import dropped as dropped_technologies
 
@@ -311,6 +318,38 @@ def _invention_reasons(
             f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
         )
         yield f"combines {joined} — each appears in the source, never together"
+
+    # Last, so what was refused before keeps its reason. The entity check reads
+    # a lowercase "kafka" as an ordinary word, and only a posting that names it
+    # put it on `forbidden`.
+    named = [*borrowed, *(violation.entity.text for violation in report.violations)]
+    unbacked = [
+        term
+        for term in _unbacked_skills(original, candidate, corpus, section=section)
+        if not any(term.lower() in said.lower() for said in named)
+    ]
+    if unbacked:
+        yield "names " + ", ".join(repr(term) for term in unbacked) + "; this entry does not"
+
+
+def _unbacked_skills(
+    original: str, candidate: str, corpus: SourceCorpus, *, section: str | None
+) -> tuple[str, ...]:
+    """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
+    had = {skill.key for skill in find_skills(original)}
+    scope = corpus.locate(original, section=section)
+
+    def backed(name: str) -> bool:
+        return not scoped_terms(split_terms([name], corpus), corpus, scope).missing
+
+    # The label as well as the spelling: "continuous integration" is backed by
+    # a line that says "cicd", which only the label's own spellings know.
+    return tuple(
+        match.group(0)
+        for skill in find_skills(candidate)
+        if skill.key not in had and (match := skill.pattern.search(candidate))
+        if not backed(match.group(0)) and not backed(skill.label)
+    )
 
 
 def vet(
