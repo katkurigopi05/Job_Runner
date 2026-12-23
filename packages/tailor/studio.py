@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from packages.core.models import Project
+from packages.core.timing import Step, step
 from packages.github.select import (
     is_eligible,
     matched_requirements,
@@ -336,17 +337,18 @@ async def synthesize(
     code_verified: Mapping[uuid.UUID, Collection[str]] | None = None,
 ) -> Draft:
     """A draft for one posting. Calls `provider` only for bullets that can gain a term."""
-    picks = pick_projects(
-        projects,
-        base,
-        job_description,
-        track,
-        selected_ids=selected_project_ids,
-        limit=project_limit,
-        replace_source_projects=replace_source_projects,
-        declared=declared,
-        code_verified=code_verified,
-    )
+    with step(Step.PLANNING):
+        picks = pick_projects(
+            projects,
+            base,
+            job_description,
+            track,
+            selected_ids=selected_project_ids,
+            limit=project_limit,
+            replace_source_projects=replace_source_projects,
+            declared=declared,
+            code_verified=code_verified,
+        )
     chosen = [pick.project for pick in picks if pick.chosen]
     corpus = SourceCorpus.from_resume(
         source.resume, linked=linked, verified=source.verified, kinds=source.kinds
@@ -357,14 +359,15 @@ async def synthesize(
     if replace_source_projects and chosen:
         working.sections.pop("projects", None)
 
-    plan = classify(
-        working,
-        job_description,
-        projects=chosen if code_verified is None else (),
-        linked=linked,
-        verified=source.verified,
-        kinds=source.kinds,
-    )
+    with step(Step.PLANNING):
+        plan = classify(
+            working,
+            job_description,
+            projects=chosen if code_verified is None else (),
+            linked=linked,
+            verified=source.verified,
+            kinds=source.kinds,
+        )
     if targeted_provider is not None and plan.targets:
         provider = targeted_provider()
     revision: Revision | None = None
@@ -403,15 +406,21 @@ async def synthesize(
     resume = apply_rewrites(working, result, posting_text=job_description)
     calls = (revision.calls if revision else 0) + project_calls
     answered = getattr(rewriter, "answered_by", None) or getattr(rewriter, "name", None)
+    with step(Step.CHECKS):
+        bullets = tuple(_traces(plan, result, corpus, provider is not None))
+        ats_before = ats.score(as_printed(base), job_description)
+        ats_after = ats.score(as_printed(resume, chosen), job_description)
+    with step(Step.HTML):
+        html = assemble_html(resume, chosen, preview_options(chosen))
     return Draft(
         source=source,
         resume=resume,
         projects=tuple(chosen),
         plan=plan,
-        bullets=tuple(_traces(plan, result, corpus, provider is not None)),
-        ats_before=ats.score(as_printed(base), job_description),
-        ats_after=ats.score(as_printed(resume, chosen), job_description),
-        html=assemble_html(resume, chosen, preview_options(chosen)),
+        bullets=bullets,
+        ats_before=ats_before,
+        ats_after=ats_after,
+        html=html,
         tailored_by=str(answered) if calls and answered else None,
         calls=calls,
         picks=tuple(picks),

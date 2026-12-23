@@ -31,6 +31,7 @@ from packages.core.schemas_studio import (
     StudioSaved,
 )
 from packages.core.storage import get_storage, resume_key
+from packages.core.timing import Step, step
 from packages.llm import router as llm_router
 from packages.llm.provider import LLMError, LLMProvider
 from packages.matching.skill_links import link_resume
@@ -81,26 +82,31 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
     §2.8).
     """
     try:
-        profile = await resolve_profile(session, body.candidate_id, body.profile_id)
-        base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, profile)
+        with step(Step.DATABASE_READS):
+            profile = await resolve_profile(session, body.candidate_id, body.profile_id)
+        with step(Step.DATABASE_READS):
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, profile)
     except StudioInputError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     base = ParsedResume.model_validate(base_row.parsed_json)
-    source = await studio_source(
-        session,
-        body.candidate_id,
-        base,
-        include_internships=body.include_internships,
-        certification_ids=body.selected_certification_ids,
-    )
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            base,
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
     track = RoleTrack(body.role_track)
-    saved_projects = await candidate_projects(session, body.candidate_id)
+    with step(Step.DATABASE_READS):
+        saved_projects = await candidate_projects(session, body.candidate_id)
     projects = saved_projects
     evidence_state: EvidenceState = "saved"
     notice = "Imported GitHub metadata; live checking was not requested."
     if body.live_projects and not body.live_code:
         try:
-            projects, notice, evidence_state = await refresh_projects(saved_projects)
+            with step(Step.EVIDENCE_REFRESH):
+                projects, notice, evidence_state = await refresh_projects(saved_projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     provider = None
@@ -118,7 +124,8 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         else:
             provider = llm_router.tailor_resume()
     if body.live_code:
-        code = await retrieve_evidence(body.job_description, projects)
+        with step(Step.EVIDENCE_REFRESH):
+            code = await retrieve_evidence(body.job_description, projects)
         return await assemble_live_code_preview(
             base_row=base_row,
             base=base,
@@ -132,13 +139,19 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             provider=provider,
             targeted_provider=targeted_provider,
         )
+    with step(Step.DATABASE_READS):
+        linked = await linked_evidence(session, body.candidate_id)
+    declared = None
+    if not body.live_projects:
+        with step(Step.DATABASE_READS):
+            declared = await saved_declarations(session, projects)
     draft = await synthesize(
         base,
         source,
         body.job_description,
         track,
         projects=projects,
-        linked=await linked_evidence(session, body.candidate_id),
+        linked=linked,
         selected_project_ids=(
             None
             if body.selected_project_ids is None
@@ -148,7 +161,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         provider=provider,
         targeted_provider=targeted_provider,
         replace_source_projects=body.replace_source_projects,
-        declared=None if body.live_projects else await saved_declarations(session, projects),
+        declared=declared,
         code_verified=None,
     )
     preview = preview_of(draft, base_row, track)
@@ -200,24 +213,29 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     nothing is saved.
     """
     try:
-        profile = await resolve_profile(session, body.candidate_id, body.profile_id)
-        base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
+        with step(Step.DATABASE_READS):
+            profile = await resolve_profile(session, body.candidate_id, body.profile_id)
+        with step(Step.DATABASE_READS):
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
     except StudioInputError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     if body.adopt and profile is None:
         raise ApiError(ErrorCode.INVALID_REQUEST, "adopt needs the profile_id to adopt it into")
     base = ParsedResume.model_validate(base_row.parsed_json)
-    source = await studio_source(
-        session,
-        body.candidate_id,
-        base,
-        include_internships=body.include_internships,
-        certification_ids=body.selected_certification_ids,
-    )
-    projects = await _printable(session, body.candidate_id, body.selected_project_ids)
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            base,
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
+    with step(Step.DATABASE_READS):
+        projects = await _printable(session, body.candidate_id, body.selected_project_ids)
     if body.live_projects and not body.live_code and projects:
         try:
-            checked, _, _ = await refresh_projects(projects)
+            with step(Step.EVIDENCE_REFRESH):
+                checked, _, _ = await refresh_projects(projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
         by_id = {project.id: project for project in checked}
@@ -249,14 +267,19 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         for name, lines in body.sections.items()
         if any(line.strip() for line in lines)
     }
-    refused = saved_lines_check(
-        source,
-        sections,
-        rewrites=[(r.original, r.tailored) for r in body.rewrites],
-        owner_edits=body.owner_edits,
-        linked=None if body.live_code else await linked_evidence(session, body.candidate_id),
-        live_posting=(body.job_description or "") if body.live_code else None,
-    )
+    linked = None
+    if not body.live_code:
+        with step(Step.DATABASE_READS):
+            linked = await linked_evidence(session, body.candidate_id)
+    with step(Step.CHECKS):
+        refused = saved_lines_check(
+            source,
+            sections,
+            rewrites=[(r.original, r.tailored) for r in body.rewrites],
+            owner_edits=body.owner_edits,
+            linked=linked,
+            live_posting=(body.job_description or "") if body.live_code else None,
+        )
     if refused:
         quoted = "; ".join(f"“{line[:120]}”" for line in refused[:QUOTED_REFUSALS])
         more = (
@@ -274,8 +297,10 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     approved_generated: dict[uuid.UUID, list[str]] = {}
     added_project_lines: list[str] = []
     if body.code_approvals and body.job_description:
-        owned = await candidate_projects(session, body.candidate_id)
-        code = await retrieve_evidence(body.job_description, owned)
+        with step(Step.DATABASE_READS):
+            owned = await candidate_projects(session, body.candidate_id)
+        with step(Step.EVIDENCE_REFRESH):
+            code = await retrieve_evidence(body.job_description, owned)
         by_finding = {item.id: item for item in code.findings if item.can_support_claim}
         owned_by_id = {project.id: project for project in owned}
         proposed_wording = {
@@ -360,7 +385,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         update={"include_projects": bool(projects), "replace_source_projects": False}
     )
     try:
-        pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
+        with step(Step.PDF):
+            pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
     except Exception as exc:  # noqa: BLE001 - WeasyPrint needs system libraries
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
@@ -369,12 +395,13 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
 
     if body.live_code:
         try:
-            verdict = await asyncio.to_thread(
-                check_pdf,
-                pdf,
-                as_printed(final, projects),
-                terms=approved_wording,
-            )
+            with step(Step.CHECKS):
+                verdict = await asyncio.to_thread(
+                    check_pdf,
+                    pdf,
+                    as_printed(final, projects),
+                    terms=approved_wording,
+                )
         except Exception as exc:
             raise ApiError(ErrorCode.INTERNAL_ERROR, "The draft PDF could not be checked.") from exc
         if not verdict.ok:
@@ -382,7 +409,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
                 ErrorCode.INVALID_REQUEST, "The PDF did not preserve the reviewed draft."
             )
 
-    version = await _next_version(session, body.candidate_id)
+    with step(Step.DATABASE_READS):
+        version = await _next_version(session, body.candidate_id)
     key = resume_key(str(body.candidate_id), version, "studio.pdf")
     try:
         get_storage().put(key, pdf)
