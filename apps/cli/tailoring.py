@@ -37,7 +37,8 @@ async def _draft(args: argparse.Namespace, track: str) -> tuple[dict[str, Any], 
     switches = dict.fromkeys(("use_model", "editorial", "live_projects", "live_code"), False)
     draft = await api.call(
         api.Route.PREVIEW_DRAFT,
-        json={**asked, "role_track": track, **switches},
+        # As the Studio opens: chosen repositories stand in for the résumé's own Projects.
+        json={**asked, "role_track": track, "replace_source_projects": True, **switches},
         timeout=PREVIEW_TIMEOUT_S,
     )
     return asked, draft
