@@ -47,6 +47,11 @@ from packages.core.config import get_settings
 from packages.crawler.extract import ExtractedPosting
 from packages.crawler.find_boards import VENDORS
 
+#: Systems whose boards are read when a directory lists them, and never guessed:
+#: a Paylocity board is a UUID, and a JazzHR name is not tried for every company.
+DIRECTORY_ONLY_VENDORS: tuple[str, ...] = ("paylocity", "jazzhr")
+_DIRECTORY_VENDORS = frozenset((*VENDORS, *DIRECTORY_ONLY_VENDORS))
+
 #: At most this many candidates are probed per company. Each is one request to
 #: a shared ATS host; the directories rarely offer more than two plausible ones.
 MAX_CANDIDATES = 3
@@ -251,7 +256,7 @@ class BoardDirectory:
         self._by_name: dict[str, list[DirectoryEntry]] = {}
         self._count = 0
         for entry in entries:
-            if entry.vendor not in VENDORS or not entry.slug:
+            if entry.vendor not in _DIRECTORY_VENDORS or not entry.slug:
                 continue
             self._count += 1
             self._by_slug.setdefault(entry.slug.lower(), []).append(entry)

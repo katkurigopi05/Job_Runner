@@ -42,12 +42,18 @@ from packages.core.enums import SourceStatus
 from packages.core.models import Company, CompanyCrawlState
 from packages.core.queue import ClaimedTask, enqueue
 from packages.crawler import issues
-from packages.crawler.board_directory import confirms, registrable_domain
+from packages.crawler.board_directory import (
+    DIRECTORY_ONLY_VENDORS,
+    Candidate,
+    confirms,
+    registrable_domain,
+)
 from packages.crawler.board_directory import load_default as load_directory
 from packages.crawler.company_csv import is_search_url
 from packages.crawler.defer import defer_if_host_busy
 from packages.crawler.dispatch import CRAWL_COMPANY_TASK_KIND
 from packages.crawler.duplicate_boards import holder_of, identity_reason, set_aside
+from packages.crawler.extract import extractor_for
 from packages.crawler.fetch import PoliteFetcher, build_fetcher
 from packages.crawler.find_boards import (
     VENDORS,
@@ -126,11 +132,34 @@ class DirectoryResult:
     unconfirmed: tuple[str, ...] = ()
 
 
+def _directory_candidates(
+    company: Company, lead: str | None, vendors: tuple[str, ...]
+) -> list[Candidate]:
+    """The boards a public directory lists under this company's name or site."""
+    directory = load_directory()
+    if directory is None:
+        return []
+    found = directory.candidates(company.name, company.supplied_website or lead)
+    return [candidate for candidate in found if candidate.vendor in vendors]
+
+
+def _first_board_url(candidates: list[Candidate]) -> str | None:
+    """The first address the directory step asks for, or None if it has none."""
+    extractor = extractor_for(candidates[0].vendor) if candidates else None
+    if extractor is None:
+        return None
+    try:
+        return extractor.board_url(candidates[0].slug)
+    except ValueError:
+        # A malformed id in a directory file. `fetch_board` reads it as no board.
+        return None
+
+
 async def _from_directory(
     fetcher: PoliteFetcher,
     company: Company,
     lead: str | None,
-    vendors: tuple[str, ...],
+    candidates: list[Candidate],
     *,
     accept: BoardFilter | None = None,
 ) -> DirectoryResult:
@@ -142,14 +171,9 @@ async def _from_directory(
     owns — **and** `board_directory.confirms` finds a domain saying it is this
     company's. A name alone gave four namesakes in 33 on 2026-10-05.
     """
-    directory = load_directory()
-    if directory is None:
-        return DirectoryResult()
     website = company.supplied_website or lead
     unconfirmed: list[str] = []
-    for candidate in directory.candidates(company.name, website):
-        if candidate.vendor not in vendors:
-            continue
+    for candidate in candidates:
         postings, url, _blocked = await fetch_board(fetcher, candidate.vendor, candidate.slug)
         if not postings:
             continue
@@ -429,7 +453,11 @@ async def handle_discover_company(session: AsyncSession, claimed: ClaimedTask) -
         # hosts (a 2s floor) rather than the company's own (60s), and on the
         # trial it proposed 23 of the 33 boards found. A miss costs at most
         # MAX_CANDIDATES probes and falls through to the site unchanged.
-        found = await _from_directory(fetcher, company, lead, vendors, accept=accept)
+        candidates = _directory_candidates(company, lead, (*vendors, *DIRECTORY_ONLY_VENDORS))
+        if first_board := _first_board_url(candidates):
+            # Before the first request, so nothing is asked for twice.
+            await defer_if_host_busy(session, claimed, fetcher, first_board)
+        found = await _from_directory(fetcher, company, lead, candidates, accept=accept)
         if found.resolved is not None:
             outcome = found.resolved
         else:

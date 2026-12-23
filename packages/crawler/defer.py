@@ -64,7 +64,7 @@ async def defer_if_host_busy(
     max_deferrals: int | None = None,
     now: datetime | None = None,
 ) -> None:
-    """Hand the task back if `url`'s host is busy. Does not commit.
+    """Hand the task back, with a turn of its own, if `url`'s host is busy. Does not commit.
 
     Raises `TaskDeferred` when it does, because a handler that merely returned
     would be indistinguishable from one that succeeded and `_process` would mark
@@ -94,9 +94,12 @@ async def defer_if_host_busy(
     if waiting < threshold:
         return
 
+    ahead = await _waiting_for(session, claimed.task.kind, host)
+    turn_s = waiting + ahead * limiter.delay_for(host)
     payload["deferrals"] = deferrals + 1
+    payload["waiting_for"] = host
     claimed.task.payload_json = payload
-    run_after = (now or datetime.now(UTC)) + timedelta(seconds=waiting)
+    run_after = (now or datetime.now(UTC)) + timedelta(seconds=turn_s)
     if not await defer_task(session, claimed, run_after=run_after):
         raise ClaimOwnershipLost(str(claimed.task_id))
     log.info(
@@ -104,9 +107,38 @@ async def defer_if_host_busy(
         kind=claimed.task.kind,
         host=host,
         waiting_s=round(waiting, 1),
+        ahead=ahead,
         deferrals=deferrals + 1,
     )
     raise TaskDeferred(f"{host} busy for {waiting:.1f}s", run_after=run_after)
+
+
+async def _waiting_for(session: AsyncSession, kind: str, host: str) -> int:
+    """How many tasks of this kind were already handed back for `host`.
+
+    Each takes the turn after them. All handed back to the moment the host
+    frees, they came due together, met again, and after `MAX_DEFERRALS` rounds
+    every worker was asleep in the host's line anyway: 190 s of it, with 100
+    workers, on 2026-12-22.
+
+    A count, not the latest `run_after`: a failed task keeps `waiting_for` and
+    its retry can be hours off. Of one kind, so a board read is not placed
+    behind the company checks it goes ahead of in the queue (§24). The lock is
+    held until the deferral commits, so two workers never count the same line.
+    """
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"host-line:{host}", 0)))
+    )
+    waiting = await session.scalar(
+        select(func.count())
+        .select_from(QueueTask)
+        .where(
+            QueueTask.kind == kind,
+            QueueTask.status == QueueTaskStatus.PENDING.value,
+            QueueTask.payload_json["waiting_for"].astext == host,
+        )
+    )
+    return waiting or 0
 
 
 def zone_boards_at_once() -> int:

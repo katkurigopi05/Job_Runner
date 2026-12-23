@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 
 from packages.core.enums import SourceStatus
 from packages.core.models import Company
+from packages.crawler import jazzhr, paylocity
 from packages.crawler.board_directory import BoardDirectory
 from packages.crawler.career_ops_registry import (
     ATTRIBUTION_FILENAME,
@@ -49,6 +50,20 @@ ALLEGHENY = {
         "https://allegheny-ibwwjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs"
     ),
     "name": "Allegheny College",
+}
+PAYLOCITY = {
+    "ats": "paylocity",
+    "board": "31415926-5358-4979-8323-846264338327",
+    "name": "Cedar Bakery",
+    "careers_url": (
+        "https://recruiting.paylocity.com/Recruiting/Jobs/All/31415926-5358-4979-8323-846264338327"
+    ),
+}
+JAZZHR = {
+    "ats": "jazzhr",
+    "board": "fir-studio",
+    "name": "Fir Studio",
+    "careers_url": "https://fir-studio.applytojob.com/apply",
 }
 WIDGET_WORKDAY = {
     "ats": "workday",
@@ -103,7 +118,7 @@ def test_a_website_that_is_not_a_domain_is_dropped_not_kept() -> None:
     ("line", "reason"),
     [
         (_line(WIDGET_WORKDAY), "a system the crawler does not read"),
-        (_line({**ACME, "ats": "paylocity"}), "a system the crawler does not read"),
+        (_line({**ACME, "ats": "avature"}), "a system the crawler does not read"),
         (_line({**ACME, "region": "eu"}), "a region outside the search area"),
         (_line({**ACME, "name": ""}), "no usable board or name"),
         (_line({**ACME, "name": "x" * 301}), "no usable board or name"),
@@ -144,6 +159,82 @@ def test_reading_a_checkout_keeps_one_row_per_board_and_counts_the_rest(tmp_path
         "the same board twice": 1,
         "a region outside the search area": 1,
     }, "workday's folder is never opened, so its lines are not counted as refused"
+
+
+@pytest.mark.parametrize(
+    ("record", "reader", "wrong_url"),
+    [
+        (
+            PAYLOCITY,
+            paylocity.slug_for,
+            PAYLOCITY["careers_url"].replace("paylocity.com", "example.org"),
+        ),
+        (PAYLOCITY, paylocity.slug_for, PAYLOCITY["careers_url"].replace("/All/", "/Details/")),
+        (JAZZHR, jazzhr.slug_for, "https://fir-studio.example.org/apply"),
+        (JAZZHR, jazzhr.slug_for, "https://fir-studio.applytojob.com/jobs"),
+    ],
+)
+def test_import_keeps_one_readable_board_and_refuses_a_wrong_url(
+    tmp_path: Path, record, reader, wrong_url: str
+) -> None:
+    checkout = _checkout(
+        tmp_path,
+        {
+            f"{record['ats']}/1.ndjson": [
+                record,
+                record,
+                {**record, "careers_url": wrong_url},
+                {**record, "board": "another-board"},
+            ]
+        },
+    )
+
+    read = read_registry(checkout)
+
+    assert read.by_ats() == {record["ats"]: 1}
+    (board,) = read.boards
+    assert reader(board.careers_url) == board.board == record["board"]
+    assert read.skipped == {
+        "the same board twice": 1,
+        "careers URL is not a board on this system": 1,
+        "board does not match careers URL": 1,
+    }
+    path = write_directory(read.boards, tmp_path / "out")
+    assert "CC BY 4.0" in (path.parent / ATTRIBUTION_FILENAME).read_text(encoding="utf-8")
+    rows, _ = read_rows(path)
+    (entry,) = triage(rows).promotable
+    assert (entry.ats, entry.slug) == (board.ats, board.board)
+
+
+@pytest.mark.parametrize(
+    ("record", "extractor"),
+    [(PAYLOCITY, paylocity.PaylocityExtractor), (JAZZHR, jazzhr.JazzHRExtractor)],
+)
+def test_directory_resolves_new_system_by_name(tmp_path: Path, record, extractor) -> None:
+    path = tmp_path / "directory.csv"
+    path.write_text(
+        f"ats,board,name\n{record['ats']},{record['board']},{record['name']}\n",
+        encoding="utf-8",
+    )
+    directory = BoardDirectory.from_files([path])
+
+    (candidate,) = directory.candidates(record["name"], website=None)
+
+    assert (candidate.vendor, candidate.slug) == (record["ats"], record["board"])
+    assert extractor().board_url(candidate.slug) == record["careers_url"]
+
+
+def test_workday_conversion_checks_every_component_of_the_source_key() -> None:
+    from packages.crawler import career_ops_registry
+
+    convert = career_ops_registry.workday_site
+    board = WIDGET_WORKDAY["board"]
+    url = "https://widget.wd1.myworkdayjobs.com/en-US/External"
+    assert convert(board, url) == ("widget.wd1.myworkdayjobs.com", "widget", "External")
+    assert convert("other/wd1/External", url) is None
+    assert convert("widget/wd5/External", url) is None
+    assert convert("widget/wd1/external", url) is None
+    assert convert(board, url.replace("myworkdayjobs.com", "example.org")) is None
 
 
 def test_a_path_that_is_not_a_career_ops_checkout_says_so(tmp_path: Path) -> None:
@@ -259,6 +350,41 @@ async def test_create_only_leaves_the_owners_row_of_the_same_name_alone(db_sessi
         SourceStatus.UNVERIFIED.value,
         "greenhouse",
         "beta",
+    )
+
+
+async def test_new_system_import_preserves_held_name_and_adds_unverified(
+    tmp_path: Path, db_session
+) -> None:
+    checkout = _checkout(tmp_path, {"paylocity/1.ndjson": [PAYLOCITY], "jazzhr/1.ndjson": [JAZZHR]})
+    path = write_directory(read_registry(checkout).boards, tmp_path / "out")
+    rows, _ = read_rows(path)
+    candidates = triage(rows).promotable
+    assert {entry.ats for entry in candidates} == {"jazzhr", "paylocity"}
+    owner = Company(
+        name=PAYLOCITY["name"],
+        source_status=SourceStatus.HINT.value,
+        supplied_website="https://cedar.example",
+        source_file="owner-sheet.csv",
+    )
+    db_session.add(owner)
+    await db_session.flush()
+
+    await import_career_ops.register_new(db_session, candidates, source_file=str(path))
+
+    await db_session.refresh(owner)
+    assert (owner.source_status, owner.ats_type, owner.slug, owner.source_file) == (
+        SourceStatus.HINT.value,
+        None,
+        None,
+        "owner-sheet.csv",
+    )
+    fresh = await db_session.scalar(select(Company).where(Company.name == JAZZHR["name"]))
+    assert fresh is not None
+    assert (fresh.source_status, fresh.ats_type, fresh.slug) == (
+        SourceStatus.UNVERIFIED.value,
+        "jazzhr",
+        JAZZHR["board"],
     )
 
 

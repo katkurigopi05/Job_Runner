@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, company_board_identity
 from packages.core.queue import ClaimedTask
+from packages.crawler import handoff
 from packages.crawler.crawl import CompanyResult, CrawlBoardChanged, crawl_company
 from packages.crawler.defer import defer_if_host_busy, defer_if_zone_full
 from packages.crawler.dispatch import (
@@ -114,8 +115,9 @@ async def handle_crawl_company(session: AsyncSession, claimed: ClaimedTask) -> N
         extractor = extractor_for(seed.ats)
         assert extractor is not None  # seed_from already refused an unknown ATS
         board_url = extractor.board_url(seed.slug)
-        await defer_if_zone_full(session, claimed, board_url, ats_type=seed.ats)
-        await defer_if_host_busy(session, claimed, fetcher, board_url)
+        if not handoff.holds(board_url):
+            await defer_if_zone_full(session, claimed, board_url, ats_type=seed.ats)
+            await defer_if_host_busy(session, claimed, fetcher, board_url)
         try:
             result = await crawl_company(
                 session,
