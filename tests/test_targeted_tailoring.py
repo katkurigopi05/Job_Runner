@@ -449,14 +449,25 @@ async def test_a_term_the_resume_states_elsewhere_cannot_be_moved_onto_the_bulle
 
 async def test_the_tool_has_to_stay_even_where_no_skills_line_lists_it() -> None:
     """With no skills line the technology guard has no list to hold pytest
-    to. A targeted revision takes no word out of the bullet, and that does."""
+    to. `facts.dropped` knows it by name, in lowercase as it is written."""
     parsed = resume([CLASSIFIER, LOADER, HANDBOOK])
 
     revision = await revise(Scripted(DROPS_THE_TOOL), parsed, POSTING)
 
     loader = revision.result.bullets[1]
     assert loader.tailored == LOADER
-    assert loader.rejected_reason is not None and "takes 'pytest' out" in loader.rejected_reason
+    assert loader.rejected_reason is not None and "drops 'pytest'" in loader.rejected_reason
+
+
+async def test_an_ordinary_word_has_to_stay_too() -> None:
+    """No other check misses "billing". A targeted revision only adds."""
+    shorter = ACCEPTED.replace("billing ", "")
+
+    revision = await revise(Scripted(shorter), RESUME, POSTING)
+
+    loader = revision.result.bullets[1]
+    assert loader.tailored == LOADER
+    assert loader.rejected_reason is not None and "takes 'billing' out" in loader.rejected_reason
 
 
 async def test_the_ordinary_rewrite_is_refused_the_term_as_before() -> None:
