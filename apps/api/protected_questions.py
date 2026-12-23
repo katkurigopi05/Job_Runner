@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from packages.llm import router as llm_router
+from packages.core.protected_fields import PROTECTED_FIELDS, is_protected
 
 #: Topics §2.2 keeps verbatim, as a person says them rather than as an ATS
 #: names a field. `router.is_protected` covers the field-name side — it matches
@@ -128,14 +128,14 @@ def names_a_protected_field(question: str) -> bool:
     # `PROTECTED_FIELDS`, and `work_history` was not reached by the topic
     # check, and both went to the model.
     normalized = text.replace("-", "_").replace(" ", "_")
-    if normalized in llm_router.PROTECTED_FIELDS or normalized in _PROTECTED_LABELS:
+    if normalized in PROTECTED_FIELDS or normalized in _PROTECTED_LABELS:
         return True
 
     # Only a single token falls through to the substring matcher, which is how
     # the ATS variants (`work_authorization_status`) are caught. Prose must not
     # reach it: "what salary expectation does this posting list?" contains a
     # field name and is a question about the posting.
-    return len(text.split()) == 1 and llm_router.is_protected(text)
+    return len(text.split()) == 1 and is_protected(text)
 
 
 def asks_for_a_protected_answer(question: str) -> bool:
@@ -178,6 +178,87 @@ def names_a_protected_topic(text: str) -> bool:
     return any(topic in lowered for topic in _PROTECTED_TOPICS)
 
 
+#: The owner's offers (Wave 5 contract §C) stay local: never in a prompt, and
+#: the assistant refuses questions about them, an addition to the salary rule
+#: above. These phrasings name an offer the owner holds, in any voice: no
+#: posting is asked about as "my offer", "the Globex offer letter" or
+#: "comparing offers".
+_POSTING_SUBJECT = (
+    r"(?:postings?|roles?|jobs?|positions?|listings?|match(?:es)?|"
+    r"compan(?:y|ies)|employers?|firms?|teams?|startups?|orgs?|"
+    r"organi[sz]ations?|openings?)\b"
+)
+
+_OFFER_ANY_VOICE = re.compile(
+    r"\b(?:job offers?|offer letters?|competing offers?|counter ?offers?|offer packages?)\b"
+    r"|\bcompar\w* (?:\w+ ){0,4}offers\b"
+    r"|\b(?:take|accept|decline|reject|negotiat\w*|sign|weigh|choose|pick|"
+    r"review|summari[sz]e|evaluat\w*|assess|analy[sz]e|rank|rate|explain|describe|counter|"
+    r"break down) "
+    r"(?:(?:the|an|this|that|my|our|their) )?(?:\w+ ){0,2}offers?\b"
+    r"|\b(?:is|was|are|were) (?:the|this|that|my|our|their) offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    rf"|\b(?:the|this|that|my|our|their) (?:(?!{_POSTING_SUBJECT})\w+ ){{1,2}}offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    r"|\boffer(?:ed|ing|s)? (?:to )?(?:me|us)\b"
+    r"|\b(?:which|whose) offer\b"
+    r"|\b\w+'s offer\b"
+    r"|\b(?:an|the|my|our|their|two|both|any) offers? from\b"
+)
+
+_COMP_PACKAGE = re.compile(
+    r"\b(?:compensation|comp|pay|salary|equity|rsu|stock|signing|sign[- ]?on) packages?\b"
+)
+_OWNER_RECEIPT = re.compile(
+    r"\b(?:i|i'm|im|my|mine|me|myself|we|we're|our|ours|us|ourselves|"
+    r"sent|gave|offered|extended)\b"
+)
+
+#: Only with the owner speaking ("I", "my", "we"): "the offer" alone could be a
+#: stage name, so the stage words are excluded, and "do my matches offer
+#: remote work?" stays answerable because a verb "offer" never follows a
+#: determiner directly.
+_OFFER_FIRST_PERSON = re.compile(
+    r"\b(?:my|our|the|an|this|that|either|both|each|these|those) offers?\b"
+    r"(?! (?:stage|status|column|rate|page)s?\b)"
+    r"|\b(?:my|our) (?:pay|base|bonus|equity|rsus?|stock|sign[- ]?on|signing bonus|"
+    r"total comp\w*|comp|package)\b"
+    r"|\bhow much (?:will|would|do|does|did) (?:i|we) (?:make|earn|get)\b"
+)
+
+
+def asks_about_an_offer(question: str) -> bool:
+    """Whether the message asks about an offer the owner holds. Linear in its length."""
+    text = " ".join(question.lower().split())
+    if _OFFER_ANY_VOICE.search(text):
+        return True
+    if _COMP_PACKAGE.search(text) and _OWNER_RECEIPT.search(text):
+        return True
+    return bool(_FIRST_PERSON.search(text)) and _OFFER_FIRST_PERSON.search(text) is not None
+
+
+#: The owner alone, singular. Code comments say "we" for the program ("we add
+#: them up"), so the plural that chat counts is left out here.
+_OWN_VOICE = re.compile(r"\b(i|i'm|im|my|mine|myself)\b")
+
+
+def claims_own_protected_answer(clause: str) -> bool:
+    """Whether one clause of prose asks for, or states, the owner's own §2.2 answer.
+
+    For prose inside code (`packages/interview/coding/code_prose`): "what is my
+    expected salary?" and "I need visa sponsorship" count; "return each
+    employee's salary" does not. Linear in its length.
+    """
+    text = " ".join(clause.lower().split())
+    if not _OWN_VOICE.search(text):
+        return False
+    return names_a_protected_topic(text) or _held_a_job(text)
+
+
 def is_refused(question: str) -> bool:
     """The whole of the rule, as `/chat` applies it to a message."""
-    return names_a_protected_field(question) or asks_for_a_protected_answer(question)
+    return (
+        names_a_protected_field(question)
+        or asks_for_a_protected_answer(question)
+        or asks_about_an_offer(question)
+    )

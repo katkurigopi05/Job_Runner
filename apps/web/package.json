@@ -13,15 +13,24 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hookform/resolvers": "7.0.13",
-    "@radix-ui/react-slot": "1.5.3",
-    "@tanstack/react-query": "5.108.7",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@excalidraw/excalidraw": "0.18.1",
+    "@hookform/resolvers": "7.0.22",
+    "@lezer/highlight": "1.2.5",
+    "@radix-ui/react-slot": "1.5.4",
+    "@tanstack/react-query": "5.108.8",
     "@tanstack/react-table": "8.21.3",
     "border-beam": "1.4.1",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "lucide-react": "1.90.0",
-    "next": "15.5.29",
+    "codemirror": "6.0.2",
+    "lucide-react": "1.94.0",
+    "next": "15.5.31",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "7.93.0",
@@ -31,13 +40,13 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "3.3.7",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "22.20.8",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "eslint": "9.37.0",
-    "eslint-config-next": "15.5.29",
+    "eslint-config-next": "15.5.31",
     "minimatch": "file:tooling/minimatch-compat",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3"
@@ -66,6 +75,14 @@
     },
     "next": {
       "postcss": "8.5.26"
+    },
+    "katex": "^0.18.2",
+    "lodash-es": "^4.18.0",
+    "@excalidraw/excalidraw": {
+      "nanoid": "^3.3.18",
+      "@excalidraw/mermaid-to-excalidraw": {
+        "nanoid": "^5.1.16"
+      }
     }
   }
 }

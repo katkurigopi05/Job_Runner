@@ -1,8 +1,9 @@
 """Resume Studio routes: preview a role-targeted draft, then keep it as a version.
 
-`packages/tailor/studio.py` says what a draft may contain. Two routes, so a
-preview never writes anything: `POST /resumes/synthesize` returns the draft,
-the evidence behind each bullet and the ATS reading before and after, and
+`packages/tailor/studio.py` says what a draft may contain. A preview never
+writes anything: `POST /resumes/synthesize` returns the draft, the evidence
+behind each bullet and the ATS reading before and after,
+`POST /resumes/synthesize/line` proposes a change to one line of it, and
 `POST /resumes/synthesize/save` keeps what the owner approved, after judging
 every line again (`studio.saved_lines_check`).
 """
@@ -11,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
+from functools import partial
 
 from fastapi import APIRouter, status
 from sqlalchemy import func, select
@@ -24,12 +27,15 @@ from packages.core.enums import ErrorCode
 from packages.core.models import Project, Resume
 from packages.core.schemas import ResumeOut
 from packages.core.schemas_studio import (
+    EvidenceState,
+    StudioLineRequest,
     StudioPreview,
     StudioRequest,
     StudioSave,
     StudioSaved,
 )
 from packages.core.storage import get_storage, resume_key
+from packages.core.timing import Step, step
 from packages.llm import router as llm_router
 from packages.llm.provider import LLMError, LLMProvider
 from packages.matching.skill_links import link_resume
@@ -39,13 +45,17 @@ from packages.tailor.code_evidence import (
     claim_destination,
     retrieve_evidence,
 )
+from packages.tailor.editorial import EditorialMode
 from packages.tailor.evidence import linked_evidence
-from packages.tailor.guard import line_key
+from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
+from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
 from packages.tailor.parse import Contact, ParsedResume
+from packages.tailor.placement import misplaced
+from packages.tailor.plan_contract import LineProposal
 from packages.tailor.project_rewrite import validate_description, with_description
 from packages.tailor.project_selection import saved_declarations
-from packages.tailor.publish import house_options
+from packages.tailor.publish import layout_stamps, studio_options
 from packages.tailor.studio import (
     STUDIO_STAMP,
     RoleTrack,
@@ -70,38 +80,73 @@ router = APIRouter(prefix="/resumes", tags=["resume studio"])
 QUOTED_REFUSALS = 3
 
 
+def _uses_kaggle(choice: str) -> bool:
+    return choice == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle"
+
+
+def _line_provider(choice: str) -> Callable[[], LLMProvider]:
+    """Builds the provider for single lines, when there is a line to send."""
+    if _uses_kaggle(choice):
+        return partial(llm_router.build_provider, "kaggle")
+    return llm_router.tailor_resume
+
+
+def _quoted(lines: list[str]) -> str:
+    """The first few of `lines`, shortened, and how many more there are."""
+    quoted = "; ".join(f"“{line[:120]}”" for line in lines[:QUOTED_REFUSALS])
+    more = len(lines) - QUOTED_REFUSALS
+    return f"{quoted} and {more} more" if more > 0 else quoted
+
+
+def _moved_message(moved: list[str]) -> str:
+    return (
+        f"{len(moved)} changed line(s) are under a different employer or project, or appear "
+        f"more than once: {_quoted(moved)}. Keep each one once, under the entry it came from."
+    )
+
+
 @router.post("/synthesize", response_model=StudioPreview)
 async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPreview:
     """A draft for one pasted posting. Writes nothing.
 
     With `use_model` the bullets that can gain a term go to the provider set
-    for tailoring, which the audit trail records (CLAUDE.md §2.8).
+    for tailoring, and so do the posting and the descriptions of the chosen
+    public projects that are not forks. With `editorial` up to eight bullets and
+    the owner's writing sample go there too, without the posting. The audit
+    trail records it (CLAUDE.md §2.8).
     """
     try:
-        profile = await resolve_profile(session, body.candidate_id, body.profile_id)
-        base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, profile)
+        with step(Step.DATABASE_READS):
+            profile = await resolve_profile(session, body.candidate_id, body.profile_id)
+        with step(Step.DATABASE_READS):
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, profile)
     except StudioInputError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     base = ParsedResume.model_validate(base_row.parsed_json)
-    source = await studio_source(
-        session,
-        body.candidate_id,
-        base,
-        include_internships=body.include_internships,
-        certification_ids=body.selected_certification_ids,
-    )
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            base,
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
     track = RoleTrack(body.role_track)
-    projects = await candidate_projects(session, body.candidate_id)
+    with step(Step.DATABASE_READS):
+        saved_projects = await candidate_projects(session, body.candidate_id)
+    projects = saved_projects
+    evidence_state: EvidenceState = "saved"
     notice = "Imported GitHub metadata; live checking was not requested."
     if body.live_projects and not body.live_code:
         try:
-            projects, notice = await refresh_projects(projects)
+            with step(Step.EVIDENCE_REFRESH):
+                projects, notice, evidence_state = await refresh_projects(saved_projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     provider = None
     targeted_provider = None
     if body.use_model:
-        if body.model_provider == "kaggle" or get_settings().llm_task_tailor.lower() == "kaggle":
+        if _uses_kaggle(body.model_provider):
 
             def kaggle_provider() -> LLMProvider:
                 try:
@@ -112,8 +157,14 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             targeted_provider = kaggle_provider
         else:
             provider = llm_router.tailor_resume()
+    editorial = (
+        EditorialMode(_line_provider(body.model_provider), body.writing_sample)
+        if body.editorial
+        else None
+    )
     if body.live_code:
-        code = await retrieve_evidence(body.job_description, projects)
+        with step(Step.EVIDENCE_REFRESH):
+            code = await retrieve_evidence(body.job_description, projects)
         return await assemble_live_code_preview(
             base_row=base_row,
             base=base,
@@ -126,14 +177,23 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
             project_limit=body.project_limit,
             provider=provider,
             targeted_provider=targeted_provider,
+            editorial=editorial,
+            locked_sections=body.locked_sections,
+            title=body.job_title,
         )
+    with step(Step.DATABASE_READS):
+        linked = await linked_evidence(session, body.candidate_id)
+    declared = None
+    if not body.live_projects:
+        with step(Step.DATABASE_READS):
+            declared = await saved_declarations(session, projects)
     draft = await synthesize(
         base,
         source,
         body.job_description,
         track,
         projects=projects,
-        linked=await linked_evidence(session, body.candidate_id),
+        linked=linked,
         selected_project_ids=(
             None
             if body.selected_project_ids is None
@@ -143,12 +203,59 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         provider=provider,
         targeted_provider=targeted_provider,
         replace_source_projects=body.replace_source_projects,
-        declared=None if body.live_projects else await saved_declarations(session, projects),
+        declared=declared,
         code_verified=None,
+        editorial=editorial,
+        locked_sections=body.locked_sections,
     )
-    preview = preview_of(draft, base_row, track)
+    preview = preview_of(draft, base_row, track, body.job_description, title=body.job_title)
     preview.project_evidence = notice
+    preview.evidence_state = evidence_state
+    if evidence_state == "saved":
+        chosen = {project.id for project in draft.projects}
+        preview.evidence_saved_at = min(
+            (project.synced_at for project in saved_projects if project.id in chosen),
+            default=None,
+        )
     return preview
+
+
+@router.post("/synthesize/line", response_model=LineProposal)
+async def change_line(body: StudioLineRequest, session: SessionDep) -> LineProposal:
+    """One proposed change to one line of a draft. Writes nothing.
+
+    That line, the posting's asks it has evidence of and the owner's note go to
+    the provider set for tailoring, and the audit trail records it (CLAUDE.md
+    §2.8). A line that has moved on is a 409, and a locked one is refused
+    before any provider is built.
+    """
+    try:
+        with step(Step.DATABASE_READS):
+            await resolve_profile(session, body.candidate_id, body.profile_id)
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
+    except StudioInputError as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            ParsedResume.model_validate(base_row.parsed_json),
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
+        linked = None if body.live_code else await linked_evidence(session, body.candidate_id)
+    corpus = SourceCorpus.from_resume(
+        source.resume, linked=linked, verified=source.verified, kinds=source.kinds
+    )
+    rewrite = (body.rewrite.original, body.rewrite.tailored) if body.rewrite else None
+    try:
+        line = find_line(source.resume, corpus, body.ask, rewrite=rewrite)
+    except StaleLine as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from exc
+    except LockedLine as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    provider = _line_provider(body.model_provider)
+    return await propose(provider, source.resume, corpus, body.job_description, body.ask, line)
 
 
 async def _printable(
@@ -188,24 +295,29 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     nothing is saved.
     """
     try:
-        profile = await resolve_profile(session, body.candidate_id, body.profile_id)
-        base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
+        with step(Step.DATABASE_READS):
+            profile = await resolve_profile(session, body.candidate_id, body.profile_id)
+        with step(Step.DATABASE_READS):
+            base_row = await resolve_base(session, body.candidate_id, body.base_resume_id, None)
     except StudioInputError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     if body.adopt and profile is None:
         raise ApiError(ErrorCode.INVALID_REQUEST, "adopt needs the profile_id to adopt it into")
     base = ParsedResume.model_validate(base_row.parsed_json)
-    source = await studio_source(
-        session,
-        body.candidate_id,
-        base,
-        include_internships=body.include_internships,
-        certification_ids=body.selected_certification_ids,
-    )
-    projects = await _printable(session, body.candidate_id, body.selected_project_ids)
+    with step(Step.DATABASE_READS):
+        source = await studio_source(
+            session,
+            body.candidate_id,
+            base,
+            include_internships=body.include_internships,
+            certification_ids=body.selected_certification_ids,
+        )
+    with step(Step.DATABASE_READS):
+        projects = await _printable(session, body.candidate_id, body.selected_project_ids)
     if body.live_projects and not body.live_code and projects:
         try:
-            checked, _ = await refresh_projects(projects)
+            with step(Step.EVIDENCE_REFRESH):
+                checked, _, _ = await refresh_projects(projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
         by_id = {project.id: project for project in checked}
@@ -221,6 +333,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         body.live_code and (body.code_approvals or body.rewrites) and not body.job_description
     ):
         raise ApiError(ErrorCode.INVALID_REQUEST, "Generate a live GitHub code evidence preview.")
+    if body.line_edits and not body.job_description:
+        raise ApiError(ErrorCode.INVALID_REQUEST, "A changed line needs the job it was made for.")
     by_id = {project.id: project for project in projects}
     rewritten_ids = [item.project_id for item in body.project_rewrites]
     if len(set(rewritten_ids)) != len(rewritten_ids) or not set(rewritten_ids) <= set(by_id):
@@ -237,24 +351,36 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         for name, lines in body.sections.items()
         if any(line.strip() for line in lines)
     }
-    refused = saved_lines_check(
-        source,
-        sections,
-        rewrites=[(r.original, r.tailored) for r in body.rewrites],
-        owner_edits=body.owner_edits,
-        linked=None if body.live_code else await linked_evidence(session, body.candidate_id),
-        live_posting=(body.job_description or "") if body.live_code else None,
-    )
-    if refused:
-        quoted = "; ".join(f"“{line[:120]}”" for line in refused[:QUOTED_REFUSALS])
-        more = (
-            f" and {len(refused) - QUOTED_REFUSALS} more" if len(refused) > QUOTED_REFUSALS else ""
+    linked = None
+    if not body.live_code:
+        with step(Step.DATABASE_READS):
+            linked = await linked_evidence(session, body.candidate_id)
+    with step(Step.CHECKS):
+        refused = saved_lines_check(
+            source,
+            sections,
+            rewrites=[(r.original, r.tailored) for r in body.rewrites],
+            owner_edits=body.owner_edits,
+            linked=linked,
+            live_posting=(body.job_description or "") if body.live_code else None,
+            line_edits=[(e.line_id, e.original, e.tailored) for e in body.line_edits],
+            posting=body.job_description or "",
         )
+    if refused:
         raise ApiError(
             ErrorCode.INVALID_REQUEST,
-            f"{len(refused)} line(s) are not in your sources: {quoted}{more}. "
+            f"{len(refused)} line(s) are not in your sources: {_quoted(refused)}. "
             "Type them yourself on the studio screen, or remove them.",
         )
+    moved = misplaced(
+        source.resume,
+        sections,
+        line_edits=[(e.line_id, e.original, e.tailored) for e in body.line_edits],
+        rewrites=[(r.original, r.tailored) for r in body.rewrites],
+        owner_edits=body.owner_edits,
+    )
+    if moved:
+        raise ApiError(ErrorCode.INVALID_REQUEST, _moved_message(moved))
 
     claims = []
     verified_findings: list[dict[str, object]] = []
@@ -262,8 +388,10 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     approved_generated: dict[uuid.UUID, list[str]] = {}
     added_project_lines: list[str] = []
     if body.code_approvals and body.job_description:
-        owned = await candidate_projects(session, body.candidate_id)
-        code = await retrieve_evidence(body.job_description, owned)
+        with step(Step.DATABASE_READS):
+            owned = await candidate_projects(session, body.candidate_id)
+        with step(Step.EVIDENCE_REFRESH):
+            code = await retrieve_evidence(body.job_description, owned)
         by_finding = {item.id: item for item in code.findings if item.can_support_claim}
         owned_by_id = {project.id: project for project in owned}
         proposed_wording = {
@@ -344,11 +472,10 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
             *(edit for edit in body.owner_edits if line_key(edit) in printed),
         ],
     )
-    options = house_options().model_copy(
-        update={"include_projects": bool(projects), "replace_source_projects": False}
-    )
+    options = studio_options(projects, body.layout)
     try:
-        pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
+        with step(Step.PDF):
+            pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
     except Exception as exc:  # noqa: BLE001 - WeasyPrint needs system libraries
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
@@ -357,12 +484,13 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
 
     if body.live_code:
         try:
-            verdict = await asyncio.to_thread(
-                check_pdf,
-                pdf,
-                as_printed(final, projects),
-                terms=approved_wording,
-            )
+            with step(Step.CHECKS):
+                verdict = await asyncio.to_thread(
+                    check_pdf,
+                    pdf,
+                    as_printed(final, projects),
+                    terms=approved_wording,
+                )
         except Exception as exc:
             raise ApiError(ErrorCode.INTERNAL_ERROR, "The draft PDF could not be checked.") from exc
         if not verdict.ok:
@@ -370,14 +498,17 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
                 ErrorCode.INVALID_REQUEST, "The PDF did not preserve the reviewed draft."
             )
 
-    version = await _next_version(session, body.candidate_id)
+    with step(Step.DATABASE_READS):
+        version = await _next_version(session, body.candidate_id)
     key = resume_key(str(body.candidate_id), version, "studio.pdf")
     try:
         get_storage().put(key, pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ApiError(ErrorCode.INTERNAL_ERROR, f"could not store the draft: {exc}") from exc
 
-    stored = final.model_dump(mode="json")
+    stored = final.model_dump(mode="json") | layout_stamps(
+        options.layout, picked=body.layout is not None
+    )
     stored[STUDIO_STAMP] = {
         "role_track": body.role_track,
         "project_ids": [str(p.id) for p in projects],
@@ -406,7 +537,9 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         storage_ref=key,
         parsed_json=stored,
         is_default=False,
-        tailored_by=body.tailored_by if body.rewrites or body.project_rewrites else None,
+        tailored_by=(
+            body.tailored_by if body.rewrites or body.project_rewrites or body.line_edits else None
+        ),
     )
     session.add(resume)
     await session.flush()
@@ -415,4 +548,6 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         profile.base_resume_id = resume.id
     await session.commit()
     await session.refresh(resume)
-    return StudioSaved(resume=ResumeOut.model_validate(resume), adopted=body.adopt)
+    return StudioSaved(
+        resume=ResumeOut.model_validate(resume), adopted=body.adopt, layout=options.layout
+    )

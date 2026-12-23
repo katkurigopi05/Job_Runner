@@ -22,6 +22,7 @@ import structlog
 from httpx import AsyncClient
 
 from packages.interview.live import engine, posting
+from packages.llm import kaggle
 from packages.llm.provider import LLMError
 from tests.interview_live_support import (
     BASE,
@@ -67,7 +68,7 @@ def _refuse_kaggle(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_provider() -> Any:
         raise AssertionError("readiness built a Kaggle provider")
 
-    monkeypatch.setattr(engine, "KaggleProvider", NoKaggle)
+    monkeypatch.setattr(kaggle, "KaggleProvider", NoKaggle)
     monkeypatch.setattr(engine, "kaggle_provider", no_provider)
 
 
@@ -80,7 +81,7 @@ async def test_readiness_with_kaggle_configured_never_builds_a_provider(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _refuse_kaggle(monkeypatch)
-    monkeypatch.setattr(engine, "read_connection", lambda _path: object())
+    monkeypatch.setattr(kaggle, "read_connection", lambda _path: object())
 
     first = await live.client.get(f"{BASE}/readiness")
     second = await live.client.get(f"{BASE}/readiness")
@@ -100,7 +101,7 @@ async def test_readiness_without_kaggle_configured_says_so(
     def unconfigured(_path: Any) -> Any:
         raise LLMError("no connection file")
 
-    monkeypatch.setattr(engine, "read_connection", unconfigured)
+    monkeypatch.setattr(kaggle, "read_connection", unconfigured)
 
     body = (await live.client.get(f"{BASE}/readiness")).json()
 
@@ -198,7 +199,7 @@ def test_kaggle_is_built_for_this_feature_s_audit_trail(monkeypatch: pytest.Monk
         def __init__(self, **kwargs: Any) -> None:
             built.append(kwargs)
 
-    monkeypatch.setattr(engine, "KaggleProvider", FakeKaggle)
+    monkeypatch.setattr(kaggle, "KaggleProvider", FakeKaggle)
 
     engine.kaggle_provider()
 

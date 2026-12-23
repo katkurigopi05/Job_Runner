@@ -34,6 +34,10 @@ def settings_env_file() -> Path:
     return path
 
 
+#: The approved free tiers' monthly allowance, Brave and Tavily alike (§11).
+FREE_SEARCH_MONTHLY = 1_000
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
@@ -249,6 +253,7 @@ class Settings(BaseSettings):
     #: `compact` sets a tailored résumé on one page in Times New Roman at 8.4pt,
     #: Education first, dates flush right and hyphens for dashes. It ignores
     #: `RESUME_MAX_PAGES`; a `RESUME_FONT` other than the default outranks its face.
+    #: `ats` is the template without icons, letter spacing or capitals.
     resume_layout: ResumeLayout = ResumeLayout.STANDARD
     #: Tighten a tailored résumé's type, within fixed limits, when a few lines
     #: spill onto a last page. Spacing and size change; words never do.
@@ -448,6 +453,15 @@ class Settings(BaseSettings):
     #: to relocate wants the first without the second.
     search_remote_outside_california: bool = True
 
+    #: The career-ops Map (https://career-ops.org/map) as a discovery source: a
+    #: public index of postings from career-ops' registry of employer boards.
+    #: Empty is off, and nothing is sent. Set (comma-separated job titles), each
+    #: discovery run sends these title words, `career_ops_map_country` and a date
+    #: a week back to mcp.career-ops.org, and nothing else: no résumé, profile or
+    #: application (owner approved 2026-12-21). `career_ops_map.py`.
+    career_ops_map_titles: str = ""
+    career_ops_map_country: str = Field(default="US", pattern=r"^[A-Z]{2}$")
+
     #: Opt-in admission: skip only NEW postings positively outside the search
     #: area. Unknown offices and held postings remain; disabling takes effect
     #: on the next poll. Uses the standing search settings, never deletes rows.
@@ -477,6 +491,12 @@ class Settings(BaseSettings):
     interview_brave_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     tavily_keyless: bool = False
+    #: Credits a month each search provider may spend (CLAUDE.md §11, owner
+    #: 2026-12-15): the free tier, 1,000, at most. A setting may only lower it;
+    #: a higher one is refused at startup, so nothing is ever billed.
+    #: `search_allowance.reserve` stops the calls there.
+    brave_monthly_allowance: int = Field(default=FREE_SEARCH_MONTHLY, ge=0, le=FREE_SEARCH_MONTHLY)
+    tavily_monthly_allowance: int = Field(default=FREE_SEARCH_MONTHLY, ge=0, le=FREE_SEARCH_MONTHLY)
 
     #: A second model that re-orders the assistant's top search results
     #: (`matching/rerank.py`): an embedding model or a cross-encoder, and the

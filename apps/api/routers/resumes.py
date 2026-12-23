@@ -13,6 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Response, UploadFile, status
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
@@ -33,9 +34,11 @@ from packages.matching.roles import ROLE_ALIASES, role_key
 from packages.matching.skill_links import link_resume
 from packages.tailor.assemble import describe
 from packages.tailor.docx_export import render_docx
+from packages.tailor.latex_export import render_latex
 from packages.tailor.layout import measure, section_headings
 from packages.tailor.parse import ParsedResume, ParseError, parse_resume
 from packages.tailor.projects import LinkStyle, ProjectEntry, link_text
+from packages.tailor.publish import layout_of, studio_options
 from packages.tailor.studio import STUDIO_STAMP
 from packages.tailor.studio_load import candidate_projects
 
@@ -327,28 +330,19 @@ async def preview_assembly(
     )
 
 
-@router.get("/{resume_id}/docx")
-async def download_resume_docx(resume_id: uuid.UUID, session: SessionDep) -> Response:
-    """The résumé as a single-column .docx, for a site that asks for Word.
+async def _printed_projects(session: AsyncSession, resume: Resume) -> list[Project]:
+    """The GitHub projects a Studio version was printed with, as they read then.
 
-    A version saved from the Resume Studio carries the GitHub projects it was
-    printed with (`studio.STUDIO_STAMP`); they are read again and set the way
-    the PDF sets them. One the owner has since made evidence only is left out.
+    `studio.STUDIO_STAMP` names them. One the owner has since made evidence
+    only is left out.
     """
-    resume = await session.get(Resume, resume_id)
-    if resume is None:
-        raise ApiError(ErrorCode.NOT_FOUND, "resume not found")
-    if not resume.parsed_json:
-        raise ApiError(ErrorCode.INVALID_REQUEST, "this résumé has no parsed form to export")
-
-    parsed = ParsedResume.model_validate(resume.parsed_json)
-    stamp = resume.parsed_json.get(STUDIO_STAMP) or {}
+    stamp = (resume.parsed_json or {}).get(STUDIO_STAMP) or {}
     wanted = [str(i) for i in stamp.get("project_ids", []) if isinstance(i, str)]
     owned = await candidate_projects(session, resume.candidate_id) if wanted else []
     by_id = {str(p.id): p for p in owned if p.resume_listed}
     projects = [by_id[i] for i in wanted if i in by_id]
     snapshots = stamp.get("project_snapshots") or {}
-    projects = [
+    return [
         Project(
             **{column.key: getattr(project, column.key) for column in Project.__table__.columns}
             | {
@@ -359,11 +353,56 @@ async def download_resume_docx(resume_id: uuid.UUID, session: SessionDep) -> Res
         )
         for project in projects
     ]
+
+
+@router.get("/{resume_id}/docx")
+async def download_resume_docx(resume_id: uuid.UUID, session: SessionDep) -> Response:
+    """The résumé as a single-column .docx, for a site that asks for Word.
+
+    A version saved from the Resume Studio carries the GitHub projects it was
+    printed with; they are read again and set the way the PDF sets them.
+    """
+    resume = await session.get(Resume, resume_id)
+    if resume is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "resume not found")
+    if not resume.parsed_json:
+        raise ApiError(ErrorCode.INVALID_REQUEST, "this résumé has no parsed form to export")
+
+    parsed = ParsedResume.model_validate(resume.parsed_json)
+    projects = await _printed_projects(session, resume)
     docx_bytes = await asyncio.to_thread(render_docx, parsed, projects)
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={
             "Content-Disposition": f'attachment; filename="resume-v{resume.version}.docx"',
+        },
+    )
+
+
+@router.get("/{resume_id}/latex")
+async def download_resume_latex(resume_id: uuid.UUID, session: SessionDep) -> Response:
+    """A Studio version as LaTeX source, in the layout its PDF is in. Not compiled here.
+
+    Only a Studio version records every project its PDF prints, so only one
+    of those can be written out again without leaving something off.
+    """
+    resume = await session.get(Resume, resume_id)
+    if resume is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "resume not found")
+    if not (resume.parsed_json or {}).get(STUDIO_STAMP):
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST, "LaTeX is made for a version saved from the Resume Studio"
+        )
+
+    parsed = ParsedResume.model_validate(resume.parsed_json)
+    projects = await _printed_projects(session, resume)
+    options = studio_options(projects, layout_of(resume))
+    source = await asyncio.to_thread(render_latex, parsed, projects, options)
+    return Response(
+        content=source,
+        media_type="application/x-tex",
+        headers={
+            "Content-Disposition": f'attachment; filename="resume-v{resume.version}.tex"',
         },
     )

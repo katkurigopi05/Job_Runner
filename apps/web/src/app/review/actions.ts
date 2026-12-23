@@ -84,6 +84,26 @@ export async function submitOtp(
 }
 
 /**
+ * Record that the owner has read one blocking finding, on the version shown.
+ * The API refuses a version that is no longer current and a profile mismatch.
+ */
+export async function acknowledgeFinding(
+  applicationId: string,
+  versionId: string,
+  findingId: string,
+): Promise<ReviewResult> {
+  try {
+    await api.acknowledgeFinding(applicationId, versionId, findingId);
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+
+  revalidatePath("/review");
+  return { ok: true, message: "Acknowledged." };
+}
+
+/**
  * Tailor this posting a second time with the other provider, for a comparison.
  *
  * On demand rather than on every application, and that is a §2.8 decision: each

@@ -20,6 +20,7 @@ from packages.core.models import Posting, Profile, Resume
 from packages.core.schemas import (
     AtsFindingOut,
     PostingAtsOut,
+    PostingDescriptionOut,
     PostingOut,
     PostingSearchOut,
 )
@@ -30,6 +31,7 @@ from packages.core.schemas_jobs import (
     VersionChangeOut,
 )
 from packages.matching import dice
+from packages.matching.dice_import import persist_dice_jobs
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
 from packages.matching.stats_schema import PostingStats, StatsRequest
@@ -39,13 +41,37 @@ from packages.tailor.parse import ParsedResume
 router = APIRouter(prefix="/postings", tags=["postings"])
 
 
-@router.post("/dice/search", response_model=dice.DiceResults)
-async def search_dice(body: dice.DiceSearch) -> dice.DiceResults:
-    """Search Dice on request without importing its jobs into the local feed."""
+async def _dice_search(body: dice.DiceSearch) -> dice.DiceResults:
     try:
         return await dice.search(body)
+    except dice.DiceRateLimited as exc:
+        raise HTTPException(
+            429, "Dice search is rate limited.", headers={"Retry-After": str(exc.retry_after)}
+        ) from None
     except dice.DiceUnavailable:
-        raise HTTPException(502, "Dice search is unavailable. Try again in a moment.") from None
+        raise HTTPException(503, "Dice search is unavailable. Try again in a moment.") from None
+
+
+@router.post("/dice/search", response_model=dice.DicePreview)
+async def search_dice(body: dice.DiceSearch) -> dice.DicePreview:
+    return dice.result_cache.store(await _dice_search(body))
+
+
+@router.post("/dice/import", response_model=dice.DiceImportResult)
+async def import_dice(body: dice.DiceImportRequest, session: SessionDep) -> dice.DiceImportResult:
+    if isinstance(body, dice.DiceSelection):
+        try:
+            jobs = dice.result_cache.selection(body)
+        except LookupError:
+            raise ApiError(ErrorCode.NOT_FOUND, "Dice result set is missing or expired.") from None
+        except ValueError:
+            raise HTTPException(422, "A selected Dice ID is absent from this result set.") from None
+    else:
+        jobs = (await _dice_search(body.search)).jobs
+
+    result = await persist_dice_jobs(session, jobs)
+    await session.commit()
+    return result
 
 
 @router.get("", response_model=PostingSearchOut)
@@ -116,6 +142,15 @@ async def get_posting(posting_id: uuid.UUID, session: SessionDep) -> Posting:
     if posting is None:
         raise ApiError(ErrorCode.NOT_FOUND, "posting not found")
     return posting
+
+
+@router.get("/{posting_id}/description", response_model=PostingDescriptionOut)
+async def posting_description(posting_id: uuid.UUID, session: SessionDep) -> PostingDescriptionOut:
+    """The posting's stored text, whole. Kept off `PostingOut`, which lists return in bulk."""
+    posting = await get_posting(posting_id, session)
+    return PostingDescriptionOut(
+        posting_id=posting.id, title=posting.title, description=posting.description_raw
+    )
 
 
 @router.get("/{posting_id}/history", response_model=PostingHistoryOut)

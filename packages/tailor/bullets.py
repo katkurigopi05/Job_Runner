@@ -121,6 +121,13 @@ class LineKind(StrEnum):
     META = "meta"
 
 
+#: The marks a source types in front of a bullet.
+_LIST_MARKS = "-•*‣◦–—●▪·"
+#: One of them. A space has to follow it, so a line that opens with a negative
+#: figure keeps its sign.
+_TYPED_MARK_RE = re.compile(rf"^\s*[{re.escape(_LIST_MARKS)}]\s+")
+
+
 def classify(line: str) -> LineKind:
     """What kind of line this is.
 
@@ -154,7 +161,7 @@ def classify(line: str) -> LineKind:
 
     # A leading bullet glyph is the author saying which lines are bullets.
     # Nothing beats being told.
-    if stripped[0] in "-•*‣◦–—" and len(stripped) > 2:
+    if stripped[0] in _LIST_MARKS and len(stripped) > 2:
         return LineKind.BULLET
 
     # A repository or portfolio annotation names a thing, at any length. This
@@ -225,6 +232,11 @@ def classify(line: str) -> LineKind:
     # A verb further in, on a line short enough to have got here: prose with an
     # unusual opening rather than a name.
     return LineKind.BULLET if _VERBAL_RE.search(stripped) else LineKind.ENTRY
+
+
+def without_mark(line: str) -> str:
+    """The bullet without a typed list mark, for a document that prints its own."""
+    return _TYPED_MARK_RE.sub("", line)
 
 
 def is_rewritable(line: str) -> bool:
@@ -418,8 +430,19 @@ def tailorable_bullets(parsed: ParsedResume) -> tuple[str | None, list[str]]:
     sections = tailorable_sections(parsed)
     if not sections:
         return None, []
-    bullets: list[str] = []
-    for name in sections:
-        lines = parsed.section(name)
-        bullets.extend(lines[i] for i in rewritable_indices(lines))
-    return sections[0], bullets
+    return sections[0], [line for _, line in tailorable_lines(parsed)]
+
+
+def tailorable_lines(parsed: ParsedResume) -> list[tuple[str, str]]:
+    """Each tailorable line with the section it sits in, in `tailorable_bullets` order.
+
+    The section travels with the line so the rewrite and its vet judge it by
+    its own entry: the same text in Experience and Projects is two bullets,
+    and only the project's linked repository backs the project's (review 181).
+    """
+    return [
+        (name, lines[i])
+        for name in tailorable_sections(parsed)
+        for lines in (parsed.section(name),)
+        for i in rewritable_indices(lines)
+    ]

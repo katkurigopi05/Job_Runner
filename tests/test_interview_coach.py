@@ -562,3 +562,116 @@ async def test_prompt_excludes_words_absent_from_transcript() -> None:
     stale_payload = coach.build_prompt_payload(all_stale, coach_metrics.compute_signals(all_stale))
     assert "words" not in stale_payload
     assert stale_word not in json.dumps(stale_payload)
+
+
+async def test_a_provider_error_never_reaches_the_coach_response() -> None:
+    """Review 195: an exception's text can carry the provider's reply."""
+    sentinel = "RECRUITER-SENTINEL-4471 echoed model output"
+
+    class Failing(ScriptedProvider):
+        async def complete(self, system: str, user: str, **_: object) -> str:
+            raise LLMError(sentinel)
+
+    body = CoachInput(
+        question="Tell me about yourself.",
+        question_type="intro",
+        target_role="Backend Engineer",
+        transcript="I built a Python data service.",
+        words=[WordTiming(w="I", start=0.0, end=0.2)],
+        metrics=CoachMetricsInput(wpm=133.0, volume="ok"),
+    )
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=Failing([]))
+    assert outcome.mode == "offline_metrics"
+    assert outcome.kaggle_notice and sentinel not in outcome.kaggle_notice
+    assert sentinel not in outcome.report.model_dump_json()
+
+
+async def test_api_refuses_a_protected_question_before_any_provider(
+    client: Any, monkeypatch
+) -> None:
+    """§2.2: a salary question chat refuses is not sent to Coach's model either."""
+
+    def forbid_provider(*_args, **_kwargs):
+        pytest.fail("A §2.2 question must be refused before a provider is built")
+
+    monkeypatch.setattr(coach, "coach_provider", forbid_provider)
+    response = await client.post(
+        "/interview-coach/review",
+        json={
+            "question": "What salary should I ask for?",
+            "transcript": "I would aim for the middle of the posted band.",
+            "use_kaggle": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["mode"] == "offline_metrics"
+    assert response.json()["model"] is None
+    assert "§2.2" in response.json()["kaggle_notice"]
+
+
+SPONSORSHIP_WORDS = ["I", "would", "need", "sponsorship", "for", "an", "H-1B", "visa"]
+
+
+@pytest.mark.parametrize(
+    ("question", "transcript", "words"),
+    [
+        ("What salary should I ask for?", "I would aim for the posted band.", []),
+        ("Tell me about yourself.", "My salary expectation is 150k base.", []),
+        # As an interviewer asks: no "I" or "my" for chat's rule to read.
+        ("What salary do you expect?", "The middle of the band.", []),
+        ("How much are you looking to make?", "The middle of the band.", []),
+        ("What are your pay requirements?", "The middle of the band.", []),
+        ("What are you hoping to earn?", "The middle of the band.", []),
+        ("What is your current base?", "The middle of the band.", []),
+        ("What range are you targeting?", "The middle of the band.", []),
+        ("Do you need visa sponsorship?", "Yes.", []),
+        ("Are you authorized to work in the US?", "Yes.", []),
+        ("Walk me through your employment dates.", "Three years in all.", []),
+        ("Tell me about yourself.", "I'm looking for around 150 thousand a year.", []),
+        # Normalised: no transcript field, only the words it is built from.
+        (
+            "Tell me about yourself.",
+            "",
+            [
+                WordTiming(w=w, start=i * 0.4, end=i * 0.4 + 0.3)
+                for i, w in enumerate(SPONSORSHIP_WORDS)
+            ],
+        ),
+    ],
+)
+async def test_a_protected_question_or_answer_never_reaches_the_provider(
+    question: str, transcript: str, words: list[WordTiming]
+) -> None:
+    provider = ScriptedProvider([_sample_llm_report_json()])
+    body = CoachInput(question=question, transcript=transcript, words=words)
+
+    outcome = await coach.evaluate_answer(body, use_kaggle=True, provider=provider)
+
+    assert provider.calls == []
+    assert outcome.mode == "offline_metrics"
+    assert outcome.kaggle_notice is not None and "§2.2" in outcome.kaggle_notice
+
+
+@pytest.mark.parametrize(
+    ("question", "transcript"),
+    [
+        ("Tell me about a hard project.", "I cut the nightly load from two hours to ten minutes."),
+        ("How would you design a payroll system?", "I would split out a ledger and a queue."),
+        ("How do you pay attention to detail?", "I read every diff twice."),
+        ("How would you build a payment service?", "I would make each charge idempotent."),
+        ("How did you earn their trust?", "I shipped the small fixes first."),
+        ("How much testing did you do?", "At my last internship I tested each step."),
+        ("What range of tools have you used?", "Mostly Python and Postgres."),
+    ],
+)
+async def test_an_ordinary_answer_still_reaches_the_provider(
+    question: str, transcript: str
+) -> None:
+    provider = ScriptedProvider([_sample_llm_report_json()])
+
+    await coach.evaluate_answer(
+        CoachInput(question=question, transcript=transcript), use_kaggle=True, provider=provider
+    )
+
+    assert provider.calls

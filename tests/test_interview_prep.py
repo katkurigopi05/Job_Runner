@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -206,7 +205,7 @@ async def test_interruption_resumes_last_committed_batch(client, worker_session,
     path = f"/applications/{app.id}/interview"
     calls = []
 
-    async def search(snapshot, intent):
+    async def search(snapshot, intent, web=None):
         calls.append(intent)
         return ["https://evidence.example.com/guide"]
 
@@ -270,7 +269,7 @@ async def test_interruption_resumes_last_committed_batch(client, worker_session,
     await worker_session.execute(
         update(QueueTask)
         .where(QueueTask.kind == "interview_prep")
-        .values(run_after=datetime.now(UTC))
+        .values(run_after=func.clock_timestamp())
     )
     await worker_session.commit()
     assert await run_once(worker_id="interview-test")
@@ -633,6 +632,15 @@ def test_benchmark_queue_company_holdout_and_shadow_reranker_comparison() -> Non
     assert result["methods"]["rules"]["demonstrated_precision"] == 1.0
     assert result["methods"]["rules"]["demonstrated_decision_rate"] == 0.5
     assert result["disagreements"]
+
+
+def test_load_review_queue_does_not_write_file_when_absent(tmp_path) -> None:
+    from packages.interview.benchmark import load_review_queue
+
+    missing = tmp_path / "sub" / "queue.json"
+    queue = load_review_queue(missing)
+    assert len(queue) == 100
+    assert not missing.exists()
 
 
 async def test_mock_starts_from_selected_focus_and_saves_two_judgments(

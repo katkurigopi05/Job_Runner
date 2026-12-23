@@ -38,6 +38,21 @@ for (const [route, heading] of [
   });
 }
 
+test("Desk requests just the six top unapplied matches", async ({ page, request }) => {
+  await page.goto("/");
+  // The desk renders each title twice (one copy hidden at this width), so
+  // match the visible one: a bare getByText is a strict-mode race (CI, #453).
+  await expect(
+    page.getByText("Software Engineer, Agent Tools", { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
+  const calls = await (await request.get(`${apiOrigin}/__calls`)).json();
+  const feeds = calls.filter((call: { path: string }) => call.path === "/matches");
+  expect(feeds).toHaveLength(1);
+  const query = new URLSearchParams(feeds[0].query);
+  expect(query.get("limit")).toBe("6");
+  expect(query.get("include_applied")).toBe("false");
+});
+
 test("refresh reloads the server route", async ({ page, request }) => {
   await page.goto("/matches");
   const before = (await (await request.get(`${apiOrigin}/__calls`)).json()).filter(
@@ -50,7 +65,7 @@ test("refresh reloads the server route", async ({ page, request }) => {
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
 });
 
-test("crawl and rescore show worker feedback and completion", async ({ page }) => {
+test("crawl and rescore show worker feedback and completion", async ({ page, request }) => {
   await page.goto("/matches");
   await page.getByRole("button", { name: "Run Crawl", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "No live worker" })).toBeVisible();
@@ -60,11 +75,22 @@ test("crawl and rescore show worker feedback and completion", async ({ page }) =
   await expect(page.getByRole("status").filter({ hasText: "Crawler resumed" })).toBeVisible();
   await page.getByRole("button", { name: "Stop Crawl", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Crawler stopped (2 pending tasks cancelled)." })).toBeVisible();
-  await page.getByRole("button", { name: /Workers \(/ }).click();
+  await page.getByRole("button", { name: "Workers: 3", exact: true }).click();
   const region = page.getByRole("region", { name: "Worker controls" });
   await expect(region).toBeVisible();
-  await region.getByRole("combobox", { name: "Max workers" }).selectOption("4");
-  await expect(page.getByRole("status").filter({ hasText: "max 4 workers" })).toBeVisible();
+  await expect(region.getByRole("combobox", { name: "Max workers" })).toHaveCount(0);
+  await expect(region.getByText("make workers n=…", { exact: true })).toBeVisible();
+  const applyQueue = region.getByRole("checkbox", { name: "Apply", exact: true });
+  await expect(applyQueue).toBeChecked();
+  // The box follows the saved controls, so it clears only after the save returns.
+  await applyQueue.click();
+  await expect(page.getByRole("status").filter({ hasText: "Worker controls saved" })).toHaveText(
+    "Worker controls saved (7 task kinds active).",
+  );
+  await expect(applyQueue).not.toBeChecked();
+  const savedControls = await request.get(`${apiOrigin}/crawl/controls`);
+  expect(savedControls.ok()).toBeTruthy();
+  expect((await savedControls.json()).enabled_kinds).not.toContain("apply");
   await page.getByRole("button", { name: "Rescore Matches", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Worker is alive" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Rescore complete" })).toBeVisible();
@@ -195,4 +221,53 @@ test("application and tracker tables sort and filter without losing detail links
     .toHaveAttribute("href", "/applications/synthetic-second/interview");
   await expect(page.getByRole("heading", { name: "Interview", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Rejection", exact: true })).toBeVisible();
+});
+
+test("posting evidence filters survive a reload and a saved search", async ({ page, request }) => {
+  await page.goto("/matches");
+  const controls = [
+    ["Work arrangement", "work_arrangement", "remote"],
+    ["Employment type", "employment_type", "full_time"],
+    ["Source", "source", "greenhouse"],
+  ] as const;
+  const control = (name: string) => page.getByRole("combobox", { name, exact: true });
+  // Two cards can carry the title while the list re-renders after a reload;
+  // a bare getByText then trips strict mode (wave 5 run, 2026-12-21).
+  const row = page
+    .getByText("Software Engineer, Agent Tools", { exact: true })
+    .filter({ visible: true })
+    .first();
+  for (const [name, key, value] of controls) {
+    await control(name).selectOption(value);
+    await expect.poll(() => new URL(page.url()).searchParams.get(key)).toBe(value);
+  }
+  await page.reload();
+  for (const [name, , value] of controls) {
+    await expect(control(name)).toHaveValue(value);
+  }
+  await expect(row).toBeVisible();
+  await control("Source").selectOption("lever");
+  await expect(page.getByText("nothing scored yet", { exact: true })).toBeVisible();
+  await expect(control("Work arrangement")).toHaveValue("remote");
+  await expect(control("Employment type")).toHaveValue("full_time");
+  await control("Source").selectOption("greenhouse");
+  await expect(row).toBeVisible();
+
+  await page.getByRole("button", { name: "save as default search", exact: true }).click();
+  await expect(page.getByText("saved as your default search", { exact: true })).toBeVisible();
+  for (const [name, key] of controls) {
+    await control(name).selectOption("");
+    await expect.poll(() => new URL(page.url()).searchParams.has(key)).toBe(false);
+  }
+  await page.reload();
+  await page.getByRole("button", { name: "Use my saved search", exact: true }).click();
+  for (const [name, , value] of controls) {
+    await expect(control(name)).toHaveValue(value);
+  }
+  await expect(row).toBeVisible();
+  const calls = await (await request.get(`${apiOrigin}/__calls`)).json();
+  expect(calls.some((call: { path: string; query: string }) =>
+    call.path === "/matches" && controls.every(([, key, value]) =>
+      new URLSearchParams(call.query).get(key) === value)
+  )).toBeTruthy();
 });

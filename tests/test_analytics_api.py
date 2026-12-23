@@ -74,7 +74,14 @@ async def answered_application(
 REPORT_KEYS = {
     "/analytics/funnel": {"total", "submitted", "answer_rate", "score_tracks_outcome"},
     "/analytics/cadence": {"silent", "due", "stale", "latency"},
-    "/analytics/digest": {"window_days", "postings_seen", "quiet_week", "funnel", "latency"},
+    "/analytics/digest": {
+        "window_days",
+        "postings_seen",
+        "quiet_week",
+        "actions",
+        "funnel",
+        "latency",
+    },
 }
 
 

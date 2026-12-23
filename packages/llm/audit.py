@@ -24,6 +24,8 @@ reveals nothing.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
+import os
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,14 +62,31 @@ LOCAL_PROVIDERS = frozenset({"stub", "ollama"})
 #: worse than none: it answers the one question it exists for, incorrectly.
 CLOUD_MODEL_MARKERS = ("cloud",)
 
-#: Addresses that are this machine. An Ollama at any other address is another
-#: computer, whatever model it runs.
-LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+#: Names that are this machine. So is any loopback address (127.0.0.0/8,
+#: ::1). An Ollama at any other address is another computer, whatever model
+#: it runs.
+LOOPBACK_HOSTS = frozenset({"localhost"})
+
+#: The one provider whose locality also depends on where it is reached.
+OLLAMA = "ollama"
 
 
 def is_loopback(url: str) -> bool:
     """Whether `url` points at this machine."""
-    return urlsplit(url).hostname in LOOPBACK_HOSTS
+    host = urlsplit(url).hostname
+    if not host:
+        return False
+    if host in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def configured_ollama_url() -> str:
+    """Where `OllamaProvider` would send a call when given no address."""
+    return os.environ.get("OLLAMA_BASE_URL") or get_settings().ollama_base_url
 
 
 def is_cloud_model(model: str) -> bool:
@@ -106,6 +125,21 @@ def is_local(provider: str, model: str | None = None) -> bool:
     if provider not in LOCAL_PROVIDERS:
         return False
     return not (model and is_cloud_model(model))
+
+
+def stays_on_machine(provider: str, model: str | None = None, base_url: str | None = None) -> bool:
+    """`is_local`, plus where the call goes: the one locality test (§14, §2.8).
+
+    Chat, follow-up drafts, the privacy guard and the audit all ask this, so
+    "local" cannot mean loopback in one place and "named ollama" in another.
+    An Ollama at a non-loopback address is another computer and counts as
+    remote. With no `base_url`, the configured Ollama address decides.
+    """
+    if not is_local(provider, model):
+        return False
+    if provider != OLLAMA:
+        return True
+    return is_loopback(configured_ollama_url() if base_url is None else base_url)
 
 
 @dataclass(frozen=True)
@@ -166,6 +200,7 @@ def record(
     *,
     task: str | None = None,
     model: str | None = None,
+    base_url: str | None = None,
 ) -> AuditEntry:
     """Atomically authorize and append one entry, then return it.
 
@@ -187,7 +222,7 @@ def record(
         at=datetime.now(UTC).isoformat(),
         provider=provider,
         model=model,
-        left_machine=not is_local(provider, model),
+        left_machine=not stays_on_machine(provider, model, base_url),
         task=task,
         system_sha256=_digest(system),
         user_sha256=_digest(user),

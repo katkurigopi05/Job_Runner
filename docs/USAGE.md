@@ -809,7 +809,7 @@ check.
 | `application_tracking` | One application's tasks, and its contacts by name and role. Read only |
 | `audit_trail` | What left this machine in the last N days: how many calls, to whom, for which task. Counts and sizes only |
 | `setup_health` | What is not working in this installation, with the steps to try |
-| `weekly_digest` | The week in numbers: postings seen, applications made, replies, what is waiting |
+| `weekly_digest` | The week in numbers, and at most five things to do about it, soonest first |
 | `crawl_status` | Whether the crawler is working and how fresh the postings are |
 | `start_crawl` | Queue one crawl of the registry. Asks you first, every time |
 | `next_to_grade` | The next few postings for you to grade, without the ranker's opinion of them |
@@ -956,10 +956,11 @@ make rescore dry=1
 Recomputes match scores for all profiles, one named profile, or in read-only preview mode.
 
 ```bash
-make workers n=4
+make workers        # 100 of them
+make workers n=4    # fewer
 ```
 
-Runs several queue claimants in one process. Start with `make worker`; use multiple workers only when you understand the browser and queue workload.
+Runs several queue claimants in one process. Start with `make worker`; use multiple workers only when you understand the browser and queue workload. A hundred need up to 200 database connections, which `docker-compose.yml` allows for; run `docker compose up -d postgres` once after pulling that change.
 
 ```bash
 make import-portals f=/path/to/portals.yml ARGS=--dry-run
@@ -985,6 +986,12 @@ make import-csv src=companies.csv register=1
 #    board URL to the curated git-tracked registry.
 make import-csv src=companies.csv write=1
 
+#    Or career-ops' employer registry (~60,000 boards, CC BY 4.0) from a
+#    checkout of it: report first, then add the boards whose company the
+#    table does not hold. A name or board already held is never touched.
+make import-career-ops src=../career-ops
+make import-career-ops src=../career-ops register=1
+
 # 4. Project that curated registry into the database too, if you keep one.
 #    Preview first: it reports rows created, repaired and retired, and writes nothing.
 make registry-sync dry=1
@@ -996,7 +1003,7 @@ make crawl
 
 # 6. Drain the queue. This is what does the work, and it is interruptible —
 #    ^C and run it again, nothing is lost and nothing is repeated.
-make workers n=4
+make workers
 ```
 
 Progress, at any point:

@@ -1,0 +1,8 @@
+{
+  "recorded": "2026-12-21",
+  "search": "https://careers.cisco.com/global/en/search-results: the phApp settings object and phApp.ddo.eagerLoadRefineSearch",
+  "widgets": "POST https://careers.cisco.com/widgets, ddoKey refineSearch, from 0, size 100",
+  "job": "https://careers.cisco.com/global/en/job/2029137: the settings object and the JobPosting block",
+  "trimmed": "three jobs kept (2029137 with three offices, one remote, one onsite), fields cut to those read, hits and totalHits set to 3 to match",
+  "robots": "https://careers.cisco.com/robots.txt disallows */apply, */px-widgets, */jobcart and tracking scripts; /widgets, search results and job pages are allowed"
+}

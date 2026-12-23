@@ -32,8 +32,13 @@ BOARDS = {
     "workday": "Workday",
     "breezy": "Breezy",
     "rippling": "Rippling",
+    "paylocity": "Paylocity",
+    "jazzhr": "JazzHR",
+    "jobvite": "Jobvite",
+    "teamtailor": "Teamtailor",
     "icims": "iCIMS/Jibe public careers",
     "oracle": "Oracle Recruiting",
+    "phenom": "Phenom",
 }
 MISSING_SHEET = "Not on a job board we read"
 

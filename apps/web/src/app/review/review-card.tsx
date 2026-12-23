@@ -4,10 +4,12 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { BorderBeam } from "border-beam";
 import type { Application, Readiness, ResumeParsed, Screening } from "@/lib/api";
+import { approvalHold, type ResumeInsights } from "@/lib/resume-insights";
 import { usePrefersReducedMotion, useResolvedTheme } from "@/lib/display";
 import { ResumePreview } from "@/components/resume-preview";
 import { ResumeEditor } from "@/components/resume-editor";
 import { ResumeDiffView } from "@/components/resume-diff";
+import { ResumeInsightsPanel } from "@/components/resume-insights";
 import { TailoringCompare } from "@/components/tailoring-compare";
 import { CoverLetterView } from "@/components/cover-letter";
 import { FillRate, StatusPill } from "@/components/status";
@@ -25,6 +27,7 @@ function Submitting({
   tone,
   form,
   pending: forced,
+  heldBy,
 }: {
   children: React.ReactNode;
   tone: "go" | "stop";
@@ -39,6 +42,8 @@ function Submitting({
   form?: string;
   /** `useFormStatus` reads the enclosing form, so a detached button passes its own. */
   pending?: boolean;
+  /** Id of the text saying why the button is disabled. */
+  heldBy?: string;
 }) {
   const status = useFormStatus();
   const busy = forced ?? status.pending;
@@ -49,7 +54,13 @@ function Submitting({
     stop: "border border-stop/50 text-stop hover:bg-stop-soft focus-visible:outline-stop",
   };
   return (
-    <button type="submit" form={form} disabled={busy} className={`${base} ${tones[tone]}`}>
+    <button
+      type="submit"
+      form={form}
+      disabled={busy || heldBy !== undefined}
+      aria-describedby={heldBy}
+      className={`${base} ${tones[tone]}`}
+    >
       {busy ? "Working…" : children}
     </button>
   );
@@ -62,11 +73,16 @@ export function ReviewCard({
   application,
   resume,
   tailored,
+  insights,
+  insightsError,
   upNext = false,
 }: {
   application: Application;
   resume: ResumeParsed | null;
   tailored: boolean;
+  /** Null when nothing was tailored, or when the checks could not be read. */
+  insights: ResumeInsights | null;
+  insightsError: string | null;
   /** The oldest card in the queue: the next thing to decide, and the only one lit. */
   upNext?: boolean;
 }) {
@@ -99,6 +115,8 @@ export function ReviewCard({
   );
   // The approve button lives outside the form it submits — see `Submitting`.
   const approveFormId = `approve-${application.id}`;
+  const hold = approvalHold(insights);
+  const holdId = `hold-${application.id}`;
   const [rejectState, runReject] = useActionState<ReviewResult | null, FormData>(rejectAction, null);
   const [otpState, runOtp] = useActionState<ReviewResult | null, FormData>(otpAction, null);
 
@@ -349,7 +367,24 @@ export function ReviewCard({
               What tailoring changed
             </summary>
             <div className="mt-4">
-              <ResumeDiffView diff={review.resume_diff} />
+              <ResumeDiffView diff={review.resume_diff} insights={insights} />
+            </div>
+          </details>
+        ) : null}
+
+        {insights || insightsError ? (
+          <details className="border-b border-rule px-6 py-4" open>
+            <summary className="cursor-pointer text-label text-ink-soft hover:text-ink">
+              Résumé checks
+            </summary>
+            <div className="mt-4">
+              {insights ? (
+                <ResumeInsightsPanel applicationId={application.id} insights={insights} />
+              ) : (
+                <p className="text-sm text-stop">
+                  The résumé could not be checked: {insightsError}
+                </p>
+              )}
             </div>
           </details>
         ) : null}
@@ -396,8 +431,14 @@ export function ReviewCard({
         <FilledSummary review={review} />
 
         <footer className="flex flex-wrap items-center gap-4 px-5 py-5">
+          {hold ? <p id={holdId} className="w-full text-sm text-stop">{hold}</p> : null}
           {/* Both belong to the approve form above by id, not by nesting. */}
-          <Submitting tone="go" form={approveFormId} pending={approving}>
+          <Submitting
+            tone="go"
+            form={approveFormId}
+            pending={approving}
+            heldBy={hold ? holdId : undefined}
+          >
             Approve &amp; submit
           </Submitting>
           <input

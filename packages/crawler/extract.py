@@ -24,6 +24,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from packages.ats.registry import detect_ats
+from packages.core.schemas_search import EmploymentType, WorkArrangement
 
 log = structlog.get_logger(__name__)
 
@@ -41,6 +42,9 @@ class ExtractedPosting(BaseModel):
     source_locations: list[dict[str, Any]] = Field(default_factory=list)
     description_raw: str | None = None
     ats_type: str | None = None
+    work_arrangement: WorkArrangement | None = None
+    work_arrangement_conflict: bool = False
+    employment_type: EmploymentType | None = None
     #: When the source says the posting went up. None when the board does not
     #: say — which is a fact worth keeping, not a reason to substitute now().
     published_at: datetime | None = None
@@ -183,6 +187,35 @@ def parse_timestamp(value: Any) -> datetime | None:
     return None
 
 
+_WORK_ARRANGEMENTS: dict[str, WorkArrangement] = {
+    "remote": "remote",
+    "hybrid": "hybrid",
+    "onsite": "onsite",
+}
+_EMPLOYMENT_TYPES: dict[str, EmploymentType] = {
+    "fulltime": "full_time",
+    "parttime": "part_time",
+    "contract": "contract",
+    "contractor": "contract",
+    "intern": "internship",
+    "internship": "internship",
+}
+
+
+def _label_key(value: object) -> str:
+    return re.sub(r"[-_\s]+", "", value.casefold()) if isinstance(value, str) else ""
+
+
+def workplace_label(value: object) -> WorkArrangement | None:
+    return _WORK_ARRANGEMENTS.get(_label_key(value))
+
+
+def employment_label(value: object) -> EmploymentType | None:
+    labels = value if isinstance(value, list) else [value]
+    mapped = {_EMPLOYMENT_TYPES.get(_label_key(label)) for label in labels}
+    return mapped.pop() if len(mapped) == 1 else None
+
+
 def posting_hash(posting: ExtractedPosting) -> str:
     from packages.crawler.fetch import content_hash
 
@@ -197,6 +230,12 @@ def posting_hash(posting: ExtractedPosting) -> str:
                 posting.title or "",
                 posting.location or "",
                 posting.description_raw or "",
+                *(["work_arrangement_conflict"] if posting.work_arrangement_conflict else []),
+                *(
+                    [json.dumps([posting.work_arrangement, posting.employment_type])]
+                    if posting.work_arrangement or posting.employment_type
+                    else []
+                ),
                 *(
                     [json.dumps(source_location_facts, sort_keys=True)]
                     if source_location_facts
@@ -359,7 +398,8 @@ class LeverExtractor:
             if not job_id:
                 continue
 
-            location = _lever_location(job.get("categories"))
+            categories = job.get("categories")
+            location = _lever_location(categories)
 
             # `description` is the opening blurb; `lists` carries the bullets
             # and `additional` the closing. Dropping the last two would hand
@@ -380,6 +420,10 @@ class LeverExtractor:
                 location=location,
                 description_raw=strip_html("\n".join(p for p in body_parts if p)),
                 ats_type=self.ats,
+                work_arrangement=workplace_label(job.get("workplaceType")),
+                employment_type=employment_label(
+                    categories.get("commitment") if isinstance(categories, dict) else None
+                ),
                 published_at=parse_timestamp(job.get("createdAt")),
             )
             posting.content_hash = posting_hash(posting)
@@ -432,6 +476,12 @@ class AshbyExtractor:
                 description_raw=strip_html(job.get("descriptionHtml"))
                 or (job.get("descriptionPlain") or "").strip(),
                 ats_type=self.ats,
+                work_arrangement=(
+                    "remote"
+                    if job.get("workplaceType") is None and job.get("isRemote") is True
+                    else workplace_label(job.get("workplaceType"))
+                ),
+                employment_type=employment_label(job.get("employmentType")),
                 published_at=parse_timestamp(job.get("publishedAt") or job.get("updatedAt")),
             )
             posting.content_hash = posting_hash(posting)
@@ -555,6 +605,10 @@ def _detail_board(ats: str) -> PostingExtractor | None:
             from packages.crawler.icims import IcimsExtractor
 
             _DETAIL_BOARDS[ats] = IcimsExtractor()
+        elif ats == "phenom":
+            from packages.crawler.phenom import PhenomExtractor
+
+            _DETAIL_BOARDS[ats] = PhenomExtractor()
         elif ats == "oracle":
             from packages.crawler.oracle import OracleExtractor
 
@@ -567,13 +621,38 @@ def _detail_board(ats: str) -> PostingExtractor | None:
             from packages.crawler.rippling import RipplingExtractor
 
             _DETAIL_BOARDS[ats] = RipplingExtractor()
+        elif ats == "paylocity":
+            from packages.crawler.paylocity import PaylocityExtractor
+
+            _DETAIL_BOARDS[ats] = PaylocityExtractor()
+        elif ats in {"jazzhr", "jobvite", "teamtailor"}:
+            from packages.crawler.jazzhr import JazzHRExtractor
+            from packages.crawler.jobvite import JobviteExtractor
+            from packages.crawler.teamtailor import TeamtailorExtractor
+
+            _DETAIL_BOARDS[ats] = {
+                "jazzhr": JazzHRExtractor,
+                "jobvite": JobviteExtractor,
+                "teamtailor": TeamtailorExtractor,
+            }[ats]()
         else:
             return None
     return _DETAIL_BOARDS[ats]
 
 
 def extractor_for(ats: str) -> PostingExtractor | None:
-    if ats in {"workday", "breezy", "rippling", "icims", "oracle"}:
+    if ats in {
+        "workday",
+        "breezy",
+        "rippling",
+        "paylocity",
+        "icims",
+        "oracle",
+        "phenom",
+        "jazzhr",
+        "jobvite",
+        "teamtailor",
+    }:
         return _detail_board(ats)
     global _jsonld_extractor
     if ats == JSONLD_ATS:

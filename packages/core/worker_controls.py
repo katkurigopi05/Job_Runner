@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND
 
 ALL_WORKER_KINDS: tuple[str, ...] = (
     "rescore",
@@ -37,7 +40,6 @@ CRAWLER_TASK_KINDS: frozenset[str] = frozenset(
 
 DEFAULT_CONTROLS_PATH = Path("storage/worker-controls.json")
 _LOCK = threading.Lock()
-_TEST_MEMORY_STATE: dict[str, WorkerControlsState] = {}
 
 
 @dataclass(frozen=True)
@@ -53,21 +55,34 @@ class WorkerControlsState:
         disabled = set(ALL_WORKER_KINDS) - set(self.enabled_kinds)
         out: list[str] = []
         for kind in available:
-            if kind in disabled:
+            # Careers verification shares discovery's persisted owner control.
+            control_kind = (
+                "discover_company" if kind == VERIFY_CAREERS_CORRECTION_TASK_KIND else kind
+            )
+            if control_kind in disabled:
                 continue
-            if self.crawler_paused and kind in CRAWLER_TASK_KINDS:
+            if self.crawler_paused and control_kind in CRAWLER_TASK_KINDS:
                 continue
             out.append(kind)
         return out
 
 
-def _controls_path() -> Path | None:
+def _controls_path() -> Path:
     override = os.environ.get("JOBRUNNER_WORKER_CONTROLS_FILE", "").strip()
-    if override:
-        return Path(override)
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return None
-    return DEFAULT_CONTROLS_PATH
+    test_dir = os.environ.get("JOBRUNNER_WORKER_CONTROLS_TEST_DIR")
+    path = Path(override) if override else DEFAULT_CONTROLS_PATH
+    if test_dir or "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        if not override or not test_dir:
+            raise RuntimeError("Configure an isolated file and directory for test worker controls")
+        root = Path(test_dir).resolve()
+        path = path.resolve()
+        if (
+            path == DEFAULT_CONTROLS_PATH.resolve()
+            or not path.is_relative_to(root)
+            or not path.with_suffix(".tmp").resolve().is_relative_to(root)
+        ):
+            raise RuntimeError("The file for test worker controls must stay in its test directory")
+    return path
 
 
 def _sanitize_kinds(kinds: list[str] | tuple[str, ...] | None) -> list[str]:
@@ -92,9 +107,6 @@ def load_worker_controls() -> WorkerControlsState:
     """Read current worker controls from disk, falling back to safe defaults."""
     path = _controls_path()
     with _LOCK:
-        if path is None:
-            test_key = os.environ.get("PYTEST_CURRENT_TEST", "")
-            return _TEST_MEMORY_STATE.get(test_key, WorkerControlsState())
         if not path.exists():
             return WorkerControlsState()
         try:
@@ -144,10 +156,6 @@ def save_worker_controls(
         "max_workers": updated.max_workers,
     }
     with _LOCK:
-        if path is None:
-            test_key = os.environ.get("PYTEST_CURRENT_TEST", "")
-            _TEST_MEMORY_STATE[test_key] = updated
-            return updated
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")

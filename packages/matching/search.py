@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from packages.core.models import Posting
+from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.eligibility import Sponsorship
 from packages.matching.keywords import Hit
 from packages.matching.keywords import find_all as find_keywords
@@ -30,7 +31,7 @@ from packages.matching.locality import (
     location_aliases,
     reads_as_remote,
 )
-from packages.matching.location_fields import office_facts
+from packages.matching.location_fields import has_work_arrangement_conflict, office_facts
 from packages.matching.roles import ROLE_ALIASES, canonical, display_name
 
 #: What `SearchFilters.role` may ask for: the alias table's own keys, not a
@@ -93,6 +94,9 @@ class SearchFilters:
     locations: tuple[str, ...] = ()
     #: True keeps only remote, False keeps only non-remote, None keeps both.
     remote: bool | None = None
+    work_arrangement: WorkArrangement | None = None
+    employment_type: EmploymentType | None = None
+    source: PostingSource | None = None
     #: Lowest and highest acceptable rungs of SENIORITY_ORDER.
     min_seniority: str | None = None
     max_seniority: str | None = None
@@ -380,8 +384,25 @@ def matches(posting: Posting, filters: SearchFilters) -> FilterVerdict:
     ):
         reasons.append(reason)
 
-    if filters.remote is not None and is_remote(posting) is not filters.remote:
+    if (
+        filters.remote is not None
+        and (posting.is_remote if posting.ats_type == "dice" else is_remote(posting))
+        is not filters.remote
+    ):
         reasons.append("remote only" if filters.remote else "on-site only")
+
+    if filters.work_arrangement is not None:
+        arrangement = posting.work_arrangement
+        if arrangement is None and posting.is_remote is True:
+            arrangement = "remote"
+        if arrangement != filters.work_arrangement or has_work_arrangement_conflict(
+            posting.locations_json
+        ):
+            reasons.append("work arrangement does not match")
+    if filters.employment_type is not None and posting.employment_type != filters.employment_type:
+        reasons.append("employment type does not match")
+    if filters.source is not None and posting.ats_type != filters.source:
+        reasons.append("posting source does not match")
 
     # Only consulted against these two bounds, so with neither set there is
     # nothing to compare it to and no reason to spend the scan.
@@ -538,7 +559,7 @@ def authorization_reasons(posting: Posting, filters: SearchFilters) -> list[str]
             unknown = "mentions sponsorship without resolving it"
         elif reading.sponsorship is not Sponsorship.AVAILABLE:
             unknown = "does not say whether it sponsors"
-        if unknown and not filters.include_unknown_sponsorship:
+        if unknown and (posting.ats_type == "dice" or not filters.include_unknown_sponsorship):
             reasons.append(unknown)
 
     if filters.exclude_citizenship_restricted and (restricted := reading.restriction()):

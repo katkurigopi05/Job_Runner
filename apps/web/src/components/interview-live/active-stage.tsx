@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type RefObject } from "react";
+import { LiveCoachingStrip } from "@/components/interview-live/coaching-strip";
 import { TranscriptPanel } from "@/components/interview-live/transcript-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -528,6 +529,7 @@ export function ActiveStage({
             </div>
 
             <div className="space-y-1.5 border-t border-rule pt-3">
+              <LiveCoachingStrip live={machine.partial?.live ?? null} active={isListening && !isPaused} />
               <div className="flex items-center justify-between gap-2 text-xs text-ink-faint">
                 <span>Live transcript (local faster-whisper)</span>
                 {machine.partial ? (

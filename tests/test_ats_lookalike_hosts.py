@@ -143,8 +143,17 @@ async def test_the_worker_asks_for_the_form_over_https(monkeypatch) -> None:
     async def page_for(_ats: str, **_kwargs: object):
         yield Page()
 
+    async def not_dice(*_args: object) -> bool:
+        # The manual-application check reads the database; this test has none and
+        # is only about the HTTPS upgrade. test_dice_search.py covers that check.
+        return False
+
     monkeypatch.setattr(apply_job, "browser_page", page_for)
-    application = SimpleNamespace(url="http://boards.greenhouse.io/acme/jobs/1234567", ats=None)
+    monkeypatch.setattr(apply_job, "requires_manual_application", not_dice)
+    monkeypatch.setattr(apply_job, "is_unchecked_job", not_dice)
+    application = SimpleNamespace(
+        url="http://boards.greenhouse.io/acme/jobs/1234567", ats=None, posting_id=None
+    )
 
     with pytest.raises(Stop):
         await apply_job._run_pipeline(None, application, None, None)  # type: ignore[arg-type]

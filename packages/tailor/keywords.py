@@ -25,7 +25,7 @@ from functools import lru_cache
 # Aliased: this module has its own `_TOKEN_RE` with a different pattern, and
 # `borrowed_terms` has to tokenize the way the guard does to agree with it.
 from packages.tailor.guard import _TOKEN_RE as _GUARD_TOKEN_RE
-from packages.tailor.guard import SourceCorpus, normalize, singular, stem
+from packages.tailor.guard import CorpusItem, SourceCorpus, normalize, singular, stem
 
 #: Grammatical words and posting boilerplate.
 #:
@@ -237,9 +237,25 @@ def _stands_in(form: str, text: str) -> bool:
 
     A letter or a digit on either side makes it part of another word. A
     hyphen or a full stop does not, so "Kubernetes-based" still says
-    Kubernetes and "node.js" is still found whole.
+    Kubernetes and "node.js" is still found whole. Spacing within a line is
+    folded on both sides first (`_fold_spaces`).
     """
+    form, text = _fold_spaces(form), _fold_spaces(text)
     return re.search(rf"(?<![a-z0-9]){re.escape(form)}(?![a-z0-9])", text) is not None
+
+
+# Horizontal whitespace: every character `str.isspace` accepts except the ones
+# `str.splitlines` breaks on. A tab, a non-breaking space (U+00A0) or a thin
+# space (U+2009, U+202F) from a PDF is a space; a line break is not.
+_HORIZONTAL_SPACE_RE = re.compile(r"[^\S\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
+
+
+def _fold_spaces(text: str) -> str:
+    """Runs of horizontal whitespace as one space, so "Power  BI" reads as
+    "Power BI". Only spacing changes: no word is joined, split or added, and
+    lines stay apart, so the words of a phrase on two lines still do not back it.
+    """
+    return _HORIZONTAL_SPACE_RE.sub(" ", text)
 
 
 def analyze(job_description: str, corpus: SourceCorpus, *, limit: int = 40) -> TermReport:
@@ -266,6 +282,58 @@ def split_terms(terms: Sequence[str], corpus: SourceCorpus) -> TermReport:
     return TermReport(supported=supported, missing=missing)
 
 
+def scoped_terms(terms: TermReport, corpus: SourceCorpus, scope: CorpusItem | None) -> TermReport:
+    """`terms` split again by what backs them for one bullet's entry (§2.1).
+
+    `split_terms` asks whether the résumé backs a term anywhere. A rewrite of
+    one bullet may only use what *its* entry backs: the entry's own text, its
+    evidence where its kind may back the entry's section, and the shared lines
+    eligible for that section, less what another entry claims
+    (`SourceCorpus.supports`). Every other posting term moves to `missing`, so
+    the prompt forbids it with the guard on, offers it with the guard off, and
+    `vet` refuses or records it as unverified.
+
+    Asked of the whole résumé, a phrase a project or an appended certification
+    held dropped out of the check for an employer's bullet (review 157). With
+    no scope (a flat corpus, a line no entry holds) the split is unchanged.
+    """
+    if scope is None:
+        return terms
+    supported: list[str] = []
+    moved: list[str] = []
+    for term in terms.supported:
+        (supported if _supported_in(term, corpus, scope) else moved).append(term)
+    return TermReport(supported=supported, missing=[*terms.missing, *moved])
+
+
+def _supported_in(term: str, corpus: SourceCorpus, scope: CorpusItem) -> bool:
+    """`_supported`, asked of one entry and what it may draw on."""
+    from packages.tailor.aliases import equivalents
+
+    key = normalize(term)
+    if not key:
+        return False
+
+    evidence_text = scope.evidence_text if scope.usable_evidence else ""
+    own_text = f"{scope.text}\n{evidence_text}".lower()
+    own = (
+        scope.tokens
+        | scope.usable_evidence
+        | (corpus.shared_for(scope.section) - corpus.attributed)
+    )
+    shared_text = corpus.shared_text_for(scope.section)
+    others = "\n".join(
+        f"{item.text}\n{item.evidence_text}" for item in corpus.items if item is not scope
+    ).lower()
+
+    return any(
+        form in own
+        or _stands_in(form, own_text)
+        or (_stands_in(form, shared_text) and not _stands_in(form, others))
+        for form in equivalents(key) or {key}
+    )
+
+
 def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) -> list[str]:
     """Posting terms the rewrite introduced that the source did not have.
 
@@ -273,6 +341,11 @@ def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) ->
     this catches the model reaching for one anyway. A term counts as borrowed
     only when every word of it is present now and was not present before —
     a partial overlap is ordinary vocabulary, not a claim.
+
+    A term of several words also counts as borrowed when the rewrite puts
+    its words together and the source had them only apart: "services ... for
+    the web" rewritten to "web services" claims a phrase the source never
+    made (review 170). Words on two lines of the source are apart.
 
     Lives here rather than in `rewrite.py` because both the bullet rewriter
     and the cover letter ask the same question of their output.
@@ -286,9 +359,36 @@ def borrowed_terms(original: str, candidate: str, forbidden: tuple[str, ...]) ->
     borrowed = []
     for term in forbidden:
         term_stems = _stems(term)
-        if term_stems and term_stems <= has and not term_stems <= had:
+        if not term_stems or not term_stems <= has:
+            continue
+        if not term_stems <= had or _formed_phrase(term, original, candidate):
             borrowed.append(term)
     return borrowed
+
+
+def _formed_phrase(term: str, original: str, candidate: str) -> bool:
+    """Whether `candidate` has `term`'s words in a row and `original` did not."""
+    phrase = _stem_sequence(term)
+    if len(phrase) < 2:
+        return False
+    return _holds(candidate, phrase) and not _holds(original, phrase)
+
+
+def _holds(text: str, phrase: list[str]) -> bool:
+    """Whether some line of `text` has the stems of `phrase` in a row."""
+    size = len(phrase)
+    for line in text.splitlines():
+        words = _stem_sequence(line)
+        if any(words[i : i + size] == phrase for i in range(len(words) - size + 1)):
+            return True
+    return False
+
+
+def _stem_sequence(text: str) -> list[str]:
+    """`_stems`, in order and with repeats: the words as they run."""
+    return [
+        stem(word) for word in (normalize(raw) for raw in _GUARD_TOKEN_RE.findall(text)) if word
+    ]
 
 
 def _stems(text: str) -> set[str]:

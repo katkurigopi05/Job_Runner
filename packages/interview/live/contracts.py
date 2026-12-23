@@ -100,7 +100,7 @@ class SessionCreate(_Model):
     #: writes questions from it. No answer text is sent during the interview:
     #: follow-ups are worded on this machine (owner, 2026-12-15). Reviewing
     #: answers afterwards is a separate, per-answer choice (ReviewRequest).
-    remote_ai: bool = False
+    remote_ai: bool = Field(default=False, strict=True)
 
 
 class Word(_Model):
@@ -128,6 +128,26 @@ class DeliveryMetrics(_Model):
     clipping_ratio: float | None = Field(None, ge=0, le=1)
 
 
+#: The pace bands the Coach already uses (`coach_metrics.pace_status`).
+Pace = Literal["slow", "good", "fast", "not_measured"]
+
+
+class LiveDelivery(_Model):
+    """Pace and fillers so far in the open answer, from the partial transcript.
+
+    Sent with each partial transcript. Computed by `coach_metrics` on the server,
+    so the browser never re-implements them.
+    """
+
+    words: int = Field(ge=0)
+    words_per_minute: float | None = None
+    pace: Pace = "not_measured"
+    filler_count: int = Field(0, ge=0)
+    fillers_per_100_words: float | None = None
+    #: One fixed hint from a short list, or None. Never model text.
+    hint: str | None = None
+
+
 class PartialTranscript(_Model):
     answer_id: uuid.UUID
     #: The highest chunk number received so far.
@@ -137,6 +157,9 @@ class PartialTranscript(_Model):
     #: The prefix that will not change any more.
     stable_text: str
     audio_s: float = Field(ge=0)
+    #: Wave 2 live coaching: pace and fillers so far (insight_contracts.LiveDelivery).
+    #: None until the answer has enough words to measure.
+    live: LiveDelivery | None = None
 
 
 class FinalTranscript(_Model):
@@ -163,11 +186,9 @@ class InterviewerTurn(_Model):
     text: str
     topic: str
     difficulty: Literal["easy", "medium", "hard"]
-    #: Where the question came from: bank, plan, resume, project, model.
-    #: "posting": written by the owner's Kaggle notebook from the application's
-    #: posting (title and description), only for a session with `remote_ai`.
+    #: "posting" and "company": locally rendered using skills in stored postings.
     #: "model": a follow-up worded by the notebook.
-    source: Literal["bank", "plan", "resume", "project", "model", "posting"]
+    source: Literal["bank", "plan", "resume", "project", "model", "posting", "company"]
     created_at: datetime
 
 
@@ -257,7 +278,8 @@ class SessionReport(_Model):
 class RemoteDisclosure(_Model):
     """Shown before the owner turns remote AI on: what would leave the machine."""
 
-    provider: Literal["kaggle"] = "kaggle"
+    #: "local" is the Ollama model on this machine (Wave 4 coding and design reviews).
+    provider: Literal["kaggle", "local"] = "kaggle"
     sends: tuple[str, ...]
     never_sends: tuple[str, ...]
 

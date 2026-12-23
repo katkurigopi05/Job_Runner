@@ -11,6 +11,9 @@ import { ErrorPanel } from "@/components/error-panel";
 import { QueueApplicationButton } from "@/components/queue-application-button";
 import { RefreshButton } from "@/components/refresh-button";
 import { FilterBar } from "./filter-bar";
+import { matchFeedQuery } from "./filter-query";
+import { leadAge } from "./lead-age";
+import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
@@ -59,30 +62,6 @@ function verdict(rank: number, total: number) {
   return { label: "Further down", tone: "text-ink-faint" };
 }
 
-const FILTER_KEYS = [
-  "keywords",
-  "role",
-  "locations",
-  "remote",
-  "min_seniority",
-  "max_seniority",
-  "posted_within_days",
-  "min_salary",
-  "salary_currency",
-  "salary_period",
-  "include_unknown_salary",
-  "salary_unstated_period_as_year",
-  "wanted_skills",
-  "lacking_skills",
-  "include_unknown_skills",
-  "max_education",
-  "include_unknown_education",
-  "sponsorship",
-  "include_unknown_sponsorship",
-  "exclude_citizenship_restricted",
-  "rank",
-] as const;
-
 export default async function MatchesPage({
   searchParams,
 }: {
@@ -96,13 +75,11 @@ export default async function MatchesPage({
   // beside the filter bar rather than replacing the page, so it can be fixed
   // where it was typed.
   let filterError: string | null = null;
+  const showingLeads = params.leads === "true";
+  let leadCount = 0;
   try {
-    const query = new URLSearchParams({ include_applied: "false" });
-    for (const key of FILTER_KEYS) {
-      const value = params[key];
-      if (typeof value === "string" && value) query.set(key, value);
-    }
-    const [feed, profileList, saved] = await Promise.all([
+    const query = matchFeedQuery(params);
+    const [feed, profileList, saved, summary] = await Promise.all([
       api.matchesFiltered(query).catch((error: unknown) => {
         if (error instanceof ApiError && error.code === "invalid_request") {
           filterError = error.message;
@@ -112,10 +89,12 @@ export default async function MatchesPage({
       }),
       api.profiles(),
       api.searchPreference("default").catch(() => null),
+      api.matchSummary(),
     ]);
     matches = feed;
     profiles = profileList;
     savedFilters = saved?.filters ?? null;
+    leadCount = summary.leads;
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
     throw error;
@@ -156,13 +135,19 @@ export default async function MatchesPage({
         <FilterBar resultCount={matches.length} savedFilters={savedFilters} />
       </Suspense>
 
+      <LeadsSwitch params={params} showing={showingLeads} count={leadCount} />
+
       {filterError ? (
         <p role="alert" className="rounded-[var(--radius)] border border-stop/40 bg-stop-soft px-4 py-3 text-sm text-stop">
           {filterError}
         </p>
       ) : null}
 
-      {matches.length === 0 ? (
+      {matches.length === 0 && showingLeads ? (
+        <p className="rounded-[var(--radius-lg)] border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-soft">
+          No unchecked leads match these filters.
+        </p>
+      ) : matches.length === 0 ? (
         <div className="rounded-[var(--radius-lg)] border border-dashed border-rule px-6 py-16 text-center">
           <p className="text-sm text-ink-faint">nothing scored yet</p>
           <p className="mx-auto mt-3 max-w-prose text-sm text-ink-soft">
@@ -200,6 +185,7 @@ export default async function MatchesPage({
                         {match.ats_type ?? "unknown ats"}
                       </span>
                       {match.closed ? " · closed" : ""}
+                      {match.is_lead ? ` · ${leadAge(match, new Date())}` : ""}
                       {/* A failed fetch closes nothing, so this stays open for
                           as long as its board is down. */}
                       {match.board_unanswered ? (
@@ -215,7 +201,7 @@ export default async function MatchesPage({
                       {/* How long we took to notice. The board not saying is
                           different from us being instant, so it reads
                           differently. */}
-                      {match.lag_hours !== null ? (
+                      {match.is_lead ? null : match.lag_hours !== null ? (
                         <span
                           className={match.lag_hours <= 24 ? "text-go" : ""}
                         >
@@ -230,6 +216,11 @@ export default async function MatchesPage({
                         " · no posting date"
                       )}
                     </p>
+                    {match.is_lead ? (
+                      <p className="mt-1.5 text-xs text-ink">
+                        From the career-ops Map, not checked with the employer
+                      </p>
+                    ) : null}
                     <KeywordHits hits={match.keyword_hits} />
                   </div>
                   <div className="shrink-0 text-right">
@@ -462,11 +453,13 @@ export default async function MatchesPage({
 
                 {/* Actions, set apart from the reasoning above them. */}
                 <div className="mt-6 flex flex-wrap items-center gap-5 border-t border-rule-soft pt-4">
-                  <QueueApplicationButton
-                    postingUrl={match.url}
-                    profileId={match.profile_id}
-                    ats={match.ats_type}
-                  />
+                  {match.ats_type !== "dice" && !match.is_lead && (
+                    <QueueApplicationButton
+                      postingUrl={match.url}
+                      profileId={match.profile_id}
+                      ats={match.ats_type}
+                    />
+                  )}
                   <Link
                     href={`/postings/${match.posting_id}`}
                     className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"
@@ -478,7 +471,7 @@ export default async function MatchesPage({
                     {...POSTING_LINK}
                     className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"
                   >
-                    Open posting ↗
+                    {match.ats_type === "dice" ? "Complete application externally ↗" : "Open posting ↗"}
                   </a>
                   <Link
                     href="/review"

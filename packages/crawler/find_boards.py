@@ -61,9 +61,10 @@ from urllib.parse import urljoin, urlparse
 import structlog
 
 from packages.ats.registry import detect_ats
+from packages.crawler import handoff
 from packages.crawler.discover import slug_from_ats_url
 from packages.crawler.extract import ExtractedPosting, extractor_for
-from packages.crawler.fetch import Blocked, PoliteFetcher
+from packages.crawler.fetch import Blocked, PoliteFetcher, fetch_log_host
 from packages.crawler.job_systems import network_board, other_job_system
 from packages.crawler.jsonld import job_postings
 from packages.crawler.resolve import find_embedded
@@ -276,6 +277,10 @@ async def _probe(
         from packages.crawler.icims import probe as icims_probe
 
         return await icims_probe(fetcher, slug)
+    if vendor == "phenom":
+        from packages.crawler.phenom import probe as phenom_probe
+
+        return await phenom_probe(fetcher, slug)
     if vendor == "oracle":
         from packages.crawler.oracle import probe
 
@@ -360,8 +365,14 @@ async def fetch_board(
     if extractor is None:
         return None, "", None
 
-    url = extractor.board_url(slug)
+    from packages.crawler.html_board import HtmlBoardExtractor
+
+    url = ""
     try:
+        url = extractor.board_url(slug)
+        if isinstance(extractor, HtmlBoardExtractor):
+            pages = await extractor.collect(fetcher, slug)
+            return pages.postings, url, None
         response = await fetcher.fetch(url)
     except Blocked as exc:
         return None, url, str(exc)
@@ -379,6 +390,8 @@ async def fetch_board(
     except Exception:  # noqa: BLE001 - a body we cannot parse is not a board
         return None, url, None
 
+    if postings:
+        handoff.keep(url, response)
     return postings, url, None
 
 
@@ -435,7 +448,15 @@ def board_root(url: str) -> tuple[str, str] | None:
     """`(vendor, slug)` when the URL is a board's front page."""
     # Read-only board recognition is deliberately independent of ATS form
     # detection: no Workday URL becomes supported by the apply path.
-    from packages.crawler import breezy, oracle, rippling
+    from packages.crawler import (
+        breezy,
+        jazzhr,
+        jobvite,
+        oracle,
+        paylocity,
+        rippling,
+        teamtailor,
+    )
     from packages.crawler.workday import slug_for
 
     workday_slug = slug_for(url)
@@ -446,7 +467,11 @@ def board_root(url: str) -> tuple[str, str] | None:
     for vendor, read in (
         ("breezy", breezy.slug_for),
         ("rippling", rippling.slug_for),
+        ("paylocity", paylocity.slug_for),
         ("oracle", oracle.slug_for),
+        ("jazzhr", jazzhr.slug_for),
+        ("jobvite", jobvite.slug_for),
+        ("teamtailor", teamtailor.slug_for),
     ):
         slug = read(url)
         if slug:
@@ -641,7 +666,9 @@ class SiteReading:
         return "no_website"
 
 
-async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
+async def from_url(
+    url: str, fetcher: PoliteFetcher, *, follow_guessed_paths: bool = True
+) -> SiteReading:
     """`(vendor, slug)` for a URL the owner supplied, or why there is none.
 
     Two shapes arrive in a company list, and they need different handling.
@@ -659,30 +686,26 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
     might be `acmecorp`, `acme-inc`, or `getacme` on Greenhouse, and only the
     page knows which.
     """
-    root = board_root(url)
-    if root:
-        return SiteReading(board=root)
-
-    # A link to one specific posting also names the board.
-    if detect_ats(url):
-        slug = slug_from_ats_url(url)
-        vendor = detect_ats(url)
-        if slug and vendor and SLUG_RE.match(slug):
-            return SiteReading(board=(vendor, slug))
+    if board := board_named_by(url):
+        return SiteReading(board=board)
 
     try:
         response = await fetcher.fetch(url)
     except Blocked as exc:
-        log.info("careers_page_blocked", url=url, reason=str(exc))
+        log.info("careers_page_blocked", host=fetch_log_host(url))
         return SiteReading(blocked=str(exc))
     except Exception as exc:  # noqa: BLE001 - a careers page is a hint, not a dependency
-        log.debug("careers_page_failed", url=url, error=type(exc).__name__)
+        log.debug("careers_page_failed", host=fetch_log_host(url), reason=type(exc).__name__)
         return SiteReading(unreachable=type(exc).__name__)
 
     if not response.ok:
         return SiteReading(unreachable=f"HTTP {response.status}")
 
-    home = _read_page(response.text, response.url)
+    base = response.final_url or response.url
+    redirected_board = board_root(base)
+    if redirected_board:
+        return SiteReading(board=redirected_board, read=True, careers_page=base)
+    home = _read_page(response.text, base)
     if home.board:
         return SiteReading(board=home.board, read=True)
     named, network = home.named, home.network
@@ -698,8 +721,8 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
     # between resolving a company from evidence and falling back to guessing a
     # slug from its name. A site that links no careers page at all often has
     # one at the usual address, so those are tried, in order, until one exists.
-    links = careers_links(response.text, url)[:MAX_CAREERS_HOPS]
-    usual = not links and careers_page is None
+    links = careers_links(response.text, base)[:MAX_CAREERS_HOPS]
+    usual = follow_guessed_paths and not links and careers_page is None
     candidates = [urljoin(response.url, path) for path in COMMON_CAREERS_PATHS] if usual else links
     tried: list[str] = []
     hop_blocked: str | None = None
@@ -709,19 +732,23 @@ async def from_url(url: str, fetcher: PoliteFetcher) -> SiteReading:
         try:
             page = await fetcher.fetch(link)
         except Blocked as exc:
-            log.info("careers_page_blocked", url=link, reason=str(exc))
+            log.info("careers_page_blocked", host=fetch_log_host(link))
             # The careers page is where the board would be, so a refusal there
             # is a refusal of the answer, not a page that named nothing.
             hop_blocked = hop_blocked or str(exc)
             continue
         except Exception as exc:  # noqa: BLE001 - a careers page is a hint
-            log.debug("careers_page_failed", url=link, error=type(exc).__name__)
+            log.debug("careers_page_failed", host=fetch_log_host(link), reason=type(exc).__name__)
             continue
         if not page.ok:
             continue
-        said = _read_page(page.text, url)
+        page_url = page.final_url or page.url
+        linked_board = board_root(page_url)
+        if linked_board:
+            return SiteReading(board=linked_board, read=True, careers_page=page_url)
+        said = _read_page(page.text, page_url)
         if said.board:
-            log.info("board_found_via_careers_link", company_page=url, careers_page=link)
+            log.info("board_found_via_careers_link", host=fetch_log_host(link))
             return SiteReading(board=said.board, read=True, careers_page=page.url)
         # The first careers page that exists is the company's. Its own links
         # outrank the home page's, which may be a footer to a sister company.
@@ -759,6 +786,10 @@ _ATS_URL_IN_PAGE_RE = re.compile(
         |[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com
         |[a-z0-9-]+\.breezy\.hr
         |ats\.rippling\.com
+        |recruiting\.paylocity\.com
+        |[a-z0-9-]+\.applytojob\.com
+        |jobs\.jobvite\.com
+        |[a-z0-9.-]+\.teamtailor\.com
         |[a-z0-9.-]+\.oraclecloud\.com(?::443)?
     )/[^\s"'<>\\)\]]*""",
     re.I | re.X,
@@ -848,8 +879,17 @@ def _read_page(html: str, site_url: str) -> _Page:
     may show one company's jobs and still be a portfolio.
     """
     from packages.crawler.icims import from_page
+    from packages.crawler.phenom import from_page as phenom_site
+    from packages.crawler.teamtailor import custom_board_from_page
 
+    if site := phenom_site(html, site_url):
+        # The page is the site. Its jobs' `applyUrl` names the ATS that takes
+        # applications (Cisco's names its Workday board on every job), which
+        # is where a form is, not a second board to weigh against this one.
+        return _Page(("phenom", site))
     boards = _boards_in(html)
+    if host := custom_board_from_page(html, site_url):
+        boards.append(("teamtailor", host))
     if origin := from_page(html, site_url):
         boards.append(("icims", origin))
     named = tuple(f"{vendor}/{slug}" for vendor, slug in boards)
@@ -879,6 +919,16 @@ async def resolve_one(
     """
     outcome, _ = await resolve_site(name, fetcher, url=url, vendors=vendors, guess=guess)
     return outcome
+
+
+def board_named_by(url: str) -> tuple[str, str] | None:
+    """`(vendor, slug)` when the URL alone says which board it is. Nothing is fetched."""
+    root = board_root(url)
+    if root:
+        return root
+    # A link to one specific posting also names the board.
+    vendor, slug = detect_ats(url), slug_from_ats_url(url)
+    return (vendor, slug) if vendor and slug and SLUG_RE.match(slug) else None
 
 
 async def resolve_site(
@@ -935,6 +985,8 @@ async def resolve_site(
             if blocked:
                 blocked_reason = blocked
                 reading = replace(reading, blocked=blocked)
+                if vendor in {"jazzhr", "jobvite", "teamtailor"}:
+                    return (name, f"blocked: {blocked}"), reading
             # A board named by the company's own page but listing nothing is
             # the clearest "not hiring" this tool can produce. Reported as
             # such rather than sending the name-guesser looking for a

@@ -211,9 +211,13 @@ class OracleExtractor:
             pages.bodies.append(response.text)
             if expected is None:
                 expected = total
-            if total != expected or reported_offset != offset:
+            if reported_offset != offset:
                 pages.truncated = True
                 break
+            pages.truncated = pages.truncated or total != expected
+            # A job listed mid-read pushes one onto the next page. The rest is
+            # still read, unless a page has nothing new; nothing may close.
+            known = len(seen)
             for item in jobs:
                 if item.external_id in seen:
                     pages.truncated = True
@@ -221,7 +225,7 @@ class OracleExtractor:
                     seen.add(item.external_id)
                     pages.postings.append(item)
             offset += len(jobs)
-            if pages.truncated or offset >= total or len(jobs) < PAGE_SIZE:
+            if len(seen) == known or offset >= total or len(jobs) < PAGE_SIZE:
                 pages.truncated = pages.truncated or len(seen) != total
                 return pages
         pages.truncated = True

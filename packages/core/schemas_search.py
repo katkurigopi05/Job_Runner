@@ -7,8 +7,37 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+WorkArrangement = Literal["remote", "hybrid", "onsite"]
+EmploymentType = Literal["full_time", "part_time", "contract", "internship"]
+PostingSource = Literal[
+    "ashby",
+    "breezy",
+    "dice",
+    "greenhouse",
+    "icims",
+    "jazzhr",
+    "jobvite",
+    "jsonld",
+    "lever",
+    "oracle",
+    "paylocity",
+    "phenom",
+    "rippling",
+    "teamtailor",
+    "workable",
+    "workday",
+]
+
+
+class MatchFeedFilterQuery(BaseModel):
+    work_arrangement: WorkArrangement | None = None
+    employment_type: EmploymentType | None = None
+    source: PostingSource | None = None
+
 
 #: The `/matches` query parameters a saved search may hold. Anything else is
 #: refused rather than stored, so a saved search cannot quietly carry a
@@ -16,9 +45,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 FILTER_KEYS = frozenset(
     {
         "keywords",
+        "leads",
         "role",
         "locations",
         "remote",
+        *MatchFeedFilterQuery.model_fields,
         "min_seniority",
         "max_seniority",
         "posted_within_days",
@@ -69,4 +100,4 @@ class SearchPreferenceOut(BaseModel):
     updated_at: datetime
 
 
-__all__ = ["FILTER_KEYS", "SearchPreferenceIn", "SearchPreferenceOut"]
+__all__ = ["FILTER_KEYS", "MatchFeedFilterQuery", "SearchPreferenceIn", "SearchPreferenceOut"]

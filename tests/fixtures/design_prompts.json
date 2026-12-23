@@ -1,0 +1,14 @@
+[
+  {
+    "id": "design-cache",
+    "title": "Design a cache",
+    "prompt": "Design a shared cache for a read-heavy service.",
+    "focus": ["eviction", "consistency"]
+  },
+  {
+    "id": "design-queue",
+    "title": "Design a queue",
+    "prompt": "Design a durable queue for background jobs.",
+    "focus": ["delivery", "retries"]
+  }
+]

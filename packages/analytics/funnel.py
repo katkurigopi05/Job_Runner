@@ -78,6 +78,16 @@ _ENGAGING: frozenset[str] = frozenset(
 )
 
 
+#: Five is not a statistical threshold and does not pretend to be. It is the
+#: point below which a single reply swings a rate by twenty points or more.
+MEANINGFUL_SAMPLE = 5
+
+
+def is_enough(sample: int) -> bool:
+    """Whether a sample is large enough to read a rate from."""
+    return sample >= MEANINGFUL_SAMPLE
+
+
 @dataclass(frozen=True)
 class StageCounts:
     """How many applications sit at each stage of the funnel."""
@@ -124,13 +134,8 @@ class ScoreBucket:
 
     @property
     def is_meaningful(self) -> bool:
-        """Whether this bucket holds enough applications to read a rate from.
-
-        Five is not a statistical threshold and does not pretend to be. It is
-        the point below which a single reply swings the rate by twenty points
-        or more, which is the failure this flag exists to mark.
-        """
-        return self.submitted >= 5
+        """Whether this bucket holds enough applications to read a rate from."""
+        return is_enough(self.submitted)
 
 
 @dataclass

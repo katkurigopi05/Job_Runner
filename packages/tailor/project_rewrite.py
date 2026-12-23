@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 
 from packages.core.models import Project
 from packages.llm.provider import LLMProvider
 from packages.tailor.evidence import repository_technologies_text
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.keywords import analyze
-from packages.tailor.rewrite import tailor_bullet, vet
+from packages.tailor.rewrite import refusal, tailor_bullet
+from packages.tailor.targeted import run_rewrites
 
 
 @dataclass(frozen=True)
@@ -37,8 +40,7 @@ def validate_description(project: Project, original: str, tailored: str) -> str 
         return None
     if not original.strip():
         return "A project without a source description cannot have a generated description."
-    accepted, reason, _ = vet(original, tailored, corpus_for(project))
-    return None if accepted else reason or "Unsupported project description."
+    return refusal(original, tailored, corpus_for(project))
 
 
 def with_description(project: Project, description: str) -> Project:
@@ -89,3 +91,20 @@ async def rewrite_project(
         else "kept"
     )
     return ProjectRewrite(project.id, original, result.tailored, status, result.rejected_reason)
+
+
+async def rewrite_projects(
+    provider: LLMProvider, projects: Sequence[Project], job_description: str
+) -> tuple[list[ProjectRewrite], int]:
+    """Every project's description in order, and how many a model was asked about."""
+    rows: dict[int, ProjectRewrite] = {}
+    pending = {}
+    for index, project in enumerate(projects):
+        if sends_to_model(project):
+            pending[index] = partial(rewrite_project, provider, project, job_description)
+        else:
+            rows[index] = await rewrite_project(provider, project, job_description)
+
+    rows.update(zip(pending, await run_rewrites(provider, list(pending.values())), strict=True))
+    # tailor_bullet makes one provider attempt per eligible project, including failures.
+    return [rows[index] for index in range(len(projects))], len(pending)

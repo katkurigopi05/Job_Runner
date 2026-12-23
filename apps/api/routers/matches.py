@@ -14,8 +14,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import defer
@@ -39,6 +40,8 @@ from packages.core.schemas import (
     MatchSummaryOut,
     ProjectCoverageOut,
 )
+from packages.core.schemas_search import MatchFeedFilterQuery
+from packages.crawler.leads import is_lead, is_unread
 from packages.matching import project_coverage
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.keywords import find as find_keyword
@@ -157,9 +160,14 @@ MIN_DECISIONS_TO_SUGGEST = 10
 @router.get("", response_model=list[MatchOut])
 async def list_matches(
     session: SessionDep,
+    feed_filters: Annotated[MatchFeedFilterQuery, Depends()],
     profile_id: uuid.UUID | None = None,
+    #: One posting's score. The other filters still apply to it.
+    posting_id: uuid.UUID | None = None,
     min_score: float = Query(default=0.0, ge=0.0, le=1.0),
     include_applied: bool = True,
+    #: Only the career-ops Map's unchecked leads, which are otherwise left out.
+    leads: bool = False,
     #: The swipe feed's filter: only what the owner has not ruled on yet.
     undecided_only: bool = False,
     limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
@@ -221,6 +229,9 @@ async def list_matches(
         role=_one_of(role, ROLE_FILTERS, "role") if role else None,
         locations=tuple(loc.strip() for loc in locations.split(",") if loc.strip()),
         remote=remote,
+        work_arrangement=feed_filters.work_arrangement,
+        employment_type=feed_filters.employment_type,
+        source=feed_filters.source,
         min_seniority=min_seniority,
         max_seniority=max_seniority,
         posted_within_days=posted_within_days,
@@ -259,81 +270,21 @@ async def list_matches(
                 f"unknown seniority {level!r}; expected one of {', '.join(SENIORITY_ORDER)}",
             )
 
-    # Filters are applied in Python rather than SQL because seniority and
-    # remoteness are read out of text, not stored as columns. The limit is
-    # applied after filtering so a narrow search still returns a full page.
-    stmt = (
-        select(Match, Posting)
-        .join(Posting, Posting.id == Match.posting_id)
-        # The embedding is 384 floats per posting and this handler never reads
-        # one — `MatchOut` has no field for it and `filter_matches` works off
-        # title, location and description text. Left loaded, every request
-        # pulled the entire corpus's vectors out of Postgres to discard them,
-        # because the rows below are fetched unbounded (see the comment on
-        # `kept`) and so the cost scaled with the whole match table rather
-        # than with the page.
-        #
-        # `description_raw` stays loaded on purpose: the seniority and
-        # clearance filters read it.
-        .options(defer(Posting.description_embedding))
-        .where(Match.score >= min_score)
-        .order_by(Match.score.desc())
-    )
-    if profile_id is not None:
-        stmt = stmt.where(Match.profile_id == profile_id)
-    if undecided_only:
-        stmt = stmt.where(Match.decision.is_(None))
-
-    rows = (await session.execute(stmt)).all()
-
-    applied_urls = set(
-        (await session.scalars(select(Application.url))).all() if not include_applied else []
-    )
-
-    def _filter() -> list[tuple[Match, Posting]]:
-        # Ordering happens before the limit, not during it. The SQL is ordered
-        # by score, so truncating inside the loop would take the top `limit` by
-        # score and only then sort those — a Bay Area posting at rank 51 would
-        # never be seen, which is the opposite of what "California first" is for.
-        selected = [
-            (match, posting)
-            for match, posting in rows
-            if (include_applied or posting.url not in applied_urls)
-            and filter_matches(posting, filters).kept
-        ]
-        if filters.us_only:
-            selected.sort(
-                key=lambda row: (locality_rank(locality_of(row[1].location)), -row[0].score)
-            )
-        return selected
-
-    # Off the event loop, because this is the one genuinely CPU-bound step in
-    # the API. Seniority and remoteness are read out of posting *text*, so the
-    # filter cannot run in SQL, and it therefore scans every candidate row:
-    # measured at 2.5s over 4050 matches carrying 27MB of description between
-    # them, against 0.4s for the query that fetched them.
-    #
-    # Left inline, those 2.5s block the whole single-process API — not just this
-    # request. Every other page, and the dashboard's own health poll, queued
-    # behind it, which is why concurrent loads of /matches took 15-19s while the
-    # endpoint alone took 2.9s. Moving it to a worker thread does not make it
-    # faster; it stops one slow endpoint from freezing the rest of the app.
-    #
-    # Safe in a thread only because every attribute it touches is already
-    # loaded: title, location, description_raw and url all came back with the
-    # query above. `description_embedding` is deferred and must stay untouched —
-    # reading it here would emit a lazy load from a thread that has no session.
-    kept = await run_in_threadpool(_filter)
     if rank not in ("base", "personalized"):
         raise ApiError(ErrorCode.INVALID_REQUEST, "rank must be base or personalized")
-    kept, sources = await _collapse_groups(
-        session,
-        kept,
-        profile_id=profile_id,
-        applied_urls=None if include_applied else applied_urls,
-        undecided_only=undecided_only,
-    )
 
+    kept, sources = await _match_candidates(
+        session,
+        filters,
+        profile_id=profile_id,
+        posting_id=posting_id,
+        min_score=min_score,
+        include_applied=include_applied,
+        undecided_only=undecided_only,
+        leads=leads,
+        # Personalized adjustments can promote a match from outside the base page.
+        page_size=limit if rank == "base" else None,
+    )
     personal = await _personalize(session, kept, profile_id)
     if rank == "personalized" and personal:
         kept.sort(
@@ -390,6 +341,7 @@ async def list_matches(
                 published_at=posting.published_at,
                 lag_hours=_lag_hours(posting),
                 closed=posting.closed_at is not None,
+                is_lead=leads,
                 board_unanswered=posting.company_id in unanswered,
                 board_last_answered_at=(
                     unanswered.get(posting.company_id) if posting.company_id else None
@@ -456,6 +408,93 @@ async def _boards_unanswered(
         )
     )
     return {company_id: last_success for company_id, last_success in rows.all()}
+
+
+async def _match_candidates(
+    session: SessionDep,
+    filters: SearchFilters,
+    *,
+    profile_id: uuid.UUID | None,
+    posting_id: uuid.UUID | None = None,
+    min_score: float,
+    include_applied: bool,
+    undecided_only: bool,
+    leads: bool,
+    page_size: int | None,
+) -> tuple[list[tuple[Match, Posting]], dict[uuid.UUID | None, list[dict[str, object]]]]:
+    """Rank lightweight rows first. Read full postings only until the page is filled."""
+    conditions = [Match.score >= min_score, is_lead() if leads else ~is_unread()]
+    if profile_id is not None:
+        conditions.append(Match.profile_id == profile_id)
+    if posting_id is not None:
+        conditions.append(Match.posting_id == posting_id)
+    if undecided_only:
+        conditions.append(Match.decision.is_(None))
+    if not filters.include_closed:
+        conditions.append(Posting.closed_at.is_(None))
+
+    # Locality outranks score, so a SQL LIMIT here could lose a Bay Area job.
+    # A stable sort preserves score order within each locality.
+    ranking = (
+        select(Match.id, Posting.location)
+        .join(Posting, Posting.id == Match.posting_id)
+        .where(*conditions)
+        .order_by(Match.score.desc(), Match.id)
+    )
+    candidates = (await session.execute(ranking)).tuples().all()
+
+    def ordered_ids() -> list[uuid.UUID]:
+        rows = candidates
+        if filters.us_only:
+            rows = sorted(rows, key=lambda row: locality_rank(locality_of(row[1])))
+        return [match_id for match_id, _ in rows]
+
+    ids = await run_in_threadpool(ordered_ids)
+    applied = set() if include_applied else set(await session.scalars(select(Application.url)))
+    details = (
+        select(Match, Posting)
+        .join(Posting, Posting.id == Match.posting_id)
+        .options(defer(Posting.description_embedding))
+        .where(*conditions)
+    )
+    kept: list[tuple[Match, Posting]] = []
+    sources: dict[uuid.UUID | None, list[dict[str, object]]] = {}
+
+    def select_batch(rows: list[tuple[Match, Posting]]) -> list[tuple[Match, Posting]]:
+        return [
+            (match, posting)
+            for match, posting in rows
+            if posting.url not in applied
+            and posting.canonical_job_id not in sources
+            and filter_matches(posting, filters).kept
+        ]
+
+    offset = 0
+    batch_size = max(32, page_size or 1024)
+    while offset < len(ids):
+        batch = ids[offset : offset + batch_size]
+        rows = await session.execute(details.where(Match.id.in_(batch)))
+        by_id = {match.id: (match, posting) for match, posting in rows}
+        # IN does not preserve rank. Restore it before choosing a group's best copy.
+        ordered = [by_id[key] for key in batch if key in by_id]
+        selected = await run_in_threadpool(select_batch, ordered)
+        # This checks all copies, including those outside this batch. Remember
+        # processed groups so a later copy cannot fill a second slot.
+        unique, groups = await _collapse_groups(
+            session,
+            selected,
+            profile_id=profile_id,
+            applied_urls=None if include_applied else applied,
+            undecided_only=undecided_only,
+        )
+        sources.update(groups)
+        kept.extend(unique)
+        if page_size is not None and len(kept) >= page_size:
+            return kept[:page_size], sources
+        offset += batch_size
+        # Narrow searches should not need hundreds of database round trips.
+        batch_size = min(1024, batch_size * 2)
+    return kept, sources
 
 
 async def _personalize(
@@ -616,7 +655,12 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     reported "50 matches" against a database holding 1,853. A count has to
     come from a count.
     """
-    scoped = select(func.count()).select_from(Match)
+    scoped = (
+        select(func.count())
+        .select_from(Match)
+        .join(Posting, Posting.id == Match.posting_id)
+        .where(~is_unread())
+    )
     if profile_id is not None:
         scoped = scoped.where(Match.profile_id == profile_id)
 
@@ -624,7 +668,23 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     undecided = await session.scalar(scoped.where(Match.decision.is_(None))) or 0
     interested = await session.scalar(scoped.where(Match.decision == "interested")) or 0
 
-    return MatchSummaryOut(total=total, undecided=undecided, interested=interested)
+    settings = get_settings()
+    leads, _ = await _match_candidates(
+        session,
+        SearchFilters(
+            us_only=settings.search_us_only,
+            remote_outside_california=settings.search_remote_outside_california,
+        ),
+        profile_id=profile_id,
+        min_score=0.0,
+        include_applied=False,
+        undecided_only=False,
+        leads=True,
+        page_size=None,
+    )
+    return MatchSummaryOut(
+        total=total, undecided=undecided, interested=interested, leads=len(leads)
+    )
 
 
 DECISIONS = ("interested", "skipped")

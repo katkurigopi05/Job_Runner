@@ -13,13 +13,22 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/review", label: "Review", icon: "review" },
   { href: "/finish", label: "Finish", icon: "finish" },
   { href: "/matches", label: "Matches", icon: "matches", group: "Postings" },
+  { href: "/companies", label: "Companies", icon: "matches" },
   { href: "/swipe", label: "Rate", icon: "rate" },
   { href: "/label", label: "Grade", icon: "grade" },
   { href: "/ranking", label: "Ranking", icon: "ranking" },
   { href: "/applications", label: "Pipeline", icon: "pipeline", group: "Applications" },
   { href: "/resumes", label: "Résumés", icon: "resumes" },
   { href: "/tracker", label: "Tracker", icon: "tracker" },
-  { href: "/interview/live", label: "Interview", icon: "interview" },
+  { href: "/insights", label: "Insights", icon: "ranking" },
+  { href: "/tracker#calendar-upcoming", label: "Upcoming", icon: "history" },
+  { href: "/offers", label: "Offers", icon: "notes" },
+  { href: "/interview/live", label: "Interview", icon: "interview", group: "Interview" },
+  { href: "/interview/analytics", label: "Analytics", icon: "ranking" },
+  { href: "/interview/questions", label: "Questions", icon: "notes" },
+  { href: "/interview/coding", label: "Coding", icon: "monitor" },
+  { href: "/interview/learning", label: "Learning", icon: "compass" },
+  { href: "/interview/system-design", label: "Whiteboard", icon: "monitor" },
   { href: "/coach", label: "Coach", icon: "coach" },
   { href: "/chat", label: "Assistant", icon: "assistant", separator: true },
   { href: "/profile", label: "Profile", icon: "profile" },
@@ -83,7 +92,7 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
               {item.group ? <p className="nav-group">{item.group}</p> : null}
               {item.separator ? <div className="nav-separator" role="separator" /> : null}
               <Link href={item.href} className="nav-link" onClick={() => setMenuOpen(false)}
-                aria-current={(item.href === "/" ? pathname === "/" : item.href === "/interview/live" ? pathname.startsWith("/interview/") : pathname.startsWith(item.href)) ? "page" : undefined}>
+                aria-current={(item.href === "/" ? pathname === "/" : item.href === "/interview/live" ? pathname === "/interview/live" || pathname === "/interview/history" : pathname.startsWith(item.href)) ? "page" : undefined}>
                 <Icon name={item.icon} />{item.label}
                 {item.href === "/review" && (countsKnown || live) && waiting > 0 ? (
                   <span className="ml-auto inline-flex items-center gap-2 font-mono text-xs text-attn-text tabular-nums">

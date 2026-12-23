@@ -42,18 +42,25 @@ from packages.core.enums import SourceStatus
 from packages.core.models import Company, CompanyCrawlState
 from packages.core.queue import ClaimedTask, enqueue
 from packages.crawler import issues
-from packages.crawler.board_directory import confirms, registrable_domain
+from packages.crawler.board_directory import (
+    DIRECTORY_ONLY_VENDORS,
+    Candidate,
+    confirms,
+    registrable_domain,
+)
 from packages.crawler.board_directory import load_default as load_directory
 from packages.crawler.company_csv import is_search_url
 from packages.crawler.defer import defer_if_host_busy
 from packages.crawler.dispatch import CRAWL_COMPANY_TASK_KIND
 from packages.crawler.duplicate_boards import holder_of, identity_reason, set_aside
+from packages.crawler.extract import extractor_for
 from packages.crawler.fetch import PoliteFetcher, build_fetcher
 from packages.crawler.find_boards import (
     VENDORS,
     BoardFilter,
     Resolved,
     SiteReading,
+    board_named_by,
     fetch_board,
     resolve_site,
 )
@@ -126,11 +133,35 @@ class DirectoryResult:
     unconfirmed: tuple[str, ...] = ()
 
 
+def _directory_candidates(
+    company: Company, lead: str | None, vendors: tuple[str, ...]
+) -> list[Candidate]:
+    """The boards a public directory lists under this company's name or site."""
+    directory = load_directory()
+    if directory is None:
+        return []
+    found = directory.candidates(company.name, company.supplied_website or lead)
+    return [candidate for candidate in found if candidate.vendor in vendors]
+
+
+def _first_board_url(named: tuple[str, str] | None, candidates: list[Candidate]) -> str | None:
+    """The first address the search asks for, or None if it is the company's own site."""
+    first = named or next(((c.vendor, c.slug) for c in candidates), None)
+    extractor = extractor_for(first[0]) if first else None
+    if first is None or extractor is None:
+        return None
+    try:
+        return extractor.board_url(first[1])
+    except ValueError:
+        # A malformed id. `fetch_board` reads it as no board.
+        return None
+
+
 async def _from_directory(
     fetcher: PoliteFetcher,
     company: Company,
     lead: str | None,
-    vendors: tuple[str, ...],
+    candidates: list[Candidate],
     *,
     accept: BoardFilter | None = None,
 ) -> DirectoryResult:
@@ -142,14 +173,9 @@ async def _from_directory(
     owns — **and** `board_directory.confirms` finds a domain saying it is this
     company's. A name alone gave four namesakes in 33 on 2026-10-05.
     """
-    directory = load_directory()
-    if directory is None:
-        return DirectoryResult()
     website = company.supplied_website or lead
     unconfirmed: list[str] = []
-    for candidate in directory.candidates(company.name, website):
-        if candidate.vendor not in vendors:
-            continue
+    for candidate in candidates:
         postings, url, _blocked = await fetch_board(fetcher, candidate.vendor, candidate.slug)
         if not postings:
             continue
@@ -281,6 +307,7 @@ async def verify_board(
     via: str,
     now: datetime,
     by: str = "discovery",
+    preserve_on_conflict: bool = False,
 ) -> bool:
     """Make `outcome` the company's board and queue its first crawl. Does not commit.
 
@@ -294,7 +321,8 @@ async def verify_board(
     # the same board, and verifying both stored every posting on it twice.
     holder = await holder_of(session, outcome.ats, outcome.slug, other_than=company.id)
     if holder is not None:
-        await _occupied_board(session, company, state, holder, outcome, evidence, now)
+        if not preserve_on_conflict:
+            await _occupied_board(session, company, state, holder, outcome, evidence, now)
         return False
     try:
         # A savepoint, opened before the row is touched: opening one
@@ -308,6 +336,11 @@ async def verify_board(
             company.source_verified_at = now
             company.discovery_failure = None
             company.source_evidence = evidence
+            if preserve_on_conflict:
+                company.board_hash = None
+                company.last_polled_at = None
+                state.workday_detail_cursor = None
+                state.workday_pending_cursor = None
             # Nothing more is owed to discovery, and the board is owed a
             # first fetch now. Both written here, in the handler's
             # transaction, with the crawl task — see the module docstring
@@ -331,7 +364,8 @@ async def verify_board(
         holder = await holder_of(session, outcome.ats, outcome.slug, other_than=company.id)
         if holder is None:
             raise
-        await _occupied_board(session, company, state, holder, outcome, evidence, now)
+        if not preserve_on_conflict:
+            await _occupied_board(session, company, state, holder, outcome, evidence, now)
         return False
     await issues.resolve(session, company.id, stage="discovery", by=by, now=now)
     log.info(
@@ -421,7 +455,19 @@ async def handle_discover_company(session: AsyncSession, claimed: ClaimedTask) -
         # hosts (a 2s floor) rather than the company's own (60s), and on the
         # trial it proposed 23 of the 33 boards found. A miss costs at most
         # MAX_CANDIDATES probes and falls through to the site unchanged.
-        found = await _from_directory(fetcher, company, lead, vendors, accept=accept)
+        #
+        # Unless the link names a board itself. The directory reads the link's
+        # host as the company's website, so `job-boards.greenhouse.io/acme` had
+        # Greenhouse's own board asked for first: 2,106 of the 2,107 Greenhouse
+        # boards confirmed on 2026-12-22, half of all that night's requests. And
+        # ten companies were given a namesake's board instead of their link's.
+        named = board_named_by(lead) if lead else None
+        listed = (*vendors, *DIRECTORY_ONLY_VENDORS)
+        candidates = [] if named else _directory_candidates(company, lead, listed)
+        if first_board := _first_board_url(named, candidates):
+            # Before the first request, so nothing is asked for twice.
+            await defer_if_host_busy(session, claimed, fetcher, first_board)
+        found = await _from_directory(fetcher, company, lead, candidates, accept=accept)
         if found.resolved is not None:
             outcome = found.resolved
         else:

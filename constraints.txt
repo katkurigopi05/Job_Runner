@@ -96,6 +96,8 @@ httpx2==2.13.1
     #   mcp
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
+icalendar==7.3.3
+    # via jobrunner (pyproject.toml)
 idna==3.20
     # via
     #   anyio
@@ -232,6 +234,8 @@ pytest==9.1.1
     #   pytest-asyncio
 pytest-asyncio==1.4.0
     # via jobrunner (pyproject.toml)
+python-dateutil==4.0.0
+    # via icalendar
 python-docx==1.2.0
     # via jobrunner (pyproject.toml)
 python-dotenv==1.2.3
@@ -304,6 +308,7 @@ typing-extensions==4.16.0
     #   anyio
     #   fastapi
     #   httpx2
+    #   icalendar
     #   langchain-core
     #   langchain-protocol
     #   langsmith
@@ -328,8 +333,11 @@ typing-inspection==0.4.4
     #   mcp
     #   pydantic
     #   pydantic-settings
-tzdata==2026.6 ; sys_platform == 'win32'
-    # via psycopg
+tzdata==2026.6
+    # via
+    #   icalendar
+    #   psycopg
+    #   python-dateutil
 urllib3==2.8.0
     # via requests
 uuid-utils==0.19.0

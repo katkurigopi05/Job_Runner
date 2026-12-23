@@ -7,14 +7,20 @@ checks supports "automated testing", and "Kubernetes" is a gap nothing backs.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
 from docx import Document
 from docx.oxml.ns import qn
 
 from packages.core.models import Project
+from packages.llm import audit, quota
+from packages.llm.provider import StubProvider
 from packages.tailor.assemble import assemble_pdf
 from packages.tailor.docx_export import render_docx
 from packages.tailor.guard import SourceCorpus
@@ -306,6 +312,104 @@ async def test_targeted_studio_builds_no_model_for_a_project_it_cannot_send() ->
     )
     assert draft.projects and draft.projects[0].id == repo.id
     assert draft.calls == 0 and draft.project_rewrites == ()
+
+
+async def test_studio_counts_provider_attempts_and_keeps_project_statuses() -> None:
+    base = base_resume()
+    public = project("kafka-integration", description="Routes data through Kafka.")
+    private = project("personal-tool", is_private=True, include=True)
+    fork = project("forked-tool", is_fork=True)
+    empty = project("empty-tool", description="")
+    repos = [public, private, fork, empty]
+    model = Scripted(ADDS_A_GAP, ACCEPTED, public.description)
+
+    draft = await synthesize(
+        base,
+        build_source(base),
+        POSTING,
+        RoleTrack.SWE,
+        projects=repos,
+        selected_project_ids=[str(repo.id) for repo in repos],
+        provider=model,
+    )
+
+    assert [row.project_id for row in draft.project_rewrites] == [p.id for p in draft.projects]
+    assert {row.project_id: row.status for row in draft.project_rewrites} == {
+        public.id: "kept",
+        private.id: "private project",
+        empty.id: "no source description",
+    }
+    assert ACCEPTED in draft.resume.section("experience")
+    assert len(model.calls) == 3
+    assert [LOADER in prompt for _, prompt in model.calls] == [True, True, False]
+    assert public.description in model.calls[-1][1]
+    assert private.description not in model.calls[-1][1]
+    assert fork.description not in model.calls[-1][1]
+    assert draft.calls == len(model.calls)
+
+
+async def test_studio_runs_public_projects_together_with_the_same_audit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    base = base_resume()
+    descriptions = ["Routes freight through Kafka.", "Reads Kafka events.", "Tests Kafka jobs."]
+    repos = [
+        project(f"queue-{i}", description=description) for i, description in enumerate(descriptions)
+    ]
+
+    class Gated(StubProvider):
+        name = "kaggle"
+
+        def __init__(self, concurrency: int) -> None:
+            super().__init__({line: line for line in descriptions})
+            self.REWRITE_CONCURRENCY = concurrency
+            self.started: asyncio.Queue[str] = asyncio.Queue()
+            self.gates = {line: asyncio.Event() for line in descriptions}
+
+        async def complete(self, system, user, **kwargs) -> str:  # noqa: ANN001, ANN003
+            answer = await super().complete(system, user, **kwargs)
+            self.started.put_nowait(answer)
+            await self.gates[answer].wait()
+            return answer
+
+    async def run(concurrency: int):
+        path = tmp_path / f"audit-{concurrency}.jsonl"
+        monkeypatch.setattr(audit, "audit_path", lambda: path)
+        model = Gated(concurrency)
+        task = asyncio.create_task(
+            synthesize(
+                base,
+                build_source(base),
+                "Requirements:\nExperience with Kafka.",
+                RoleTrack.SWE,
+                projects=repos,
+                selected_project_ids=[str(repo.id) for repo in repos],
+                provider=model,
+            )
+        )
+        try:
+            async with asyncio.timeout(2):
+                if concurrency == 1:
+                    for _ in repos:
+                        model.gates[await model.started.get()].set()
+                else:
+                    started = [await model.started.get() for _ in repos]
+                    assert set(started) == set(descriptions)
+                    for line in reversed(started):
+                        model.gates[line].set()
+                draft = await task
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        rows = audit.read_trail()
+        assert draft.calls == len(model.calls) == len(rows) == quota.used_today("kaggle") == 3
+        assert all(row.left_machine and row.task == "tailor_resume" for row in rows)
+        assert quota.limit_for("kaggle", left_machine=True) is None
+        return draft.project_rewrites, sorted(row.user_sha256 for row in rows)
+
+    serial = await run(1)
+    assert await run(3) == serial
 
 
 def test_a_saved_draft_may_hold_only_backed_lines() -> None:

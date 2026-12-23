@@ -23,6 +23,7 @@ from dataclasses import replace
 import structlog
 from pydantic import BaseModel, Field
 
+from packages.core.enums import ResumeLayout
 from packages.core.models import Project
 from packages.tailor.dates import contains_date, date_only, trailing_date
 from packages.tailor.parse import ParsedResume
@@ -38,6 +39,7 @@ from packages.tailor.style import (
     fit_to_pages,
     page_count,
     resume_css,
+    unkerned_css,
     uses_face,
 )
 
@@ -153,6 +155,8 @@ class AssemblyOptions(BaseModel):
     #: off when Projects is the section that was tailored.
     replace_source_projects: bool = True
     sections: tuple[str, ...] = SECTION_ORDER
+    #: Which layout these options are, for the stored résumé to record.
+    layout: ResumeLayout = ResumeLayout.STANDARD
     #: The face and sizes. The default is the template as it has always been.
     style: ResumeStyle = Field(default_factory=ResumeStyle)
     #: Tighten the type within `style.FIT_FLOOR` when a few lines spill onto a
@@ -178,9 +182,12 @@ class AssemblyOptions(BaseModel):
     #: `projects_heading`. The academic CV turns it on (`cv.cv_options`); a
     #: résumé keeps the repositories first.
     repositories_after_source: bool = False
+    #: Repositories and the source's own Projects under one "Projects" heading,
+    #: and "|" between contact details. The ATS layout turns it on.
+    plain_structure: bool = False
 
 
-def _render_contact(resume: ParsedResume) -> str:
+def _render_contact(resume: ParsedResume, separator: str) -> str:
     contact = resume.contact
     bits: list[str] = []
     if contact.email:
@@ -194,7 +201,7 @@ def _render_contact(resume: ParsedResume) -> str:
         bits.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(link)}</a>')
 
     name = html.escape(contact.name) if contact.name else ""
-    line = " &middot; ".join(bits)
+    line = separator.join(bits)
     return f"<header>\n<h1>{name}</h1>\n<div class='contact'>{line}</div>\n</header>"
 
 
@@ -462,7 +469,7 @@ def _render_entries(
     tailored on another. `_reads_as_supporting` only changes how a name is
     set, never whether a line is a bullet.
     """
-    from packages.tailor.bullets import LineKind, classify
+    from packages.tailor.bullets import LineKind, classify, without_mark
 
     parts: list[str] = []
     pending_bullets: list[str] = []
@@ -483,7 +490,7 @@ def _render_entries(
             continue
         kind = classify(line)
         if kind is LineKind.BULLET:
-            pending_bullets.append(line)
+            pending_bullets.append(without_mark(line))
             continue
         flush()
 
@@ -526,11 +533,6 @@ def _with_date(entry_html: str, date: str) -> str:
     )
 
 
-#: Leading glyphs a source puts on a list item. Stripped where every line of a
-#: section becomes a bullet, so a line that had one does not print two.
-_ITEM_GLYPHS = "-•*‣◦–— "
-
-
 def _render_body(
     name: str,
     lines: list[str],
@@ -551,7 +553,9 @@ def _render_body(
         # `_ENTRY_SECTIONS`). With no date anywhere, each line is a whole
         # certificate, and the entry reading set some in bold as names and
         # others as bullets, depending on how each one happened to open.
-        return _render_lines([line.lstrip(_ITEM_GLYPHS) for line in lines if line.strip()])
+        from packages.tailor.bullets import without_mark
+
+        return _render_lines([without_mark(line) for line in lines if line.strip()])
     if name in _ENTRY_SECTIONS:
         return _render_entries(
             lines, listed=listed, split_location=name == "education", emphasis=emphasis
@@ -574,7 +578,7 @@ def assemble_html(
 
     from packages.tailor.technologies import inventory
 
-    parts = [_render_contact(resume)]
+    parts = [_render_contact(resume, " | " if opts.plain_structure else " &middot; ")]
     # What the résumé lists as its technologies, so a stack line under a
     # title is set as one (`_reads_as_supporting`).
     listed = inventory(resume)
@@ -599,6 +603,11 @@ def assemble_html(
             keep_source = bool(source_projects) and (
                 not rendered_projects or not opts.replace_source_projects
             )
+            if keep_source and rendered_projects and opts.plain_structure:
+                own = _render_body("projects", source_projects, listed, opts.emphasis)
+                parts.append(f"{rendered_projects.removesuffix('</section>')}{own}</section>")
+                emitted.add("projects")
+                continue
             source_first = keep_source and opts.repositories_after_source
             if rendered_projects and not source_first:
                 parts.append(rendered_projects)
@@ -666,8 +675,10 @@ def render_resume(
     body = assemble_html(resume, projects, opts)
     document = HTML(string=f"<body>{body}</body>")
 
+    unkerned = ""
+
     def render(style: ResumeStyle) -> bytes:
-        return bytes(document.write_pdf(stylesheets=[CSS(string=resume_css(style))]))
+        return bytes(document.write_pdf(stylesheets=[CSS(string=resume_css(style) + unkerned)]))
 
     style = opts.style
     first = render(style)
@@ -676,6 +687,9 @@ def render_resume(
         missing_face = FONT_FACES[style.font].label
         log.warning("resume_face_unavailable", font=str(style.font))
         style = style.model_copy(update={"font": ResumeFont.DEFAULT})
+        first = render(style)
+    unkerned = unkerned_css(first)
+    if unkerned:
         first = render(style)
 
     if opts.fit:

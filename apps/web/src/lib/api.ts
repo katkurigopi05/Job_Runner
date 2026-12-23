@@ -1,3 +1,5 @@
+import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
+
 /**
  * Shared client for the FastAPI app.
  *
@@ -462,6 +464,16 @@ export interface InboundMessage {
 }
 
 /** A scored posting, with the breakdown that produced the score. */
+/** One thing to do this week. `href` is a page of this site. */
+export interface DigestAction {
+  kind: string;
+  sentence: string;
+  count: number;
+  why: string;
+  href: string;
+  link_label: string;
+}
+
 /** A week's activity, composed from the funnel and cadence reports. */
 export interface Digest {
   window_days: number;
@@ -474,6 +486,8 @@ export interface Digest {
   /** Named rather than left as six zeroes: a quiet week usually means the
    *  crawler stopped, not that the market did. */
   quiet_week: boolean;
+  /** At most five, soonest first. Empty when nothing needs the owner. */
+  actions: DigestAction[];
 }
 
 /** Counts, not a page — `GET /matches` caps at 200. */
@@ -481,6 +495,8 @@ export interface MatchSummary {
   total: number;
   undecided: number;
   interested: number;
+  /** Unchecked career-ops Map leads, in none of the counts above. */
+  leads: number;
 }
 
 export interface PostingSearch {
@@ -592,6 +608,8 @@ export interface Match {
   /** Hours from publication to us noticing. Null means unmeasurable, not zero. */
   lag_hours: number | null;
   closed: boolean;
+  /** Known only from the career-ops Map; the API refuses to apply to it. */
+  is_lead?: boolean;
   /** Its board failed the last fetch. A failed fetch closes nothing, so the
    *  posting may have closed without this knowing. */
   board_unanswered: boolean;
@@ -952,6 +970,24 @@ export interface Project {
   resume_listed?: boolean;
 }
 
+/** A merged pull request in a repository the owner does not own. To look at only. */
+export interface Contribution {
+  repository: string;
+  url: string;
+  title: string;
+  merged_at: string;
+  files_changed: number;
+}
+
+export interface MergedContributions {
+  username: string;
+  contributions: Contribution[];
+  /** How many GitHub found; more than are listed when `complete` is false. */
+  found: number;
+  complete: boolean;
+  read_at: string;
+}
+
 /** A résumé's Projects entries, and which repository plainly is which. */
 export interface ProjectEntries {
   entries: string[];
@@ -1073,14 +1109,42 @@ export interface PostingAts {
   findings: AtsFinding[];
 }
 
+export interface CompanySummary {
+  id: string;
+  name: string;
+  domain: string | null;
+  careers_url: string | null;
+}
+
+export interface CompanyCareers extends CompanySummary {
+  correction: {
+    id: string;
+    candidate_url: string;
+    status: "pending" | "verified" | "failed";
+    error: { code: string; message: string } | null;
+  } | null;
+}
+
+export interface CompanyList {
+  items: CompanySummary[];
+  next_offset: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
   ) {
-    super(message);
+    super(typeof message === "string" && message.trim() ? message : `Request failed (HTTP ${status}).`);
   }
+}
+
+function companyPath(id: string) {
+  if (id === "status" || id === "." || id === "..") {
+    throw new ApiError(400, "invalid_company_id", "Invalid company ID.");
+  }
+  return `/companies/${encodeURIComponent(id)}`;
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1152,6 +1216,16 @@ export interface SetupStatus {
   generated_at: string;
   overall: SetupState;
   items: SetupItem[];
+}
+
+export interface SystemMetrics {
+  load_1m: number | null;
+  load_5m: number | null;
+  load_15m: number | null;
+  ram_used_mib: number | null;
+  ram_total_mib: number | null;
+  api_uptime_s: number;
+  api_peak_rss_mib: number | null;
 }
 
 export interface RegistrySyncResult {
@@ -1273,8 +1347,18 @@ export const api = {
   rescoreStatus: () => request<RescoreStatus>("/matches/rescore"),
   health: () => request<Health>("/health"),
   crawlStatus: () => request<CrawlStatus>("/crawl/status"),
+  companies: (q: string, offset: number, signal?: AbortSignal) =>
+    request<CompanyList>(`/companies?${new URLSearchParams({ q, offset: String(offset) })}`, { signal }),
+  companyCareers: async (id: string, signal?: AbortSignal) =>
+    request<CompanyCareers>(companyPath(id), { signal }),
+  submitCareersUrl: async (id: string, careers_url: string) =>
+    request<CompanyCareers>(`${companyPath(id)}/careers-url`, {
+      method: "PATCH",
+      body: JSON.stringify({ careers_url }),
+    }),
   discoveryStatus: () => request<DiscoveryStatus>("/companies/status"),
   setupStatus: () => request<SetupStatus>("/setup/status"),
+  systemMetrics: () => request<SystemMetrics>("/system/metrics", { signal: AbortSignal.timeout(7000) }),
   registrySync: (dryRun: boolean) =>
     request<RegistrySyncResult>("/setup/registry-sync", {
       method: "POST",
@@ -1323,6 +1407,9 @@ export const api = {
 
   projects: (candidateId: string) =>
     request<Project[]>(`/projects?candidate_id=${encodeURIComponent(candidateId)}`),
+  /** Read from GitHub now, and stored nowhere. */
+  mergedContributions: (username: string) =>
+    request<MergedContributions>(`/projects/contributions?username=${encodeURIComponent(username)}`),
   projectEntries: (resumeId: string) =>
     request<ProjectEntries>(`/projects/entries?resume_id=${encodeURIComponent(resumeId)}`),
   /** Curate a repository (`include`, `pinned`, or linked résumé project). */
@@ -1584,6 +1671,15 @@ export const api = {
     request<Application>(`/applications/${id}/resume/edit`, {
       method: "POST",
       body: JSON.stringify({ adopt: false, ...body }),
+    }),
+
+  resumeInsights: (id: string) =>
+    request<ResumeInsights>(`/applications/${id}/resume/insights`),
+
+  acknowledgeFinding: (id: string, versionId: string, findingId: string) =>
+    request<ResumeFinding>(`/applications/${id}/resume/insights/acknowledgments`, {
+      method: "POST",
+      body: JSON.stringify({ tailored_version_id: versionId, finding_id: findingId }),
     }),
 
   /** Send this one. Restricted server-side to the versions that were compared. */

@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date
+import math
+import time
+from collections import OrderedDict
+from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+import httpx2
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from packages.core.posting_identity import dice_detail_key
 
 DICE_MCP = "https://mcp.dice.com/mcp"
 PAGE_SIZE = 20
@@ -33,13 +42,25 @@ class DiceSearch(BaseModel):
             "jobs_per_page": PAGE_SIZE,
             "page_number": self.page,
         }
-        if self.workplace:
-            args["workplace_types"] = [self.workplace]
-        if self.employment:
-            args["employment_types"] = [self.employment]
-        return args | self.model_dump(
-            include={"location", "posted_date", "willing_to_sponsor"}, exclude_none=True
+        if self.location is not None:
+            args["location"] = self.location
+        return args
+
+    def accepts(self, job: DiceJob, *, today: date) -> bool:
+        days = {"ONE": 1, "THREE": 3, "SEVEN": 7}.get(self.posted_date or "")
+        return (
+            (self.workplace is None or job.workplace_types == [self.workplace])
+            and (self.employment is None or job.employment == self.employment)
+            and (self.willing_to_sponsor is None or job.willing_to_sponsor is True)
+            and (
+                days is None
+                or (job.posted_date is not None and 0 <= (today - job.posted_date).days <= days)
+            )
         )
+
+    @property
+    def filters_locally(self) -> bool:
+        return any((self.workplace, self.employment, self.posted_date, self.willing_to_sponsor))
 
 
 class DiceJob(BaseModel):
@@ -54,6 +75,7 @@ class DiceJob(BaseModel):
     willing_to_sponsor: bool | None
     posting_url: str
     apply_url: str | None
+    description: str | None = None
 
 
 class DiceResults(BaseModel):
@@ -63,12 +85,126 @@ class DiceResults(BaseModel):
     total: int | None
 
 
+class DicePreview(DiceResults):
+    result_set_id: UUID
+    expires_at: datetime
+
+
+class DiceSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["selection"]
+    result_set_id: UUID
+    dice_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=200)]] = Field(
+        min_length=1, max_length=PAGE_SIZE
+    )
+
+    @field_validator("dice_ids")
+    @classmethod
+    def distinct_ids(cls, ids: list[str]) -> list[str]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("Dice IDs must be distinct")
+        return ids
+
+
+class DiceImportSearch(DiceSearch):
+    page: int = Field(ge=1, strict=True)
+
+
+class DicePage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["search"]
+    search: DiceImportSearch
+
+
+DiceImportRequest = Annotated[DiceSelection | DicePage, Field(discriminator="mode")]
+Disposition = Literal["created", "already_imported", "matched_existing"]
+
+
+class DiceImportedJob(BaseModel):
+    dice_id: str
+    posting_id: UUID
+    disposition: Disposition
+
+
+class DiceImportResult(BaseModel):
+    jobs: list[DiceImportedJob]
+    created: int
+    already_imported: int
+    matched_existing: int
+
+
+class DiceResultCache:
+    def __init__(self, *, capacity: int = 128, ttl_seconds: int = 600) -> None:
+        self._capacity = capacity
+        self._ttl = ttl_seconds
+        self._sets: OrderedDict[UUID, tuple[float, dict[str, DiceJob]]] = OrderedDict()
+
+    def store(self, results: DiceResults) -> DicePreview:
+        token = uuid4()
+        now = time.monotonic()
+        while self._sets and (
+            len(self._sets) >= self._capacity or next(iter(self._sets.values()))[0] <= now
+        ):
+            self._sets.popitem(last=False)
+        self._sets[token] = (now + self._ttl, {job.id: job for job in results.jobs})
+        return DicePreview(
+            **results.model_dump(),
+            result_set_id=token,
+            expires_at=datetime.now(UTC) + timedelta(seconds=self._ttl),
+        )
+
+    def selection(self, request: DiceSelection) -> list[DiceJob]:
+        entry = self._sets.get(request.result_set_id)
+        if entry is None or entry[0] <= time.monotonic():
+            self._sets.pop(request.result_set_id, None)
+            raise LookupError("Dice result set is missing or expired")
+        rows = entry[1]
+        if any(dice_id not in rows for dice_id in request.dice_ids):
+            raise ValueError("A selected Dice ID is absent from this result set")
+        return [rows[dice_id] for dice_id in request.dice_ids]
+
+
+result_cache = DiceResultCache()
+
+
 class DiceUnavailable(Exception):
     """A failed public search, with no raw upstream content in the API error."""
 
 
+class DiceRateLimited(Exception):
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = retry_after
+
+
+class _DisplayText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self._hidden: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style"} and self._hidden is None:
+            self._hidden = tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._hidden:
+            self._hidden = None
+
+    def handle_data(self, data: str) -> None:
+        if self._hidden is None:
+            self.parts.append(data)
+
+
 def _text(value: object, limit: int = 200) -> str | None:
-    return (value.strip()[:limit] or None) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    parser = _DisplayText()
+    parser.feed(value[: limit * 2])
+    parser.close()
+    cleaned = "".join(c for c in " ".join(parser.parts) if c.isprintable() or c.isspace())
+    return " ".join(cleaned.split())[:limit] or None
 
 
 def _link(value: object, *, dice: bool = False) -> str | None:
@@ -90,9 +226,7 @@ def _link(value: object, *, dice: bool = False) -> str | None:
             return None
     except ValueError:
         return None
-    if dice and (
-        host not in {"dice.com", "www.dice.com"} or not url.path.startswith("/job-detail/")
-    ):
+    if dice and dice_detail_key(value) is None:
         return None
     return value
 
@@ -106,10 +240,21 @@ def _posted(value: object) -> date | None:
     return None
 
 
+def _employment(value: object) -> str | None:
+    if isinstance(value, str) and value in {"FULLTIME", "PARTTIME", "CONTRACTS", "THIRD_PARTY"}:
+        return value
+    return None
+
+
 def _job(row: Any) -> DiceJob | None:
     if not isinstance(row, dict):
         return None
-    ident = _text(row.get("id"))
+    raw_id = row.get("id")
+    ident = (
+        raw_id
+        if isinstance(raw_id, str) and 0 < len(raw_id) <= 200 and raw_id.isprintable()
+        else None
+    )
     title = _text(row.get("title"))
     url = _link(row.get("detailsPageUrl"), dice=True)
     if not ident or not title or not url:
@@ -125,14 +270,18 @@ def _job(row: Any) -> DiceJob | None:
         workplace_types=[
             kind
             for kind in ("Remote", "Hybrid", "On-Site")
-            if isinstance(workplace, list) and kind in workplace
+            if isinstance(workplace, list)
+            and workplace
+            and all(value in ("Remote", "Hybrid", "On-Site") for value in workplace)
+            and kind in workplace
         ],
-        employment=_text(row.get("employmentType"), 80),
+        employment=_employment(row.get("employmentType")),
         salary=_text(row.get("salary"), 120),
         posted_date=_posted(row.get("postedDate")),
         willing_to_sponsor=sponsorship if isinstance(sponsorship, bool) else None,
         posting_url=url,
         apply_url=_link(row.get("applyUrl")),
+        description=_text(row.get("description"), 60_000) or _text(row.get("summary"), 60_000),
     )
 
 
@@ -162,14 +311,59 @@ def _results(payload: Any, page: int) -> DiceResults:
     )
 
 
+_search_lock = asyncio.Lock()
+_search_after: float = 0
+_search_failures = 0
+
+
+def _retry_after(error: BaseException) -> int | None:
+    if isinstance(error, BaseExceptionGroup):
+        delays = [delay for item in error.exceptions if (delay := _retry_after(item)) is not None]
+        return max(delays, default=None)
+    if not isinstance(error, httpx2.HTTPStatusError) or error.response.status_code != 429:
+        return None
+    value = error.response.headers.get("Retry-After", "")
+    try:
+        return max(0, int(value))
+    except ValueError:
+        try:
+            return max(
+                0, math.ceil((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
+            )
+        except (ValueError, TypeError, OverflowError):
+            return 0
+
+
 async def _call_search(arguments: dict[str, Any]) -> Any:
+    global _search_after, _search_failures
+    now = time.monotonic()
+    if _search_lock.locked() or now < _search_after:
+        raise DiceRateLimited(max(1, math.ceil(_search_after - now)))
+    async with _search_lock:
+        _search_after = now + 5
+        try:
+            result = await _mcp_search(arguments)
+        except Exception as exc:
+            _search_failures = min(_search_failures + 1, 6)
+            delay = min(300, 5 * 2 ** (_search_failures - 1))
+            retry_after = _retry_after(exc)
+            _search_after = max(_search_after, time.monotonic() + max(delay, retry_after or 0))
+            if retry_after is not None:
+                raise DiceRateLimited(max(delay, retry_after)) from None
+            raise DiceUnavailable from None
+        _search_failures = 0
+        return result
+
+
+async def _mcp_search(arguments: dict[str, Any]) -> Any:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from mcp.types import CallToolResult, TextContent
 
     async with (
         asyncio.timeout(TIMEOUT_S),
-        streamable_http_client(DICE_MCP) as (read, write, *_),
+        httpx2.AsyncClient(follow_redirects=False, trust_env=False) as client,
+        streamable_http_client(DICE_MCP, http_client=client) as (read, write, *_),
         ClientSession(read, write) as session,
     ):
         await session.initialize()
@@ -188,7 +382,14 @@ async def _call_search(arguments: dict[str, Any]) -> Any:
 
 async def search(request: DiceSearch) -> DiceResults:
     try:
-        return _results(await _call_search(request.arguments()), request.page)
+        results = _results(await _call_search(request.arguments()), request.page)
+        if request.filters_locally:
+            today = datetime.now(UTC).date()
+            results.jobs = [job for job in results.jobs if request.accepts(job, today=today)]
+            results.total = None
+        return results
+    except DiceRateLimited:
+        raise
     except Exception:
         # Transport and tool text may contain the query or arbitrary remote data.
         raise DiceUnavailable from None

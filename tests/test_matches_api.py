@@ -639,3 +639,198 @@ async def test_a_posting_with_no_years_requirement_carries_null(
     """
     rows = (await client.get("/matches", params={"profile_id": experience_feed})).json()
     assert rows[2]["experience"] is None
+
+
+async def test_posting_evidence_filters(client, worker_session, complete_candidate):
+    from packages.core.models import Company
+
+    profile_id = uuid.UUID(complete_candidate["profile_id"])
+
+    company = Company(name="Acme", ats_type="greenhouse")
+    worker_session.add(company)
+    await worker_session.flush()
+    rows = [
+        ("unknown", None, None, False),
+        ("greenhouse", "unmapped", "unmapped", None),
+        ("lever", "hybrid", "part_time", False),
+        ("ashby", "onsite", "internship", False),
+        ("ashby", "remote", "contract", True),
+        ("ashby", None, "full_time", True),
+        (None, None, None, None),
+    ]
+    for index, (source, arrangement, employment, remote) in enumerate(rows):
+        posting = Posting(
+            title=f"Posting {index}",
+            url=f"https://example.com/{index}",
+            company_id=company.id,
+            ats_type=source,
+            work_arrangement=arrangement,
+            employment_type=employment,
+            is_remote=remote,
+        )
+        worker_session.add(posting)
+        await worker_session.flush()
+        worker_session.add(
+            Match(
+                profile_id=profile_id,
+                posting_id=posting.id,
+                score=0.9 - index / 10,
+                reasons_json={},
+            )
+        )
+    await worker_session.commit()
+
+    for filters, expected in [
+        ({}, list(range(len(rows)))),
+        ({"work_arrangement": "remote"}, [4, 5]),
+        ({"work_arrangement": "hybrid"}, [2]),
+        ({"work_arrangement": "onsite"}, [3]),
+        ({"employment_type": "part_time"}, [2]),
+        ({"employment_type": "internship"}, [3]),
+        ({"employment_type": "contract"}, [4]),
+        ({"employment_type": "full_time"}, [5]),
+        ({"source": "ashby"}, [3, 4, 5]),
+        ({"source": "greenhouse"}, [1]),
+        (
+            {
+                "source": "ashby",
+                "work_arrangement": "remote",
+                "employment_type": "full_time",
+                "remote": "true",
+                "limit": 1,
+            },
+            [5],
+        ),
+        ({"source": "ashby", "work_arrangement": "remote", "remote": "false"}, []),
+    ]:
+        assert await _titles(client, str(profile_id), **filters) == [
+            f"Posting {index}" for index in expected
+        ]
+
+
+async def test_rippling_conflict_survives_feed_refresh(client, worker_session, complete_candidate):
+    import json
+
+    from sqlalchemy import select
+
+    from packages.core.models import Company
+    from packages.crawler import rippling
+    from packages.crawler.crawl import _store
+
+    title = "Software Engineer (Remote)"
+    place = {"name": "San Francisco, CA"}
+    bare = {"id": "1", "name": title, "locations": [place]}
+    boolean_only = {"id": "2", "name": "Backend Engineer (Remote)", "locations": [place]}
+
+    def listings(*items):
+        query = {"queryKey": ["board", "acme", "job-posts"], "state": {"data": {"items": items}}}
+        data = {"props": {"pageProps": {"dehydratedState": {"queries": [query]}}}}
+        rows, _, _, _ = rippling.parse_page(
+            f'<script id="__NEXT_DATA__">{json.dumps(data)}</script>', "acme"
+        )
+        return rippling.merge_rows(rows)
+
+    company = Company(name="Acme", ats_type="rippling")
+    worker_session.add(company)
+    await worker_session.flush()
+    await _store(worker_session, company, listings(bare, boolean_only), us_only=False)
+    postings = (
+        await worker_session.execute(
+            select(Posting.id, Posting.is_remote, Posting.work_arrangement)
+            .where(Posting.company_id == company.id)
+            .order_by(Posting.external_id)
+        )
+    ).all()
+    assert [(row.is_remote, row.work_arrangement) for row in postings] == [(True, None)] * 2
+    profile_id = complete_candidate["profile_id"]
+    worker_session.add_all(
+        Match(profile_id=uuid.UUID(profile_id), posting_id=row.id, score=score, reasons_json={})
+        for row, score in zip(postings, (0.9, 0.8), strict=True)
+    )
+    await worker_session.commit()
+
+    both = [title, boolean_only["name"]]
+    assert await _titles(client, profile_id, work_arrangement="remote") == both
+    conflict = listings(
+        {**bare, "locations": [{**place, "workplaceType": "ON_SITE"}]},
+        {**bare, "locations": [{**place, "workplaceType": "Remote"}]},
+    )
+    change = await _store(worker_session, company, conflict, us_only=False, partial=True)
+    await worker_session.commit()
+
+    assert await _titles(client, profile_id, work_arrangement="remote") == [boolean_only["name"]]
+    assert change.updated == [postings[0].id]
+    assert (
+        await worker_session.execute(
+            select(Posting.is_remote, Posting.work_arrangement).where(Posting.id == postings[0].id)
+        )
+    ).one() == (True, None)
+    assert await _titles(client, profile_id, work_arrangement="onsite") == []
+    assert await _titles(client, profile_id, work_arrangement="hybrid") == []
+    assert await _titles(client, profile_id, remote="true") == both
+    assert await _titles(client, profile_id) == both
+
+    await _store(worker_session, company, listings(bare), us_only=False, partial=True)
+    await worker_session.commit()
+    assert await _titles(client, profile_id, work_arrangement="remote") == [boolean_only["name"]]
+
+    change = await _store(worker_session, company, listings(bare, boolean_only), us_only=False)
+    await worker_session.commit()
+    assert change.updated == [postings[0].id]
+    assert await _titles(client, profile_id, work_arrangement="remote") == both
+
+
+async def test_my_matches_ids_agree_with_api(
+    client, worker_session, complete_candidate, monkeypatch
+):
+    from httpx import ASGITransport
+
+    from apps.api.main import app
+    from apps.mcp import server as mcp_server
+    from apps.mcp.client import JobrunnerClient
+    from tests.test_mcp import call
+
+    profile_id = complete_candidate["profile_id"]
+    for index, source in enumerate(["lever", "ashby"]):
+        posting = Posting(
+            title=f"Remote Engineer {index}",
+            url=f"https://example.com/{index}",
+            ats_type=source,
+            work_arrangement="remote",
+            employment_type="contract",
+        )
+        worker_session.add(posting)
+        await worker_session.flush()
+        worker_session.add(
+            Match(
+                profile_id=uuid.UUID(profile_id),
+                posting_id=posting.id,
+                score=0.9,
+                reasons_json={},
+            )
+        )
+    await worker_session.commit()
+    bound = JobrunnerClient(
+        base_url="http://localhost", transport=ASGITransport(app=app, client=("127.0.0.1", 1))
+    )
+    monkeypatch.setattr(mcp_server, "_client", bound)
+    options = {
+        "profile_id": profile_id,
+        "work_arrangement": "remote",
+        "employment_type": "contract",
+        "source": "ashby",
+        "limit": 5,
+    }
+    response = await client.get("/matches", params=options)
+    assert response.status_code == 200
+    payload = await call("my_matches", **options)
+    [api_row] = response.json()
+    assert [entry["id"] for entry in payload["matches"]] == [api_row["id"]]
+
+
+@pytest.mark.parametrize("key", ["work_arrangement", "employment_type", "source"])
+@pytest.mark.parametrize("value", ["", "unknown"])
+async def test_invalid_posting_evidence_filter(client, key, value):
+    response = await client.get("/matches", params={key: value})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"

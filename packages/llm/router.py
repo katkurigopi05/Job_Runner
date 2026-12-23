@@ -23,11 +23,15 @@ wrong for most of them. See `TEMPERATURES` below.
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import TypeVar
 
 import structlog
 from pydantic import BaseModel
 
+from packages.core.protected_fields import PROTECTED_FIELDS as PROTECTED_FIELDS
+from packages.core.protected_fields import is_protected as is_protected
 from packages.llm.provider import (
     DEFAULT_TEMPERATURE,
     LLMError,
@@ -42,21 +46,7 @@ log = structlog.get_logger(__name__)
 
 #: Matches `LLMProvider.complete_json`'s schema parameter.
 T = TypeVar("T", bound=BaseModel)
-
-#: Fields whose answers are copied from the profile, never generated. §2.2
-#: names work authorization and employment history; salary sits alongside them
-#: in packages/ats/answers.py::VERBATIM_KEYS and is treated the same.
-PROTECTED_FIELDS = frozenset(
-    {
-        "work_auth",
-        "work_authorization",
-        "employment_history",
-        "employment",
-        "salary_expectation",
-        "sponsorship",
-        "needs_sponsorship",
-    }
-)
+A = TypeVar("A")
 
 
 class ProtectedFieldError(LLMError):
@@ -260,6 +250,14 @@ def _chosen(task: str) -> str | None:
     return None if value in ("", "auto") else value
 
 
+def _refused_before_sending(exc: Exception) -> bool:
+    """Whether the call stopped on this computer: no audit row, or no allowance left."""
+    from packages.llm.audit import AuditUnavailable
+    from packages.llm.quota import QuotaExceeded
+
+    return isinstance(exc, (AuditUnavailable, QuotaExceeded))
+
+
 class FallbackProvider:
     """A remote provider with the local model behind it.
 
@@ -281,15 +279,26 @@ class FallbackProvider:
         self.task = task
         self.name = getattr(primary, "name", "unknown")
         self.answered_by = self.name
+        #: Every provider the last call's text went to, in order. A primary
+        #: that failed after it was asked still received it.
+        self.sent_to: tuple[str, ...] = ()
+
+    async def _hand(self, name: str, asked: Awaitable[A]) -> A:
+        """Await one provider's answer, recording that the text went to it."""
+        before = self.sent_to
+        self.sent_to = (*before, name)
+        try:
+            return await asked
+        except Exception as exc:
+            if _refused_before_sending(exc):
+                self.sent_to = before
+            raise
 
     def _local(self) -> LLMProvider:
         return build_provider(LOCAL_PROVIDER)
 
     def _should_retry(self, exc: Exception) -> bool:
-        from packages.llm.audit import AuditUnavailable
-        from packages.llm.quota import QuotaExceeded
-
-        return isinstance(exc, (AuditUnavailable, QuotaExceeded, LLMError))
+        return _refused_before_sending(exc) or isinstance(exc, LLMError)
 
     def _note(self, exc: Exception, local: LLMProvider) -> None:
         log.warning(
@@ -309,29 +318,33 @@ class FallbackProvider:
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
         self.answered_by = self.name
+        self.sent_to = ()
         try:
-            return await self.primary.complete(
-                system, user, max_tokens=max_tokens, temperature=temperature
+            return await self._hand(
+                self.name,
+                self.primary.complete(system, user, max_tokens=max_tokens, temperature=temperature),
             )
         except Exception as exc:
             if not self._should_retry(exc):
                 raise
             local = self._local()
             self._note(exc, local)
-            return await local.complete(
-                system, user, max_tokens=max_tokens, temperature=temperature
+            return await self._hand(
+                self.answered_by,
+                local.complete(system, user, max_tokens=max_tokens, temperature=temperature),
             )
 
     async def complete_json(self, system: str, user: str, schema: type[T]) -> T:
         self.answered_by = self.name
+        self.sent_to = ()
         try:
-            return await self.primary.complete_json(system, user, schema)
+            return await self._hand(self.name, self.primary.complete_json(system, user, schema))
         except Exception as exc:
             if not self._should_retry(exc):
                 raise
             local = self._local()
             self._note(exc, local)
-            return await local.complete_json(system, user, schema)
+            return await self._hand(self.answered_by, local.complete_json(system, user, schema))
 
 
 def _for_task(task: str, preferred: str | None = None) -> LLMProvider:
@@ -346,16 +359,45 @@ def _for_task(task: str, preferred: str | None = None) -> LLMProvider:
     """
     selected = preferred or _chosen(task) or best_available()
     provider = build_provider(selected)
+    return FallbackProvider(provider, task) if _falls_back(selected) else provider
 
+
+def _falls_back(selected: str) -> bool:
+    """Whether the local model is asked when `selected` fails."""
     from packages.core.config import get_settings
 
-    if (
+    return (
         get_settings().llm_fallback_local
         and selected not in (LOCAL_PROVIDER, "stub", "kaggle")
         and _configured(LOCAL_PROVIDER)
-    ):
-        return FallbackProvider(provider, task)
-    return provider
+    )
+
+
+@dataclass(frozen=True)
+class TailoringRoute:
+    """Where a résumé line would go, said before it goes."""
+
+    provider: str
+    #: Named only for the local providers, whose model decides `local`.
+    model: str | None
+    #: False unless the text is known to stay on this computer.
+    local: bool
+    fallback: str | None
+
+
+def tailoring_route() -> TailoringRoute:
+    """The provider `tailor_resume` would use. Asks it nothing."""
+    from packages.llm.audit import LOCAL_PROVIDERS, stays_on_machine
+
+    selected = _chosen("tailor_resume") or best_available()
+    on_this_machine = selected in LOCAL_PROVIDERS
+    model = getattr(build_provider(selected), "model", None) if on_this_machine else None
+    return TailoringRoute(
+        provider=selected,
+        model=model,
+        local=stays_on_machine(selected, model),
+        fallback=LOCAL_PROVIDER if _falls_back(selected) else None,
+    )
 
 
 def classify_inbound_email() -> LLMProvider:
@@ -397,16 +439,3 @@ def answer_open_ended_question(field: str) -> LLMProvider:
             "(CLAUDE.md §2.2). Read it from the profile instead."
         )
     return _for_task("answer_open_ended_question")
-
-
-def is_protected(field: str) -> bool:
-    """Whether a field's answer must come from the profile rather than a model.
-
-    Matches on substrings too: an ATS names the same question
-    `question_12074270004` one day and `work_authorization_status` the next, and
-    a protected field that is only recognised by exact name is not protected.
-    """
-    normalized = field.strip().lower().replace("-", "_").replace(" ", "_")
-    if normalized in PROTECTED_FIELDS:
-        return True
-    return any(protected in normalized for protected in PROTECTED_FIELDS)

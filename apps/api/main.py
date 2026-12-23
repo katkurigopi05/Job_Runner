@@ -9,8 +9,10 @@ from apps.api.errors import register_error_handlers
 from apps.api.middleware import LocalhostOnlyMiddleware, TraceContextMiddleware
 from apps.api.routers import (
     analytics,
+    application_export,
     applications,
     audit,
+    calendar,
     candidates,
     chat,
     chat_gaps,
@@ -20,9 +22,13 @@ from apps.api.routers import (
     crawl,
     detect,
     events,
+    followups,
     inbox,
     interview,
     interview_coach,
+    interview_coding,
+    interview_coding_review,
+    interview_insights,
     interview_live,
     interview_live_audio,
     interview_live_review,
@@ -30,6 +36,7 @@ from apps.api.routers import (
     kaggle,
     labels,
     matches,
+    offers,
     postings,
     profiles,
     projects,
@@ -40,6 +47,7 @@ from apps.api.routers import (
     search_preferences,
     setup,
     submissions,
+    system,
     tracking,
 )
 from packages.core.config import get_settings
@@ -67,6 +75,8 @@ app.include_router(detect.router)
 app.include_router(candidates.router)
 app.include_router(profiles.router)
 app.include_router(applications.router)
+app.include_router(application_export.router)
+app.include_router(followups.router)
 app.include_router(projects.router)
 app.include_router(resumes.router)
 app.include_router(resume_studio.router)
@@ -74,8 +84,11 @@ app.include_router(postings.router)
 app.include_router(inbox.router)
 app.include_router(interview.router)
 app.include_router(interview_coach.router)
+app.include_router(interview_coding.router)
+app.include_router(interview_coding_review.router)
 # Before interview_live: its POST /sessions/{id}/{action} would match /review first.
 app.include_router(interview_live_review.router)
+app.include_router(interview_insights.router)
 app.include_router(interview_live.router)
 app.include_router(interview_live_audio.router)
 app.include_router(chat.router)
@@ -93,8 +106,11 @@ app.include_router(setup.router)
 app.include_router(search_preferences.router)
 app.include_router(ranking.router)
 app.include_router(tracking.router)
+app.include_router(offers.router)
+app.include_router(calendar.router)
 app.include_router(events.router)
 app.include_router(submissions.router)
+app.include_router(system.router)
 app.include_router(queue.router)
 app.include_router(company_issues.router)
 

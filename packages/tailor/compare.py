@@ -52,7 +52,7 @@ from packages.llm.router import (
     tailor_resume,
 )
 from packages.matching.embed import get_embedder
-from packages.tailor.bullets import tailorable_bullets
+from packages.tailor.bullets import tailorable_bullets, tailorable_lines
 from packages.tailor.cache import find_cached, tailoring_key
 from packages.tailor.diff import summarize
 from packages.tailor.dispatch import HEURISTIC_NOTICE, hold_to_pdf, tailor
@@ -146,8 +146,13 @@ async def tailor_with(
     content_hash: str | None,
     posting_id: uuid.UUID | None,
     mode: str = TailorMode.REWRITE.value,
+    sections: Sequence[str] | None = None,
 ) -> Candidate:
     """One side of the comparison, guard-checked and stored.
+
+    `sections` names each bullet's section, one per bullet
+    (`bullets.tailorable_lines`), so a line Experience and Projects both hold
+    is vetted against its own entry (review 181).
 
     Every failure becomes a `Candidate` carrying the reason rather than an
     exception, because one side being unavailable is a normal outcome here —
@@ -193,7 +198,11 @@ async def tailor_with(
 
     try:
         result = await tailor_bullets(
-            provider, bullets, posting_text, SourceCorpus.from_resume(parsed, linked=linked)
+            provider,
+            bullets,
+            posting_text,
+            SourceCorpus.from_resume(parsed, linked=linked),
+            sections,
         )
     except Exception as exc:  # noqa: BLE001 - see the docstring
         log.warning("compare_side_failed", provider=provider_name, error=type(exc).__name__)
@@ -207,6 +216,7 @@ async def tailor_with(
     published = await publish_tailored(
         session,
         candidate_id=resume.candidate_id,
+        source_resume_id=resume.id,
         parsed=parsed,
         result=result,
         projects=projects,
@@ -349,6 +359,7 @@ async def _targeted_side(
     published = await publish_tailored(
         session,
         candidate_id=resume.candidate_id,
+        source_resume_id=resume.id,
         parsed=parsed,
         result=tailored.result,
         projects=projects,
@@ -446,6 +457,7 @@ async def compare_tailorings(
 
     parsed = ParsedResume.model_validate(resume.parsed_json)
     section, bullets = tailorable_bullets(parsed)
+    sections = [name for name, _ in tailorable_lines(parsed)]
     if not bullets:
         raise CannotCompare("the base résumé has no experience or project bullets to rewrite")
     log.info("compare_section_chosen", section=section)
@@ -483,6 +495,7 @@ async def compare_tailorings(
                 projects=projects,
                 content_hash=posting.content_hash,
                 posting_id=posting.id,
+                sections=sections,
             )
         )
 

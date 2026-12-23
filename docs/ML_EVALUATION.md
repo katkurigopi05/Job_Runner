@@ -13,6 +13,21 @@ make bench-matching ARGS="--holdout 0.3 --seed 0 --json /tmp/run.json"
 
 ---
 
+## Where each number stands (2026-12-22)
+
+One row per thing this project measures. A row with no owner-graded labels
+says so, and a row never measured says "not measured" rather than showing a
+number.
+
+| What | Number | Date | Sample | What it may claim |
+|---|---|---|---|---|
+| Assistant, 500-question benchmark | Qwen4 35B 399/500, Qwen3.8 27B 397/500 | 2026-12-08 | 500 rule-scored questions | the two models differ on 2 questions; the misses are app-side ([results](evaluations/assistant-benchmark-500-results-2026-12-08.md)) |
+| Retrieval, Corrective vs main | 426 vs 412 of 500 (20 gained, 6 lost; McNemar p = 0.009) | 2026-12-15 | the same 500, same postings, same day | Corrective beats main on this set only; off until `CHAT_CRAG=true` (PR #426) |
+| Embeddings for search | Qwen3-Embedding-4B top-5 hits 35/56 vs bge-small 21 (natural), 10/56 vs 2 (paraphrased) | 2026-11-02 | whole index, 16,306 postings / 224,361 chunks | Qwen 4B ranks ahead, significant both ways |
+| Feed ranking (NDCG@10) | 0.978 [0.93, 1.00] for production+seniority | see below | 32 postings, one synthetic profile, **not owner-graded** | tells scorers apart on a fixture only; no claim about the owner's own taste |
+| Interview evidence retrieval | Recall@10 1.000; exact PG p50 4.9-11 ms | 2026-11-14 | synthetic seed-42 fixture | the vector backends agree on a fixture ([INTERVIEW_PREP.md](INTERVIEW_PREP.md)) |
+| Speech-to-text word error rate | **not measured** | — | needs the owner's clips | `make wer clips=<folder>` measures it; the test's `say` clip only tests the tool |
+
 ## Why this exists
 
 CLAUDE.md Gate 5 asks that "the ones you'd actually apply rank in the top 10",

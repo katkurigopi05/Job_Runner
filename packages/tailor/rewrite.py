@@ -13,16 +13,18 @@ prompts are advisory and models disregard them.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 import structlog
 from pydantic import BaseModel, Field
 
 from packages.core.config import get_settings
+from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
+from packages.matching.skill_vocab import find_skills
 from packages.tailor import facts, figures, placeholders
 from packages.tailor.guard import (
     _COMMON_WORDS,
@@ -33,8 +35,15 @@ from packages.tailor.guard import (
     normalize,
     slash_members,
 )
-from packages.tailor.keywords import TermReport, analyze, borrowed_terms
+from packages.tailor.keywords import (
+    TermReport,
+    analyze,
+    borrowed_terms,
+    scoped_terms,
+    split_terms,
+)
 from packages.tailor.recombination import find as find_recombinations
+from packages.tailor.scope import enlarges
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -266,11 +275,16 @@ def _invention_reasons(
     corpus: SourceCorpus,
     forbidden: tuple[str, ...],
     report: GuardReport,
+    *,
+    section: str | None = None,
 ) -> Iterator[str]:
     """Why the rewrite says something the source does not, in `vet`'s order.
 
     A generator, so an enforcing `vet` stops at the first reason and runs
     exactly the checks it ran before the guard could be turned off.
+
+    `section` is where `original` sits, so the entry is the bullet's own and
+    not the first line that happens to contain it (`SourceCorpus.locate`).
     """
     borrowed = borrowed_terms(original, candidate, forbidden)
     if borrowed:
@@ -297,12 +311,95 @@ def _invention_reasons(
     #
     # Same scope as the check above, for the same reason: the question is
     # whether these words stood together *in this entry*.
-    recombined = find_recombinations(candidate, corpus, scope=corpus.locate(original))
+    recombined = find_recombinations(
+        candidate, corpus, scope=corpus.locate(original, section=section)
+    )
     if recombined:
         joined = "; ".join(
             f"{r.first.normalized!r} and {r.second.normalized!r}" for r in recombined[:3]
         )
         yield f"combines {joined} — each appears in the source, never together"
+
+    # Last, so what was refused before keeps its reason. The entity check reads
+    # a lowercase "kafka" as an ordinary word, and only a posting that names it
+    # put it on `forbidden`.
+    named = " ".join([*borrowed, *(v.entity.text for v in report.violations)]).lower()
+    unbacked = [
+        term
+        for term in _unbacked_skills(original, candidate, corpus, section=section)
+        if not any(word in named for word in term.lower().split() if len(word) > 2)
+    ]
+    if unbacked:
+        yield "names " + ", ".join(repr(term) for term in unbacked) + "; this entry does not"
+
+
+#: Tools the vocabulary matches only with a capital, and that no bullet uses as
+#: a lowercase word. "go", "react", "excel" and "spark" are words, so they are
+#: left to the posting's own off-limits list.
+LOWERCASE_NAMES = frozenset(
+    [
+        "airflow",
+        "android",
+        "angular",
+        "azure",
+        "datadog",
+        "flask",
+        "git",
+        "ios",
+        "looker",
+        "scala",
+        "snowflake",
+        "vue",
+    ]
+)
+
+
+_ETL = re.compile(r"\b(?:etl|elt|extract[, ]+transform)\b", re.IGNORECASE)
+#: What an entry says when its pipeline changes the data it moves.
+_TRANSFORMS = re.compile(
+    r"\b(?:etl|elt|transform|clean(?:s|ed|ing)?\b|normali[sz]|aggregat|pars(?:e|ing)|enrich|"
+    r"de-?dup|join(?:s|ed|ing)?\b|merg|convert|reshap|featur)",
+    re.IGNORECASE,
+)
+
+
+#: "Without transforming them" shows no change.
+_NOT_CHANGED = re.compile(r"\b(?:without|not|never|no)\s{1,4}[a-z]{1,30}", re.IGNORECASE)
+
+
+def _unbacked_skills(
+    original: str, candidate: str, corpus: SourceCorpus, *, section: str | None
+) -> tuple[str, ...]:
+    """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
+    had = {skill.key for skill in find_skills(original)}
+    scope = corpus.locate(original, section=section)
+    evidence = scope.usable_evidence_text if scope else ""
+    entry = "\n".join((original, scope.text if scope else "", evidence))
+
+    def backed(name: str) -> bool:
+        if not scoped_terms(split_terms([name], corpus), corpus, scope).missing:
+            return True
+        # "CI and CD" backs "CI/CD", and "shell scripts" backs "shell scripting".
+        words = candidate.replace("/", " ")
+        return not any(borrowed_terms(entry, words, (part,)) for part in name.split("/"))
+
+    # The label as well as the spelling: "continuous integration" is backed by
+    # a line that says "cicd", which only the label's own spellings know.
+    found = [
+        (match.group(0), skill.label)
+        for skill in find_skills(candidate)
+        if skill.key not in had and (match := skill.pattern.search(candidate))
+    ]
+    lowercase = [(w, w) for w in re.findall(r"[a-z]+", candidate) if w in LOWERCASE_NAMES]
+    unbacked = (
+        name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
+    )
+    # "Data pipelines" is another name for ETL (`aliases`), which a pipeline
+    # that only copies is not.
+    etl = _ETL.search(candidate)
+    changes = _NOT_CHANGED.sub(" ", entry)
+    copied = [etl.group(0)] if etl and not _TRANSFORMS.search(changes) else []
+    return tuple(dict.fromkeys((*unbacked, *copied)))
 
 
 def vet(
@@ -312,6 +409,7 @@ def vet(
     forbidden: tuple[str, ...] = (),
     *,
     fabrication_guard: bool | None = None,
+    section: str | None = None,
 ) -> tuple[bool, str | None, GuardReport]:
     """Decide whether a rewrite may be used.
 
@@ -344,7 +442,7 @@ def vet(
     and overlap bounds still refuse: those protect what the résumé already
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
-    report = check(candidate, corpus, scope=corpus.locate(original))
+    report = check(candidate, corpus, scope=corpus.locate(original, section=section))
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -358,7 +456,9 @@ def vet(
         return False, blank, report
 
     waived: list[str] = []
-    for reason in _invention_reasons(original, candidate, corpus, forbidden, report):
+    for reason in _invention_reasons(
+        original, candidate, corpus, forbidden, report, section=section
+    ):
         if enforce:
             return False, reason, report
         waived.append(reason)
@@ -411,6 +511,14 @@ def vet(
         report.dropped_figures = loss.dropped
         return False, loss.reason, report
 
+    swapped = figures.moved(original, candidate)
+    if swapped is not None:
+        return (
+            False,
+            f"swaps {swapped[0]!r} and {swapped[1]!r} between the things the bullet counts",
+            report,
+        )
+
     stronger = claim_strength_refusal(original, candidate)
     if stronger is not None:
         if enforce:
@@ -434,26 +542,53 @@ def vet(
     return True, None, report
 
 
+def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
+    """Why `tailor_bullet` would not have given `candidate` for `original`, or None.
+
+    For a rewrite that comes back to be saved: the two checks it passed when it
+    was made, so a claim the first one cannot see is refused here as well.
+    """
+    accepted, reason, _ = vet(original, candidate, corpus)
+    if not accepted:
+        return reason or "it could not be used"
+    scope = corpus.locate(original)
+    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
+    return wider[0] if wider and guard_enforced() else None
+
+
 async def tailor_bullet(
     provider: LLMProvider,
     bullet: str,
     job_description: str,
     corpus: SourceCorpus,
     terms: TermReport | None = None,
+    *,
+    section: str | None = None,
 ) -> BulletRewrite:
-    """Rewrite one bullet, falling back to the original if it does not vet."""
+    """Rewrite one bullet, falling back to the original if it does not vet.
+
+    `section` is the section `bullet` sits in, when the caller knows it. The
+    prompt's term split and `vet` then use that section's entry, so the same
+    words in another section never lend the bullet their scope (review 170).
+    """
     enforced = guard_enforced()
+    # Held to what this bullet's own entry backs, not the whole résumé: a
+    # phrase only a project or a certification holds is still off-limits here
+    # (`scoped_terms`; with the guard off it is offered and kept unverified).
+    scope = corpus.locate(bullet, section=section)
+    own_terms = scoped_terms(terms, corpus, scope) if terms is not None else None
     try:
-        raw = await provider.complete(
-            system_prompt(enforced),
-            # `terms` is the supported/off-limits split from keywords.py —
-            # main's work. `temperature` is the per-task setting — mobile's.
-            # Both belong: one shapes what the model may say, the other how
-            # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, terms, enforced=enforced),
-            max_tokens=300,
-            temperature=temperature_for("tailor_resume"),
-        )
+        with step(Step.MODEL_CALLS):
+            raw = await provider.complete(
+                system_prompt(enforced),
+                # `terms` is the supported/off-limits split from keywords.py —
+                # main's work. `temperature` is the per-task setting — mobile's.
+                # Both belong: one shapes what the model may say, the other how
+                # much latitude it takes while saying it.
+                _user_prompt(bullet, job_description, own_terms, enforced=enforced),
+                max_tokens=300,
+                temperature=temperature_for("tailor_resume"),
+            )
     except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
         log.warning("tailor_provider_failed", error=type(exc).__name__)
         return BulletRewrite(
@@ -464,8 +599,11 @@ async def tailor_bullet(
         )
 
     candidate = _clean(raw, bullet)
-    forbidden = tuple(terms.missing) if terms else ()
-    accepted, reason, report = vet(bullet, candidate, corpus, forbidden, fabrication_guard=enforced)
+    forbidden = tuple(own_terms.missing) if own_terms is not None else ()
+    with step(Step.CHECKS):
+        accepted, reason, report = vet(
+            bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+        )
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A
@@ -497,15 +635,28 @@ async def tailor_bullet(
             entities_checked=report.checked,
         )
 
-    if report.waived:
+    # `vet` traces tools, names and figures. "Ensuring system reliability" is
+    # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
+    # with the guard on (2026-12-22). The line editor's own check reads it.
+    wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
+    if wider and enforced:
+        log.info("tailor_rejected_wider_claim", reasons=len(wider))
+        return BulletRewrite(
+            original=bullet,
+            tailored=bullet,
+            rejected_reason=wider[0],
+            entities_checked=report.checked,
+        )
+    unverified = [*report.waived, *wider]
+    if unverified:
         # A count, never the reasons: they quote the rewrite (§10).
-        log.info("tailor_unverified_kept", reasons=len(report.waived))
+        log.info("tailor_unverified_kept", reasons=len(unverified))
     return BulletRewrite(
         original=bullet,
         tailored=candidate,
         changed=True,
         entities_checked=report.checked,
-        unverified=list(report.waived),
+        unverified=unverified,
     )
 
 
@@ -514,14 +665,26 @@ async def tailor_bullets(
     bullets: list[str],
     job_description: str,
     corpus: SourceCorpus,
+    sections: Sequence[str | None] | None = None,
 ) -> TailorResult:
-    """Rewrite a list of bullets. Every output is guard-checked."""
+    """Rewrite a list of bullets. Every output is guard-checked.
+
+    `sections` names the section each bullet sits in, one per bullet, when
+    the caller knows it (`bullets.tailorable_lines`). Each bullet's prompt and
+    vet then use its own section's entry, so identical text in Experience and
+    Projects is judged by its own scope whichever comes first (review 181).
+    """
+    if sections is not None and len(sections) != len(bullets):
+        raise ValueError(
+            f"one section per bullet: {len(sections)} sections for {len(bullets)} bullets"
+        )
     # Computed once for the whole posting rather than per bullet: the split is
     # a property of the résumé and the job, not of any one line.
     terms = analyze(job_description, corpus)
+    placed = zip(bullets, sections if sections is not None else [None] * len(bullets), strict=True)
     rewrites = [
-        await tailor_bullet(provider, bullet, job_description, corpus, terms)
-        for bullet in bullets
+        await tailor_bullet(provider, bullet, job_description, corpus, terms, section=section)
+        for bullet, section in placed
         if bullet.strip()
     ]
     return TailorResult(

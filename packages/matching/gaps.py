@@ -26,6 +26,7 @@ thing that answers the question.
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -162,12 +163,23 @@ def _resume_text(resume: Resume) -> str:
     return "\n".join((resume.parsed_json or {}).get("raw_lines") or [])
 
 
-async def target_gaps(session: AsyncSession, *, limit: int = TARGET_POSTINGS) -> GapReport:
+async def target_gaps(
+    session: AsyncSession,
+    *,
+    limit: int = TARGET_POSTINGS,
+    profile_id: uuid.UUID | None = None,
+) -> GapReport:
     """The gap between the owner's base résumés and their top open matches.
 
     A posting matched under several profiles counts once, at its best score;
-    one the owner skipped is not a target.
+    one the owner skipped is not a target. `profile_id` keeps one profile's.
     """
+    targets = [
+        Posting.closed_at.is_(None),
+        or_(Match.decision.is_(None), Match.decision != "skipped"),
+    ]
+    if profile_id is not None:
+        targets = [*targets, Match.profile_id == profile_id]
     base = (
         await session.scalars(
             select(Resume).where(Resume.tailored_for_posting_id.is_(None)).order_by(Resume.version)
@@ -184,10 +196,7 @@ async def target_gaps(session: AsyncSession, *, limit: int = TARGET_POSTINGS) ->
     best = (
         select(Match.posting_id, func.max(Match.score).label("score"))
         .join(Posting, Posting.id == Match.posting_id)
-        .where(
-            Posting.closed_at.is_(None),
-            or_(Match.decision.is_(None), Match.decision != "skipped"),
-        )
+        .where(*targets)
         .group_by(Match.posting_id)
         .order_by(func.max(Match.score).desc())
         .limit(limit)
@@ -203,10 +212,7 @@ async def target_gaps(session: AsyncSession, *, limit: int = TARGET_POSTINGS) ->
     wanted = (
         select(Match.posting_id)
         .join(Posting, Posting.id == Match.posting_id)
-        .where(
-            Posting.closed_at.is_(None),
-            or_(Match.decision.is_(None), Match.decision != "skipped"),
-        )
+        .where(*targets)
         .distinct()
         .subquery()
     )

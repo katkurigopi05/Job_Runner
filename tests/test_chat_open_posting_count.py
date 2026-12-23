@@ -73,6 +73,8 @@ async def corpus(session) -> None:
         "How many jobs are there?",
         "how many open postings do we have",
         "How many roles are open right now?",
+        "how many jobs in db",
+        "how many jobs are in database?",
     ],
 )
 async def test_a_count_of_postings_that_names_nothing_gets_the_totals(db_session, question):
@@ -103,6 +105,39 @@ async def test_a_count_that_names_a_role_is_still_a_search(db_session):
 
     assert found.attempted
     assert found.totals is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["how many sde jobs in db", "how many sde jobs in database?", "show me sde jobs in db"],
+)
+async def test_where_the_jobs_are_kept_is_not_a_search_word(db_session, question):
+    await posting(db_session, "Software Engineer", description="Builds web pages.")
+    await posting(db_session, "Software Engineer", description="Tunes the db.")
+
+    named = await R.retrieve(
+        db_session, "how many sde jobs" if "how" in question else "show me sde jobs"
+    )
+    found = await R.retrieve(db_session, question)
+
+    assert found == named
+
+
+@pytest.mark.parametrize(
+    ("question", "kept"),
+    [
+        ("jobs in database", True),
+        ("how many jobs in databases", True),
+        ("how many database administrator jobs", True),
+        ("how many jobs that mention db", True),
+        ("sde jobs in db", False),
+        ("how many jobs in db?", False),
+    ],
+)
+def test_a_database_job_is_still_asked_for(question, kept):
+    asked = R._without_storage(question)
+
+    assert (asked == question) is kept
 
 
 def test_the_facts_carry_each_count_with_its_scope():

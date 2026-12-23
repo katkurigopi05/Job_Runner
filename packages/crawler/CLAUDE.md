@@ -610,6 +610,37 @@ now, waiting for re-discovery", keeping their Workday URL in "Where to apply".
 This only changes the next export; it neither re-discovers companies nor
 rebuilds the owner's existing workbook. Tests write temporary files only.
 
+## The career-ops Map as a discovery source (owner approved 2026-12-21)
+
+The first source that sends anything about the owner's search off the
+machine, so what it sends is fixed in code (`career_ops_map.py`):
+
+- **Off until `CAREER_OPS_MAP_TITLES` names titles.** Empty sends nothing
+  and discovery reads the three free feeds as before (`default_sources`).
+- **Title words, a country and a date, nothing else.** `request_body`
+  refuses any key outside `ARGUMENT_KEYS`. Every request is logged
+  (`career_ops_map_request`), and `make discover` prints the run's receipt
+  (`SourceResult.sent`). No résumé, profile or application.
+- **Through `PoliteFetcher`**, so the 5 s floor of §2.6 applies; career-ops
+  itself waits 1.1 s. At most 24 requests a run, 4 pages a search. A `429`,
+  a refusal or a pause stops the run and is the source's `failure`.
+- **A card is a lead**, stored through `crawl._store` like any aggregator
+  posting: each listed place is its own office, and the searched country is
+  never written as the posting's. No description comes with a card.
+- **A lead is kept apart until the employer is read** (`leads.py`, no column:
+  a Map id and no text). The feed leaves it out unless `leads=true`, and the
+  API refuses to apply or tailor. `verify_open` reads the job's JSON-LD from
+  the page it already fetches, best titles first, and only if any redirect
+  ended on the same job; a board that lists the job takes the row over
+  (`leads.adopt`), closes any other lead for it and keeps the newest decision.
+  The worker parks a lead before it opens the page. A closed row never clears
+  a lead, and keeps a new card out only if its own board can reopen it.
+
+Measured 2026-12-21 with the owner's 15 career-ops titles at career-ops'
+1.1 s: 28.8 s, 125 US postings from the last week passed their title filter,
+and Jobrunner held 17 of them (by employer and title). At our 5 s floor the
+same run is about 75 s.
+
 ## One discovery task per company (2026-10-19)
 
 `due_for_discovery` skips a company that already has a `discover_company`
@@ -716,6 +747,16 @@ page at once:
   longest first; the largest board decides the run's length (552 pages, a
   little over nine hours). Every Rippling company shares `ats.rippling.com`,
   so those 265 are one queue.
+- **Oracle, Phenom and Paylocity are read too** (owner, 2026-12-22). Every
+  Paylocity company shares `recruiting.paylocity.com`, so they are one queue at
+  the 5 s floor. `ats=` names the systems to read, and `feed=1` reads only what
+  passed the hard filters, which is what the owner is shown.
+- **A job page may hold its text outside the JobPosting.** In the owner's run of
+  2026-12-22, 122 Phenom, 26 Paylocity and 7 Breezy pages answered 200 with the
+  whole text and no JobPosting, or an empty one a script fills. `job_page.py`
+  reads the JobPosting first, then where that system keeps the text: Phenom's
+  `phApp.ddo`, only when its `jobId` is this posting's, and the shown job section
+  on Paylocity and Breezy. A page with neither is still refused.
 - **Not a crawl.** It reads no list, so it opens and closes nothing. A page
   that fails (a 404 for a job closed since the list) leaves that posting
   waiting; the next read of the list decides whether it closed. robots.txt
@@ -876,6 +917,46 @@ and the existing host floor. No shared-host exception was added. Forms and
 login endpoints remain unsupported. Tests/provenance: `tests/test_icims_reader.py`
 and `tests/fixtures/icims/README.md`; included in gate 5.
 
+## Phenom career sites (2026-12-21)
+
+The career-ops Map's week of the owner's titles showed 20 Cisco and 13 BAE
+Systems postings Jobrunner never saw: both run Phenom sites on their own
+hosts (`careers.cisco.com`, `jobs.baesystems.com`). `phenom.py` reads them
+the way their own search page does.
+
+- **Recognised from a page, never from a URL.** Every page on a Phenom site
+  carries `var phApp = phApp || {...}` naming its `baseUrl`, widget endpoint,
+  `refNum`, `locale`, `country` and `siteType`. `_read_page` takes the
+  `baseUrl` (`https://careers.cisco.com/global/en`) as the board, as
+  `icims.from_page` does for Jibe.
+- **The site wins over the ATS its jobs apply through.** Cisco's real page
+  names its Workday board in every job's `applyUrl`, and two boards on one
+  page used to mean neither was taken. The `applyUrl` is where a form is;
+  the page is the board. A company already verified elsewhere is not
+  re-resolved: Cisco stays on Workday until the owner changes it.
+- **Trusted only on its own host.** The settings are refused unless the
+  endpoint is the page's own `/widgets`, the base is on the page's host, and
+  `cdnUrl` is Phenom's CDN. Nothing is posted to a host the page did not
+  come from.
+- **Read:** the search page (settings, total), then `POST /widgets` for 100
+  jobs a request: Cisco's 1,330 are 14 requests. A total that moves, a
+  repeated or unreadable job, or more than `MAX_PAGES` (50) pages reads as
+  truncated, and nothing closes. The search page is not hashed: it carries
+  per-request tokens.
+- **Offices and mode:** `multi_location`, each its own office with
+  `source_remote` from `RemoteType` (Remote, Hybrid, "Onsite Only"), as
+  Oracle does.
+- **Text:** `{base}/job/{jobId}` (the bare id resolves; the title slug is
+  cosmetic) carries a schema.org JobPosting, read by `details.hydrate`,
+  five a crawl, `strict=False`.
+- **robots.txt**, both sites on 2026-12-21: `/widgets`, search results and
+  job pages allowed; `*/apply` and `*/px-widgets` refused and never read.
+  Each site is the employer's own host, so the 5 s floor applies.
+
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_phenom_reader.py`, in gate 5. Applying remains
+unsupported.
+
 ## Oracle Recruiting public reader (2026-11-18)
 
 The report names 33 Oracle Recruiting companies. An explicit HTTPS
@@ -897,6 +978,36 @@ all secondary offices survive normalization; locale is never country evidence.
 All requests go through PoliteFetcher, with no new shared-host exception.
 `tests/test_oracle_reader.py` and `tests/fixtures/oracle/README.md` contain the
 recorded public proof; the tests run in gate 5. Applying remains unsupported.
+
+## Paylocity public reader (2026-12-21)
+
+career-ops' registry names Paylocity boards, and the career-ops Map showed
+US postings on them that Jobrunner never saw. A board is
+`recruiting.paylocity.com/Recruiting/Jobs/All/<GUID>`: one page carries the
+whole list as `window.pageData.Jobs` (no paging, no description), and each
+job's page, `/Recruiting/Jobs/Details/<id>`, carries a schema.org JobPosting.
+
+- **Found from a link, never guessed.** The id is a GUID. A job link names
+  no board, so `job_systems` still names Paylocity for a careers page that
+  carries only job links; a board link is read.
+- **An id that is no one's board** redirects to `/Recruiting/Jobs/JobNotFound`
+  (200, no `pageData`). The page is refused, never read as an empty board.
+- **One host for every board**, not in `SHARED_API_HOSTS`: the 5 s floor of
+  §2.6 holds across all Paylocity boards. `robots.txt` is a 404 (allowed).
+- **Place:** the displayed `LocationName` plus the recorded country, because
+  one recorded structured city was misspelt beneath a correct display name.
+  `IsRemote` writes "Remote (...)"; a board told not to show a place gives
+  none; internal postings are left out.
+- Descriptions use `details.hydrate`, five job pages a crawl, and a bad job
+  page leaves its posting pending (`strict=False`, as Breezy).
+
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_paylocity_reader.py`, in gate 5. Applying
+remains unsupported.
+
+SmartRecruiters was looked at the same day and not built:
+`api.smartrecruiters.com/robots.txt` disallows every agent but LinkedInBot,
+and its careers pages build their lists from that API in the browser.
 
 ## Companies that match the owner's projects are crawled first (2026-11-19)
 
@@ -944,6 +1055,33 @@ never reach every tenant at once again.
   requests a minute, and 197 boards (about 1,670 pages) took 2.5 to 3.5 hours
   while Cloudflare refused 4 times in an afternoon. Each company now keeps
   §2.6's 5 s on its own counter, which is §2.6 as written.
+- **A task for a busy host gets a turn of its own and gives its worker back**
+  (`defer.defer_if_host_busy`, 2026-12-22). Turns are the host's delay apart,
+  counted per kind, so a board read never queues behind company checks (§24).
+  Sent back to one moment instead, they met again until each hit
+  `MAX_DEFERRALS` and slept in the line. Discovery asks this before its first
+  directory request too: 836 of 1,117 waiting checks asked Ashby first, and
+  280 that needed only their own site waited behind them.
+  `tests/test_busy_host_line.py`.
+- **A link that names a board is that board** (2026-12-22). The directory
+  took the link's host for the company's website, so every
+  `job-boards.greenhouse.io/...` row had Greenhouse's own board asked for
+  first: 2,106 of the 2,107 Greenhouse boards confirmed that night, half its
+  requests. Ten companies got a same-named board instead of their link's.
+  `find_boards.board_named_by` is asked before the directory, and the line
+  joined is that board's API, not the host the link opens.
+- **A turn is the first free one, not the end of the line**
+  (`defer._free_turn`). Counted from the line's length, a task that lost its
+  turn went to the back and left a hole. Nothing was due for 17 minutes with
+  2,800 checks waiting.
+- **robots.txt is read once an hour a site, not once a task**
+  (`robots._shared`). Each task's fetcher read it again, one request a check
+  that the per-host spacing never counted. Only rules that were read are
+  shared: a Mac that was offline must not refuse every site for an hour.
+- **A new board is read once** (`handoff.py`). Discovery keeps the page it
+  confirmed the board with, in this process for five minutes, and the first
+  crawl uses it. It was asked for twice, and Ashby's 2 s floor (§2.6) is what
+  bounds how many boards an hour can be read. No worker count changes that.
 - **At most `defer.zone_boards_at_once()` Workday boards are read at once**
   (`CRAWLER_ZONE_BOARDS_AT_ONCE`, 8; 2 until 2026-12-08). This is what keeps
   the 2026-11-23 burst (about 210 tenants within a second) from recurring: 8
@@ -1008,3 +1146,34 @@ postings, about 120 pages read every pass for nothing.
   board that starts posting IT roles is seen within the week.
 
 `tests/test_no_it_poll.py`.
+
+## career-ops' employer registry (2026-12-21)
+
+career-ops v2.0 ships a registry of about 60,000 employer boards
+(`employers/boards/<ats>/*.ndjson`, CC BY 4.0). `make import-career-ops
+src=<checkout>` keeps the boards on systems we read (Workday left out),
+drops the EU ones, and writes `storage/board_directories/career-ops-registry.csv`
+with its attribution beside it. Offline; 1.4 s over the real registry.
+
+One file, two readers. Discovery reads it as a third board directory, so a
+proposal still has to pass `confirms`. `register=1` adds the rest as
+`unverified` candidates through `register_candidates(create_only=True)`.
+
+What must not be undone:
+
+- **A held name is left alone, whatever its status.** Plain `register`
+  updates an unverified row of the same name: its ats, slug and
+  `source_file`. Here that would hand the owner's sheet row a same-named
+  employer's board, the Artemis case in `board_directory.confirms`.
+- **A held board is left alone too**, under any name (`held_boards`):
+  "Stripe, Inc." on greenhouse/stripe is the board our "Stripe" polls.
+- **Six hours, not the column's hour** (`POLL_INTERVAL_S`). About 6,000 of
+  the boards are on Greenhouse, over three hours a pass at the 2 s floor. A
+  board whose postings are all abroad stores nothing, so the weekly no-IT
+  interval never reaches it.
+
+Measured 2026-12-21 against the live table (read only): 18,681 kept, 770
+boards and 146 names already held, **17,478 would be created** (Greenhouse
+5,880, Ashby 3,714, Workable 3,135, Lever 1,965, Breezy 1,741, Oracle 706,
+Rippling 337). As a directory it gives 50 more of the 3,424 unresolved
+companies a board to probe (141 to 191).

@@ -1,5 +1,6 @@
-import { ApiError, api, type SetupItem, type SetupState, type SetupStatus } from "@/lib/api";
+import { ApiError, api, type SetupItem, type SetupState, type SetupStatus, type SystemMetrics } from "@/lib/api";
 import { RefreshButton } from "@/components/refresh-button";
+import { formatMemory, formatReading, formatUptime } from "@/lib/telemetry-format";
 import { RegistrySync } from "./registry-sync";
 import { StepList } from "./step-list";
 
@@ -97,10 +98,44 @@ function Unreachable({ error }: { error: ApiError }) {
   );
 }
 
+function ThisMac({ metrics }: { metrics: SystemMetrics | null }) {
+  const readings = [
+    ["load (1 / 5 / 15 min)", [
+      formatReading(metrics?.load_1m),
+      formatReading(metrics?.load_5m),
+      formatReading(metrics?.load_15m),
+    ].join(" / ")],
+    ["RAM", `${formatMemory(metrics?.ram_used_mib)} / ${formatMemory(metrics?.ram_total_mib)}`],
+    ["API uptime", formatUptime(metrics?.api_uptime_s)],
+    ["API memory peak", formatMemory(metrics?.api_peak_rss_mib)],
+  ];
+
+  return (
+    <section aria-labelledby="this-mac" className="rounded-lg border border-rule p-4">
+      <h2 id="this-mac" className="text-xl">This Mac</h2>
+      <dl className="mt-3 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+        {readings.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-ink-soft">{label}</dt>
+            <dd className="mt-1 font-medium tabular-nums text-ink">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export default async function SetupPage() {
   let status: SetupStatus;
+  let metrics: SystemMetrics | null;
   try {
-    status = await api.setupStatus();
+    [status, metrics] = await Promise.all([
+      api.setupStatus(),
+      api.systemMetrics().catch((error: unknown) => {
+        if (error instanceof ApiError) return null;
+        throw error;
+      }),
+    ]);
   } catch (error) {
     if (error instanceof ApiError) return <Unreachable error={error} />;
     throw error;
@@ -146,6 +181,8 @@ export default async function SetupPage() {
           </nav>
         ) : null}
       </header>
+
+      <ThisMac metrics={metrics} />
 
       {GROUPS.map((group) => {
         const items = status.items.filter((item) => item.group === group.key);

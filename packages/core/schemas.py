@@ -267,6 +267,21 @@ class ApplicationEventOut(BaseModel):
     at: datetime
 
 
+class ExportedFileOut(BaseModel):
+    """One file of an export. Base64, because an approved résumé can be a PDF."""
+
+    name: str
+    content_base64: str
+
+
+class ApplicationExportOut(BaseModel):
+    """The files of one application's folder, for the caller to write."""
+
+    application_id: uuid.UUID
+    include_private: bool
+    files: list[ExportedFileOut]
+
+
 # --------------------------------------------------------------------------
 # Projects
 # --------------------------------------------------------------------------
@@ -542,6 +557,14 @@ class PostingOut(BaseModel):
     published_at: datetime | None = None
     first_seen_at: datetime
     closed_at: datetime | None
+
+
+class PostingDescriptionOut(BaseModel):
+    """What the posting says, as it was crawled. None when no text was stored."""
+
+    posting_id: uuid.UUID
+    title: str | None
+    description: str | None
 
 
 class AtsFindingOut(BaseModel):
@@ -1073,6 +1096,9 @@ class MatchOut(BaseModel):
     #: A failed fetch closes nothing, so the posting stays open for as long
     #: as the board stays down. This says so; it filters and closes nothing.
     board_unanswered: bool = False
+    #: Known only from the career-ops Map: nothing here was read at the
+    #: employer, and the API refuses to apply (`packages/crawler/leads.py`).
+    is_lead: bool = False
     #: When that board last answered. None unless `board_unanswered`.
     board_last_answered_at: datetime | None = None
     title_similarity: float = 0.0
@@ -1257,6 +1283,18 @@ class CadenceOut(BaseModel):
     latency: LatencyOut = Field(default_factory=LatencyOut)
 
 
+class DigestActionOut(BaseModel):
+    """One thing for the owner to do this week. A link, never an instruction to act."""
+
+    kind: str
+    sentence: str
+    count: int
+    why: str
+    #: A page of this site, as a path.
+    href: str
+    link_label: str
+
+
 class DigestOut(BaseModel):
     """Weekly digest of activity."""
 
@@ -1270,6 +1308,8 @@ class DigestOut(BaseModel):
     #: Named rather than left as six zeroes: a quiet week usually means the
     #: crawler stopped, not that the market did.
     quiet_week: bool = False
+    #: At most five, soonest first (`packages/analytics/actions.py`).
+    actions: list[DigestActionOut] = Field(default_factory=list)
     funnel: FunnelOut = Field(default_factory=FunnelOut)
     latency: LatencyOut = Field(default_factory=LatencyOut)
 
@@ -1425,6 +1465,9 @@ class MatchSummaryOut(BaseModel):
     total: int = 0
     undecided: int = 0
     interested: int = 0
+    #: Unchecked career-ops Map leads, in none of the counts above: as many
+    #: as `GET /matches?leads=true` lists under the standing search area.
+    leads: int = 0
 
 
 class AuditEntryOut(BaseModel):

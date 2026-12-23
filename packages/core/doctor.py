@@ -43,9 +43,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import urlparse
 
 from packages.core.config import get_settings, settings_env_file
+from packages.core.settings_check import PROVIDER_KEYS
 
 #: How long any single check may take. A doctor that hangs is worse than a
 #: doctor that reports a timeout, because the owner cannot tell it apart from
@@ -113,33 +113,27 @@ class Report:
         return f"{ok}/{len(self.checks)} checks passed, {len(self.blocking)} blocking"
 
 
+#: What may be shown of a database address, and nothing else may be in it: the
+#: host is a name or an address, and the database a plain name. A mistyped
+#: password lands in the parts this refuses, such as `/db;password=…`.
+_SHOWABLE_URL_RE = re.compile(
+    r"(?P<scheme>postgresql(?:\+[a-z][a-z0-9]*)?)://"
+    r"(?P<user>[^@/?#\s]*@)?"
+    r"(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(?P<port>\d{1,5}))?"
+    r"(?P<path>/[A-Za-z0-9_-]*)?"
+    r"(?:[?#][^@]*)?"
+)
+_MAX_PORT = 65_535
+
+
 def _redacted(url: str) -> str:
-    """A connection string with the password removed.
-
-    Printed in diagnostics, which get pasted into issues and chat windows.
-
-    Every read happens inside the `try`, not just `urlparse`. The parse is lazy
-    — `.port`, `.hostname` and `.password` are properties that do the work, and
-    `.port` raises on anything that is not an integer in range. With only the
-    parse guarded, `DATABASE_URL=...@localhost:notaport/...` made this raise
-    from inside the caller's own `except` block, so `make doctor` ended in a
-    traceback instead of a report. That is the one input where it is least
-    affordable: the caller's `fix` string is "check DATABASE_URL's port", so
-    the check that exists to name a bad port was the thing a bad port broke.
-    """
-    try:
-        parsed = urlparse(url)
-        if parsed.password is None:
-            return url
-        scheme = parsed.scheme
-        host = parsed.hostname or ""
-        port = f":{parsed.port}" if parsed.port else ""
-        user = f"{parsed.username}:" if parsed.username else ""
-    except ValueError:
-        # Not "show the raw string" — the parser failed, so nothing has been
-        # redacted and the password is still in there.
+    """The scheme, host, port and database of a PostgreSQL URL, or `<unparseable>`."""
+    found = _SHOWABLE_URL_RE.fullmatch(url)
+    if found is None or int(found["port"] or 0) > _MAX_PORT:
         return "<unparseable>"
-    return f"{scheme}://{user}***@{host}{port}{parsed.path}"
+    port = f":{found['port']}" if found["port"] else ""
+    user = "***@" if found["user"] else ""
+    return f"{found['scheme']}://{user}{found['host']}{port}{found['path'] or ''}"
 
 
 async def check_database() -> Check:
@@ -732,7 +726,7 @@ async def check_ollama() -> Check:
         return Check(
             "ollama",
             Health.FAIL,
-            f"not reachable at {base} ({type(exc).__name__})",
+            f"not reachable at OLLAMA_BASE_URL ({type(exc).__name__})",
             fix="ollama serve",
             required=False,
         )
@@ -765,6 +759,15 @@ def check_llm_provider() -> Check:
             Health.FAIL,
             "LLM_PROVIDER=stub — tailoring will return canned text, not a rewrite",
             fix="set LLM_PROVIDER=ollama in .env",
+            required=False,
+        )
+    if provider.strip().lower() not in PROVIDER_KEYS:
+        # Never its value: a key pasted on the wrong line lands here.
+        return Check(
+            "llm",
+            Health.FAIL,
+            "LLM_PROVIDER names no provider Jobrunner knows",
+            fix="jobrunner settings --check",
             required=False,
         )
     return Check("llm", Health.OK, f"LLM_PROVIDER={provider}")

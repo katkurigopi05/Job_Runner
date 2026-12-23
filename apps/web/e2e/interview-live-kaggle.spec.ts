@@ -146,9 +146,12 @@ test("setup checkbox covers posting questions only, shows readiness disclosure, 
   await installSpeechStub(page);
   await page.goto("/interview/live");
 
-  await expect(page.getByText("Local engine ready", { exact: true })).toBeVisible();
+  // While it streams in, the page also holds a copy outside <main>, so a bare
+  // getByText is a strict-mode race (wave 6 run, 2026-12-22).
+  const main = page.getByRole("main");
+  await expect(main.getByText("Local engine ready", { exact: true })).toBeVisible();
   await expect(
-    page.getByText(/Answers are never sent during the interview; follow-ups stay on this machine/i),
+    main.getByText(/Answers are never sent during the interview; follow-ups stay on this machine/i),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Review remote AI disclosure" }).click();

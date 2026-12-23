@@ -189,6 +189,52 @@ def _describe(view: WorkerView) -> str:
     )
 
 
+async def search_allowance_item(session: AsyncSession, now: datetime) -> SetupItemOut:
+    """Brave's and Tavily's free monthly credits, used and remaining (CLAUDE.md §11)."""
+    from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
+
+    from packages.core import search_allowance
+
+    try:
+        counts = await search_allowance.usage(session, now=now)
+    except SQLAlchemyError as exc:
+        is_undefined_table = (
+            isinstance(exc, ProgrammingError)
+            and exc.orig is not None
+            and getattr(exc.orig, "pgcode", None) == "42P01"
+        )
+        if is_undefined_table:
+            detail = "The search_usage table does not exist yet; run `make migrate`."
+        else:
+            detail = "Could not check the search allowance."
+        return SetupItemOut(
+            key="search_allowance",
+            title="Web search allowance",
+            group="tools",
+            state="unknown",
+            detail=detail,
+            facts={},
+        )
+    facts: dict[str, str | int | float | bool | None] = {"month": counts[0].month}
+    for count in counts:
+        facts[f"{count.provider}_used"] = count.used
+        facts[f"{count.provider}_remaining"] = count.remaining
+        facts[f"{count.provider}_allowance"] = count.allowance
+    spent = [search_allowance.NAMES[c.provider] for c in counts if c.remaining == 0]
+    return SetupItemOut(
+        key="search_allowance",
+        title="Web search allowance",
+        group="tools",
+        state="attention" if spent else "ok",
+        detail=(
+            f"{' and '.join(spent)} used up this month; searches stop until the 1st (UTC)"
+            if spent
+            else "within the free monthly allowance; calls stop at it, so nothing is billed"
+        ),
+        facts=facts,
+    )
+
+
 async def registry_item(session: AsyncSession) -> SetupItemOut:
     from packages.crawler.extract import SeedFileError, load_retired, load_seed
     from packages.crawler.registry_health import SYNC_FIX, diagnose_registry
@@ -441,6 +487,7 @@ async def build_status(session: AsyncSession, *, now: datetime | None = None) ->
     if database_ok:
         items.append(await registry_item(session))
         items.append(await crawler_item(session, current))
+        items.append(await search_allowance_item(session, current))
 
     from packages.core.config import get_settings
 
@@ -453,4 +500,10 @@ async def build_status(session: AsyncSession, *, now: datetime | None = None) ->
     return SetupStatusOut(generated_at=current, overall=overall, items=items)
 
 
-__all__ = ["build_status", "crawler_item", "registry_item", "worker_item"]
+__all__ = [
+    "build_status",
+    "crawler_item",
+    "registry_item",
+    "search_allowance_item",
+    "worker_item",
+]

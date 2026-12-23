@@ -37,6 +37,7 @@ from packages.llm.kaggle import (
 )
 from packages.llm.kaggle_connection import save_connection
 from packages.llm.provider import LLMError
+from scripts.kaggle_qwen4_helper import HELPER_REVISION as QWEN4_HELPER_REVISION
 from scripts.kaggle_qwen4_helper import SERVER_SLOTS as QWEN4_SERVER_SLOTS
 
 SESSION_HOST = "kkb-production.jupyter-proxy.kaggle.net"
@@ -395,18 +396,14 @@ async def _unload_8b(
 
 
 def _current(status: KaggleStatus, model: str) -> bool:
-    """Whether a ready helper is this checkout's.
-
-    Setup used to return as soon as the model reported ready, so a helper or
-    server changed in this checkout never reached a session that already had
-    the model loaded: Qwen4 kept one slot after `--parallel 4` merged
-    (2026-12-13). Qwen4's helper reports its slot count, and a different count
-    is an older helper. Starting it again restarts llama-server when its
-    arguments changed, which drops the old helper, and the new one is installed.
-    """
+    """Whether the ready helper matches this checkout's queue and implementation."""
     if not status.agent_slots:
         return False
-    return model != kaggle.QWEN4_MODEL or status.agent_slots == QWEN4_SERVER_SLOTS
+    if model != kaggle.QWEN4_MODEL:
+        return True
+    return (
+        status.agent_slots == QWEN4_SERVER_SLOTS and status.helper_revision == QWEN4_HELPER_REVISION
+    )
 
 
 async def _prepare(
@@ -459,7 +456,7 @@ async def _start_qwen4(
     await _step(
         connection,
         kaggle_qwen4.fetch_cell(),
-        "Downloading and checking Qwen4's files (32 GB, about 6 minutes the first time)",
+        "Getting Qwen4's files (a 32 GB download only in a new session without a Kaggle input)",
         FETCH_TIMEOUT_S,
         say,
     )

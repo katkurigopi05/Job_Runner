@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment, type ReactNode } from "react";
 import Link from "next/link";
 import { flexRender, type Table } from "@tanstack/react-table";
 import type { ApplicationRow } from "@/lib/application-table";
@@ -10,11 +11,15 @@ export function ApplicationDataTable({
   label,
   search,
   onSearch,
+  renderRowAction,
+  renderExpandedRow,
 }: {
   table: Table<ApplicationRow>;
   label: string;
   search: string;
   onSearch: (value: string) => void;
+  renderRowAction?: (row: ApplicationRow) => ReactNode;
+  renderExpandedRow?: (row: ApplicationRow) => ReactNode;
 }) {
   return (
     <section aria-label={label} className="space-y-4">
@@ -76,66 +81,86 @@ export function ApplicationDataTable({
             ))}
           </thead>
           <tbody>
-            {table.getRowModel().rows.map((row) => (
-              <tr key={row.id} className="border-b border-rule">
-                {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-3 py-4 align-top">
-                    {cell.column.id === "company" ? (
-                      <>
-                        <Link
-                          href={`/applications/${row.original.id}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {row.original.role}
-                        </Link>
-                        <p className="mt-1 text-xs text-ink-faint">
-                          {row.original.company} ·{" "}
-                          {row.original.application.ats ?? "unknown ats"}
-                        </p>
-                        {label === "Tracker" && (
-                          <Link
-                            href={`/applications/${row.original.id}/interview`}
-                            className="mt-2 inline-block text-xs font-medium underline underline-offset-4"
+            {table.getRowModel().rows.map((row) => {
+              const expanded = renderExpandedRow?.(row.original);
+              return (
+                <Fragment key={row.id}>
+                  <tr className="border-b border-rule">
+                    {row.getVisibleCells().map((cell) => (
+                      <td key={cell.id} className="px-3 py-4 align-top">
+                        {cell.column.id === "company" ? (
+                          <>
+                            <Link
+                              href={`/applications/${row.original.id}`}
+                              className="underline-offset-4 hover:underline"
+                            >
+                              {row.original.role}
+                            </Link>
+                            <p className="mt-1 text-xs text-ink-faint">
+                              {row.original.company} ·{" "}
+                              {row.original.application.ats ?? "unknown ats"}
+                            </p>
+                            {label === "Tracker" || renderRowAction ? (
+                              <div className="mt-2 flex flex-wrap items-center gap-3">
+                                {label === "Tracker" && (
+                                  <Link
+                                    href={`/applications/${row.original.id}/interview`}
+                                    className="text-xs font-medium underline underline-offset-4"
+                                  >
+                                    Prepare for interview
+                                  </Link>
+                                )}
+                                {renderRowAction?.(row.original)}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : cell.column.id === "status" ? (
+                          <>
+                            <StatusPill
+                              status={row.original.application.status}
+                              reason={row.original.application.failure_reason}
+                            />
+                            {row.original.status !==
+                            row.original.application.status ? (
+                              <p className="mt-1 text-xs text-ink-soft">
+                                {row.original.status.replaceAll("_", " ")}
+                              </p>
+                            ) : null}
+                          </>
+                        ) : cell.column.id === "score" ? (
+                          row.original.score === undefined ? (
+                            "Not available"
+                          ) : (
+                            row.original.score.toFixed(3)
+                          )
+                        ) : (
+                          <time
+                            dateTime={new Date(
+                              cell.getValue<number>(),
+                            ).toISOString()}
                           >
-                            Prepare for interview
-                          </Link>
+                            {new Date(cell.getValue<number>()).toLocaleDateString(
+                              "en-US",
+                              { timeZone: "UTC" },
+                            )}
+                          </time>
                         )}
-                      </>
-                    ) : cell.column.id === "status" ? (
-                      <>
-                        <StatusPill
-                          status={row.original.application.status}
-                          reason={row.original.application.failure_reason}
-                        />
-                        {row.original.status !==
-                        row.original.application.status ? (
-                          <p className="mt-1 text-xs text-ink-soft">
-                            {row.original.status.replaceAll("_", " ")}
-                          </p>
-                        ) : null}
-                      </>
-                    ) : cell.column.id === "score" ? (
-                      row.original.score === undefined ? (
-                        "Not available"
-                      ) : (
-                        row.original.score.toFixed(3)
-                      )
-                    ) : (
-                      <time
-                        dateTime={new Date(
-                          cell.getValue<number>(),
-                        ).toISOString()}
+                      </td>
+                    ))}
+                  </tr>
+                  {expanded ? (
+                    <tr className="border-b border-rule bg-paper-high/40">
+                      <td
+                        colSpan={table.getAllColumns().length}
+                        className="px-3 py-4"
                       >
-                        {new Date(cell.getValue<number>()).toLocaleDateString(
-                          "en-US",
-                          { timeZone: "UTC" },
-                        )}
-                      </time>
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
+                        {expanded}
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })}
             {table.getRowModel().rows.length === 0 ? (
               <tr>
                 <td

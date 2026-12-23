@@ -204,6 +204,12 @@ def test_save_rejects_changed_source_and_borrowed_project_claims():
     assert validate_description(repo, ORIGINAL, TAILORED) is None
 
 
+def test_save_refuses_shared_work_as_the_owners_own(monkeypatch):
+    shared = "Helped build a receipt scanner in Python."
+    repo = make_project(description=shared)
+    assert validate_description(repo, shared, "Built a receipt scanner in Python.")
+
+
 async def test_studio_preview_save_and_docx_retain_approved_prose(
     client,
     complete_candidate,
@@ -296,14 +302,14 @@ async def test_studio_live_mcp_uses_current_description_and_declarations(
         original_init(self, token, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(GitHubClient, "__init__", patched)
-    fresh, notice = await refresh_projects([repo])
+    fresh, notice, state = await refresh_projects([repo])
     assert len(fresh) == 1 and len(requests) == 4
     assert fresh[0].description == ORIGINAL
     assert fresh[0].language == "Python"
     assert fresh[0].dependency_technologies == ["FastAPI"]
     assert SHA in fresh[0].url
     assert repo.description == "Obsolete description" and not worker_session.dirty
-    assert "1 of 1" in notice
+    assert "1 of 1" in notice and state == "checked"
 
     failed_handler, _ = handler_factory(repo={**REPO, "private": True})
 
@@ -311,8 +317,8 @@ async def test_studio_live_mcp_uses_current_description_and_declarations(
         original_init(self, token, transport=httpx.MockTransport(failed_handler))
 
     monkeypatch.setattr(GitHubClient, "__init__", failing)
-    fresh, notice = await refresh_projects([repo])
-    assert not fresh and "1 failed" in notice
+    fresh, notice, state = await refresh_projects([repo])
+    assert not fresh and "1 failed" in notice and state == "unchecked"
 
     from packages.llm.provider import LLMError
 

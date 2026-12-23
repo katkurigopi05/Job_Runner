@@ -33,14 +33,36 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   every running prompt and answer budget fits in the context together. A
   request that does not fit waits at the head of the queue, and chat still
   goes first.
-- **Setup reloads an older helper** (`kaggle_setup._current`). Setup used to
-  stop at "ready", so a session that already had Qwen4 loaded kept the
-  one-slot helper after the four-slot change merged. A Qwen4 helper whose
-  slot count differs from this checkout's is now started again. That
-  restarts llama-server with the new arguments and installs the new helper.
+- **Setup reloads an older helper** (`kaggle_setup._current`). Qwen4 health
+  reports the slot count and `helper_revision`. Setup reloads the helper if
+  either differs from this checkout or the revision is missing. Bump
+  `HELPER_REVISION` in `scripts/kaggle_qwen4_helper.py` when changing deployed
+  helper behavior. The runtime reuses llama-server when its arguments match.
+- **An answer's length has a limit per model** (`kaggle.MAX_ANSWER_TOKENS`):
+  4,096 for Qwen4, 1,024 for the others. The helper in the notebook holds the
+  same number, so raising one means raising both and bumping
+  `HELPER_REVISION`. A longer request to an older helper is refused by name
+  before it is sent. Until 2026-12-22 the limit was 1,024 everywhere, and
+  Coach (3,600) and the coding and design reviews (1,500) could never run.
+- **Qwen4 queue expiry and cancellation.** The five-minute request TTL
+  applies while waiting for admission. Running requests use the HTTP
+  timeout. Explicit cancellation shuts down the completion socket even
+  during prompt processing, and the reservation ends as the worker exits.
 - **Kernel code runs in a namespace of its own** (`kaggle_qwen4.py`,
   `qwen4_helper_cell`): the 27B helper's `MODEL` and `install` are kernel
   globals, and a second helper at top level would replace them.
+
+To avoid re-downloading 32 GB in every new Kaggle session, upload
+`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` and
+`Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` from
+`unsloth/Qwen4-35B-A3B-GGUF` (`UD-IQ4_XS/`, revision
+`252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c`) as a Kaggle Dataset or Model and
+attach it to the notebook as an input (under `/kaggle/input`). Setup searches
+`/kaggle/input` by exact filename and size, verifies each file's pinned SHA-256
+once per session (writing the marker in `/kaggle/tmp/jobrunner-qwen4`),
+symlinks it into `/kaggle/tmp/jobrunner-qwen4`, and skips the scratch-space
+check for those files; `llama.cpp` b13024 is still downloaded as usual, and any
+input file with a mismatched checksum falls back to downloading.
 
 Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
 owner's flags: 4,096 used 10.1/9.5 GB; 16,384 used 150 MiB a GPU more, left

@@ -14,6 +14,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED_SETTINGS = (
+    "max_connections",
     "shared_buffers",
     "effective_cache_size",
     "maintenance_work_mem",

@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from packages.tailor.aliases import equivalents, phrase_groups
 from packages.tailor.guard import (
     _COMMON_WORDS,
     CorpusItem,
@@ -129,6 +130,27 @@ def _segments(text: str) -> list[list[frozenset[str]]]:
     return segments
 
 
+def _with_other_names(segments: list[list[frozenset[str]]]) -> list[list[frozenset[str]]]:
+    """The source's words, each position also under its other one-word names.
+
+    "PostgreSQL" is Postgres and "data pipelines" is ETL (`aliases.py`), so a
+    line that uses the other name joins nothing the source kept apart. Read
+    only on the source side, where the word stands: a tool keeps its place.
+    """
+    named: list[list[frozenset[str]]] = []
+    for positions in segments:
+        forms = [set(here).union(*(equivalents(form) for form in here)) for here in positions]
+        for phrase, others in phrase_groups():
+            words = phrase.split()
+            for start in range(len(positions) - len(words) + 1):
+                spoken = zip(words, positions[start : start + len(words)], strict=True)
+                if all(word in here or singular(word) in here for word, here in spoken):
+                    for here in forms[start : start + len(words)]:
+                        here |= others
+        named.append([frozenset(form for form in here if " " not in form) for here in forms])
+    return named
+
+
 def _co_occurs(
     segments: list[list[frozenset[str]]], first: str, second: str, *, window: int = WINDOW
 ) -> bool:
@@ -165,7 +187,7 @@ def find(
         source_text = f"{scope.text}\n{evidence_text}"
     else:
         source_text = corpus.text
-    source = _segments(source_text)
+    source = _with_other_names(_segments(source_text))
     if not source:
         return []
 

@@ -24,9 +24,10 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Company
+from packages.core.models import Company, company_board_identity
 from packages.core.queue import ClaimedTask
-from packages.crawler.crawl import crawl_company
+from packages.crawler import handoff
+from packages.crawler.crawl import CompanyResult, CrawlBoardChanged, crawl_company
 from packages.crawler.defer import defer_if_host_busy, defer_if_zone_full
 from packages.crawler.dispatch import (
     CRAWL_COMPANY_TASK_KIND,
@@ -83,6 +84,24 @@ async def handle_crawl_company(session: AsyncSession, claimed: ClaimedTask) -> N
         )
 
     run_id = uuid.UUID(payload["run_id"]) if payload.get("run_id") else None
+    board = company_board_identity(company)
+    verified_at = company.source_verified_at
+    locked = False
+
+    async def lock_current_board() -> None:
+        nonlocal locked
+        if locked:
+            return
+        current = await session.get(
+            Company, company_id, with_for_update=True, populate_existing=True
+        )
+        if (
+            current is None
+            or company_board_identity(current) != board
+            or current.source_verified_at != verified_at
+        ):
+            raise CrawlBoardChanged
+        locked = True
 
     # `shared=True` explicitly, although it is now also the default. This
     # handler is the one that most needs it — it exists so several workers
@@ -96,11 +115,25 @@ async def handle_crawl_company(session: AsyncSession, claimed: ClaimedTask) -> N
         extractor = extractor_for(seed.ats)
         assert extractor is not None  # seed_from already refused an unknown ATS
         board_url = extractor.board_url(seed.slug)
-        await defer_if_zone_full(session, claimed, board_url, ats_type=seed.ats)
-        await defer_if_host_busy(session, claimed, fetcher, board_url)
-        result = await crawl_company(session, seed, fetcher, force=bool(payload.get("force")))
+        if not handoff.holds(board_url):
+            await defer_if_zone_full(session, claimed, board_url, ats_type=seed.ats)
+            await defer_if_host_busy(session, claimed, fetcher, board_url)
+        try:
+            result = await crawl_company(
+                session,
+                seed,
+                fetcher,
+                force=bool(payload.get("force")),
+                company=company,
+                before_write=lock_current_board,
+            )
+            # Failed and skipped polls may never reach the posting write gate.
+            await lock_current_board()
+        except CrawlBoardChanged:
+            result = CompanyResult(company=seed.name, skipped_reason="active board changed")
 
-    await record_attempt(session, company, result)
+    if locked:
+        await record_attempt(session, company, result)
     if run_id is not None:
         await fold_into_run(session, run_id, result)
         await close_if_complete(session, run_id)

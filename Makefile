@@ -1,6 +1,6 @@
-.PHONY: install rust lock up down migrate revision test lint fmt typecheck check kaggle-bridge \
+.PHONY: regression worktree install rust lock up down migrate revision test lint fmt typecheck check kaggle-bridge \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
-        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
+        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write wer vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
 PY := .venv/bin
@@ -50,12 +50,25 @@ fmt:
 
 typecheck:
 	$(PY)/mypy packages/core packages/ats packages/github packages/tailor \
-		packages/crawler packages/matching packages/inbox packages/llm packages/interview \
-		apps/api apps/worker
+		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career packages/export \
+		apps/api apps/cli apps/worker
+
+# Isolate gate commands that run outside pytest's conftest.
+define with-test-controls
+	test_controls_dir=$$(mktemp -d) || exit; \
+	trap 'rm -rf "$$test_controls_dir"' EXIT; \
+	JOBRUNNER_WORKER_CONTROLS_TEST_DIR="$$test_controls_dir" \
+	JOBRUNNER_WORKER_CONTROLS_FILE="$$test_controls_dir/worker-controls.json" $(1)
+endef
+
+.PHONY: new-reader
+new-reader: export READER_SCAFFOLD_NAME := $(value name)
+new-reader:
+	$(PY)/python scripts/new_reader.py -- "$${READER_SCAFFOLD_NAME}"
 
 # Schema drift: the migrations must fully describe the models.
 check-migrations:
-	$(PY)/alembic check
+	$(call with-test-controls,$(PY)/alembic check)
 
 check: lint typecheck test
 
@@ -73,13 +86,14 @@ kaggle-bridge:
 worker:
 	$(PY)/python -m apps.worker.run
 
-# make workers n=4 — one process, n independent claimants. The queue was
-# always safe for this (SKIP LOCKED); nothing could start more than one.
+# make workers — one process, 100 independent claimants (the owner's default,
+# 2026-12-22); `n=4` for fewer. The queue was always safe for this (SKIP
+# LOCKED); nothing could start more than one.
 # Each claimant holds a database connection for its task and takes a second
 # beside it, so the pool is sized to the count; the worker refuses a count
 # its pool cannot hold.
 workers:
-	DB_POOL_SIZE=$(shell expr 2 \* $(or $(n),4)) $(PY)/python -m apps.worker.run --workers $(or $(n),4)
+	DB_POOL_SIZE=$(shell expr 2 \* $(or $(n),100)) $(PY)/python -m apps.worker.run --workers $(or $(n),100)
 
 # Speaks MCP over stdio; Claude Code launches it itself via .mcp.json.
 # Run it by hand only to check it starts. It needs `make api` running.
@@ -128,6 +142,9 @@ tailor-batch:
 
 eval-tailor:
 	$(PY)/python -m scripts.eval_tailor
+
+wer:
+	$(PY)/python -m scripts.wer $(if $(clips),--clips "$(clips)",)
 
 doctor:
 	$(PY)/python -m scripts.doctor
@@ -179,6 +196,7 @@ validate-seeds-write:
 worktree:
 	@test -n "$(NAME)" || (echo "set NAME=<short-name>" && exit 1)
 	@test -n "$(BRANCH)" || (echo "set BRANCH=<branch-name>" && exit 1)
+	git fetch origin main
 	git worktree add /private/tmp/Job_Runner_$(NAME) -b $(BRANCH) origin/main
 	ln -sfn $(CURDIR)/.venv /private/tmp/Job_Runner_$(NAME)/.venv
 	@echo
@@ -222,13 +240,14 @@ CRAWLER_LOCATION_TESTS := tests/test_structured_locations.py tests/test_workday_
 check-crawler-locations:
 	REQUIRE_DB=1 $(PY)/pytest -q $(CRAWLER_LOCATION_TESTS)
 
-GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_oracle_reader.py tests/test_crawler.py tests/test_matching.py tests/test_jsonld.py \
+GATE5_TESTS := $(CRAWLER_LOCATION_TESTS) tests/test_icims_reader.py tests/test_oracle_reader.py tests/test_paylocity_reader.py tests/test_crawler.py tests/test_matching.py tests/test_jsonld.py \
   tests/test_bespoke_probe.py tests/test_labeling_loop.py \
   tests/test_crawl_status.py tests/test_crawler_spider_ui.py \
   tests/test_posting_url_is_reachable.py \
   tests/test_crawl_store.py tests/test_crawl_runs.py tests/test_crawl_dispatch.py \
   tests/test_crawl_scheduler.py tests/test_shared_ratelimit.py \
   tests/test_incremental_matching.py tests/test_scoring_backlog.py tests/test_workday.py \
+  tests/test_phenom_reader.py \
   tests/test_migration_posting_dedupe.py \
   tests/test_registry_sync.py tests/test_worker_host_blocking.py \
   tests/test_matching_threshold.py tests/test_csv_to_match_e2e.py \
@@ -269,7 +288,7 @@ gate-2: gate-0
 # >=80%.
 gate-2-live:
 	@test -n "$(URL)" || (echo "set URL=<greenhouse posting url>" && exit 1)
-	$(PY)/python -m scripts.live_check "$(URL)"
+	$(call with-test-controls,$(PY)/python -m scripts.live_check "$(URL)")
 
 # Gate 3 — CLAUDE.md §9 Phase 3. The fabrication merge gate: 20 job descriptions
 # crossed with 3 resumes, plus the two deliverables the gate's own wording asks
@@ -331,10 +350,29 @@ gate-5-only:
 gate-6-only:
 	REQUIRE_DB=1 $(PY)/pytest -q $(GATE6_TESTS)
 
+# Everything CI checks, in one command (wave 6 D): gates 0-6, migrations up,
+# down and up, then the dashboard's unit tests, lint, types, build and browser
+# tests on the production build. The migration check needs its own database:
+# the suite must not run on one alembic has migrated (its tables and the
+# test fixtures' clash), so the two URLs must differ.
+#   make regression TEST_DATABASE_URL=<db A> MIGRATION_DATABASE_URL=<db B>
+regression:
+	@test -n "$(TEST_DATABASE_URL)" || (echo "set TEST_DATABASE_URL=<a jobrunner:test database>" && exit 1)
+	@test -n "$(MIGRATION_DATABASE_URL)" || (echo "set MIGRATION_DATABASE_URL=<another, empty jobrunner:test database>" && exit 1)
+	@test "$(TEST_DATABASE_URL)" != "$(MIGRATION_DATABASE_URL)" || (echo "the two database URLs must differ" && exit 1)
+	$(MAKE) gate-0
+	@for n in 1 2 3 4 5 6; do $(MAKE) gate-$$n-only || exit 1; done
+	DATABASE_URL=$(MIGRATION_DATABASE_URL) $(PY)/alembic upgrade head
+	DATABASE_URL=$(MIGRATION_DATABASE_URL) $(PY)/alembic downgrade -1
+	DATABASE_URL=$(MIGRATION_DATABASE_URL) $(PY)/alembic upgrade head
+	cd apps/web && npm test && npm run lint && npm run typecheck && npm run build
+	cd apps/web && E2E_MODE=start npm run test:e2e
+	@echo "regression passed: gates 0-6, migrations, dashboard"
+
 # make gate-1-live URL=https://boards.greenhouse.io/<company>/jobs/<id>
 gate-1-live:
 	@test -n "$(URL)" || (echo "set URL=<greenhouse posting url>" && exit 1)
-	$(PY)/python -m scripts.live_check "$(URL)"
+	$(call with-test-controls,$(PY)/python -m scripts.live_check "$(URL)")
 
 # make discover — one aggregator sweep, then promote what resolved into
 # seeds/companies.yaml. Broad and slow; the crawl is narrow and fast.
@@ -544,6 +582,18 @@ inspect-csv:
 fetch-board-directories:
 	$(PY)/python -m scripts.fetch_board_directories
 
+# make import-career-ops src=<career-ops checkout> — read career-ops' employer
+# registry (CC BY 4.0, ~60,000 boards) into storage/board_directories/, where
+# discovery reads it, keeping the boards on systems the crawler reads. Offline.
+# register=1 also adds the boards whose company the table does not hold yet, as
+# unverified candidates (a held name is never touched); `make crawl dispatch=1`
+# checks each. Just the registry, without the rest of career-ops:
+#   git clone --depth 1 --filter=blob:none --sparse https://github.com/career-ops-hq/career-ops
+#   git -C career-ops sparse-checkout set employers
+import-career-ops:
+	@test -n "$(src)" || (echo "set src=<path to a career-ops checkout>" && exit 1)
+	$(PY)/python -m scripts.import_career_ops "$(src)" $(if $(filter 1,$(register)),--register,)
+
 # make chunk-postings — split every open posting into 500-character chunks
 # (125-character overlap, 25%), the windows the Qwen chunk vectors are made for.
 # A posting cut at another overlap is cut again, which drops its Qwen vectors.
@@ -579,9 +629,9 @@ query-embedder-check:
 	$(PY)/python -m scripts.check_query_embedder
 
 # make backfill-descriptions — read every missing job description on Workday,
-# Rippling and Breezy boards, whose lists carry none (a crawl reads five a
-# board). One request a minute per host, robots.txt honoured; hours on a big
-# backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
+# Rippling, Breezy, Oracle, Phenom and Paylocity boards, whose lists carry none
+# (a crawl reads five a board). ats=phenom,paylocity reads only those. One request
+# a minute per host, robots.txt honoured; hours on a big backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
 # dry=1 counts per host and stops; limit=N reads at most N pages a host;
 # hosts=N reads N hosts at once (48), each still one page a minute;
 # no_retry=1 leaves pages that failed before without text instead of asking again.
@@ -589,12 +639,13 @@ query-embedder-check:
 # refuse; without it the crawler's configured delay (5 to 60 s, §2.6) applies.
 # area=1 reads only listings that can be in the owner's area: a California office,
 # Workday's "2 Locations", or remote in the title or location.
+# feed=1 reads only postings already in the feed: those that passed the filters.
 # it=1 reads only listings whose title is an IT role (packages/matching/it_titles.py);
 # it_include=product_program,tech_sales_consulting adds IT-adjacent groups (and
 # implies it=1). The owner's run of 2026-11-09:
 #   make backfill-descriptions area=1 it_include=product_program,tech_sales_consulting pace=5,10,15,20
 backfill-descriptions:
-	$(PY)/python -m scripts.backfill_descriptions $(if $(dry),--dry-run) $(if $(limit),--limit $(limit)) $(if $(hosts),--max-hosts $(hosts)) $(if $(no_retry),--no-retry) $(if $(pace),--pace $(pace)) $(if $(area),--owner-area) $(if $(it),--it-roles) $(if $(it_include),--it-include $(it_include))
+	$(PY)/python -m scripts.backfill_descriptions $(if $(dry),--dry-run) $(if $(limit),--limit $(limit)) $(if $(hosts),--max-hosts $(hosts)) $(if $(no_retry),--no-retry) $(if $(pace),--pace $(pace)) $(if $(ats),--ats $(ats)) $(if $(feed),--in-feed) $(if $(area),--owner-area) $(if $(it),--it-roles) $(if $(it_include),--it-include $(it_include))
 
 # make audit-locations — how the search area reads every open posting's
 # location, read-only. Lists the places no rule recognized and the strings most
@@ -717,3 +768,8 @@ nltk-data:
 .PHONY: demo
 demo:
 	bash scripts/demo.sh
+
+.PHONY: coding-images
+coding-images:
+	@images="$$(PYTHONPATH="$(CURDIR)" $(PY)/python -m packages.interview.coding.runner)" || exit; \
+	for image in $$images; do docker pull "$$image" || exit; done

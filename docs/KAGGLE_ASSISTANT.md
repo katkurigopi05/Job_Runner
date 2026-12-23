@@ -51,6 +51,17 @@ Search with an API key costs one credit per call. The free Tavily plan provides
 1,000 monthly credits. Restart the API after changing these settings. Interview
 research uses Brave.
 
+Neither provider can bill (CLAUDE.md §11). Each call spends its credits from a
+monthly allowance first: 1 for Brave, 1 for a basic Tavily search and 2 for an
+advanced one. A call that would go past the allowance is not sent. Chat says so,
+names the provider, and answers without web sources (or with Tavily's, when only
+Brave is used up), and interview research lists it as a caveat on the plan. A
+call that fails still counts, because the provider usually bills it. The
+allowance is 1,000 a month each, resetting at 00:00 UTC on the 1st, and
+`BRAVE_MONTHLY_ALLOWANCE` and `TAVILY_MONTHLY_ALLOWANCE` can only lower it. The
+setup page (`GET /setup/status`, item `search_allowance`) shows this month's
+used and remaining credits.
+
 ## Run the assistant and targeted tailoring together
 
 Set `LLM_TASK_CHAT=kaggle`, `LLM_TASK_TAILOR=kaggle` and `TAILOR_MODE=targeted`

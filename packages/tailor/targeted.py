@@ -56,13 +56,15 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 
 import structlog
 
 from packages.core.models import Project
+from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_TARGETED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
@@ -640,12 +642,13 @@ async def _revise_bullet(
     for _ in range(MAX_ATTEMPTS):
         attempts += 1
         try:
-            raw = await provider.complete(
-                SYSTEM_PROMPT,
-                _prompt(bullet, targets, refusals[-1] if refusals and not failed else None),
-                max_tokens=300,
-                temperature=temperature_for("tailor_resume"),
-            )
+            with step(Step.MODEL_CALLS):
+                raw = await provider.complete(
+                    SYSTEM_PROMPT,
+                    _prompt(bullet, targets, refusals[-1] if refusals and not failed else None),
+                    max_tokens=300,
+                    temperature=temperature_for("tailor_resume"),
+                )
         except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
             log.warning("targeted_provider_failed", error=type(exc).__name__, attempt=attempts)
             refusals.append(f"provider error: {type(exc).__name__}")
@@ -654,7 +657,8 @@ async def _revise_bullet(
 
         failed = False
         candidate = _clean(raw, bullet)
-        added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
+        with step(Step.CHECKS):
+            added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
         if added:
             return (
                 BulletRewrite(
@@ -694,13 +698,43 @@ def _spelled_out(
     candidate = expand_acronyms(bullet, targets)
     if candidate is None:
         return None
-    added, _, _, checked = judge(bullet, candidate, targets, corpus, off_limits)
+    with step(Step.CHECKS):
+        added, _, _, checked = judge(bullet, candidate, targets, corpus, off_limits)
     if set(added) != {target.term for target in targets}:
         return None
     return (
         BulletRewrite(original=bullet, tailored=candidate, changed=True, entities_checked=checked),
         Outcome(index, targets, added, attempts=0),
     )
+
+
+async def run_rewrites[T](
+    provider: LLMProvider, pending: Sequence[Callable[[], Awaitable[T]]]
+) -> list[T]:
+    """Run provider work under its cap and return the results in input order."""
+    concurrency = getattr(provider, "REWRITE_CONCURRENCY", 1)
+    if type(concurrency) is not int or concurrency < 2:
+        return [await rewrite() for rewrite in pending]
+
+    slots = asyncio.Semaphore(concurrency)
+
+    async def run(rewrite: Callable[[], Awaitable[T]]) -> T:
+        with step(Step.SLOT_WAIT):
+            await slots.acquire()
+        try:
+            return await rewrite()
+        finally:
+            slots.release()
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(run(rewrite)) for rewrite in pending]
+    except ExceptionGroup as failed:
+        # A caller handles the error itself, as it does when the cap is one. No
+        # `from`: that would replace the error's own cause. The group stays on
+        # it as the context, with any second error.
+        raise failed.exceptions[0]  # noqa: B904
+    return [task.result() for task in tasks]
 
 
 async def revise(
@@ -724,33 +758,31 @@ async def revise(
     )
     corpus = SourceCorpus.from_resume(parsed, linked=linked, verified=verified, kinds=kinds)
 
-    async def revise_one(index: int, bullet: str) -> tuple[BulletRewrite, Outcome | None]:
+    rows: dict[int, tuple[BulletRewrite, Outcome | None]] = {}
+    pending: list[Callable[[], Awaitable[tuple[BulletRewrite, Outcome]]]] = []
+    for index, bullet in enumerate(plan.bullets):
         targets = plan.targets.get(index)
         if not targets:
-            return BulletRewrite(original=bullet, tailored=bullet), None
+            rows[index] = BulletRewrite(original=bullet, tailored=bullet), None
+            continue
         asked = {target.term for target in targets}
         off_limits = tuple(term.term for term in plan.terms if term.term not in asked)
         spelled = _spelled_out(index, bullet, targets, corpus, off_limits)
         if spelled is not None:
-            return spelled
-        return await _revise_bullet(provider, index, bullet, targets, corpus, off_limits)
-
-    rows: list[tuple[BulletRewrite, Outcome | None]] = []
-    concurrency = getattr(provider, "REWRITE_CONCURRENCY", 1)
-    if type(concurrency) is not int or concurrency < 1:
-        concurrency = 1
-    for start in range(0, len(plan.bullets), concurrency):
-        batch = enumerate(plan.bullets[start : start + concurrency], start=start)
-        if concurrency == 1:
-            index, bullet = next(batch)
-            rows.append(await revise_one(index, bullet))
+            rows[index] = spelled
         else:
-            rows.extend(
-                await asyncio.gather(*(revise_one(index, bullet) for index, bullet in batch))
+            pending.append(
+                partial(_revise_bullet, provider, index, bullet, targets, corpus, off_limits)
             )
 
-    rewrites = [rewrite for rewrite, _ in rows]
-    outcomes = [outcome for _, outcome in rows if outcome is not None]
+    for rewrite, completed in await run_rewrites(provider, pending):
+        rows[completed.bullet] = rewrite, completed
+    rewrites, outcomes = [], []
+    for index in range(len(plan.bullets)):
+        rewrite, outcome = rows[index]
+        rewrites.append(rewrite)
+        if outcome is not None:
+            outcomes.append(outcome)
 
     return Revision(
         plan=plan,

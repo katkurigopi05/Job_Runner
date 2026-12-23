@@ -127,7 +127,10 @@ def test_the_control_reaches_the_api() -> None:
     """The bar writes the key, the page forwards it, a saved search may hold it."""
     bar = (WEB / "filter-bar.tsx").read_text()
     page = (WEB / "page.tsx").read_text()
-    forwarded = re.search(r"const FILTER_KEYS = \[(.*?)\] as const;", page, re.S)
+    query = (WEB / "filter-query.ts").read_text()
+    assert "const query = matchFeedQuery(params);" in page
+    assert "api.matchesFiltered(query)" in page
+    forwarded = re.search(r"const FILTER_KEYS = \[(.*?)\] as const;", query, re.S)
     assert forwarded is not None
 
     assert re.search(r'\bset\(\s*"role"', bar), "the role control is not in the filter bar"

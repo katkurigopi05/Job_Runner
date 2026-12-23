@@ -91,7 +91,7 @@ async def test_nothing_listening_is_its_own_kind_of_failure(daemon, how) -> None
     with pytest.raises(ModelUnreachable) as failed:
         await _ask(how)
 
-    assert "All connection attempts failed" in str(failed.value)
+    assert "ConnectError" in str(failed.value)
 
 
 @BOTH_CALLS
@@ -101,7 +101,8 @@ async def test_a_model_the_daemon_does_not_have_is_its_own_kind(daemon, how) -> 
     with pytest.raises(ModelMissing) as failed:
         await _ask(how)
 
-    assert "model 'some-local-model' not found" in str(failed.value)
+    assert "model not found (HTTP 404)" in str(failed.value)
+    assert "some-local-model" not in str(failed.value)
 
 
 @BOTH_CALLS
@@ -198,7 +199,7 @@ async def test_a_daemon_that_is_not_running_says_to_start_it(client, failing, ro
     message = await _message(client, route)
 
     assert "ollama serve" in message
-    assert "http://localhost:11434" in message, "the address that was tried"
+    assert "http://localhost:11434" not in message
     assert "ollama pull" not in message, "the model may well be there"
     assert "Nothing was sent anywhere else" in message
     assert asked == ["ollama"], "no other provider was built to answer in its place"
@@ -214,7 +215,8 @@ async def test_a_model_that_is_not_pulled_says_to_pull_it(client, failing, route
 
     message = await _message(client, route)
 
-    assert "ollama pull some-local-model" in message, "the model that was asked for"
+    assert "ollama pull" in message
+    assert "some-local-model" not in message
     assert "ollama serve" not in message, "Ollama answered: it is running"
     assert "Nothing was sent anywhere else" in message
     assert asked == ["ollama"]

@@ -7,6 +7,8 @@ claim assembled entirely from supported vocabulary.
 
 from __future__ import annotations
 
+import pytest
+
 from packages.tailor.guard import SourceCorpus, check
 from packages.tailor.recombination import find
 
@@ -107,3 +109,35 @@ def test_an_honest_rewrite_of_the_same_bullet_still_passes() -> None:
     accepted, reason, _ = vet(original, "Cluster administration on bare metal servers.", corpus)
 
     assert accepted, reason
+
+
+ALIASED = """
+Backend Engineer
+- Built Python APIs for a reservation service backed by PostgreSQL.
+Platform Engineer
+- Maintained Kubernetes deployments for an archive.
+- Built Python data pipelines for forecasts.
+Skills
+K8s, Postgres, ETL
+"""
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Built Python APIs for a reservation service backed by PostgreSQL (Postgres).",
+        "Maintained Kubernetes (K8s) deployments for an archive.",
+        "Maintained K8s deployments for an archive.",
+        "Built Python ETL data pipelines for forecasts.",
+    ],
+)
+def test_two_names_for_one_thing_are_not_two_facts(line: str) -> None:
+    assert find(line, SourceCorpus.from_texts(ALIASED)) == []
+
+
+def test_another_name_does_not_move_a_tool_to_another_job() -> None:
+    corpus = SourceCorpus.from_texts(ALIASED)
+    found = find("Maintained Postgres deployments for an archive.", corpus)
+    assert [(pair.first.normalized, pair.second.normalized) for pair in found] == [
+        ("postgres", "deployments")
+    ]

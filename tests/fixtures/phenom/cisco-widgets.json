@@ -1,0 +1,82 @@
+{
+ "refineSearch": {
+  "status": 200,
+  "hits": 3,
+  "totalHits": 3,
+  "data": {
+   "jobs": [
+    {
+     "jobId": "2029137",
+     "jobSeqNo": "CISCISGLOBAL2029137EXTERNALENGLOBAL",
+     "reqId": "2029137",
+     "title": "Principal Designer, Networking",
+     "city": "San Francisco",
+     "state": "California",
+     "country": "United States of America",
+     "location": "San Francisco, California, United States of America",
+     "cityStateCountry": "San Francisco, California, United States of America",
+     "multi_location": [
+      "San Francisco, California, United States of America",
+      "Austin, Texas, United States of America",
+      "New York, New York, United States of America"
+     ],
+     "isMultiLocation": true,
+     "RemoteType": "Hybrid",
+     "postedDate": "2026-12-01T00:00:00.000+0000",
+     "dateCreated": "2026-10-27T20:36:11.704+0000",
+     "category": "Product and Engineering",
+     "type": "Full time",
+     "descriptionTeaser": "Become part of our team as a Principal Designer, Networking, shaping complex customer journeys and delivering intuitive, data-rich network experiences. Lead cross-functional design initiatives, collaborate with teams to translate insights into actionable solutions. Ideal for experienced product designers with a strong background in networking and a proven ability to influence and prototype impactful designs.",
+     "siteType": "external",
+     "locale": "en_GLOBAL"
+    },
+    {
+     "jobId": "2022467",
+     "jobSeqNo": "CISCISGLOBAL2022467EXTERNALENGLOBAL",
+     "reqId": "2022467",
+     "title": "Senior Software Engineer, Data Pipelines",
+     "city": "San Francisco",
+     "state": "California",
+     "country": "United States of America",
+     "location": "San Francisco, California, United States of America",
+     "cityStateCountry": "San Francisco, California, United States of America",
+     "multi_location": [
+      "San Francisco, California, United States of America"
+     ],
+     "isMultiLocation": true,
+     "RemoteType": "Remote",
+     "postedDate": "2026-12-02T00:00:00.000+0000",
+     "dateCreated": "2026-08-20T19:36:26.907+0000",
+     "category": "Product and Engineering",
+     "type": "Full time",
+     "descriptionTeaser": "Join our team as a Senior Software Engineer, Data Engineering, where you will architect and operate scalable data pipelines to process and store telemetry from global network devices. Collaborate with cross-functional teams to deliver resilient, high-performance systems. Ideal for experienced engineers with expertise in distributed systems and large-scale data processing.",
+     "siteType": "external",
+     "locale": "en_GLOBAL"
+    },
+    {
+     "jobId": "2025373",
+     "jobSeqNo": "CISCISGLOBAL2025373EXTERNALENGLOBAL",
+     "reqId": "2025373",
+     "title": "Sr. Electrical Engineering Technical Leader (Onsite)",
+     "city": "Milpitas",
+     "state": "California",
+     "country": "United States of America",
+     "location": "Milpitas, California, United States of America",
+     "cityStateCountry": "Milpitas, California, United States of America",
+     "multi_location": [
+      "Milpitas, California, United States of America"
+     ],
+     "isMultiLocation": true,
+     "RemoteType": "Onsite Only",
+     "postedDate": "2026-12-07T00:00:00.000+0000",
+     "dateCreated": "2026-09-18T23:45:46.471+0000",
+     "category": "Product and Engineering",
+     "type": "Full time",
+     "descriptionTeaser": "Take on the role of Electrical Engineering Technical Leader to drive the design and development of electronic hardware systems, ensuring operational excellence and reliability. Lead technical teams, manage product lifecycle, and collaborate across engineering, supply chain, and manufacturing. Ideal for experienced engineers with deep expertise in hardware design and leadership.",
+     "siteType": "external",
+     "locale": "en_GLOBAL"
+    }
+   ]
+  }
+ }
+}

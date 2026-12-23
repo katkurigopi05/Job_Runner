@@ -49,6 +49,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.models import (
     Application,
+    ApplicationEvent,
     Candidate,
     Company,
     Match,
@@ -61,12 +62,15 @@ from packages.core.models_jobs import PostingVersion
 from packages.core.queue import ClaimedTask
 from packages.core.state import WorkClaim, begin_work, transition
 from packages.core.storage import get_storage, receipt_key
+from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
+from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
+from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.readiness import assess
 
@@ -150,14 +154,34 @@ async def handle_apply(session: AsyncSession, claimed: ClaimedTask) -> None:
         await _fail(session, application, FailureReason.SITE_ERROR, str(exc))
 
 
+async def _park_unchecked_lead(session: AsyncSession, application: Application) -> bool:
+    """Leave a job the employer has not confirmed to the owner. True when parked."""
+    if not await is_unchecked_job(session, application.url, application.posting_id):
+        return False
+    await transition(
+        session,
+        application,
+        ApplicationStatus.NEEDS_REVIEW,
+        payload={"reason": UNCHECKED_MESSAGE},
+    )
+    return True
+
+
 async def _run_pipeline(
     session: AsyncSession,
     application: Application,
     candidate: Candidate,
     profile: Profile,
 ) -> None:
+    if await requires_manual_application(session, application.url, application.posting_id):
+        raise ManualCompletionRequired(MANUAL_APPLICATION_MESSAGE)
     adapter = adapter_for(application.url)
     application.ats = adapter.name
+
+    # Before the page is opened: every way back into the queue (an approval, a
+    # code, a retry) comes through here, and tailoring is a few steps below.
+    if await _park_unchecked_lead(session, application):
+        return
 
     review = getattr(application, "review_json", None)
     if review:
@@ -261,7 +285,18 @@ async def _run_pipeline(
             # render can change its bytes even when the inputs are the same.
             diff = review.get("resume_diff")
         else:
+            previous_resume_id = application.tailored_resume_id
             diff = await _tailor(session, application, profile, posting)
+            if application.tailored_resume_id != previous_resume_id:
+                for resume_id in (previous_resume_id, application.tailored_resume_id):
+                    if resume_id is not None:
+                        session.add(
+                            ApplicationEvent(
+                                application_id=application.id,
+                                type="resume_tailored",
+                                payload_json={"resume_id": str(resume_id)},
+                            )
+                        )
         await _review_github_code(session, application, posting.description_raw or "")
 
         # Same rule as the résumé above, for the same reason: the document has
@@ -319,7 +354,15 @@ async def _run_pipeline(
             source["resume"] = {
                 "id": str(resume.id),
                 "version": resume.version,
-                "parsed": resume.parsed_json,
+                "parsed": (
+                    {
+                        key: value
+                        for key, value in resume.parsed_json.items()
+                        if key != REVIEW_BASIS_KEY
+                    }
+                    if resume.parsed_json is not None
+                    else None
+                ),
             }
         source["posting"] = await _submission_posting(session, application, posting)
         report.screenshot_ref = await _capture(page, application, "filled-form.png")
@@ -791,6 +834,7 @@ async def _tailor(
         published = await publish_tailored(
             session,
             candidate_id=resume.candidate_id,
+            source_resume_id=resume.id,
             parsed=parsed,
             result=result,
             projects=projects,
@@ -1258,6 +1302,9 @@ async def _decide(
         )
         return
 
+    if await _park_unchecked_lead(session, application):
+        return
+
     # §2.3 makes the threshold part of the opt-in, not advice: auto-submit is
     # permitted "above a match-score threshold you choose". A profile carrying
     # min_match_score=0.9 must not submit to something scored 0.2 — and must
@@ -1327,6 +1374,9 @@ async def _submit(
     # may still hold the RUNNING object from before the owner's rejection.
     if application.status != ApplicationStatus.RUNNING.value:
         return
+
+    if await requires_manual_application(session, application.url, application.posting_id):
+        raise ManualCompletionRequired(MANUAL_APPLICATION_MESSAGE)
 
     # 2. find_existing fence for this candidate and job
     fence = await submissions.find_existing(

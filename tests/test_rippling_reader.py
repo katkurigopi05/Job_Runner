@@ -169,3 +169,14 @@ async def test_a_crawl_stores_every_page_and_reads_job_pages_within_budget(db_se
 
 def test_the_reader_is_found_by_name():
     assert isinstance(extractor_for("rippling"), rippling.RipplingExtractor)
+
+
+def test_explicit_workplace_labels_and_conflicting_locations():
+    rows, _, _, _ = rippling.parse_page(PAGE_0, "branch")
+    onsite, remote = rows
+    assert onsite.work_arrangement == "onsite"
+    assert remote.work_arrangement == "remote"
+    hybrid = rippling.parse_page(PAGE_0.replace('"ON_SITE"', '"HYBRID"'), "branch")[0][0]
+    assert hybrid.work_arrangement == "hybrid"
+    same_job = remote.model_copy(update={"external_id": onsite.external_id})
+    assert rippling.merge_rows([onsite, same_job])[0].work_arrangement is None

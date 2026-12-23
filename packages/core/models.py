@@ -341,6 +341,30 @@ class Company(Base):
     )
 
 
+def company_board_identity(company: Company) -> list[str | None]:
+    return [company.careers_url, company.ats_type, company.slug, company.source_status]
+
+
+class CompanyCareersCorrection(Base):
+    __tablename__ = "company_careers_corrections"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'verified', 'failed')", name="ck_careers_status"),
+    )
+
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, unique=True)
+    candidate_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    active_board: Mapped[list[str | None]] = mapped_column(JSONB, nullable=False)
+    active_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _created_at()
+
+
 class Posting(Base):
     """A job posting from a company's careers page."""
 
@@ -353,6 +377,9 @@ class Posting(Base):
     ats_type: Mapped[str | None] = mapped_column(String(50))
     external_id: Mapped[str | None] = mapped_column(String(200))
     url: Mapped[str] = mapped_column(Text, nullable=False)
+    employer_job_key: Mapped[str | None] = mapped_column(String(64))
+    employer_job_collision_key: Mapped[str | None] = mapped_column(String(64))
+    willing_to_sponsor: Mapped[bool | None] = mapped_column(Boolean)
     #: Text, not String(n). Both are typed by an employer into a form with no
     #: length limit, and the first real crawl proved the guess wrong: a
     #: Greenhouse posting at SumUp lists every US state it hires in, 561
@@ -367,6 +394,8 @@ class Posting(Base):
     country_code: Mapped[str | None] = mapped_column(String(2))
     state_code: Mapped[str | None] = mapped_column(String(2))
     is_remote: Mapped[bool | None] = mapped_column(Boolean)
+    work_arrangement: Mapped[str | None] = mapped_column(String(20))
+    employment_type: Mapped[str | None] = mapped_column(String(20))
     locations_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     location_version: Mapped[int | None] = mapped_column(Integer)
     #: Original list label, such as "6 Locations", when details resolve it.
@@ -441,6 +470,8 @@ class Posting(Base):
     # an ivfflat index built on an empty table cannot cluster at all. Add one
     # (HNSW, not ivfflat) once the row count actually justifies it.
     __table_args__ = (
+        UniqueConstraint("employer_job_key", name="uq_postings_employer_job_key"),
+        Index("ix_postings_employer_job_collision_key", "employer_job_collision_key"),
         Index("ix_postings_first_seen_at", text("first_seen_at DESC")),
         Index("ix_postings_published_at", text("published_at DESC")),
         Index("ix_postings_content_hash", "content_hash"),
@@ -470,6 +501,25 @@ class Posting(Base):
         Index("ix_postings_requirements_version", "requirements_version"),
         Index("ix_postings_canonical_job_id", "canonical_job_id"),
         *(CheckConstraint(sql, name=name) for name, sql in LOCATION_CONSTRAINTS),
+    )
+
+
+class PostingSourceRef(Base):
+    """An external listing identity attached to the posting it represents."""
+
+    __tablename__ = "posting_source_refs"
+
+    source: Mapped[str] = mapped_column(String(50), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    posting_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("postings.id", ondelete="CASCADE"))
+    detail_url: Mapped[str] = mapped_column(Text)
+    detail_key: Mapped[str] = mapped_column(String(64))
+    company_name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        Index("ix_posting_source_refs_posting_id", "posting_id"),
+        Index("ix_posting_source_refs_detail", "source", "detail_key"),
     )
 
 
@@ -613,6 +663,27 @@ class CrawlRun(Base):
         ),
         Index("ix_crawl_runs_started_at", text("started_at DESC")),
     )
+
+
+class CareerOpsMapSearchState(Base):
+    """Pagination and scheduling for one exact Map query and country."""
+
+    __tablename__ = "career_ops_map_search_states"
+
+    query: Mapped[str] = mapped_column(Text, primary_key=True)
+    country: Mapped[str] = mapped_column(Text, primary_key=True)
+    next_cursor: Mapped[str | None] = mapped_column(Text)
+    read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_full_read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    page_seen_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+
+    def clear_progress(self) -> None:
+        self.next_cursor = None
+        self.read_started_at = None
+        self.page_seen_ids = []
 
 
 class CompanyCrawlState(Base):
@@ -962,6 +1033,29 @@ class AppliedPosting(Base):
     )
 
 
+class ResumeFindingAcknowledgment(Base):
+    """An owner's acknowledgment of one finding on one tailored version."""
+
+    __tablename__ = "resume_finding_acknowledgments"
+
+    id: Mapped[uuid.UUID] = _pk()
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=False
+    )
+    tailored_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("resumes.id", ondelete="CASCADE"), nullable=False
+    )
+    finding_id: Mapped[str] = mapped_column(Text, nullable=False)
+    insight_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    acknowledged_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tailored_version_id", "finding_id", name="uq_resume_finding_ack_version_finding"
+        ),
+    )
+
+
 class ApplicationEvent(Base):
     """Append-only audit log. Rows are never updated or deleted."""
 
@@ -1187,9 +1281,11 @@ class QueueTask(Base):
 
 # Tables defined in feature modules register on this same metadata. Imported
 # last, because those modules import `Base` from here.
+from packages.core import models_career as _models_career  # noqa: E402, F401
 from packages.core import models_chunks as _models_chunks  # noqa: E402, F401
 from packages.core import models_evidence as _models_evidence  # noqa: E402, F401
 from packages.core import models_interview as _models_interview  # noqa: E402, F401
+from packages.core import models_interview_coding as _models_interview_coding  # noqa: E402, F401
 from packages.core import models_interview_live as _models_interview_live  # noqa: E402, F401
 from packages.core import models_issues as _models_issues  # noqa: E402, F401
 from packages.core import models_jobs as _models_jobs  # noqa: E402, F401

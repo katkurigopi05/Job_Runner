@@ -92,6 +92,11 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
         "office, Workday's '2 Locations', or remote in the title or location",
     )
     parser.add_argument(
+        "--in-feed",
+        action="store_true",
+        help="only postings already in the owner's feed: those that passed the hard filters",
+    )
+    parser.add_argument(
         "--it-roles",
         action="store_true",
         help="only postings whose title is an IT role (packages/matching/it_titles.py)",
@@ -142,9 +147,17 @@ def _paced_fetcher(pace: Pace) -> PoliteFetcher:
     )
 
 
-async def dry_run(ats: list[str], scope: ListingScope | None, *, locations: bool = False) -> int:
+async def dry_run(
+    ats: list[str],
+    scope: ListingScope | None,
+    *,
+    locations: bool = False,
+    in_feed: bool = False,
+) -> int:
     async with core_db.get_sessionmaker()() as session:
-        pending = await find_pending(session, ats=ats, scope=scope, locations=locations)
+        pending = await find_pending(
+            session, ats=ats, scope=scope, locations=locations, in_feed=in_feed
+        )
     sizes = sorted(((len(items), host) for host, items in pending.items()), reverse=True)
     total = sum(n for n, _ in sizes)
     what = "missing descriptions or unresolved Workday locations" if locations else "no description"
@@ -183,7 +196,7 @@ async def run(argv: list[str] | None = None) -> int:
     ats = [kind.strip() for kind in args.ats.split(",") if kind.strip()]
     scope = _scope(args)
     if args.dry_run:
-        return await dry_run(ats, scope, locations=args.locations)
+        return await dry_run(ats, scope, locations=args.locations, in_feed=args.in_feed)
 
     started = time.monotonic()
     seen: dict[str, HostReport] = {}
@@ -230,6 +243,7 @@ async def run(argv: list[str] | None = None) -> int:
                 pace=pace,
                 scope=scope,
                 locations=args.locations,
+                in_feed=args.in_feed,
             )
     minutes = (time.monotonic() - started) / 60
     print(

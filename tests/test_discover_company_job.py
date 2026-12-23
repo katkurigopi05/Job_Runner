@@ -106,6 +106,38 @@ async def test_a_directory_board_is_verified_without_reading_the_site(
     assert await _crawls(db_session) == 1, "the board's first fetch is scheduled"
 
 
+@pytest.mark.parametrize(
+    ("vendor", "slug"),
+    [("paylocity", "000a8df3-4048-4f9a-b40d-ddfb0d3bdb62"), ("jazzhr", "acme")],
+)
+async def test_a_listed_board_on_a_system_nobody_guesses_is_still_read(
+    db_session, calls, monkeypatch, vendor: str, slug: str
+) -> None:
+    """The directory names the board, so there is nothing to guess."""
+    monkeypatch.setattr(job, "load_directory", lambda: _directory((vendor, slug, "Acme Robotics")))
+    monkeypatch.setattr(job, "fetch_board", _board_returning(calls, 4, "Apply at acme.com"))
+    company = await _company(db_session, website="https://acme.com")
+
+    await job.handle_discover_company(db_session, _claim(company))
+
+    assert calls["probes"] == [(vendor, slug)]
+    assert (company.ats_type, company.slug) == (vendor, slug)
+
+
+async def test_a_malformed_board_id_in_a_directory_does_not_stop_the_check(
+    db_session, calls, monkeypatch
+) -> None:
+    """The id is a public file's word; the company's own site is still read."""
+    monkeypatch.setattr(
+        job, "load_directory", lambda: _directory(("paylocity", "not-an-id", "Acme Robotics"))
+    )
+    company = await _company(db_session, website="https://acme.com")
+
+    await job.handle_discover_company(db_session, _claim(company))
+
+    assert len(calls["resolve"]) == 1
+
+
 async def test_a_namesake_board_falls_through_and_is_recorded(
     db_session, calls, monkeypatch
 ) -> None:

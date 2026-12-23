@@ -1,0 +1,122 @@
+[
+  {
+    "id": "url-shortener",
+    "title": "URL shortening service",
+    "prompt": "Design a URL shortening service that converts long URLs into short, unique identifiers. When a user visits the short URL, redirect them to the original long URL. The service should handle high read traffic and support custom aliases.",
+    "focus": [
+      "hash collision handling and uniqueness guarantees",
+      "redirect latency and caching strategy",
+      "analytics and click tracking",
+      "custom alias reservation and conflict resolution",
+      "expiration and cleanup of unused links"
+    ]
+  },
+  {
+    "id": "rate-limiter",
+    "title": "Distributed rate limiter",
+    "prompt": "Design a rate limiter that can handle distributed requests across multiple servers. The limiter should enforce per-user or per-IP limits, support different strategies (fixed window, sliding window, token bucket), and be resilient to server failures.",
+    "focus": [
+      "distributed state synchronization and consistency",
+      "latency requirements and atomicity guarantees",
+      "different rate limiting algorithms and tradeoffs",
+      "handling burst traffic and graceful degradation",
+      "monitoring and alerting on rate limit violations"
+    ]
+  },
+  {
+    "id": "chat-system",
+    "title": "Real-time chat application",
+    "prompt": "Design a chat system that supports one-to-one and group conversations, message history, online presence, and read receipts. Messages should be delivered in real-time with eventual consistency for offline users.",
+    "focus": [
+      "message ordering and delivery guarantees",
+      "presence detection and heartbeat mechanisms",
+      "message storage and history retrieval",
+      "scaling to millions of concurrent connections",
+      "offline message queuing and synchronization"
+    ]
+  },
+  {
+    "id": "news-feed",
+    "title": "Social news feed",
+    "prompt": "Design a news feed system that shows users posts from accounts they follow, ranked by relevance and recency. The system should handle millions of users and support features like likes, comments, and sharing.",
+    "focus": [
+      "feed generation strategy (pull vs push vs hybrid)",
+      "ranking algorithms and personalization",
+      "fan-out on write vs read tradeoffs",
+      "handling viral content and traffic spikes",
+      "caching strategies for feed content"
+    ]
+  },
+  {
+    "id": "job-crawler",
+    "title": "Job board crawler",
+    "prompt": "Design a distributed web crawler that discovers and indexes job postings from various job boards and company websites. The crawler should respect robots.txt, handle rate limiting, deduplicate postings, and detect when postings expire.",
+    "focus": [
+      "URL frontier management and prioritization",
+      "deduplication and fingerprinting of similar postings",
+      "politeness policies and rate limiting",
+      "handling dynamic content and JavaScript-heavy sites",
+      "lifecycle management of job postings"
+    ]
+  },
+  {
+    "id": "file-sync",
+    "title": "Distributed file synchronization",
+    "prompt": "Design a file synchronization service that keeps files in sync across multiple devices. The service should detect changes, resolve conflicts, handle large files efficiently, and work offline with eventual consistency when reconnecting.",
+    "focus": [
+      "change detection and delta synchronization",
+      "conflict resolution strategies (last-write-wins, merge, manual)",
+      "handling large files and resumable uploads",
+      "offline operation and sync upon reconnection",
+      "metadata storage and version tracking"
+    ]
+  },
+  {
+    "id": "metrics-pipeline",
+    "title": "Real-time metrics aggregation",
+    "prompt": "Design a system that collects, aggregates, and serves metrics from multiple data centers. The system should handle high ingest rates, support different aggregation windows, and provide low-latency queries for dashboards and alerts.",
+    "focus": [
+      "data ingestion and buffering strategy",
+      "aggregation windows and rollup policies",
+      "time-series storage and compression",
+      "query performance and cardinality management",
+      "high availability and disaster recovery"
+    ]
+  },
+  {
+    "id": "notification-service",
+    "title": "Multi-channel notification service",
+    "prompt": "Design a notification service that sends notifications via email, SMS, push, and in-app messages. The service should support templating, user preferences, delivery tracking, and retries for failed deliveries.",
+    "focus": [
+      "notification routing and channel selection",
+      "template management and personalization",
+      "delivery guarantees and retry logic",
+      "user preference management and opt-out handling",
+      "rate limiting and abuse prevention"
+    ]
+  },
+  {
+    "id": "search-autocomplete",
+    "title": "Search autocomplete service",
+    "prompt": "Design a search autocomplete system that suggests search queries as users type. The system should handle high query volumes, return results in under 50ms, support popular suggestions, and handle typos gracefully.",
+    "focus": [
+      "prefix tree or trie data structure",
+      "ranking and sorting of suggestions",
+      "caching frequently accessed prefixes",
+      "typo tolerance and fuzzy matching",
+      "scaling to billions of possible queries"
+    ]
+  },
+  {
+    "id": "payment-ledger",
+    "title": "Double-entry payment ledger",
+    "prompt": "Design a payment ledger that tracks all financial transactions with double-entry bookkeeping. The system should ensure data consistency, support multi-currency transactions, handle refunds, and provide audit trails for compliance.",
+    "focus": [
+      "transaction atomicity and consistency guarantees",
+      "double-entry bookkeeping and balance calculation",
+      "multi-currency support and exchange rates",
+      "audit logging and immutability of records",
+      "handling refunds and chargebacks"
+    ]
+  }
+]

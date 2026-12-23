@@ -87,8 +87,9 @@ def test_only_a_compact_style_goes_below_the_readable_limits() -> None:
 
 
 def test_dates_flush_right_is_the_compact_styles_alone() -> None:
-    assert "float: right" not in resume_css(ResumeStyle())
-    assert "float: right" in resume_css(COMPACT_STYLE)
+    assert "margin-left: auto" not in resume_css(ResumeStyle())
+    assert "margin-left: auto" in resume_css(COMPACT_STYLE)
+    assert "float" not in resume_css(COMPACT_STYLE)
 
 
 # --------------------------------------------------------------------------

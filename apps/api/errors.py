@@ -23,6 +23,7 @@ STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.DUPLICATE_APPLICATION: status.HTTP_409_CONFLICT,
     ErrorCode.INVALID_STATE: status.HTTP_409_CONFLICT,
     ErrorCode.INTERNAL_ERROR: status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.RUNNER_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -39,7 +40,9 @@ CODE_BY_STATUS: dict[int, ErrorCode] = {
     status.HTTP_404_NOT_FOUND: ErrorCode.NOT_FOUND,
     status.HTTP_405_METHOD_NOT_ALLOWED: ErrorCode.INVALID_REQUEST,
     status.HTTP_409_CONFLICT: ErrorCode.INVALID_STATE,
+    422: ErrorCode.INVALID_REQUEST,
     status.HTTP_429_TOO_MANY_REQUESTS: ErrorCode.RATE_LIMITED,
+    status.HTTP_503_SERVICE_UNAVAILABLE: ErrorCode.INTERNAL_ERROR,
 }
 
 
@@ -126,7 +129,12 @@ def register_error_handlers(app: FastAPI) -> None:
         return _envelope(ErrorCode.INVALID_STATE, str(exc))
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def _validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path in {"/postings/dice/search", "/postings/dice/import"}:
+            return JSONResponse(
+                status_code=422,
+                content={"error": {"code": "invalid_request", "message": "Invalid Dice request."}},
+            )
         # Flatten pydantic's structure into one line — the envelope has no
         # field for per-field detail and inventing one would fork the contract.
         parts = [

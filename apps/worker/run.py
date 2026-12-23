@@ -23,6 +23,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.worker.apply_job import TaskPayloadError, handle_apply
+from apps.worker.careers_correction_job import (
+    CareersTemporarilyUnavailable,
+    CareersThrottled,
+    fail_careers_task,
+    handle_verify_careers_correction,
+)
 from apps.worker.crawl_company_job import CRAWL_COMPANY_TASK_KIND, handle_crawl_company
 from apps.worker.crawl_job import CRAWL_TASK_KIND, handle_crawl
 from apps.worker.deep_dive_job import DEEP_DIVE_TASK_KIND, handle_deep_dive_company
@@ -35,6 +41,7 @@ from apps.worker.inbox_job import INBOX_TASK_KIND, ensure_inbox_poll, handle_inb
 from apps.worker.interview_job import INTERVIEW_TASK_KIND, handle_interview
 from apps.worker.rescore_job import RESCORE_TASK_KIND, handle_rescore
 from packages.core import db as core_db
+from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND, VerifyCareersCorrectionTask
 from packages.core.config import get_settings
 from packages.core.enums import FailureReason
 from packages.core.heartbeat import Heartbeat
@@ -70,6 +77,7 @@ INBOX_SCHEDULE_TICK_SECONDS = 60.0
 APPLY_TASK_KIND = "apply"
 
 HANDLERS = {
+    VERIFY_CAREERS_CORRECTION_TASK_KIND: handle_verify_careers_correction,
     RESCORE_TASK_KIND: handle_rescore,
     APPLY_TASK_KIND: handle_apply,
     CRAWL_TASK_KIND: handle_crawl,
@@ -89,6 +97,7 @@ RETRY_POLICIES: dict[str, RetryPolicy] = {
     APPLY_TASK_KIND: RetryPolicy(base_s=300, max_delay_s=1800),
     CRAWL_COMPANY_TASK_KIND: RetryPolicy(base_s=120, max_delay_s=1800),
     DISCOVER_COMPANY_TASK_KIND: RetryPolicy(base_s=600, max_delay_s=6 * 3600),
+    VERIFY_CAREERS_CORRECTION_TASK_KIND: RetryPolicy(base_s=600, max_delay_s=6 * 3600),
     DEEP_DIVE_TASK_KIND: RetryPolicy(base_s=600, max_delay_s=6 * 3600),
     DISCOVER_TASK_KIND: RetryPolicy(base_s=600, max_delay_s=6 * 3600),
     CRAWL_TASK_KIND: RetryPolicy(base_s=60, max_delay_s=600),
@@ -112,6 +121,7 @@ TIME_LIMITS: dict[str, float] = {
     CRAWL_TASK_KIND: 1800,
     CRAWL_COMPANY_TASK_KIND: 1800,
     DISCOVER_COMPANY_TASK_KIND: 1800,
+    VERIFY_CAREERS_CORRECTION_TASK_KIND: 1800,
     DEEP_DIVE_TASK_KIND: 3600,
     DISCOVER_TASK_KIND: 3600,
     INBOX_TASK_KIND: 900,
@@ -267,6 +277,7 @@ async def _process(session: AsyncSession, claimed: ClaimedTask) -> None:
     # it would trigger a lazy load outside the async context.
     task_id = claimed.task.id
     task_kind = claimed.task.kind
+    task_payload = claimed.task.payload_json
     started_at = time.perf_counter()
     registry = get_metrics_registry()
 
@@ -339,7 +350,22 @@ async def _process(session: AsyncSession, claimed: ClaimedTask) -> None:
         # deadline set here having passed is "timed out".
         timed_out = isinstance(exc, TimeoutError) and deadline.expired()
         message = f"timed out after {limit:g}s" if timed_out else type(exc).__name__
-        will_retry = await _fail(session, claimed, message, policy=retry_policy(task_kind))
+        temporary = isinstance(exc, CareersTemporarilyUnavailable)
+        if temporary:
+            message = CareersTemporarilyUnavailable.message
+        will_retry = await _fail(
+            session,
+            claimed,
+            message,
+            policy=retry_policy(task_kind),
+            throttle=exc if isinstance(exc, CareersThrottled) else None,
+            temporary=temporary,
+            careers_task=(
+                VerifyCareersCorrectionTask.model_validate(task_payload)
+                if task_kind == VERIFY_CAREERS_CORRECTION_TASK_KIND
+                else None
+            ),
+        )
         registry.record_worker_task(
             kind=task_kind,
             outcome="ownership_lost" if will_retry is None else "failed",
@@ -404,10 +430,27 @@ async def _fail(
     *,
     max_attempts: int | None = None,
     policy: RetryPolicy | None = None,
+    throttle: CareersThrottled | None = None,
+    temporary: bool = False,
+    careers_task: VerifyCareersCorrectionTask | None = None,
 ) -> bool | None:
     """Record failure only while this exact claim generation is current."""
+    retry_in_s = None
+    if throttle is not None and policy is not None:
+        retry_in_s = max(throttle.delay, policy.delay_after(claimed.attempt or 1))
+    if (
+        careers_task
+        and claimed.attempt is not None
+        and policy
+        and claimed.attempt >= policy.max_attempts
+    ):
+        # Match promotion's lock order: company first, then the queue claim.
+        # If we lost the claim, both writes roll back below.
+        await fail_careers_task(
+            session, careers_task, throttled=throttle is not None, temporary=temporary
+        )
     will_retry = await fail_task(
-        session, claimed, message, policy=policy, max_attempts=max_attempts
+        session, claimed, message, policy=policy, max_attempts=max_attempts, retry_in_s=retry_in_s
     )
     if will_retry is None:
         await session.rollback()

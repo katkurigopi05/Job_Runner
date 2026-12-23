@@ -21,6 +21,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
@@ -36,7 +37,22 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from packages.core.models import Application, Base, Candidate, Match, Posting, Profile, User
+# Set the controls path before importing application code or running session fixtures.
+_session_controls = TemporaryDirectory(prefix="jobrunner-pytest-controls-")
+os.environ["JOBRUNNER_WORKER_CONTROLS_TEST_DIR"] = _session_controls.name
+os.environ["JOBRUNNER_WORKER_CONTROLS_FILE"] = str(
+    Path(_session_controls.name) / "worker-controls.json"
+)
+
+from packages.core.models import (  # noqa: E402
+    Application,
+    Base,
+    Candidate,
+    Match,
+    Posting,
+    Profile,
+    User,
+)
 
 # Several tests assert on the text of a log line. Nothing configures structlog,
 # so it falls back to its default ConsoleRenderer — which colorizes whenever it
@@ -153,6 +169,11 @@ def pytest_configure(config: pytest.Config) -> None:
     application, the submission ledger and the registry. The mark checked in
     `engine` covers a database this cannot name.
     """
+    config.addinivalue_line(
+        "markers",
+        "real_search_allowance: count Brave and Tavily calls in the test database "
+        "instead of the recording stub",
+    )
     if _LIVE_DATABASE_URL and same_database(TEST_DATABASE_URL, _LIVE_DATABASE_URL):
         raise pytest.UsageError(
             f"TEST_DATABASE_URL names {_where(TEST_DATABASE_URL)}, the database "
@@ -221,10 +242,13 @@ _ALL_TABLES = (
     "companies",
     # No foreign keys, so nothing cascades to it.
     "worker_heartbeats",
+    "search_usage",
     "search_preferences",
     "posting_versions",
     "canonical_jobs",
     "ranking_preferences",
+    # Wave 5: the owner's offer weights have no foreign key either.
+    "offer_criteria",
     "users",
 )
 
@@ -444,13 +468,46 @@ async def score_application(committing_sessionmaker):
 
 
 @pytest.fixture(autouse=True)
-def _tmp_storage(tmp_path):
-    """Every test writes to its own storage root, never the repo's."""
+def _tmp_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give each test its own storage root and worker controls."""
+    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_TEST_DIR", str(tmp_path))
+    monkeypatch.setenv("JOBRUNNER_WORKER_CONTROLS_FILE", str(tmp_path / "worker-controls.json"))
     from packages.core.storage import LocalStorage, set_storage
 
     set_storage(LocalStorage(tmp_path / "storage"))
     yield
     set_storage(None)
+
+
+@pytest.fixture(autouse=True)
+def search_reservations(request, monkeypatch) -> list[tuple[str, int]]:
+    """Brave and Tavily credits a test spent, recorded instead of counted (§11).
+
+    A search test needs no database for the allowance: `reserve` records the
+    provider and credits here and allows the call. Tests of the allowance
+    itself are marked `real_search_allowance` and count in the test database.
+    """
+    spent: list[tuple[str, int]] = []
+    if request.node.get_closest_marker("real_search_allowance"):
+        return spent
+    from packages.core import search_allowance
+
+    async def record(provider: str, credits: int = 1, *, now=None) -> int:
+        spent.append((provider, credits))
+        return len(spent)
+
+    monkeypatch.setattr(search_allowance, "reserve", record)
+    return spent
+
+
+@pytest.fixture(autouse=True)
+def _no_kept_board_pages() -> Iterator[None]:
+    """A board page one test read must not answer another test's crawl."""
+    from packages.crawler import handoff
+
+    handoff.clear()
+    yield
+    handoff.clear()
 
 
 @pytest.fixture(autouse=True)

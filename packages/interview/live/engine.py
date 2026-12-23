@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from packages.interview.live.contracts import (
     Difficulty,
@@ -37,6 +37,7 @@ from packages.interview.live.protected import flag_reason as flag_reason
 from packages.interview.live.protected import shareable_question as shareable_question
 from packages.interview.live.questions import (
     BANK,
+    BANK_BY_KEY,
     CLOSING_KEY,
     LEVELS,
     PERSONAL_FIRST,
@@ -48,8 +49,9 @@ from packages.interview.live.questions import (
     phrase_followup,
     phrase_question,
 )
-from packages.llm.kaggle import KaggleProvider, connection_path, read_connection
-from packages.llm.provider import LLMError, LLMProvider
+
+if TYPE_CHECKING:
+    from packages.llm.provider import LLMProvider
 
 #: Under this many seconds left, `next` asks the closing question.
 CLOSING_WINDOW_S = 90.0
@@ -407,9 +409,13 @@ def plan_next(
     level: Level,
     personal: Sequence[Question],
     recent: Sequence[str],
+    practice: Sequence[Question] = (),
 ) -> Planned | None:
     """The closing under CLOSING_WINDOW_S, else a follow-up the rules call for, else a
-    fresh question, else the closing. None once the closing has been asked."""
+    fresh question, else the closing. None once the closing has been asked.
+
+    A practice session (`practice`, Wave 2) asks exactly those bank questions, in
+    order, then the closing; follow-ups are still the local rules'."""
     if any(turn.kind == "closing" for turn in history):
         return None
     index = sum(1 for turn in history if turn.kind == "question")
@@ -418,7 +424,8 @@ def plan_next(
     last = history[-1] if history else None
     if last is not None and last.kind == "question" and last.answer is not None:
         style, _plain = turn_meta(memory, last.seq) or ("concept", "")
-        outcome = asks_for_an_outcome(style, interview_type)
+        practiced = BANK_BY_KEY.get(last.question_key) if practice else None
+        outcome = asks_for_an_outcome(style, practiced[0] if practiced else interview_type)
         followup = followup_for(style, last.answer, asks_outcome=outcome)
         if followup is not None:
             return Planned(
@@ -432,15 +439,20 @@ def plan_next(
                 index=index,
                 followup=followup,
             )
-    choice = choose_question(
-        personal=personal,
-        bank=BANK[interview_type],
-        asked=frozenset(memory.get("asked", [])),
-        recent=recent,
-        level=level,
-        index=index,
-        personal_first=interview_type in PERSONAL_FIRST,
-    )
+    if practice:
+        choice: Choice | None = (
+            Choice(question=practice[index], repeat=False) if index < len(practice) else None
+        )
+    else:
+        choice = choose_question(
+            personal=personal,
+            bank=BANK[interview_type],
+            asked=frozenset(memory.get("asked", [])),
+            recent=recent,
+            level=level,
+            index=index,
+            personal_first=interview_type in PERSONAL_FIRST,
+        )
     if choice is None:
         return _closing(interviewer, level, index)
     question = choice.question
@@ -471,6 +483,12 @@ def spoken(planned: Planned, interviewer: Interviewer, text: str | None = None) 
 # --------------------------------------------------------------------------
 # Session memory: what was asked, as plain JSON
 # --------------------------------------------------------------------------
+
+
+def practice_of(memory: Mapping[str, Any]) -> tuple[Question, ...]:
+    """A practice session's bank questions, in the order the owner picked them."""
+    keys = memory.get("practice", [])
+    return tuple(BANK_BY_KEY[key][1] for key in keys if key in BANK_BY_KEY)
 
 
 def remember_question(
@@ -529,6 +547,8 @@ def summarize(topics: Mapping[str, int], asked: int) -> str:
 
 def kaggle_provider() -> LLMProvider:
     """The owner's Kaggle notebook, audited as this feature. Raises LLMError when unset."""
+    from packages.llm.kaggle import KaggleProvider
+
     return KaggleProvider(audit_task=AUDIT_TASK)
 
 
@@ -538,6 +558,9 @@ def kaggle_configuration() -> str:
     Reachability is learned by the first remote follow-up of a session that
     opted in, never by readiness: opening a screen contacts nothing.
     """
+    from packages.llm.kaggle import connection_path, read_connection
+    from packages.llm.provider import LLMError
+
     try:
         read_connection(connection_path())
     except LLMError:
