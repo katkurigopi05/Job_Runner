@@ -348,6 +348,20 @@ async def test_a_new_title_keeps_the_jobs_id(reader, monkeypatch):
     assert after.postings[0].external_id == before.postings[0].external_id
 
 
+@pytest.mark.parametrize(
+    "pages", [((1, 2), (1, 2), (1, 2)), ((1, 2), (3, 4), (3, 4)), ((1, 2), (3, 4), (5, 5))]
+)
+async def test_rippling_page_sent_twice_closes_nothing(monkeypatch, writes, pages):
+    reader = next(reader for reader in READERS if reader.module is rippling)
+    fetcher, seen = reader.fetcher(monkeypatch, pages)
+    result = await _poll(reader, fetcher)
+
+    assert seen == [0, 1, 2]
+    assert result.suspect_parse and result.closed_postings == 0
+    _, close = writes
+    close.assert_not_awaited()
+
+
 async def test_rippling_empty_intermediate_page_closes_nothing(monkeypatch, writes):
     reader = next(reader for reader in READERS if reader.module is rippling)
     # The board says there is a third page even though the first page

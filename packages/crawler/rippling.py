@@ -266,7 +266,9 @@ class RipplingExtractor:
             log.warning("rippling_board_truncated", company=company_slug, pages=MAX_PAGES)
             pages.truncated = True
         # Rows read against rows reported: a job listed in three cities is three.
-        if total_items is None or len(rows) != total_items:
+        # A page sent twice adds none, so the jobs it stands in for stay open.
+        different = {(row.external_id, row.location) for row in rows}
+        if total_items is None or len(different) != total_items:
             pages.truncated = True
         pages.postings = merge_rows(rows)
         log.info(
