@@ -512,6 +512,14 @@ _STORAGE_PHRASE = re.compile(
     r"(?:data\s{0,8}base|db|system|app|data\s{0,8}set|records?|job\s{0,8}runner)s?\b",
     re.IGNORECASE,
 )
+#: The same said without "our", at the end of a question: "how many sde jobs in
+#: db" counted postings mentioning "db" on 2026-12-23. Read only where the rest
+#: still asks for something (`_without_storage`), so "jobs in database" is
+#: searched.
+_STORAGE_LAST = re.compile(
+    r"\b(?:in|from|inside|within)\s{1,8}(?:data\s{0,8}base|db)\s{0,8}[?.!]{0,8}\s{0,8}$",
+    re.IGNORECASE,
+)
 #: In a count of postings, whether they have a description is about the
 #: collection and names no job: "how many of them have a description".
 _DESCRIPTION_WORDS = frozenset({"description", "descriptions"})
@@ -522,6 +530,13 @@ _HOW_MANY = re.compile(
     r"\bcount\s+(?:the\s+)?(?:jobs|postings|roles)\b",
     re.IGNORECASE,
 )
+
+
+def _without_storage(question: str) -> str:
+    """The question without the words for where the postings are kept."""
+    kept = _STORAGE_PHRASE.sub(" ", question)
+    asked = _STORAGE_LAST.sub(" ", kept)
+    return asked if _HOW_MANY.search(asked) or named_in(asked) else kept
 
 
 #: Characters read either side of a work-mode word. Every repeat in
@@ -2949,7 +2964,7 @@ async def _retrieve(
     wants_share = bool(_PERCENTAGE_REQUEST.search(question))
     asks_how_many = bool(_HOW_MANY.search(question))
     pleasantry = _is_pleasantry(question)
-    question = _STORAGE_PHRASE.sub(" ", question)
+    question = _without_storage(question)
     for spelled_out, as_titles_say_it in _SPELLED_OUT:
         question = spelled_out.sub(as_titles_say_it, question)
     population = _REMOTE_ROLE_SHARE.search(question) if wants_share else None
