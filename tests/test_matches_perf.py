@@ -78,7 +78,9 @@ async def test_only_a_batch_of_descriptions_is_read_for_the_desk(
     assert response.status_code == 200
     assert [r["title"] for r in response.json()] == [f"Role {i}" for i in range(6)]
     assert 6 <= len(checked) < 120
-    reads = [s for s in executed_sql if "description_raw" in s]
+    # `IS NULL` is answered from the row's null bitmap: the text is not read.
+    untested = [s.replace("postings.description_raw IS NULL", "") for s in executed_sql]
+    reads = [s for s in untested if "description_raw" in s]
     assert len(reads) == 1
     assert "matches.id IN" in reads[0]
 

@@ -292,7 +292,7 @@ async def verify_open(
     closed = read = 0
     due = await _due_for_recheck(session, limit=limit, cutoff=datetime.now(UTC) - older_than)
     for posting in due:
-        verdict, body = await check(posting.url, fetcher)
+        verdict, body, address = await check(posting.url, fetcher)
         if verdict.is_closed:
             await session.execute(
                 update(Posting).where(Posting.id == posting.id).values(closed_at=datetime.now(UTC))
@@ -308,7 +308,7 @@ async def verify_open(
                 .values(last_seen_at=datetime.now(UTC))
             )
             if verdict.state is State.OPEN:
-                read += await _read_lead(session, posting.id, body)
+                read += await _read_lead(session, posting.id, body, address)
 
     await session.flush()
     return Recheck(len(due), closed, read)
@@ -350,17 +350,24 @@ async def _due_for_recheck(session: AsyncSession, *, limit: int, cutoff: datetim
     return [*chosen, *others[: limit - len(chosen)]]
 
 
-async def _read_lead(session: AsyncSession, posting_id: uuid.UUID, body: str) -> bool:
-    """Store the text a lead's own page states. False leaves it a lead."""
+async def _read_lead(session: AsyncSession, posting_id: uuid.UUID, body: str, address: str) -> bool:
+    """Store the text a lead's own page states. False leaves it a lead.
+
+    `address` is where the page was read, after any redirect.
+    """
     posting = await session.get(Posting, posting_id, populate_existing=True)
     if posting is None or posting.external_id is None or posting.company_id is None:
         return False
     company = await session.get(Company, posting.company_id)
-    stated = jsonld.extract(body, page_url=posting.url)
     # One job, and this one: a withdrawn link can land on another job's page.
+    if not leads.is_same_job(posting.url, address):
+        return False
+    stated = jsonld.distinct(body, page_url=address)
     if company is None or len(stated) != 1 or not stated[0].description_raw:
         return False
     page, words = stated[0], leads.title_words(posting.title)
+    if leads.states_another_job(posting.url, page.url):
+        return False
     page_words = leads.title_words(page.title)
     if not words or not page_words or not (words <= page_words or page_words <= words):
         return False

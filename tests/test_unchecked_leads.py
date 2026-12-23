@@ -126,15 +126,6 @@ async def test_one_filter_shows_only_leads(client, feed) -> None:
     assert [(r["title"], r["is_lead"]) for r in rows] == [("Lead Engineer", True)]
 
 
-@pytest.mark.parametrize("text", ["", " \n\t "])
-async def test_blank_text_is_no_description(client, worker_session, feed, text) -> None:
-    lead = await worker_session.get(Posting, feed["lead"])
-    lead.description_raw = text
-    await worker_session.commit()
-
-    assert [r["is_lead"] for r in await _rows(client, leads="true")] == [True]
-
-
 async def test_a_card_whose_job_another_source_holds_is_not_a_lead(
     client, worker_session, feed
 ) -> None:

@@ -587,7 +587,7 @@ async def _store(
             "location": item.location,
             "listed_location": item.listed_location,
             **location_fields[item.external_id],
-            "description_raw": item.description_raw,
+            "description_raw": leads.stored_text(item),
             "published_at": item.published_at,
             "content_hash": item.content_hash,
             "first_seen_at": current,

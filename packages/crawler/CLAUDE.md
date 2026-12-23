@@ -630,8 +630,11 @@ machine, so what it sends is fixed in code (`career_ops_map.py`):
 - **A lead is kept apart until the employer is read** (`leads.py`, no column:
   a Map id and no text). The feed leaves it out unless `leads=true`, and the
   API refuses to apply or tailor. `verify_open` reads the job's JSON-LD from
-  the page it already fetches, best titles first; a board that lists the job
-  takes the row over (`leads.adopt`).
+  the page it already fetches, best titles first, and only if any redirect
+  ended on the same job; a board that lists the job takes the row over
+  (`leads.adopt`), closes any other lead for it and keeps the newest decision.
+  The worker parks a lead before it opens the page. A closed row never clears
+  a lead, and keeps a new card out only if its own board can reopen it.
 
 Measured 2026-12-21 with the owner's 15 career-ops titles at career-ops'
 1.1 s: 28.8 s, 125 US postings from the last week passed their title filter,

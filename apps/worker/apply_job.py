@@ -154,6 +154,19 @@ async def handle_apply(session: AsyncSession, claimed: ClaimedTask) -> None:
         await _fail(session, application, FailureReason.SITE_ERROR, str(exc))
 
 
+async def _park_unchecked_lead(session: AsyncSession, application: Application) -> bool:
+    """Leave a job the employer has not confirmed to the owner. True when parked."""
+    if not await is_unchecked_job(session, application.url, application.posting_id):
+        return False
+    await transition(
+        session,
+        application,
+        ApplicationStatus.NEEDS_REVIEW,
+        payload={"reason": UNCHECKED_MESSAGE},
+    )
+    return True
+
+
 async def _run_pipeline(
     session: AsyncSession,
     application: Application,
@@ -164,6 +177,11 @@ async def _run_pipeline(
         raise ManualCompletionRequired(MANUAL_APPLICATION_MESSAGE)
     adapter = adapter_for(application.url)
     application.ats = adapter.name
+
+    # Before the page is opened: every way back into the queue (an approval, a
+    # code, a retry) comes through here, and tailoring is a few steps below.
+    if await _park_unchecked_lead(session, application):
+        return
 
     review = getattr(application, "review_json", None)
     if review:
@@ -1284,13 +1302,7 @@ async def _decide(
         )
         return
 
-    if await is_unchecked_job(session, application.url, application.posting_id):
-        await transition(
-            session,
-            application,
-            ApplicationStatus.NEEDS_REVIEW,
-            payload={"reason": UNCHECKED_MESSAGE},
-        )
+    if await _park_unchecked_lead(session, application):
         return
 
     # §2.3 makes the threshold part of the opt-in, not advice: auto-submit is
