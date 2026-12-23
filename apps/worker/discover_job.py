@@ -45,11 +45,11 @@ async def handle_discover(session: AsyncSession, claimed: ClaimedTask) -> None:
     # system would ever notice they had closed.
     if payload.get("verify", True):
         async with build_fetcher() as fetcher:
-            report.verified, report.closed_stale = await verify_open(
+            report.verified, report.closed_stale, report.leads_read = await verify_open(
                 session, fetcher, limit=int(payload.get("verify_limit", 50))
             )
 
-    if not report.new_postings:
+    if not report.new_postings and not report.leads_read:
         return
 
     matching = await run_matching_pass(session)

@@ -62,6 +62,7 @@ from packages.core.models_jobs import PostingVersion
 from packages.core.queue import ClaimedTask
 from packages.core.state import WorkClaim, begin_work, transition
 from packages.core.storage import get_storage, receipt_key
+from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
@@ -1280,6 +1281,15 @@ async def _decide(
             application,
             ApplicationStatus.NEEDS_REVIEW,
             payload={"reason": "awaiting owner approval before submit"},
+        )
+        return
+
+    if await is_unchecked_job(session, application.url, application.posting_id):
+        await transition(
+            session,
+            application,
+            ApplicationStatus.NEEDS_REVIEW,
+            payload={"reason": UNCHECKED_MESSAGE},
         )
         return
 

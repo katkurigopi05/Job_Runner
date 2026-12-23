@@ -45,6 +45,7 @@ class MatchFeedFilterQuery(BaseModel):
 FILTER_KEYS = frozenset(
     {
         "keywords",
+        "leads",
         "role",
         "locations",
         "remote",

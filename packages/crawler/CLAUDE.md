@@ -627,6 +627,11 @@ machine, so what it sends is fixed in code (`career_ops_map.py`):
 - **A card is a lead**, stored through `crawl._store` like any aggregator
   posting: each listed place is its own office, and the searched country is
   never written as the posting's. No description comes with a card.
+- **A lead is kept apart until the employer is read** (`leads.py`, no column:
+  a Map id and no text). The feed leaves it out unless `leads=true`, and the
+  API refuses to apply or tailor. `verify_open` reads the job's JSON-LD from
+  the page it already fetches, best titles first; a board that lists the job
+  takes the row over (`leads.adopt`).
 
 Measured 2026-12-21 with the owner's 15 career-ops titles at career-ops'
 1.1 s: 28.8 s, 125 US postings from the last week passed their title filter,

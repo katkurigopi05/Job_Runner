@@ -1073,6 +1073,9 @@ class MatchOut(BaseModel):
     #: A failed fetch closes nothing, so the posting stays open for as long
     #: as the board stays down. This says so; it filters and closes nothing.
     board_unanswered: bool = False
+    #: Known only from the career-ops Map: nothing here was read at the
+    #: employer, and the API refuses to apply (`packages/crawler/leads.py`).
+    is_lead: bool = False
     #: When that board last answered. None unless `board_unanswered`.
     board_last_answered_at: datetime | None = None
     title_similarity: float = 0.0
@@ -1425,6 +1428,9 @@ class MatchSummaryOut(BaseModel):
     total: int = 0
     undecided: int = 0
     interested: int = 0
+    #: Unchecked career-ops Map leads, in none of the counts above: as many
+    #: as `GET /matches?leads=true` lists under the standing search area.
+    leads: int = 0
 
 
 class AuditEntryOut(BaseModel):

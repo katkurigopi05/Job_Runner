@@ -27,23 +27,32 @@ make.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import structlog
 import yaml
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import Settings, get_settings
 from packages.core.models import Company, Posting
+from packages.crawler import jsonld, leads
 from packages.crawler.aggregators import SOURCES, Source, SourceResult, fetch_all
-from packages.crawler.career_ops_map import CareerOpsMapSource, configured_source
+from packages.crawler.career_ops_map import (
+    SOURCE_NAME,
+    CareerOpsMapSource,
+    configured_source,
+    titles_from_setting,
+)
 from packages.crawler.crawl import _store
-from packages.crawler.extract import CompanySeed, load_seed
+from packages.crawler.extract import CompanySeed, ExtractedPosting, load_seed, posting_hash
 from packages.crawler.fetch import PoliteFetcher
-from packages.crawler.liveness import check
+from packages.crawler.liveness import State, check
 from packages.crawler.resolve import Resolution, resolve
 
 log = structlog.get_logger(__name__)
@@ -65,6 +74,8 @@ class DiscoveryReport:
     #: Aggregator postings re-checked, and how many turned out to be gone.
     verified: int = 0
     closed_stale: int = 0
+    #: Leads the re-check read at the employer, now ordinary jobs.
+    leads_read: int = 0
     abroad: int = 0
 
     @property
@@ -83,6 +94,8 @@ class DiscoveryReport:
         )
         if self.verified:
             text += f", {self.verified} re-checked ({self.closed_stale} closed)"
+        if self.leads_read:
+            text += f", {self.leads_read} leads read at the employer"
         if self.abroad:
             text += f", {self.abroad} foreign postings not stored"
         failures = [f"{r.source}: {r.failure}" for r in self.sources if not r.ok]
@@ -137,12 +150,17 @@ async def ingest(
             )
             if existing is not None:
                 continue
-
-            company = await _company_for(session, item.company_name)
+            is_card = source_result.source == SOURCE_NAME
+            if is_card and await leads.is_held(session, item.posting.url):
+                continue
 
             resolution = Resolution(url=item.posting.url)
             if resolve_ats:
                 resolution = await resolve(item.posting.url, fetcher, company_url=item.company_url)
+                if is_card and await leads.is_held(session, resolution.url):
+                    continue
+
+            company = await _company_for(session, item.company_name)
 
             # Discovery follows the board writer's location/age policy too.
             # Unresolved ATS identities stay unknown until resolution proves one.
@@ -236,16 +254,21 @@ def _append_seeds(additions: list[CompanySeed], seed_path: str | None) -> None:
     path.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
+class Recheck(NamedTuple):
+    checked: int
+    closed: int
+    #: Leads whose employer page stated the job, and so became ordinary jobs.
+    read: int
+
+
 async def verify_open(
     session: AsyncSession,
     fetcher: PoliteFetcher,
     *,
     limit: int = 50,
     older_than: timedelta = timedelta(days=7),
-) -> tuple[int, int]:
+) -> Recheck:
     """Re-check aggregator postings, closing the ones that are gone.
-
-    Returns `(checked, closed)`.
 
     Registry postings do not need this — the crawler re-reads their whole
     board every cycle, so a vanished posting is detected by absence. An
@@ -255,33 +278,96 @@ async def verify_open(
     Only `UNKNOWN` is ever ignored: a posting we could not fetch is not a
     posting that closed. Same rule as `_close_missing` in `crawl.py`, arrived
     at the same expensive way.
+
+    Leads go first, those nearest the owner's titles before the rest, and the
+    page already fetched is read for the job's text (`leads.py`).
     """
-    cutoff = datetime.now(UTC) - older_than
-
-    stale = list(
-        (
-            await session.scalars(
-                select(Posting)
-                .where(
-                    Posting.closed_at.is_(None),
-                    # Aggregator postings carry a source-namespaced id; a
-                    # board posting's id comes from the ATS.
-                    Posting.external_id.contains(":"),
-                    Posting.first_seen_at < cutoff,
-                )
-                .order_by(Posting.first_seen_at)
-                .limit(limit)
-            )
-        ).all()
-    )
-
-    closed = 0
-    for posting in stale:
-        verdict = await check(posting.url, fetcher)
+    closed = read = 0
+    due = await _due_for_recheck(session, limit=limit, cutoff=datetime.now(UTC) - older_than)
+    for posting in due:
+        verdict, body = await check(posting.url, fetcher)
         if verdict.is_closed:
-            posting.closed_at = datetime.now(UTC)
+            await session.execute(
+                update(Posting).where(Posting.id == posting.id).values(closed_at=datetime.now(UTC))
+            )
             closed += 1
             log.info("posting_closed_on_recheck", url=posting.url, reason=verdict.reason)
+        elif posting.unread and verdict.state is State.OPEN:
+            # The next run goes on to the leads still waiting.
+            await session.execute(
+                update(Posting)
+                .where(Posting.id == posting.id)
+                .values(last_seen_at=datetime.now(UTC))
+            )
+            read += await _read_lead(session, posting.id, body)
 
     await session.flush()
-    return len(stale), closed
+    return Recheck(len(due), closed, read)
+
+
+async def _due_for_recheck(session: AsyncSession, *, limit: int, cutoff: datetime) -> list[Any]:
+    """The aggregator postings to check now: leads, then the others oldest first.
+
+    Leads take at most half the checks while others are waiting. One whose
+    page cannot be read stays a lead, and enough of those would otherwise stop
+    every other posting from ever being found closed.
+    """
+    unread = leads.is_unread()
+    columns = select(Posting.id, Posting.url, Posting.title, unread.label("unread")).where(
+        Posting.closed_at.is_(None),
+        # Aggregator postings carry a source-namespaced id; a board posting's
+        # id comes from the ATS.
+        Posting.external_id.contains(":"),
+        Posting.first_seen_at < cutoff,
+    )
+    others = (
+        await session.execute(columns.where(~unread).order_by(Posting.first_seen_at).limit(limit))
+    ).all()
+    waiting = (
+        await session.execute(
+            columns.where(
+                unread, or_(Posting.last_seen_at.is_(None), Posting.last_seen_at < cutoff)
+            ).order_by(Posting.first_seen_at)
+        )
+    ).all()
+    wanted = titles_from_setting(get_settings().career_ops_map_titles)
+    best = sorted(waiting, key=lambda row: -leads.title_relevance(row.title, wanted))
+    chosen = best[: max((limit + 1) // 2, limit - len(others))]
+    return [*chosen, *others[: limit - len(chosen)]]
+
+
+async def _read_lead(session: AsyncSession, posting_id: uuid.UUID, body: str) -> bool:
+    """Store the text a lead's own page states. False leaves it a lead."""
+    posting = await session.get(Posting, posting_id, populate_existing=True)
+    if posting is None or posting.external_id is None or posting.company_id is None:
+        return False
+    company = await session.get(Company, posting.company_id)
+    stated = jsonld.extract(body, page_url=posting.url)
+    # One job, and this one: a withdrawn link can land on another job's page.
+    if company is None or len(stated) != 1 or not stated[0].description_raw:
+        return False
+    page, words = stated[0], leads.title_words(posting.title)
+    page_words = leads.title_words(page.title)
+    if not words or not page_words or not (words <= page_words or page_words <= words):
+        return False
+    listing = ExtractedPosting(
+        external_id=posting.external_id,
+        url=posting.url,
+        title=posting.title,
+        location=posting.location,
+        listed_location=posting.listed_location,
+        source_locations=posting.locations_json or [],
+        description_raw=page.description_raw,
+        ats_type=posting.ats_type,
+        employment_type=page.employment_type,
+        published_at=posting.published_at or page.published_at,
+    )
+    listing.content_hash = posting_hash(listing)
+    try:
+        async with session.begin_nested():
+            await _store(session, company, [listing])
+    except SQLAlchemyError as exc:  # one page's text must not lose the whole run
+        log.warning("lead_not_stored", url=listing.url, error=type(exc).__name__)
+        return False
+    log.info("lead_checked_with_employer", url=listing.url)
+    return True

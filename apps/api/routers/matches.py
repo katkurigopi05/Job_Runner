@@ -41,6 +41,7 @@ from packages.core.schemas import (
     ProjectCoverageOut,
 )
 from packages.core.schemas_search import MatchFeedFilterQuery
+from packages.crawler.leads import is_lead, is_unread
 from packages.matching import project_coverage
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.keywords import find as find_keyword
@@ -163,6 +164,8 @@ async def list_matches(
     profile_id: uuid.UUID | None = None,
     min_score: float = Query(default=0.0, ge=0.0, le=1.0),
     include_applied: bool = True,
+    #: Only the career-ops Map's unchecked leads, which are otherwise left out.
+    leads: bool = False,
     #: The swipe feed's filter: only what the owner has not ruled on yet.
     undecided_only: bool = False,
     limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
@@ -275,6 +278,7 @@ async def list_matches(
         min_score=min_score,
         include_applied=include_applied,
         undecided_only=undecided_only,
+        leads=leads,
         # Personalized adjustments can promote a match from outside the base page.
         page_size=limit if rank == "base" else None,
     )
@@ -334,6 +338,7 @@ async def list_matches(
                 published_at=posting.published_at,
                 lag_hours=_lag_hours(posting),
                 closed=posting.closed_at is not None,
+                is_lead=leads,
                 board_unanswered=posting.company_id in unanswered,
                 board_last_answered_at=(
                     unanswered.get(posting.company_id) if posting.company_id else None
@@ -410,10 +415,11 @@ async def _match_candidates(
     min_score: float,
     include_applied: bool,
     undecided_only: bool,
+    leads: bool,
     page_size: int | None,
 ) -> tuple[list[tuple[Match, Posting]], dict[uuid.UUID | None, list[dict[str, object]]]]:
     """Rank lightweight rows first. Read full postings only until the page is filled."""
-    conditions = [Match.score >= min_score]
+    conditions = [Match.score >= min_score, is_lead() if leads else ~is_unread()]
     if profile_id is not None:
         conditions.append(Match.profile_id == profile_id)
     if undecided_only:
@@ -643,7 +649,12 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     reported "50 matches" against a database holding 1,853. A count has to
     come from a count.
     """
-    scoped = select(func.count()).select_from(Match)
+    scoped = (
+        select(func.count())
+        .select_from(Match)
+        .join(Posting, Posting.id == Match.posting_id)
+        .where(~is_unread())
+    )
     if profile_id is not None:
         scoped = scoped.where(Match.profile_id == profile_id)
 
@@ -651,7 +662,23 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     undecided = await session.scalar(scoped.where(Match.decision.is_(None))) or 0
     interested = await session.scalar(scoped.where(Match.decision == "interested")) or 0
 
-    return MatchSummaryOut(total=total, undecided=undecided, interested=interested)
+    settings = get_settings()
+    leads, _ = await _match_candidates(
+        session,
+        SearchFilters(
+            us_only=settings.search_us_only,
+            remote_outside_california=settings.search_remote_outside_california,
+        ),
+        profile_id=profile_id,
+        min_score=0.0,
+        include_applied=False,
+        undecided_only=False,
+        leads=True,
+        page_size=None,
+    )
+    return MatchSummaryOut(
+        total=total, undecided=undecided, interested=interested, leads=len(leads)
+    )
 
 
 DECISIONS = ("interested", "skipped")

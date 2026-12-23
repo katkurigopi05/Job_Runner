@@ -204,9 +204,12 @@ const server = createServer(async (req, res) => {
     const excluded = Object.entries(evidence).some(([key, value]) =>
       url.searchParams.has(key) && url.searchParams.get(key) !== value
     );
+    if (url.searchParams.get("leads") === "true") {
+      return json([{ ...match, id: "synthetic-lead", title: "Synthetic Lead Engineer", is_lead: true }]);
+    }
     return json(excluded ? [] : [match]);
   }
-  if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0 });
+  if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
   if (key === "PUT /search-preferences/default") savedMatchFilters = body.filters;
   if (["GET /search-preferences/default", "PUT /search-preferences/default"].includes(key)) {

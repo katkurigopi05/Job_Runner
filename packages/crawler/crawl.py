@@ -352,6 +352,9 @@ async def _store(
     }
     if any(identity_keys.values()):
         await lock_posting_identities(session)
+    from packages.crawler import leads
+
+    await leads.adopt(session, company, extracted)
     owners = await postings_by_employer_key(session, {key for key in employer_keys.values() if key})
     owners.update(
         await postings_by_dice_detail_key(session, {key for key in dice_keys.values() if key})

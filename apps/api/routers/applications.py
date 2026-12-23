@@ -51,6 +51,7 @@ from packages.core.schemas import (
 )
 from packages.core.state import transition
 from packages.core.storage import get_storage
+from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 from packages.tailor.insights import (
     REVIEW_BASIS_KEY,
@@ -105,9 +106,18 @@ async def _reject_dice_application(
     raise ApiError(ErrorCode.INVALID_STATE, MANUAL_APPLICATION_MESSAGE)
 
 
+async def _refuse_unchecked_lead(
+    session: SessionDep, url: str, posting_id: uuid.UUID | None = None
+) -> None:
+    """No application and no tailoring for a job the employer has not confirmed."""
+    if await is_unchecked_job(session, url, posting_id):
+        raise ApiError(ErrorCode.INVALID_STATE, UNCHECKED_MESSAGE)
+
+
 @router.post("", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
 async def create_application(body: ApplicationCreate, session: SessionDep) -> Application:
     await _reject_dice_application(session, body.url)
+    await _refuse_unchecked_lead(session, body.url)
     candidate = await session.get(Candidate, body.candidate_id)
     if candidate is None:
         raise ApiError(ErrorCode.INVALID_REQUEST, "candidate_id does not exist")
@@ -254,6 +264,7 @@ async def review_application(
 
     if body.approve:
         await _reject_dice_application(session, application.url, application)
+        await _refuse_unchecked_lead(session, application.url, application.posting_id)
         # The ledger as it is now, not what the park saved (defect #16). Only a
         # new run clears what a park saved, and a new run is what is being
         # refused, so a split that ended a conflict was refused for ever.
@@ -383,6 +394,7 @@ async def compare_tailoring(
             ErrorCode.INVALID_STATE,
             f"application is {application.status}, not needs_review",
         )
+    await _refuse_unchecked_lead(session, application.url, application.posting_id)
 
     profile = await session.get(Profile, application.profile_id)
     if profile is None:
@@ -437,6 +449,7 @@ async def select_tailoring(
         raise ApiError(
             ErrorCode.INVALID_STATE, "résumé selection requires an application in review"
         )
+    await _refuse_unchecked_lead(session, application.url, application.posting_id)
 
     review = application.review_json or {}
     offered = {

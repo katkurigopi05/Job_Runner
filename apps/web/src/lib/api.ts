@@ -483,6 +483,8 @@ export interface MatchSummary {
   total: number;
   undecided: number;
   interested: number;
+  /** Unchecked career-ops Map leads, in none of the counts above. */
+  leads: number;
 }
 
 export interface PostingSearch {
@@ -594,6 +596,8 @@ export interface Match {
   /** Hours from publication to us noticing. Null means unmeasurable, not zero. */
   lag_hours: number | null;
   closed: boolean;
+  /** Known only from the career-ops Map; the API refuses to apply to it. */
+  is_lead?: boolean;
   /** Its board failed the last fetch. A failed fetch closes nothing, so the
    *  posting may have closed without this knowing. */
   board_unanswered: boolean;
