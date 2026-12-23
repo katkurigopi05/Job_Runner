@@ -49,9 +49,11 @@ _GROUPS_TEXT = (
     "publish",
     "negotiate",
     "hire recruit",
-    "found establish start launch",
+    "found establish start begin launch",
 )
 _IRREGULAR = {
+    "began": "begin",
+    "begun": "begin",
     "built": "build",
     "wrote": "write",
     "written": "write",

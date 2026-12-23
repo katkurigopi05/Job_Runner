@@ -56,6 +56,7 @@ _SAME_REACH = (
     frozenset({"team", "crew", "squad"}),
     frozenset({"teams", "cross-team", "crews", "squads"}),
     frozenset({"across", "throughout"}),
+    frozenset({"each", "every"}),
 )
 #: "Across two depots" for "at two depots": the count sets the reach.
 _COUNTED_ACROSS = re.compile(
@@ -76,6 +77,10 @@ _DOUBT = (
     (r"partly|partially", r"partly|partially|partial|parts?"),
     (r"some", r"some|certain|a few|part of"),
     (r"only", r"only|just|solely|exclusively|limited to"),
+    (
+        r"could|can|may|might|able to|capable of",
+        r"could|can|may|might|able to|capable of|allow\w*|let|lets|letting|enabl\w*|support\w*",
+    ),
 )
 #: Words that say a thing was not done or not there.
 _NOT = re.compile(r"\b(?:not|never|no|without|cannot|nor|neither|none|zero)\b|n['’]t\b")
