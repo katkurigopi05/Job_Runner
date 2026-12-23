@@ -32,18 +32,19 @@ export type Verdict = "apply" | "offer" | "drop";
 /**
  * What to do with an answer that has just arrived.
  *
- * `drop` when the owner has since changed the job or a choice. `offer`, for
- * the owner to take or leave, when it would replace their edits, or when it
- * would replace a draft although its live check brought nothing back.
+ * `drop` when the owner has changed the job or a choice since it was asked
+ * for, even if they changed it back: changes are counted, never compared.
+ * `offer`, for the owner to take or leave, when it would replace their work,
+ * or when it would replace a draft although its live check brought nothing back.
  */
 export function verdictOn(arrival: {
-  askedKey: string;
-  currentKey: string;
+  askedAt: number;
+  choicesNow: number;
   hasDraft: boolean;
   hasOwnerWork: boolean;
   isEmptyCheck: boolean;
 }): Verdict {
-  if (arrival.askedKey !== arrival.currentKey) return "drop";
+  if (arrival.askedAt !== arrival.choicesNow) return "drop";
   if (!arrival.hasDraft) return "apply";
   if (arrival.hasOwnerWork || arrival.isEmptyCheck) return "offer";
   return "apply";
@@ -88,16 +89,32 @@ export interface Destination {
   what: string;
 }
 
+const GITHUB = "GitHub (api.github.com)";
+const CODE_SEARCH: Destination = {
+  to: GITHUB,
+  what: "the names of the repositories it reads, private ones too if this computer has a GitHub token, and a search word for a skill the job asks for.",
+};
+
+/**
+ * Where saving a draft sends something. `draft` is the request the draft was
+ * made from: the API checks its evidence again whatever is chosen by now.
+ */
+export function saveDestinations(
+  draft: StudioRequest,
+  { projects, approvals }: { projects: number; approvals: number },
+): Destination[] {
+  if (draft.live_code) return approvals > 0 ? [CODE_SEARCH] : [];
+  if (!draft.live_projects || projects === 0) return [];
+  return [{ to: GITHUB, what: "the names of the projects in this draft." }];
+}
+
 /** Where a request sends something, and what. Empty when nothing leaves. */
 export function destinations(body: StudioRequest): Destination[] {
   const github: Destination[] = body.live_code
-    ? [{
-        to: "GitHub (api.github.com)",
-        what: "the names of the repositories it reads, private ones too if this computer has a GitHub token, and a search word for a skill the job asks for.",
-      }]
+    ? [CODE_SEARCH]
     : body.live_projects
       ? [{
-          to: "GitHub (api.github.com)",
+          to: GITHUB,
           what: "the names of up to 20 of your public projects that are not forks. The job description is not sent.",
         }]
       : [];

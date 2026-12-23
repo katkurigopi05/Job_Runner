@@ -5,6 +5,7 @@ import {
   evidenceLine,
   isEmptyCheck,
   requestKey,
+  saveDestinations,
   savedAge,
   savedRequest,
   verdictOn,
@@ -17,7 +18,7 @@ const body = {
   include_internships: true, use_model: true, live_projects: true, live_code: false,
   model_provider: "kaggle", replace_source_projects: true,
 };
-const arrival = { askedKey: "k", currentKey: "k", hasDraft: true, hasOwnerWork: false, isEmptyCheck: false };
+const arrival = { askedAt: 1, choicesNow: 1, hasDraft: true, hasOwnerWork: false, isEmptyCheck: false };
 
 test("the saved request turns every live option off and keeps the rest", () => {
   const saved = savedRequest(body);
@@ -33,15 +34,16 @@ test("each live option alone counts as live", () => {
   }
 });
 
-test("an answer for an older job or older choices is dropped, even with no draft", () => {
-  const changes = [{ job_description: "Go" }, { selected_project_ids: ["b"] }, { use_model: false }];
-  for (const change of changes) {
-    const currentKey = requestKey({ ...body, ...change });
-    assert.equal(
-      verdictOn({ ...arrival, askedKey: requestKey(body), currentKey, hasDraft: false }),
-      "drop",
-    );
+test("every choice is part of the request key", () => {
+  for (const change of [{ job_description: "Go" }, { selected_project_ids: ["b"] }, { use_model: false }]) {
+    assert.notEqual(requestKey({ ...body, ...change }), requestKey(body));
   }
+});
+
+test("an answer asked for before a change is dropped, even with no draft", () => {
+  assert.equal(verdictOn({ ...arrival, choicesNow: 2, hasDraft: false }), "drop");
+  // Changed away and back: the choices read the same, but two changes were made.
+  assert.equal(verdictOn({ ...arrival, choicesNow: 3 }), "drop");
 });
 
 test("an answer never replaces the owner's work or a useful draft by itself", () => {
@@ -88,4 +90,18 @@ test("every destination is named with what goes to it", () => {
   const code = destinations({ ...body, live_code: true });
   assert.match(code[0].what, /private ones too/);
   assert.doesNotMatch(code[1].what, /descriptions/);
+});
+
+test("a save names GitHub only when the draft being saved is checked there again", () => {
+  const live = { ...body, use_model: false };
+  const [github, ...rest] = saveDestinations(live, { projects: 1, approvals: 0 });
+  assert.match(github.to, /GitHub/);
+  assert.match(github.what, /projects in this draft/);
+  assert.deepEqual(rest, [], "a save never asks a model");
+  assert.deepEqual(saveDestinations(live, { projects: 0, approvals: 0 }), []);
+  assert.deepEqual(saveDestinations(savedRequest(body), { projects: 1, approvals: 0 }), []);
+
+  const code = { ...body, live_projects: false, live_code: true };
+  assert.match(saveDestinations(code, { projects: 1, approvals: 1 })[0].what, /private ones too/);
+  assert.deepEqual(saveDestinations(code, { projects: 1, approvals: 0 }), []);
 });

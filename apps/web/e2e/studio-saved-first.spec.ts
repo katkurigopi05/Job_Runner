@@ -16,8 +16,14 @@ const project = (id: number, name: string) => ({
   resume_entry: null, resume_listed: true,
 });
 
-/** Answers saved requests at once and holds each live one until `release`. */
-async function studio(page: Page, live: { status?: number; state?: string } = {}) {
+const chosen = {
+  id: project(1, "alpha").id, name: "alpha", is_private: false, score: 1, matched_terms: ["Python"],
+  chosen: true, held_back: "", original_description: "A Python service.",
+  tailored_description: "A Python service.", rewrite_status: "kept", rewrite_reason: null,
+};
+
+/** Answers saved requests at once and holds each live one, or with `holdSaved` each saved one, until `release`. */
+async function studio(page: Page, live: { status?: number; state?: string; holdSaved?: boolean } = {}) {
   const sent: Sent[] = [];
   let release = () => {};
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -26,7 +32,7 @@ async function studio(page: Page, live: { status?: number; state?: string } = {}
     sent.push(body);
     const isLive = body.live_projects || body.use_model;
     const answer = await (await route.fetch()).json();
-    if (isLive) await gate;
+    if (isLive !== Boolean(live.holdSaved)) await gate;
     if (isLive && live.status) {
       await route.fulfill({ status: live.status, json: { error: { code: "invalid_request", message: "Live GitHub checking failed." } } }).catch(() => {});
       return;
@@ -35,6 +41,7 @@ async function studio(page: Page, live: { status?: number; state?: string } = {}
     await route.fulfill({ json: {
       ...answer,
       sections: { experience: [text] },
+      projects: [chosen],
       lines: { experience: [{ text, origin: "resume", label: "", original: null }] },
       project_evidence: isLive ? "Checked 2 of 2." : "Imported GitHub metadata.",
       evidence_state: isLive ? (live.state ?? "checked") : "saved",
@@ -112,4 +119,60 @@ test("cancel and a failed check both keep the saved draft, never marked checked"
   await expect(page.getByRole("alert").filter({ hasText: "Live GitHub checking failed." })).toBeVisible();
   await expect(line(page, SAVED)).toBeVisible();
   await expect(page.getByText(/Checked live for this draft/)).toHaveCount(0);
+});
+
+test("text typed in an open line survives a save and a new run", async ({ page }) => {
+  const { sent } = await studio(page);
+  await start(page);
+  await page.getByRole("button", { name: `Edit: ${SAVED}` }).click();
+  await page.getByLabel("Edit line").fill(EDIT);
+  await page.getByRole("button", { name: "Cancel check" }).click();
+  await page.getByRole("button", { name: "Save as a new version" }).click();
+  await expect(page.getByText("Saved as v2.")).toBeVisible();
+  await page.getByRole("checkbox", { name: /Check current public GitHub projects/ }).uncheck();
+  await page.getByLabel("Paste the job description").fill("Requirements: Go.");
+  await start(page);
+  await expect(page.getByRole("button", { name: /Use the new draft/ })).toBeVisible();
+  await expect(page.getByLabel("Edit line")).toHaveValue(EDIT);
+  expect(sent).toHaveLength(3);
+});
+
+test("a saved version with nothing left open makes way for the next draft", async ({ page }) => {
+  const { release } = await studio(page);
+  await start(page);
+  await page.getByRole("button", { name: `Edit: ${SAVED}` }).click();
+  await page.getByLabel("Edit line").fill(EDIT);
+  await page.getByRole("button", { name: "Keep this edit" }).click();
+  await page.getByRole("button", { name: "Cancel check" }).click();
+  await page.getByRole("button", { name: "Save as a new version" }).click();
+  await expect(page.getByText("Saved as v2.")).toBeVisible();
+  release();
+  await start(page);
+  await expect(line(page, LIVE)).toBeVisible();
+  await expect(page.getByText("Saved as v2.")).toHaveCount(0);
+});
+
+test("the save says it contacts GitHub, whatever is ticked now", async ({ page }) => {
+  const { release } = await studio(page);
+  const notice = page.getByRole("region", { name: "Save", exact: true }).getByText(/api\.github\.com/);
+  await start(page);
+  await expect(line(page, SAVED)).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  release();
+  await expect(line(page, LIVE)).toBeVisible();
+  await expect(notice).toBeVisible();
+  await page.getByRole("checkbox", { name: /Check current public GitHub projects/ }).uncheck();
+  await expect(notice).toBeVisible();
+});
+
+test("choices changed away and back stop the run before anything is sent", async ({ page }) => {
+  const { sent, release } = await studio(page, { holdSaved: true });
+  await start(page);
+  await expect(page.getByText("Drafting from saved evidence…")).toBeVisible();
+  await page.getByRole("checkbox", { name: "beta" }).check();
+  await page.getByRole("checkbox", { name: "beta" }).uncheck();
+  await expect(page.getByRole("button", { name: /Synthesize draft/ })).toBeEnabled();
+  release();
+  await expect(page.getByText(/You changed the job or your choices/)).toBeVisible();
+  expect(sent.map((body) => body.live_projects)).toEqual([false]);
 });

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Lock, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ApiError,
@@ -25,6 +25,7 @@ import {
   evidenceLine,
   isEmptyCheck,
   requestKey,
+  saveDestinations,
   savedAge,
   savedRequest,
   verdictOn,
@@ -49,11 +50,12 @@ type StudioWorkspaceProps = {
   initialEvidence: Evidence | null;
 };
 
-type Answer = { body: StudioRequest; key: string; preview: StudioPreview };
+/** `askedAt`: how many times the choices had changed when it was asked for. */
+type Answer = { body: StudioRequest; askedAt: number; preview: StudioPreview };
 
 type Progress =
   | { phase: "idle" | "changed" | "cancelled" }
-  | { phase: "drafting" | "checking"; key: string }
+  | { phase: "drafting" | "checking"; askedAt: number }
   | { phase: "failed"; message: string };
 
 function messageOf(error: unknown): string {
@@ -64,18 +66,11 @@ function printable(project: Project): boolean {
   return project.resume_listed !== false && project.include !== false;
 }
 
-/** What leaves this computer when the draft is made, said before it does. */
-function SendNotice({ goesTo }: { goesTo: Destination[] }) {
-  if (goesTo.length === 0) {
-    return (
-      <p className="text-xs text-ink-soft">
-        Made from saved evidence. Nothing leaves this computer.
-      </p>
-    );
-  }
+/** What leaves this computer on the next click, said before it does. */
+function SendNotice({ lead, goesTo }: { lead: string; goesTo: Destination[] }) {
   return (
     <div className="space-y-1 text-xs text-ink-soft">
-      <p>You get a draft from saved evidence first. Then this is sent:</p>
+      <p>{lead}</p>
       <ul className="list-disc space-y-1 pl-4">
         {goesTo.map(({ to, what }) => (
           <li key={to}>
@@ -148,7 +143,6 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [sections, setSections] = useState<Record<string, string[]>>({});
   const [ownerEdits, setOwnerEdits] = useState<string[]>([]);
   const [adopt, setAdopt] = useState(false);
-  const [saved, setSaved] = useState<Resume | null>(null);
   const [age, setAge] = useState<string | null>(null);
   const [offer, setOffer] = useState<Answer | null>(null);
   const [progress, setProgress] = useState<Progress>({ phase: "idle" });
@@ -156,11 +150,16 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   // Every change the owner makes to a draft counts up. An answer may replace
   // the draft by itself only while nothing was changed since it was settled.
   const touches = useRef(0);
-  const settledAt = useRef(0);
-  const hasDraft = useRef(false);
+  // Null until there is a draft.
+  const settledAt = useRef<number | null>(null);
+  // Typing in an open line is the owner's work too, and no save includes it.
+  const openEditors = useRef(0);
   const touch = () => {
     touches.current += 1;
   };
+  const countEditor = useCallback((change: 1 | -1) => {
+    openEditors.current += change;
+  }, []);
   useEffect(() => () => inFlight.current?.abort(), []);
 
   const evidence = useQuery({
@@ -178,18 +177,16 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
 
   const apply = ({ body, preview: result }: Answer) => {
     settledAt.current = touches.current;
-    hasDraft.current = true;
     setAsked(body);
     setPreview(result);
     setAge(savedAge(result.evidence_saved_at, Date.now()));
     setSections(result.sections);
     setOwnerEdits([]);
     setCodeApprovals([]);
-    setSaved(null);
+    save.reset();
     setOffer(null);
   };
 
-  const savedAtTouch = useRef<number | null>(null);
   const save = useMutation({
     onMutate: () => {
       touch();
@@ -226,11 +223,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         adopt: adopt && Boolean(profileId),
       });
     },
-    onSuccess: (result, _input, savedTouch) => {
-      setSaved(result.resume);
-      savedAtTouch.current = savedTouch;
-    },
   });
+  const saved = save.data?.resume;
 
   const makeBase = useMutation({
     mutationFn: (resumeId: string) =>
@@ -260,18 +254,23 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     replace_source_projects: replaceProjects && !liveCode,
   };
   const wantedKey = requestKey(wanted);
-  const latestKey = useRef(wantedKey);
+  // Counted, so that a choice changed away and back still reads as changed.
+  const [choices, setChoices] = useState({ key: wantedKey, changes: 0 });
+  if (choices.key !== wantedKey) {
+    setChoices({ key: wantedKey, changes: choices.changes + 1 });
+  }
+  const choicesNow = useRef(choices.changes);
   useEffect(() => {
-    latestKey.current = wantedKey;
-  }, [wantedKey]);
+    choicesNow.current = choices.changes;
+  }, [choices.changes]);
 
   /** Shows, offers or drops one answer. False when the owner has moved on. */
   const settle = (answer: Answer): boolean => {
     const verdict = verdictOn({
-      askedKey: answer.key,
-      currentKey: latestKey.current,
-      hasDraft: hasDraft.current,
-      hasOwnerWork: touches.current !== settledAt.current,
+      askedAt: answer.askedAt,
+      choicesNow: choicesNow.current,
+      hasDraft: settledAt.current !== null,
+      hasOwnerWork: openEditors.current > 0 || touches.current !== settledAt.current,
       isEmptyCheck: isEmptyCheck(answer.preview),
     });
     if (verdict === "apply") apply(answer);
@@ -283,17 +282,17 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
-    const key = wantedKey;
+    const askedAt = choices.changes;
     // A saved version already keeps the owner's work: a new draft may follow.
-    if (savedAtTouch.current === touches.current) settledAt.current = touches.current;
+    if (save.isSuccess && save.context === touches.current) settledAt.current = touches.current;
     setOffer(null);
     const steps = wantsLive(wanted) ? [savedRequest(wanted), wanted] : [wanted];
     try {
       for (const body of steps) {
-        setProgress({ phase: wantsLive(body) ? "checking" : "drafting", key });
+        setProgress({ phase: wantsLive(body) ? "checking" : "drafting", askedAt });
         const result = await studioApi.synthesize(body, controller.signal);
         if (controller.signal.aborted) return;
-        if (!settle({ body, key, preview: result })) {
+        if (!settle({ body, askedAt, preview: result })) {
           setProgress({ phase: "changed" });
           return;
         }
@@ -312,8 +311,14 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   };
 
   const isBusy = progress.phase === "drafting" || progress.phase === "checking";
-  const isRepeat = isBusy && "key" in progress && progress.key === wantedKey;
+  const isRepeat = isBusy && "askedAt" in progress && progress.askedAt === choices.changes;
   const goesTo = destinations(wanted);
+  const saveGoesTo = asked && preview
+    ? saveDestinations(asked, {
+        projects: preview.projects.filter((p) => p.chosen).length,
+        approvals: codeApprovals.length,
+      })
+    : [];
 
   const toggle = (list: string[], id: string) =>
     list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
@@ -497,7 +502,14 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               </select>
             </label>
           ) : null}
-          <SendNotice goesTo={goesTo} />
+          <SendNotice
+            lead={
+              goesTo.length > 0
+                ? "You get a draft from saved evidence first. Then this is sent:"
+                : "Made from saved evidence. Nothing leaves this computer."
+            }
+            goesTo={goesTo}
+          />
           <Button
             variant="accent"
             size="lg"
@@ -519,7 +531,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         <>
           <div className="space-y-2 border-t border-rule pt-4 text-xs text-ink-soft">
             <p>{evidenceLine(preview, age)}</p>
-            {offer && offer.key === wantedKey ? (
+            {offer && offer.askedAt === choices.changes ? (
               <div className="flex flex-wrap items-center gap-3" role="status">
                 <span>
                   {isEmptyCheck(offer.preview)
@@ -551,7 +563,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               preview={preview}
               sections={sections}
               ownerEdits={ownerEdits}
-              onEditStart={touch}
+              onEditorCount={countEditor}
               onChange={(next, edits) => {
                 touch();
                 setSections(next);
@@ -606,6 +618,12 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
             >
               {save.isPending ? "Saving…" : "Save as a new version"}
             </Button>
+            {saveGoesTo.length > 0 ? (
+              <SendNotice
+                lead="Saving checks this draft’s evidence again. This is sent:"
+                goesTo={saveGoesTo}
+              />
+            ) : null}
             {save.error ? (
               <p className="text-xs text-stop" role="alert">
                 {messageOf(save.error)}

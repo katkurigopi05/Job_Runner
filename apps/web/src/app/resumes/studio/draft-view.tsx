@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Pencil, Undo2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { StudioBullet, StudioLine, StudioPreview } from "@/lib/studio-api";
@@ -40,15 +40,15 @@ type DraftViewProps = {
   sections: Record<string, string[]>;
   ownerEdits: string[];
   onChange: (sections: Record<string, string[]>, ownerEdits: string[]) => void;
-  /** The owner opened a line to edit it: unsaved typing counts as their work. */
-  onEditStart: () => void;
+  /** Called with 1 when a line editor opens, and -1 when it closes or goes away. */
+  onEditorCount: (change: 1 | -1) => void;
 };
 
 function EditableLine({
   text,
   origin,
   original,
-  onEditStart,
+  onEditorCount,
   onSave,
   onRemove,
   onRestore,
@@ -56,12 +56,18 @@ function EditableLine({
   text: string;
   origin: Origin;
   original: string | null;
-  onEditStart: () => void;
+  onEditorCount: DraftViewProps["onEditorCount"];
   onSave: (text: string) => void;
   onRemove: () => void;
   onRestore: (() => void) | null;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const isOpen = draft !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    onEditorCount(1);
+    return () => onEditorCount(-1);
+  }, [isOpen, onEditorCount]);
   if (draft !== null) {
     return (
       <li className="flex items-start gap-2 py-1.5">
@@ -115,10 +121,7 @@ function EditableLine({
         size="icon"
         variant="ghost"
         aria-label={`Edit: ${text}`}
-        onClick={() => {
-          onEditStart();
-          setDraft(text);
-        }}
+        onClick={() => setDraft(text)}
       >
         <Pencil aria-hidden />
       </Button>
@@ -149,7 +152,7 @@ export function DraftView({
   sections,
   ownerEdits,
   onChange,
-  onEditStart,
+  onEditorCount,
 }: DraftViewProps) {
   const known = new Map<string, StudioLine>();
   for (const lines of Object.values(preview.lines)) {
@@ -203,7 +206,7 @@ export function DraftView({
                       ? () => replaceLine(section, index, line.original ?? "")
                       : null
                   }
-                  onEditStart={onEditStart}
+                  onEditorCount={onEditorCount}
                   onSave={(next) => replaceLine(section, index, next)}
                   onRemove={() => replaceLine(section, index, "")}
                 />

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
-from apps.api.studio_projects import check_state, refresh_projects
+from apps.api.studio_projects import refresh_projects
 from packages.core.config import get_settings
 from packages.core.enums import ErrorCode
 from packages.core.models import Project, Resume
@@ -100,10 +100,9 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
     notice = "Imported GitHub metadata; live checking was not requested."
     if body.live_projects and not body.live_code:
         try:
-            projects, notice = await refresh_projects(saved_projects)
+            projects, notice, evidence_state = await refresh_projects(saved_projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
-        evidence_state = check_state(saved_projects, projects)
     provider = None
     targeted_provider = None
     if body.use_model:
@@ -218,7 +217,7 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     projects = await _printable(session, body.candidate_id, body.selected_project_ids)
     if body.live_projects and not body.live_code and projects:
         try:
-            checked, _ = await refresh_projects(projects)
+            checked, _, _ = await refresh_projects(projects)
         except LLMError as exc:
             raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
         by_id = {project.id: project for project in checked}

@@ -480,13 +480,15 @@ async def test_live_code_invalid_pdf_is_never_saved(
 _GITHUB_INIT = GitHubClient.__init__
 
 
-def _github(monkeypatch, repos: dict[str, dict]) -> list:
+def _github(monkeypatch, repos: dict[str, dict], *, truncated: bool = False) -> list:
     """GitHub answering for each repository by full name; anything else is a 404."""
     import httpx
 
     from tests.test_github_live import handler_factory
 
-    handlers = {name: handler_factory(repo=repo)[0] for name, repo in repos.items()}
+    handlers = {
+        name: handler_factory(repo=repo, truncated=truncated)[0] for name, repo in repos.items()
+    }
     requests: list = []
 
     def handle(request):
@@ -605,6 +607,23 @@ async def test_a_failed_live_check_is_never_shown_as_checked(
     _github(monkeypatch, {"owner/good": _repo("good", 17), "owner/gone": _repo("gone", 18)})
     whole = (await client.post("/resumes/synthesize", json=body)).json()
     assert whole["evidence_state"] == "checked"
+
+
+async def test_a_repository_read_only_in_part_is_not_called_checked(
+    client, complete_candidate, committing_sessionmaker, monkeypatch
+) -> None:
+    candidate_id = complete_candidate["candidate_id"]
+    await _add_projects(committing_sessionmaker, candidate_id, good="17")
+    _github(monkeypatch, {"owner/good": _repo("good", 17)}, truncated=True)
+
+    response = await client.post(
+        "/resumes/synthesize",
+        json={"candidate_id": candidate_id, "job_description": POSTING, "live_projects": True},
+    )
+
+    preview = response.json()
+    assert "1 had partial file coverage" in preview["project_evidence"]
+    assert preview["evidence_state"] == "partial"
 
 
 async def test_a_live_code_check_that_reached_nothing_is_not_called_checked(

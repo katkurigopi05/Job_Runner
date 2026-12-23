@@ -13,15 +13,11 @@ from packages.llm.provider import LLMError
 INVENTORY_LIMIT = 20
 
 
-def check_state(projects: list[Project], checked: list[Project]) -> EvidenceState:
-    """What a refresh of `projects` reached. Never `checked` when one was missed."""
-    if not checked:
-        return "unchecked"
-    asked = sum(eligible(project) for project in projects)
-    return "checked" if len(checked) == asked else "partial"
+async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str, EvidenceState]:
+    """The projects read again, a notice on what was read, and how far the check got.
 
-
-async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str]:
+    The state is `checked` only when every eligible project was read whole.
+    """
     allowed = sorted(
         (project for project in projects if eligible(project)),
         key=lambda project: (not bool(project.pinned), str(project.id)),
@@ -83,4 +79,9 @@ async def refresh_projects(projects: list[Project]) -> tuple[list[Project], str]
     )
     if len(allowed) > INVENTORY_LIMIT:
         notice += f" This preview is limited to {INVENTORY_LIMIT} repositories, with pins first."
-    return checked, notice
+    state: EvidenceState = "checked"
+    if not checked:
+        state = "unchecked"
+    elif partial or len(checked) < len(allowed):
+        state = "partial"
+    return checked, notice, state
