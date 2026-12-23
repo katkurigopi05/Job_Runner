@@ -743,6 +743,12 @@ page at once:
   Paylocity company shares `recruiting.paylocity.com`, so they are one queue at
   the 5 s floor. `ats=` names the systems to read, and `feed=1` reads only what
   passed the hard filters, which is what the owner is shown.
+- **A job page may hold its text outside the JobPosting.** In the owner's run of
+  2026-12-22, 122 Phenom, 26 Paylocity and 7 Breezy pages answered 200 with the
+  whole text and no JobPosting, or an empty one a script fills. `job_page.py`
+  reads the JobPosting first, then where that system keeps the text: Phenom's
+  `phApp.ddo`, only when its `jobId` is this posting's, and the shown job section
+  on Paylocity and Breezy. A page with neither is still refused.
 - **Not a crawl.** It reads no list, so it opens and closes nothing. A page
   that fails (a 404 for a job closed since the list) leaves that posting
   waiting; the next read of the list decides whether it closed. robots.txt
@@ -939,8 +945,8 @@ the way their own search page does.
   job pages allowed; `*/apply` and `*/px-widgets` refused and never read.
   Each site is the employer's own host, so the 5 s floor applies.
 
-Not added to `backfill.READERS` (§2.6's amendment names Workday, Rippling
-and Breezy). `tests/test_phenom_reader.py`, in gate 5. Applying remains
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_phenom_reader.py`, in gate 5. Applying remains
 unsupported.
 
 ## Oracle Recruiting public reader (2026-11-18)
@@ -987,8 +993,8 @@ job's page, `/Recruiting/Jobs/Details/<id>`, carries a schema.org JobPosting.
 - Descriptions use `details.hydrate`, five job pages a crawl, and a bad job
   page leaves its posting pending (`strict=False`, as Breezy).
 
-Not added to `backfill.READERS`: §2.6's backfill amendment names Workday,
-Rippling and Breezy. `tests/test_paylocity_reader.py`, in gate 5. Applying
+In `backfill.READERS` since 2026-12-22, on the owner's word.
+`tests/test_paylocity_reader.py`, in gate 5. Applying
 remains unsupported.
 
 SmartRecruiters was looked at the same day and not built:

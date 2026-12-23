@@ -82,7 +82,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
    listed in `ratelimit.SHARED_API_HOSTS` (multi-tenant ATS APIs) have a 2s floor
    instead, refused below like the 5s one; nothing joins that list by resembling it.
    `make backfill-descriptions pace=5,10,15,20` may read job pages (never lists) of
-   Workday, Rippling and Breezy boards at 5 s a host, for that command only: it steps
+   Workday, Rippling, Breezy, Oracle, Phenom and Paylocity boards (the last three
+   2026-12-22) at 5 s a host, for that command only: it steps
    to 10, 15 and 20 s when 30% of the last 60 pages are refused, never steps back, and
    stops the run if refused at 20 s (`packages/crawler/backfill.py`, `Pace`). The three
    owner-approved amendments behind these numbers, and why, are in

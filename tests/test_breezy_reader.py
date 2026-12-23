@@ -74,6 +74,27 @@ def test_the_job_page_gives_the_text_and_changes_the_hash():
     assert result.content_hash != listing.content_hash
 
 
+def test_a_job_page_without_a_job_posting_is_read_from_its_own_text():
+    """The shape of a public job page on 2026-12-22: no JobPosting block at all."""
+    listing = breezy.parse_list(LIST, "gozem")[0][0]
+    page = """<div class="type">Full-Time</div>
+      <div class="job-description"><div class="description">
+      <p><strong>Who we are:</strong></p><p>We measure podcasts.</p></div></div>
+      <div class="apply-container">Apply</div>"""
+
+    result = breezy.read_detail(page, listing)
+
+    assert result.description_raw == "Who we are:\nWe measure podcasts."
+    assert result.content_hash != listing.content_hash
+
+
+@pytest.mark.parametrize("inside", ["", "<p> </p>", "<script>var a = 1;</script>"])
+def test_an_empty_job_text_is_refused(inside):
+    listing = breezy.parse_list(LIST, "gozem")[0][0]
+    with pytest.raises(breezy.BreezyBoardError):
+        breezy.read_detail(f'<div class="job-description">{inside}</div>', listing)
+
+
 def test_a_page_without_a_job_posting_is_refused():
     listing = breezy.parse_list(LIST, "gozem")[0][0]
     with pytest.raises(breezy.BreezyBoardError):

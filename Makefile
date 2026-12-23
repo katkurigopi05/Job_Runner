@@ -621,8 +621,8 @@ query-embedder-check:
 
 # make backfill-descriptions — read every missing job description on Workday,
 # Rippling, Breezy, Oracle, Phenom and Paylocity boards, whose lists carry none
-# (a crawl reads five a board). ats=phenom,paylocity reads only those. One request a minute per host, robots.txt honoured; hours on a big
-# backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
+# (a crawl reads five a board). ats=phenom,paylocity reads only those. One request
+# a minute per host, robots.txt honoured; hours on a big backlog, and stopping keeps what it read. Then embeds, scores and chunks it.
 # dry=1 counts per host and stops; limit=N reads at most N pages a host;
 # hosts=N reads N hosts at once (48), each still one page a minute;
 # no_retry=1 leaves pages that failed before without text instead of asking again.
