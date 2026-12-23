@@ -358,9 +358,13 @@ _ETL = re.compile(r"\b(?:etl|elt|extract[, ]+transform)\b", re.IGNORECASE)
 #: What an entry says when its pipeline changes the data it moves.
 _TRANSFORMS = re.compile(
     r"\b(?:etl|elt|transform|clean(?:s|ed|ing)?\b|normali[sz]|aggregat|pars(?:e|ing)|enrich|"
-    r"de-?dup|join(?:s|ed|ing)?\b|merg|convert|extract|reshap|featur)",
+    r"de-?dup|join(?:s|ed|ing)?\b|merg|convert|reshap|featur)",
     re.IGNORECASE,
 )
+
+
+#: "Without transforming them" shows no change.
+_NOT_CHANGED = re.compile(r"\b(?:without|not|never|no)\s{1,4}[a-z]{1,30}", re.IGNORECASE)
 
 
 def _unbacked_skills(
@@ -393,7 +397,8 @@ def _unbacked_skills(
     # "Data pipelines" is another name for ETL (`aliases`), which a pipeline
     # that only copies is not.
     etl = _ETL.search(candidate)
-    copied = [etl.group(0)] if etl and not _TRANSFORMS.search(entry) else []
+    changes = _NOT_CHANGED.sub(" ", entry)
+    copied = [etl.group(0)] if etl and not _TRANSFORMS.search(changes) else []
     return tuple(dict.fromkeys((*unbacked, *copied)))
 
 
