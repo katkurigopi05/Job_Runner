@@ -43,9 +43,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import urlparse
 
 from packages.core.config import get_settings, settings_env_file
+from packages.core.settings_check import PROVIDER_KEYS
 
 #: How long any single check may take. A doctor that hangs is worse than a
 #: doctor that reports a timeout, because the owner cannot tell it apart from
@@ -113,28 +113,27 @@ class Report:
         return f"{ok}/{len(self.checks)} checks passed, {len(self.blocking)} blocking"
 
 
+#: What may be shown of a database address, and nothing else may be in it: the
+#: host is a name or an address, and the database a plain name. A mistyped
+#: password lands in the parts this refuses, such as `/db;password=…`.
+_SHOWABLE_URL_RE = re.compile(
+    r"(?P<scheme>postgresql(?:\+[a-z][a-z0-9]*)?)://"
+    r"(?P<user>[^@/?#\s]*@)?"
+    r"(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(?P<port>\d{1,5}))?"
+    r"(?P<path>/[A-Za-z0-9_-]*)?"
+    r"(?:[?#][^@]*)?"
+)
+_MAX_PORT = 65_535
+
+
 def _redacted(url: str) -> str:
-    """Show a PostgreSQL URL without its password, query, or fragment."""
-    try:
-        parsed = urlparse(url)
-        scheme = parsed.scheme
-        if not re.fullmatch(r"postgresql(?:\+[a-z][a-z0-9]*)?", scheme):
-            return "<unparseable>"
-        if url[: len(scheme) + 3].lower() != f"{scheme}://":
-            return "<unparseable>"
-        # A password with an unescaped `/`, `?` or `#` ends the host too early:
-        # "u:12/34@host" reads as host "u", port 12, and shows the password.
-        if "@" in url.partition(parsed.netloc)[2]:
-            return "<unparseable>"
-        # The port is parsed lazily, including on URLs without a password.
-        _ = parsed.port
-        if parsed.password is None:
-            return f"{scheme}://{parsed.netloc}{parsed.path}"
-        host = parsed.netloc.rpartition("@")[2]
-        user = f"{parsed.username}:" if parsed.username else ""
-    except ValueError:
+    """The scheme, host, port and database of a PostgreSQL URL, or `<unparseable>`."""
+    found = _SHOWABLE_URL_RE.fullmatch(url)
+    if found is None or int(found["port"] or 0) > _MAX_PORT:
         return "<unparseable>"
-    return f"{scheme}://{user}***@{host}{parsed.path}"
+    port = f":{found['port']}" if found["port"] else ""
+    user = "***@" if found["user"] else ""
+    return f"{found['scheme']}://{user}{found['host']}{port}{found['path'] or ''}"
 
 
 async def check_database() -> Check:
@@ -760,6 +759,15 @@ def check_llm_provider() -> Check:
             Health.FAIL,
             "LLM_PROVIDER=stub — tailoring will return canned text, not a rewrite",
             fix="set LLM_PROVIDER=ollama in .env",
+            required=False,
+        )
+    if provider.strip().lower() not in PROVIDER_KEYS:
+        # Never its value: a key pasted on the wrong line lands here.
+        return Check(
+            "llm",
+            Health.FAIL,
+            "LLM_PROVIDER names no provider Jobrunner knows",
+            fix="jobrunner settings --check",
             required=False,
         )
     return Check("llm", Health.OK, f"LLM_PROVIDER={provider}")

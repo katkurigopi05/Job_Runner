@@ -25,6 +25,7 @@ from packages.core.doctor import (
     _redacted,
     check_database,
     check_inbox,
+    check_llm_provider,
     check_vault_key,
     run,
 )
@@ -67,6 +68,31 @@ def test_a_password_after_the_address_never_reaches_the_output(url: str) -> None
 def test_a_password_that_splits_the_address_is_not_shown(mark: str) -> None:
     """Digits before the mark read as a port, so nothing raised."""
     assert _redacted(f"postgresql://me:12{mark}34@localhost/jobrunner") == "<unparseable>"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://bob:x@localhost:1/db;password=hunter2",
+        "postgresql://localhost:1/db&password=hunter2",
+        "postgresql://localhost:1/db password=hunter2",
+        "postgresql://bob;hunter2@localhost:1/db",
+        "postgresql://bob%3Ahunter2%40localhost/db",
+        "postgresql://hunter2@localhost/db",
+        "postgresql://bob:pa@hunter2@localhost/db",
+    ],
+)
+def test_a_password_typed_in_the_wrong_place_is_not_shown(url: str) -> None:
+    assert "hunter2" not in _redacted(url)
+
+
+@pytest.mark.parametrize("value", ["sk-FAKE_KEY_61", "FAKE KEY 61"])
+def test_a_key_pasted_as_the_provider_is_not_shown(value: str, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "llm_provider", value)
+
+    check = check_llm_provider()
+
+    assert check.health is Health.FAIL and value not in str(check)
 
 
 def test_a_url_without_a_password_is_left_alone() -> None:
@@ -131,7 +157,7 @@ def test_the_redacted_string_is_still_a_url() -> None:
     """`{username}@` then `***@` produced `user@***@host` — two separators."""
     assert (
         _redacted("postgresql://jobrunner:hunter2@localhost:5433/jobrunner")
-        == "postgresql://jobrunner:***@localhost:5433/jobrunner"
+        == "postgresql://***@localhost:5433/jobrunner"
     )
 
 
