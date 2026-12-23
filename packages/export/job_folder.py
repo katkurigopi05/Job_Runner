@@ -32,6 +32,7 @@ from packages.export.fit import Finding, SavedMatch, posting_findings, short_fit
 from packages.export.redaction import RedactedFields, is_saved_answer, pattern_for
 from packages.inbox.alias import AliasError, reply_address
 from packages.tailor.document_plan import build_plan
+from packages.tailor.evidence import linked_evidence
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume, extract_text, parse_text
 from packages.tailor.plan_contract import DocumentPlan
@@ -402,11 +403,13 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
     posting_text = (posting.description_raw or "") if posting else ""
     plan = None
     if base is not None and parsed_base is not None and posting_text:
+        # As the Studio's: a linked repository backs its own entry here too.
+        linked = await linked_evidence(session, candidate.id)
         plan = build_plan(
             parsed_base,
-            SourceCorpus.from_resume(parsed_base),
+            SourceCorpus.from_resume(parsed_base, linked=linked),
             posting_text,
-            classified=classify(parsed_base, posting_text),
+            classified=classify(parsed_base, posting_text, linked=linked),
             resume_id=base.id,
             track=RoleTrack.SWE,
             posting_id=posting.id if posting else None,
