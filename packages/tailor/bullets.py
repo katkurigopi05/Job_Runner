@@ -121,6 +121,13 @@ class LineKind(StrEnum):
     META = "meta"
 
 
+#: The marks a source types in front of a bullet.
+_LIST_MARKS = "-•*‣◦–—●▪·"
+#: One of them. A space has to follow it, so a line that opens with a negative
+#: figure keeps its sign.
+_TYPED_MARK_RE = re.compile(rf"^\s*[{re.escape(_LIST_MARKS)}]\s+")
+
+
 def classify(line: str) -> LineKind:
     """What kind of line this is.
 
@@ -154,7 +161,7 @@ def classify(line: str) -> LineKind:
 
     # A leading bullet glyph is the author saying which lines are bullets.
     # Nothing beats being told.
-    if stripped[0] in "-•*‣◦–—" and len(stripped) > 2:
+    if stripped[0] in _LIST_MARKS and len(stripped) > 2:
         return LineKind.BULLET
 
     # A repository or portfolio annotation names a thing, at any length. This
@@ -225,6 +232,11 @@ def classify(line: str) -> LineKind:
     # A verb further in, on a line short enough to have got here: prose with an
     # unusual opening rather than a name.
     return LineKind.BULLET if _VERBAL_RE.search(stripped) else LineKind.ENTRY
+
+
+def without_mark(line: str) -> str:
+    """The bullet without a typed list mark, for a document that prints its own."""
+    return _TYPED_MARK_RE.sub("", line)
 
 
 def is_rewritable(line: str) -> bool:
