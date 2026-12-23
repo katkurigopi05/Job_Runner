@@ -542,18 +542,26 @@ def vet(
     return True, None, report
 
 
-def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
+def refusal(
+    original: str,
+    candidate: str,
+    corpus: SourceCorpus,
+    *,
+    fabrication_guard: bool | None = None,
+) -> str | None:
     """Why `tailor_bullet` would not have given `candidate` for `original`, or None.
 
     For a rewrite that comes back to be saved: the two checks it passed when it
     was made, so a claim the first one cannot see is refused here as well.
+
+    `fabrication_guard` is `vet`'s: None follows the owner's setting.
     """
-    accepted, reason, _ = vet(original, candidate, corpus)
+    accepted, reason, _ = vet(original, candidate, corpus, fabrication_guard=fabrication_guard)
     if not accepted:
         return reason or "it could not be used"
     scope = corpus.locate(original)
     wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
-    return wider[0] if wider and guard_enforced() else None
+    return wider[0] if wider and guard_enforced(fabrication_guard) else None
 
 
 async def tailor_bullet(
