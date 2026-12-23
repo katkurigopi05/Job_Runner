@@ -45,6 +45,24 @@ def test_a_database_password_never_reaches_the_output() -> None:
     assert "jobrunner" in redacted
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://localhost:5433/jobrunner?password=hunter2",
+        "postgresql://jobrunner@localhost:5433/jobrunner?user=jobrunner&password=hunter2",
+        "postgresql://jobrunner:other@localhost:5433/jobrunner?PASSWORD=hunter2",
+        "postgresql://localhost:5433/jobrunner?sslpassword=hunter2",
+        "postgresql://localhost:5433/jobrunner#hunter2",
+    ],
+)
+def test_a_password_after_the_address_never_reaches_the_output(url: str) -> None:
+    """Postgres also takes the password as `?password=`."""
+    redacted = _redacted(url)
+
+    assert "hunter2" not in redacted
+    assert "localhost:5433/jobrunner" in redacted
+
+
 def test_a_url_without_a_password_is_left_alone() -> None:
     url = "postgresql://localhost:5433/jobrunner"
 
