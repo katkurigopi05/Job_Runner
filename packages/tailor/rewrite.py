@@ -322,14 +322,35 @@ def _invention_reasons(
     # Last, so what was refused before keeps its reason. The entity check reads
     # a lowercase "kafka" as an ordinary word, and only a posting that names it
     # put it on `forbidden`.
-    named = [*borrowed, *(violation.entity.text for violation in report.violations)]
+    named = " ".join([*borrowed, *(v.entity.text for v in report.violations)]).lower()
     unbacked = [
         term
         for term in _unbacked_skills(original, candidate, corpus, section=section)
-        if not any(term.lower() in said.lower() for said in named)
+        if not any(word in named for word in term.lower().split() if len(word) > 2)
     ]
     if unbacked:
         yield "names " + ", ".join(repr(term) for term in unbacked) + "; this entry does not"
+
+
+#: Tools the vocabulary matches only with a capital, and that no bullet uses as
+#: a lowercase word. "go", "react", "excel" and "spark" are words, so they are
+#: left to the posting's own off-limits list.
+LOWERCASE_NAMES = frozenset(
+    [
+        "airflow",
+        "android",
+        "angular",
+        "azure",
+        "datadog",
+        "flask",
+        "git",
+        "ios",
+        "looker",
+        "scala",
+        "snowflake",
+        "vue",
+    ]
+)
 
 
 def _unbacked_skills(
@@ -338,17 +359,28 @@ def _unbacked_skills(
     """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
     had = {skill.key for skill in find_skills(original)}
     scope = corpus.locate(original, section=section)
+    evidence = scope.evidence_text if scope and scope.usable_evidence else ""
+    entry = "\n".join((original, scope.text if scope else "", evidence))
 
     def backed(name: str) -> bool:
-        return not scoped_terms(split_terms([name], corpus), corpus, scope).missing
+        if not scoped_terms(split_terms([name], corpus), corpus, scope).missing:
+            return True
+        # "CI and CD" backs "CI/CD", and "shell scripts" backs "shell scripting".
+        words = candidate.replace("/", " ")
+        return not any(borrowed_terms(entry, words, (part,)) for part in name.split("/"))
 
     # The label as well as the spelling: "continuous integration" is backed by
     # a line that says "cicd", which only the label's own spellings know.
-    return tuple(
-        match.group(0)
+    found = [
+        (match.group(0), skill.label)
         for skill in find_skills(candidate)
         if skill.key not in had and (match := skill.pattern.search(candidate))
-        if not backed(match.group(0)) and not backed(skill.label)
+    ]
+    lowercase = [(w, w) for w in re.findall(r"[a-z]+", candidate) if w in LOWERCASE_NAMES]
+    return tuple(
+        dict.fromkeys(
+            name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
+        )
     )
 
 
