@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from packages.llm.provider import StubProvider
+from packages.tailor import facts
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.rewrite import tailor_bullet
 from packages.tailor.scope import enlarges
@@ -142,6 +143,10 @@ def test_a_backed_tool_may_still_be_added() -> None:
     [
         (APIS, APIS.replace("PostgreSQL", "PostgreSQL (Postgres)")),
         (
+            "Wrote 15 pytest tests for bookings.",
+            "Wrote 15 automated tests in pytest for bookings.",
+        ),
+        (
             "Maintained Kubernetes deployments for an archive.",
             "Maintained Kubernetes (K8s) deployments for an archive.",
         ),
@@ -164,6 +169,53 @@ def test_what_the_entrys_own_evidence_says_is_not_added() -> None:
     assert enlarges(line, served)
     assert not enlarges(line, served, evidence)
     assert enlarges(line, "Built reliable backend applications for the web.", evidence)
+
+
+def test_a_practice_the_line_does_not_show_is_added() -> None:
+    assert enlarges("Checked bookings by hand.", "Checked bookings by hand and automated tests.")
+
+
+FOCUS = "Fixed keyboard focus problems reported during accessibility reviews."
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        (FOCUS, "Reviewed and " + FOCUS[0].lower() + FOCUS[1:]),
+        (FOCUS, FOCUS.replace("Fixed", "Fixed and reviewed")),
+        (FOCUS, FOCUS.replace("Fixed", "Reviewed and repaired")),
+    ],
+)
+def test_a_noun_of_the_line_is_not_a_second_thing_done(original: str, candidate: str) -> None:
+    """Qwen4's second run: "reviews" let "Reviewed" through."""
+    assert any("reviewed" in reason for reason in enlarges(original, candidate))
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        ("Designed and built a parcel index.", "Designed and developed a parcel index."),
+        ("Fixed and tested the depot form.", "Tested and fixed the depot form."),
+        ("Helped design and build a scanner.", "Designed and built a scanner with help."),
+    ],
+)
+def test_two_things_done_may_still_be_two(original: str, candidate: str) -> None:
+    assert not any("as a second thing" in reason for reason in enlarges(original, candidate))
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate", "lost"),
+    [
+        ("Wrote 15 pytest tests for bookings.", "Wrote 15 tests for bookings.", ("pytest",)),
+        ("Cleaned readings with pandas.", "Cleaned the readings.", ("pandas",)),
+        ("Wrote 15 pytest tests for bookings.", "Wrote 15 tests in pytest for bookings.", ()),
+    ],
+)
+def test_a_tool_written_in_lowercase_is_not_dropped(
+    original: str, candidate: str, lost: tuple[str, ...]
+) -> None:
+    """The same run turned "15 pytest tests" into "15 tests", and Skills did not list pytest."""
+    assert facts.dropped(original, candidate) == lost
 
 
 class Says(StubProvider):

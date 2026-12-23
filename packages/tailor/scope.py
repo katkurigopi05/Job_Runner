@@ -14,6 +14,7 @@ from packages.tailor.aliases import equivalents
 from packages.tailor.bullets import _IRREGULAR_PAST
 from packages.tailor.figures import _CLAUSE, _LINKING
 from packages.tailor.guard import singular, stem
+from packages.tailor.practices import affirmed_in, phrases
 
 _WORD = re.compile(r"[a-z]+(?:-[a-z]+)*")
 #: Words that widen who, where or how much. New in a line, they are a new claim.
@@ -79,6 +80,10 @@ was were when where whether which while who whose within
 """
 _JOINING = _LINKING | frozenset(_JOINING_TEXT.split())
 _CONTENT = re.compile(r"[a-z][a-z0-9+#]*(?:-[a-z0-9]+)*")
+#: Past forms `stem` cannot undo, for the verbs a line most often joins.
+_PLAIN_FORM = {"built": "build", "wrote": "write", "ran": "run", "led": "lead"}
+_TWO_WORDS = re.compile(r"([a-z]+) and ([a-z]+)")
+_TWO_ACTIONS = re.compile(r"[-•*\s]*([a-z]+) and ([a-z]+)\b")
 #: Letters two spellings of one word share: "process" and "processing".
 _ROOT = 5
 #: New words a refusal names.
@@ -96,6 +101,7 @@ def enlarges(original: str, candidate: str, evidence: str = "") -> tuple[str, ..
         *_wider(original, candidate),
         *_unshared(original, candidate),
         *_surer(original, candidate),
+        *_second_action(original, candidate),
         *_added(original, candidate, evidence),
     )
 
@@ -170,7 +176,7 @@ def _split_work(
 def _opens_its_own_work(words: list[str], shared: list[str]) -> bool:
     """Whether a clause after shared work starts with a verb the shared work did not use."""
     opening = next((word for word in words if not word.endswith("ly") and word != "later"), "")
-    return opening not in shared and (opening.endswith("ed") or opening in _IRREGULAR_PAST)
+    return opening not in shared and _is_past(opening)
 
 
 def _stems(words: list[str]) -> frozenset[str]:
@@ -187,6 +193,30 @@ def _surer(original: str, candidate: str) -> list[str]:
     ]
 
 
+def _second_action(original: str, candidate: str) -> list[str]:
+    """A second thing done at the start of the line: "Reviewed and fixed" for "Fixed".
+
+    `_added` reads "reviewed" and the line's "reviews" as one word.
+    """
+    opening = _TWO_ACTIONS.match(candidate.lower())
+    if opening is None or not all(_is_past(word) for word in opening.groups()):
+        return []
+    joined = [frozenset(map(_plain, pair)) for pair in _TWO_WORDS.findall(original.lower())]
+    if _TWO_ACTIONS.match(original.lower()) or frozenset(map(_plain, opening.groups())) in joined:
+        return []
+    said = _WORD.findall(original.lower())
+    new = next((word for word in opening.groups() if word not in said), None)
+    return [f"adds {new!r} as a second thing you did"] if new else []
+
+
+def _plain(verb: str) -> str:
+    return _PLAIN_FORM.get(verb, stem(verb))
+
+
+def _is_past(word: str) -> bool:
+    return word.endswith("ed") or word in _IRREGULAR_PAST
+
+
 def _added(original: str, candidate: str, evidence: str) -> list[str]:
     """What the candidate says on top of the line, when it is more than a swap.
 
@@ -195,7 +225,8 @@ def _added(original: str, candidate: str, evidence: str) -> list[str]:
     "ensuring system reliability", "Designed and built". A known tool is left
     to `rewrite.vet`, which asks whether the résumé backs it.
     """
-    had, has, backed = _content(original), _content(candidate), _content(evidence)
+    had, has = _content(original), _content(candidate)
+    backed = [*_content(evidence), *_practices_shown(original, candidate)]
     tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}
     new = [
         word
@@ -219,6 +250,13 @@ def _content(text: str) -> list[str]:
 def _named_by(skill: Skill, text: str) -> list[str]:
     found = skill.pattern.search(text)
     return _CONTENT.findall(found.group(0).lower()) if found else []
+
+
+def _practices_shown(original: str, candidate: str) -> list[str]:
+    """Words of a practice the line's own tool shows: "automated testing" for pytest."""
+    said = candidate.lower()
+    shown = [name for name in phrases() if name in said and affirmed_in(name, original)]
+    return [word for name in shown for word in name.split()]
 
 
 def _another_name(word: str, text: str) -> bool:

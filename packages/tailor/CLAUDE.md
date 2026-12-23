@@ -1126,6 +1126,11 @@ no score showed.
   read the bullet alone and refused "web services" on the one project whose
   repository says it (`test_guard_review181.py`). `enlarges` takes the
   entry's `usable_evidence_text`.
+- **The second run found two more.** "Reviewed and fixed" passed because the
+  line says "reviews" (`scope._second_action`), and "15 pytest tests" became
+  "15 tests" because `facts.dropped` knew a tool by its capitals
+  (`facts._LOWERCASE_TOOLS`). Still open: a one-for-one swap that changes a
+  fact ("laboratory experiments" to "research experiments").
 - **"PostgreSQL (Postgres)" is one fact.** `recombination.find` read the two
   names as facts from different lines, so targeted mode had 8 of its 10
   revisions refused. The source is now read under `aliases.py`'s other names,
