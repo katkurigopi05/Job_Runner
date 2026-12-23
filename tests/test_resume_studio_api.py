@@ -585,6 +585,12 @@ async def test_with_live_options_off_nothing_leaves_the_machine(
     assert [p["name"] for p in preview["projects"] if p["chosen"]] == ["example"]
     assert preview["evidence_state"] == "saved"
     assert preview["evidence_saved_at"] is not None
+    # The plan is read from the same saved evidence, with the same zero calls.
+    plan = preview["plan"]
+    assert plan["resume_id"] == preview["base_resume_id"] and plan["posting_id"] is None
+    assert [need["term"] for need in plan["top_needs"]] == ["Python", "FastAPI", "Docker"]
+    printed = {line for lines in preview["sections"].values() for line in lines}
+    assert {line["text"] for line in plan["lead_with"]} <= printed
 
 
 async def test_a_failed_live_check_is_never_shown_as_checked(

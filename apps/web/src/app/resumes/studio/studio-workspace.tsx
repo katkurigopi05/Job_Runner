@@ -35,6 +35,7 @@ import {
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EvidenceEditor } from "./evidence-editor";
+import { PlanView } from "./plan-view";
 import { Readout } from "./readout";
 
 const SELECT =
@@ -558,6 +559,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               }}
             />
           ) : null}
+          {preview.plan ? <PlanView plan={preview.plan} /> : null}
           <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <DraftView
               preview={preview}

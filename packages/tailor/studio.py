@@ -251,6 +251,11 @@ class Draft:
     calls: int = 0
     picks: tuple[ProjectPick, ...] = field(default_factory=tuple)
     project_rewrites: tuple[ProjectRewrite, ...] = ()
+    #: The résumé `plan` was read from, before any rewrite, and its evidence.
+    before: ParsedResume = field(default_factory=ParsedResume)
+    corpus: SourceCorpus = field(default_factory=SourceCorpus.from_texts)
+    #: The generated projects `plan` could draw on, as their owner described them.
+    plan_projects: tuple[Project, ...] = ()
 
 
 def _status(rewrite: BulletRewrite, asked: bool) -> str:
@@ -359,11 +364,12 @@ async def synthesize(
     if replace_source_projects and chosen:
         working.sections.pop("projects", None)
 
+    plan_projects = tuple(chosen) if code_verified is None else ()
     with step(Step.PLANNING):
         plan = classify(
             working,
             job_description,
-            projects=chosen if code_verified is None else (),
+            projects=plan_projects,
             linked=linked,
             verified=source.verified,
             kinds=source.kinds,
@@ -376,7 +382,7 @@ async def synthesize(
             provider,
             working,
             job_description,
-            projects=chosen if code_verified is None else (),
+            projects=plan_projects,
             plan=plan,
             linked=linked,
             verified=source.verified,
@@ -425,6 +431,9 @@ async def synthesize(
         calls=calls,
         picks=tuple(picks),
         project_rewrites=tuple(project_rewrites),
+        before=working,
+        corpus=corpus,
+        plan_projects=plan_projects,
     )
 
 

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from packages.core.schemas import ResumeContactEdit, ResumeOut
 from packages.tailor.code_evidence import CodeReview
+from packages.tailor.plan_contract import DocumentPlan
 
 RoleTrackName = Literal["swe", "fullstack", "data_ml", "ai_agentic", "cloud_devops", "fde_harness"]
 
@@ -188,6 +189,8 @@ class StudioPreview(BaseModel):
     #: When the oldest saved project this draft chose was last synced. None
     #: for a live draft, or when no project was chosen.
     evidence_saved_at: datetime | None = None
+    #: What to put first for this posting, read before any word was changed.
+    plan: DocumentPlan | None = None
 
 
 class StudioRewrite(BaseModel):

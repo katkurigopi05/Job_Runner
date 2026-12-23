@@ -170,6 +170,25 @@ export interface StudioCodeReview {
   }[];
 }
 
+export interface StudioPlanNeed {
+  term: string;
+  required: boolean;
+  status: string;
+  sources: {
+    kind: "resume_entry" | "shared_section" | "project_metadata" | "repo_evidence";
+    ref: string;
+    excerpt: string;
+  }[];
+}
+
+/** What to put first for the posting. Read before any word was changed. */
+export interface StudioPlan {
+  top_needs: StudioPlanNeed[];
+  lead_with: { line_id: string; section: string; text: string; serves: string[] }[];
+  gaps: string[];
+  unknowns: string[];
+}
+
 export interface StudioPreview {
   role_track: RoleTrack;
   role_label: string;
@@ -194,6 +213,7 @@ export interface StudioPreview {
   /** When the oldest chosen project was last synced; null for a live draft. */
   evidence_saved_at?: string | null;
   code_review?: StudioCodeReview | null;
+  plan?: StudioPlan | null;
 }
 
 export interface StudioSave {

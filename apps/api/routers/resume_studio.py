@@ -164,7 +164,7 @@ async def synthesize_draft(body: StudioRequest, session: SessionDep) -> StudioPr
         declared=declared,
         code_verified=None,
     )
-    preview = preview_of(draft, base_row, track)
+    preview = preview_of(draft, base_row, track, body.job_description)
     preview.project_evidence = notice
     preview.evidence_state = evidence_state
     if evidence_state == "saved":
