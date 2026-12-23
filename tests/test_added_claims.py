@@ -1,0 +1,182 @@
+"""A rewrite may swap a word for another. It may not say more than the line did.
+
+The lines come from Qwen4's run on the fictional writing set, 2026-12-22. The
+guard was on and let every one of `ADDED` through.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from packages.llm.provider import StubProvider
+from packages.tailor.guard import SourceCorpus
+from packages.tailor.rewrite import tailor_bullet
+from packages.tailor.scope import enlarges
+
+CONTRACT = "Expanded contract testing to cover 18 partner integration paths."
+ALERTS = "Used Prometheus to shorten median alert triage by 35%."
+ROLLBACK = "Improved deployment rollback documentation after a failed release."
+REACT = "Added React components covering 7 inventory workflows."
+XGBOOST = "Trained XGBoost baselines and reduced validation error by 14%."
+ANOMALY = "Used scikit-learn to prototype anomaly scoring with field technicians."
+APIS = "Built Python APIs for a warehouse reservation service backed by PostgreSQL."
+
+ADDED = [
+    (
+        CONTRACT,
+        "Expanded contract testing to cover 18 partner integration paths, ensuring system "
+        "reliability across all used integrations.",
+    ),
+    (ALERTS, "Used Prometheus to build alerts that shortened median alert triage by 35%."),
+    (
+        ROLLBACK,
+        "Improved deployment rollback documentation after a failed release, helping service "
+        "owners validate the rollback process.",
+    ),
+    (REACT, "Added React components covering 7 inventory workflows, reviewed for accessibility."),
+    (REACT, "Added React components covering 7 inventory workflows used in review."),
+    (
+        "Added data quality checks that flagged 22 recurring feed errors.",
+        "Added data quality checks on records that flagged 22 recurring feed errors used by "
+        "technicians.",
+    ),
+    (
+        ANOMALY,
+        "Used scikit-learn to prototype anomaly scoring with field technicians to identify "
+        "errors in service records.",
+    ),
+    (
+        "Checked 240 records against independent measurement sheets.",
+        "Checked 240 records against independent measurement sheets to verify data quality.",
+    ),
+    (
+        APIS,
+        "Designed and built Python APIs for a warehouse reservation service backed by PostgreSQL.",
+    ),
+    (
+        XGBOOST,
+        "Trained XGBoost models and reduced validation error by 14% against baseline performance.",
+    ),
+    (
+        "Used Airflow to refresh features for 6 equipment families.",
+        "Used Airflow to automate the refresh of features across 6 equipment families.",
+    ),
+    (
+        "Updated Git onboarding exercises for 12 incoming student developers.",
+        "Updated and streamlined Git onboarding exercises for 12 incoming student developers.",
+    ),
+    (
+        "Recorded interval coverage across 30 sample regimes.",
+        "Recorded and analyzed interval coverage across 30 sample regimes.",
+    ),
+]
+
+#: Rewordings from the same run that say the same thing.
+SAME = [
+    (
+        "Added Redis caching to stock lookups, cutting peak read latency by 40%.",
+        "Added Redis caching to stock lookups, reducing peak read latency by 40%.",
+    ),
+    (
+        "Used Temporal to retry simulated parcel transfers after worker restarts.",
+        "Used Temporal to retry simulated parcel transfers following worker restarts.",
+    ),
+    (
+        "Added data quality checks that flagged 22 recurring feed errors.",
+        "Added data quality checks that identified 22 recurring feed errors.",
+    ),
+    (
+        "Used TypeScript to build a control panel for an inventory simulator.",
+        "Built a control panel in TypeScript for an inventory simulator.",
+    ),
+    (
+        "Used R and Bayesian modeling to study changes in simulated wetland counts.",
+        "Used R and Bayesian modeling to analyze changes in simulated wetland counts.",
+    ),
+    (
+        "Used Go to move nightly invoice validation into a queue worker.",
+        "Used Go to migrate nightly invoice validation into a queue worker.",
+    ),
+    (
+        "Wrote 15 pytest tests for date boundaries and overlapping bookings.",
+        "Wrote 15 pytest tests covering date boundaries and overlapping bookings.",
+    ),
+    (
+        "Used Quarto to publish an offline workbook with invented examples.",
+        "Used Quarto to publish an offline workbook containing invented examples.",
+    ),
+    (
+        "Built Linux maintenance jobs for hosts that process document scans.",
+        "Built Linux maintenance automation for hosts processing document scans.",
+    ),
+    (
+        "Used Velero to back up namespaces in a local cluster.",
+        "Used Velero to back up namespaces within a local cluster.",
+    ),
+    (
+        "Built a practice scheduling app with Svelte.",
+        "Built a practice scheduling app using Svelte.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("original", "candidate"), ADDED)
+def test_a_line_that_says_more_than_its_source_is_named(original: str, candidate: str) -> None:
+    assert enlarges(original, candidate)
+
+
+@pytest.mark.parametrize(("original", "candidate"), SAME)
+def test_a_swapped_word_is_not_an_added_claim(original: str, candidate: str) -> None:
+    assert not enlarges(original, candidate)
+
+
+def test_a_backed_tool_may_still_be_added() -> None:
+    """§2.1: a keyword the résumé's shared sections back may be worked in. `vet` judges it."""
+    assert not enlarges(
+        XGBOOST, "Trained XGBoost baselines in Python and reduced validation error by 14%."
+    )
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        (APIS, APIS.replace("PostgreSQL", "PostgreSQL (Postgres)")),
+        (
+            "Maintained Kubernetes deployments for an archive.",
+            "Maintained Kubernetes (K8s) deployments for an archive.",
+        ),
+        (
+            "Built Python data pipelines for forecasts.",
+            "Built Python data pipelines (ETL) for forecasts.",
+        ),
+    ],
+)
+def test_a_second_name_for_the_same_thing_adds_nothing(original: str, candidate: str) -> None:
+    assert not enlarges(original, candidate)
+
+
+class Says(StubProvider):
+    def __init__(self, answer: str) -> None:
+        super().__init__()
+        self.answer = answer
+
+    async def complete(self, system: str, user: str, **_: object) -> str:  # type: ignore[override]
+        return self.answer
+
+
+@pytest.mark.parametrize("enforced", [True, False])
+async def test_ordinary_tailoring_is_held_to_it(
+    enforced: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused with the guard on, kept and listed as unverified with it off."""
+    monkeypatch.setattr("packages.tailor.rewrite.guard_enforced", lambda _=None: enforced)
+    original, candidate = ADDED[3]
+    corpus = SourceCorpus.from_texts(f"Experience\n- {original}\n- Fixed accessibility reviews.")
+
+    rewrite = await tailor_bullet(Says(candidate), original, "React and accessibility", corpus)
+
+    if enforced:
+        assert rewrite.tailored == original and rewrite.guard_refused
+    else:
+        assert rewrite.tailored == candidate
+        assert any("accessibility" in reason for reason in rewrite.unverified)

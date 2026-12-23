@@ -7,7 +7,7 @@ import json
 import random
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -395,7 +395,10 @@ async def compare(
         base = parse_text("\n".join(job.original)).model_copy(update={"contact": Contact()})
         before = _scores(as_printed(base), job.ad)
         runs += [one(mode, job, base, before) for mode in MODES]
-    return Comparison(settings, tuple(await asyncio.gather(*runs)))
+    rows = tuple(await asyncio.gather(*runs))
+    # A hosted provider learns which model answers only once it has answered.
+    model = str(getattr(provider, "model", None) or settings.model)
+    return Comparison(replace(settings, model=model), rows)
 
 
 def _totals(scores: Iterable[Retention]) -> Retention:

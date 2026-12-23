@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from packages.matching.skill_vocab import Skill, find_skills
+from packages.tailor.aliases import equivalents
 from packages.tailor.bullets import _IRREGULAR_PAST
 from packages.tailor.figures import _CLAUSE, _LINKING
 from packages.tailor.guard import singular, stem
@@ -68,8 +70,23 @@ _DOUBT = (
 )
 
 
+#: Words that join a sentence and claim nothing, beside `_LINKING`.
+_JOINING_TEXT = """
+a an and are be been being but containing covering crew during each following
+for from help helped helping if including is it its keep keeping kept of or
+that their these they this those through throughout to use used uses using via
+was were when where whether which while who whose within
+"""
+_JOINING = _LINKING | frozenset(_JOINING_TEXT.split())
+_CONTENT = re.compile(r"[a-z][a-z0-9+#]*(?:-[a-z0-9]+)*")
+#: Letters two spellings of one word share: "process" and "processing".
+_ROOT = 5
+#: New words a refusal names.
+_NAMED = 4
+
+
 def enlarges(original: str, candidate: str) -> tuple[str, ...]:
-    """Each way `candidate` claims a wider scope than `original`. Empty when it does not.
+    """Each way `candidate` claims more than `original`. Empty when it does not.
 
     Word lists, not a reading of the sentence. A refusal costs one rewording.
     """
@@ -77,6 +94,7 @@ def enlarges(original: str, candidate: str) -> tuple[str, ...]:
         *_wider(original, candidate),
         *_unshared(original, candidate),
         *_surer(original, candidate),
+        *_added(original, candidate),
     )
 
 
@@ -165,3 +183,50 @@ def _surer(original: str, candidate: str) -> list[str]:
         if (found := re.search(rf"\b(?:{said})\b", original, re.IGNORECASE))
         and not re.search(rf"\b(?:{kept})\b", candidate, re.IGNORECASE)
     ]
+
+
+def _added(original: str, candidate: str) -> list[str]:
+    """What the candidate says on top of the line, when it is more than a swap.
+
+    A rewording trades a word for another ("cutting" for "reducing"). One that
+    brings in more words than it lets go is saying something else as well:
+    "ensuring system reliability", "Designed and built". A known tool is left
+    to `rewrite.vet`, which asks whether the résumé backs it.
+    """
+    had, has = _content(original), _content(candidate)
+    tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}
+    new = [
+        word
+        for word in has
+        if word not in tools
+        and not any(_same_word(word, old) for old in had)
+        and not _another_name(word, original)
+    ]
+    gone = [old for old in had if not any(_same_word(old, w) for w in has)]
+    if len(new) <= len(gone):
+        return []
+    return ["adds " + ", ".join(repr(w) for w in new[:_NAMED]) + ", which your line does not say"]
+
+
+def _content(text: str) -> list[str]:
+    words = dict.fromkeys(_CONTENT.findall(re.sub(r"['’]s\b", "", text.lower())))
+    # Saying the work was shared claims less, never more.
+    return [word for word in words if word not in _JOINING and not _SHARED.fullmatch(word)]
+
+
+def _named_by(skill: Skill, text: str) -> list[str]:
+    found = skill.pattern.search(text)
+    return _CONTENT.findall(found.group(0).lower()) if found else []
+
+
+def _another_name(word: str, text: str) -> bool:
+    """Whether `word` is a second name for something `text` says: "K8s", "ETL"."""
+    names = equivalents(word) - {word}
+    return any(re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE) for name in names)
+
+
+def _same_word(one: str, other: str) -> bool:
+    if {one, singular(one), stem(one)} & {other, singular(other), stem(other)}:
+        return True
+    short, long = sorted((one, other), key=len)
+    return len(short) >= _ROOT and long.startswith(short[: max(_ROOT, len(short) - 1)])

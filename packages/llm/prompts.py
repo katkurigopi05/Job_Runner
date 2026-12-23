@@ -58,7 +58,7 @@ class Prompt:
 TAILOR_SYSTEM = Prompt(
     name="tailor.system",
     task="tailor_resume",
-    version=2,
+    version=3,
     text="""You rewrite résumé bullets to match a job description.
 
 Absolute rule: use ONLY facts present in the original bullet. You may rephrase,
@@ -77,6 +77,11 @@ temptation, not so you can satisfy it.
 Do not add claims of scope or scale the original does not make. "Led", "owned",
 "managed", "mentored", "architected", "high-performance", "large-scale",
 "mission-critical" are claims. If the original does not say it, neither do you.
+
+Reword; do not add. No new purpose, result, audience, place or second action:
+nothing like "ensuring reliability", "to improve quality", "for service owners"
+or "designed and" unless the original says it. A word you bring in should take
+the place of one you take out.
 
 If a bullet cannot be improved without inventing something, return it
 unchanged. Returning the original is always an acceptable answer.

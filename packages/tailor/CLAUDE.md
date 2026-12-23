@@ -1103,3 +1103,26 @@ What a later change could quietly undo:
   attached to nothing, so no picker, list or cache can mistake it for a
   résumé version. Storing CVs beside résumés needs a document-kind column,
   which belongs with sending one.
+
+## Added claims, and two names for one tool (2026-12-22)
+
+Qwen4 ran the three rewriting modes over the fictional set
+(`scripts/bench_writing.py`) with the guard on. Reading the output found what
+no score showed.
+
+- **Plain words were a way round the guard.** Ordinary mode added a claim to
+  at least 22 of its 35 changed lines ("ensuring system reliability across
+  all used integrations"). `scope._added` refuses a line that brings in more
+  content words than it lets go. It is part of `scope.enlarges`, which
+  `tailor_bullet` now asks too: refused with the guard on, listed as
+  unverified with it off. On that run's lines it refuses 31 of 35 ordinary
+  changes and 30 of 78 editorial ones.
+- **A swap still passes, and a list cannot tell a stronger synonym.** "Study"
+  to "analyze" is one for one. It also costs some honest lines: "retry" to
+  "implement retry logic" is refused.
+- **A tool from Skills may still be worked in** (§2.1). `rewrite.vet` asks
+  whether the résumé backs it.
+- **"PostgreSQL (Postgres)" is one fact.** `recombination.find` read the two
+  names as facts from different lines, so targeted mode had 8 of its 10
+  revisions refused. The source is now read under `aliases.py`'s other names,
+  in the place each word stands, so a tool still cannot move to another job.

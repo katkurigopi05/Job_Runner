@@ -43,6 +43,7 @@ from packages.tailor.keywords import (
     split_terms,
 )
 from packages.tailor.recombination import find as find_recombinations
+from packages.tailor.scope import enlarges
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -606,15 +607,28 @@ async def tailor_bullet(
             entities_checked=report.checked,
         )
 
-    if report.waived:
+    # `vet` traces tools, names and figures. "Ensuring system reliability" is
+    # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
+    # with the guard on (2026-12-22). The line editor's own check reads it.
+    wider = enlarges(bullet, candidate)
+    if wider and enforced:
+        log.info("tailor_rejected_wider_claim", reasons=len(wider))
+        return BulletRewrite(
+            original=bullet,
+            tailored=bullet,
+            rejected_reason=wider[0],
+            entities_checked=report.checked,
+        )
+    unverified = [*report.waived, *wider]
+    if unverified:
         # A count, never the reasons: they quote the rewrite (§10).
-        log.info("tailor_unverified_kept", reasons=len(report.waived))
+        log.info("tailor_unverified_kept", reasons=len(unverified))
     return BulletRewrite(
         original=bullet,
         tailored=candidate,
         changed=True,
         entities_checked=report.checked,
-        unverified=list(report.waived),
+        unverified=unverified,
     )
 
 
