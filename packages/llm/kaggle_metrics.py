@@ -13,6 +13,7 @@ class QueueMetrics(BaseModel):
     active_requests: int = Field(ge=0, le=32)
     active_chat: int = Field(ge=0, le=32)
     active_resume: int = Field(ge=0, le=32)
+    active_agent: int = Field(default=0, ge=0, le=32)
     queued_requests: int = Field(ge=0, le=32)
     oldest_queue_ms: int | None = Field(default=None, ge=0)
     reserved_context_tokens: int = Field(ge=0)

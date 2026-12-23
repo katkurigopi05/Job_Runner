@@ -5,6 +5,7 @@ Fake llama-server responses exercise the helper without loading a model.
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -42,6 +43,8 @@ class FakeServer:
         self.model_path = f"/kaggle/tmp/jobrunner-qwen4/{helper.MODEL_FILE}"
         self.templates: list[dict] = []
         self.completions: list[dict] = []
+        self.chats: list[dict] = []
+        self.chat_status = 200
         #: The first token of each prompt says which user text it came from.
         self.ids: dict[str, int] = {}
         self.release = threading.Event()
@@ -95,6 +98,14 @@ class FakeServer:
             "tokens_evaluated": self.prompt_tokens,
             "truncated": False,
         }
+
+    def chat(self, body: bytes, cancelled: threading.Event) -> tuple[int, bytes]:
+        user = json.loads(body)["messages"][1]["content"]
+        with self.lock:
+            self.chats.append(json.loads(body))
+            self.started.append(user)
+        self.gates.get(user, self.release).wait(timeout=5)
+        return self.chat_status, b'{"answer": "' + user.encode() + b'"}'
 
 
 def payload(**changes) -> str:
@@ -420,3 +431,143 @@ def test_invalid_requests_get_a_fixed_error(changes):
     result = json.loads(complete.submit(str(uuid4()), payload(**changes)))
     assert result == {"model": kaggle.QWEN4_MODEL, "status": "error"}
     assert fake.completions == []
+
+
+def agent_payload(user: str, **body) -> str:
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": user}]
+    return json.dumps({"role": "agent", "body": json.dumps({"messages": messages, **body})})
+
+
+def submit(agents: helper.Agents, text: str) -> str:
+    key = str(uuid4())
+    assert json.loads(agents.submit(key, text))["status"] == "pending"
+    return key
+
+
+@pytest.fixture
+def held():
+    """A server that answers nothing until released, and the one queue before it."""
+    fake = FakeServer()
+    fake.release.clear()
+    agents = helper.Agents(fake)
+    yield fake, agents
+    fake.release.set()
+    agents.pool.shutdown()
+
+
+def test_six_requests_from_both_callers_never_pass_four_slots(held):
+    fake, agents = held
+    keys = [submit(agents, agent_payload(f"agent {n}")) for n in range(3)]
+    keys += [submit(agents, payload(user=f"chat {n}")) for n in range(3)]
+
+    assert sorted(started(fake, 4)) == ["agent 0", "agent 1", "chat 0", "chat 1"]
+    assert agents.busy()
+    fake.release.set()
+    assert {wait_for(agents, key)["status"] for key in keys} == {"ok"}
+    assert len(fake.started) == 6
+
+
+def test_the_agent_leaves_two_slots_for_the_assistant(held):
+    fake, agents = held
+    for n in range(4):
+        submit(agents, agent_payload(f"agent {n}"))
+    assert len(started(fake, 2)) == helper.AGENT_SLOTS == 2
+
+    submit(agents, payload(user="chat"))
+    assert started(fake, 3)[-1] == "chat"
+
+
+def test_long_agent_prompts_leave_room_for_a_chat_question(held):
+    fake, agents = held
+    fake.sizes = {"agent 0": 60_000, "agent 1": 60_000, "chat": 30_000}
+    submit(agents, agent_payload("agent 0"))
+    submit(agents, agent_payload("agent 1"))
+    submit(agents, payload(user="chat", role="resume"))
+    assert started(fake, 2) == ["agent 0", "chat"]
+
+
+def test_an_agent_reply_comes_back_whole_with_its_http_status():
+    fake = FakeServer()
+    fake.chat_status = 400
+    agents = helper.Agents(fake)
+    result = wait_for(agents, submit(agents, agent_payload("hi", tools=[{"type": "function"}])))
+    assert (result["status"], result["http_status"]) == ("ok", 400)
+    assert base64.b64decode(result["body"]) == b'{"answer": "hi"}'
+    assert fake.chats[0]["tools"] == fake.templates[0]["tools"] == [{"type": "function"}]
+
+
+@pytest.mark.parametrize(
+    ("asked", "sent"),
+    [({}, 16_384), ({"max_tokens": 50}, 50), ({"max_completion_tokens": 90_000}, 16_384)],
+)
+def test_an_agent_answer_is_no_longer_than_what_is_reserved(held, asked, sent):
+    fake, agents = held
+    submit(agents, agent_payload("hi", **asked))
+    started(fake, 1)
+    assert fake.chats[0]["max_tokens"] == sent
+    assert agents.running[0].budget == sent
+
+
+def test_an_agent_prompt_over_its_share_is_refused():
+    fake = FakeServer(prompt_tokens=helper.AGENT_CONTEXT_TOKENS)
+    agents = helper.Agents(fake)
+    assert json.loads(agents.submit(str(uuid4()), agent_payload("hi")))["status"] == "too_long"
+    assert fake.chats == []
+
+
+@pytest.mark.parametrize("body", ["[]", "not json", '{"messages": "hi"}', '{"max_tokens": true}'])
+def test_a_malformed_agent_request_gets_a_fixed_error(body):
+    agents = helper.Agents(FakeServer())
+    result = json.loads(agents.submit(str(uuid4()), json.dumps({"role": "agent", "body": body})))
+    assert result == {"model": helper.MODEL, "status": "error"}
+
+
+def test_cancelling_an_agent_request_closes_its_connection_and_frees_the_slot():
+    processing, disconnected = threading.Event(), threading.Event()
+
+    class ChatHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            assert self.path == "/v1/chat/completions"
+            processing.set()
+            self.connection.settimeout(5)
+            if not self.connection.recv(1):
+                disconnected.set()
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ChatHandler) as http:
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        agents = helper.Agents(helper.LoopbackServer(http.server_port))
+        key = str(uuid4())
+        agents.requests[key] = helper.Request("agent", [1], 1, 0, body=b"{}")
+        try:
+            assert json.loads(agents.poll(key))["status"] == "pending"
+            assert processing.wait(2)
+            agents.cancel(key)
+            assert disconnected.wait(2)
+            deadline = time.monotonic() + 2
+            while agents.busy() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not agents.busy()
+        finally:
+            agents.pool.shutdown()
+            http.shutdown()
+            thread.join()
+
+
+def test_a_request_nobody_asks_about_any_more_gives_its_slot_back(held):
+    """A caller that slept or crashed never cancels; the next caller must not wait for it."""
+    fake, agents = held
+    left = submit(agents, payload(user="left behind"))
+    kept = submit(agents, payload(user="kept"))
+    started(fake, 2)
+    abandoned = agents.requests[left]
+    abandoned.last_polled -= helper.ABANDONED_TTL + 1
+
+    assert json.loads(agents.poll(kept))["status"] == "pending"
+    assert abandoned.cancelled.is_set()
+    assert not agents.requests[kept].cancelled.is_set()
+    assert json.loads(agents.poll(left))["status"] == "expired"

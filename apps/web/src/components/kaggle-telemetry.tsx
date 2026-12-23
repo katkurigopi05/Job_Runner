@@ -8,6 +8,7 @@ interface QueueMetrics {
   active_requests: number;
   active_chat: number;
   active_resume: number;
+  active_agent: number;
   queued_requests: number;
   oldest_queue_ms: number | null;
   reserved_context_tokens: number;
@@ -230,7 +231,7 @@ export function KaggleTelemetry({
           <dd className="font-medium tabular-nums text-ink">
             {queue ? `${queue.active_requests}${slots > 0 ? ` / ${slots} slots` : ""}` : "not reported"}
           </dd>
-          {queue && <dd className="text-ink-soft">{queue.active_chat} chat · {queue.active_resume} résumé</dd>}
+          {queue && <dd className="text-ink-soft">{queue.active_chat} chat · {queue.active_resume} résumé · {queue.active_agent} agent</dd>}
         </div>
         <div className="rounded-md bg-paper px-2 py-1.5">
           <dt className="text-ink-soft">Queued requests</dt>

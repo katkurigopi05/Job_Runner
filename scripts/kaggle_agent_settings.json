@@ -9,7 +9,7 @@
       "envKey": "OPENAI_API_KEY",
       "baseUrl": "http://127.0.0.1:8790/v1",
       "generationConfig": {
-        "contextWindowSize": 131072,
+        "contextWindowSize": 98304,
         "timeout": 330000,
         "streamIdleTimeoutMs": 325000,
         "maxRetries": 0

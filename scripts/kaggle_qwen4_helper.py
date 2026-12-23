@@ -9,12 +9,13 @@ submits to and polls, with the 27B helper's protocol. Standard library only.
 
 from __future__ import annotations
 
+import base64
 import json
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, suppress
-from http.client import HTTPConnection
+from contextlib import closing, contextmanager, suppress
+from http.client import HTTPConnection, HTTPResponse
 from socket import SHUT_RDWR, socket
 from threading import Event, Lock
 from time import monotonic
@@ -36,12 +37,24 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
-HELPER_REVISION = 2
+HELPER_REVISION = 3
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
+#: The coding agent (`packages/llm/kaggle_bridge.py`) sends its requests through
+#: this same queue, so one count covers every caller. It may hold two of the four
+#: slots and three quarters of the context at once; the rest stays free for the
+#: owner's own questions, which the agent would otherwise keep waiting.
+AGENT_SLOTS = 2
+AGENT_CONTEXT_TOKENS = CONTEXT_TOKENS * 3 // 4
+#: What is reserved for an agent's answer, and so the most it may write.
+AGENT_ANSWER_TOKENS = 16384
+MAX_AGENT_REPLY_BYTES = 8 * 1024 * 1024
 MAX_REQUESTS = 32
 RESULT_TTL = 60.0
+#: A caller polls twice a second. One silent this long has crashed or its machine
+#: is asleep, and what it asked for only keeps others waiting.
+ABANDONED_TTL = 60.0
 REQUEST_TTL = 300.0
 HTTP_TIMEOUT = 300.0
 HEALTH_TIMEOUT = 5.0
@@ -82,6 +95,8 @@ class Server(Protocol):
         self, path: str, body: dict[str, Any], cancelled: Cancellation
     ) -> Iterator[dict[str, Any]]: ...
 
+    def chat(self, body: bytes, cancelled: Cancellation) -> tuple[int, bytes]: ...
+
 
 class LoopbackServer:
     """llama-server on 127.0.0.1 inside the kernel's machine."""
@@ -107,41 +122,64 @@ class LoopbackServer:
             data: dict[str, Any] = json.loads(response.read())
         return data
 
-    def stream(
-        self, path: str, body: dict[str, Any], cancelled: Cancellation
-    ) -> Iterator[dict[str, Any]]:
+    @contextmanager
+    def _open(
+        self, path: str, data: bytes, cancelled: Cancellation
+    ) -> Iterator[HTTPResponse | None]:
+        """A response whose connection `cancelled` can close; None when it already has."""
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=HTTP_TIMEOUT)) as connection:
             if cancelled.is_set():
+                yield None
                 return
             connection.connect()
             cancelled.set_socket(connection.sock)
             try:
                 if cancelled.is_set():
+                    yield None
                     return
-                connection.request(
-                    "POST", path, json.dumps(body).encode(), {"Content-Type": "application/json"}
-                )
+                connection.request("POST", path, data, {"Content-Type": "application/json"})
                 with connection.getresponse() as response:
-                    if response.status != 200:
-                        return
-                    for raw in response:
-                        if cancelled.is_set():
-                            return
-                        line = raw.decode("utf-8", errors="replace").strip()
-                        if line.startswith("data: "):
-                            yield json.loads(line[6:])
+                    yield response
             finally:
                 cancelled.set_socket(None)
 
+    def stream(
+        self, path: str, body: dict[str, Any], cancelled: Cancellation
+    ) -> Iterator[dict[str, Any]]:
+        with self._open(path, json.dumps(body).encode(), cancelled) as response:
+            if response is None or response.status != 200:
+                return
+            for raw in response:
+                if cancelled.is_set():
+                    return
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line.startswith("data: "):
+                    yield json.loads(line[6:])
+
+    def chat(self, body: bytes, cancelled: Cancellation) -> tuple[int, bytes]:
+        with self._open("/v1/chat/completions", body, cancelled) as response:
+            if response is None:
+                raise ConnectionError("cancelled")
+            return response.status, response.read(MAX_AGENT_REPLY_BYTES + 1)
+
 
 class Request:
-    def __init__(self, role: str, tokens: list[int], budget: int, temperature: float) -> None:
+    def __init__(
+        self,
+        role: str,
+        tokens: list[int],
+        budget: int,
+        temperature: float,
+        body: bytes | None = None,
+    ) -> None:
         self.role = role
+        #: An agent's own chat request, sent on as it is; None for a plain prompt.
+        self.body = body
         self.tokens = tokens
         self.prompt_tokens = len(tokens)
         self.budget = budget
         self.temperature = temperature
-        self.created = monotonic()
+        self.created = self.last_polled = monotonic()
         self.cancelled = Cancellation()
         self.future: Future[dict[str, Any]] | None = None
         self.response: dict[str, Any] | None = None
@@ -194,13 +232,33 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
         return _result("cancelled" if request.cancelled.is_set() else "error")
 
 
+def _forward(server: Server, request: Request) -> dict[str, Any]:
+    """An agent's chat request answered by llama-server, its reply handed back whole."""
+    assert request.body is not None
+    try:
+        http_status, reply = server.chat(request.body, request.cancelled)
+        if request.cancelled.is_set():
+            return _result("cancelled")
+        if len(reply) > MAX_AGENT_REPLY_BYTES:
+            return _result("error")
+        return _result("ok", http_status=http_status, body=base64.b64encode(reply).decode("ascii"))
+    except Exception:
+        return _result("cancelled" if request.cancelled.is_set() else "error")
+
+
+def _reserved(requests: Iterable[Request]) -> int:
+    return sum(r.prompt_tokens + r.budget for r in requests)
+
+
 class Agents:
     """Queue state is changed only on the Jupyter shell thread.
 
     Up to SERVER_SLOTS requests generate at once. They share one cache, so a
     request starts only while every running prompt and answer budget, its own
     included, fits in CONTEXT_TOKENS; a request that does not fit waits at the
-    head of the queue, and nothing behind it passes it.
+    head of the queue, and nothing behind it passes it. The exception is the
+    coding agent's request waiting on its own share, which waits only for the
+    agent's others.
     """
 
     def __init__(self, server: Server) -> None:
@@ -226,20 +284,38 @@ class Agents:
             {"role": "system", "content": payload["system"]},
             {"role": "user", "content": payload["user"]},
         ]
-        prompt = self.server.post(
-            "/apply-template",
-            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}},
-        )["prompt"]
+        tokens = self._tokens(
+            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}
+        )
+        return Request(role, tokens, budget, float(temperature))
+
+    def _parse_agent(self, payload: dict[str, Any]) -> Request:
+        body = json.loads(payload["body"])
+        asked = body.pop("max_completion_tokens", None)
+        asked = body.get("max_tokens", asked)
+        if asked is None:
+            asked = AGENT_ANSWER_TOKENS
+        if type(asked) is not int or asked < 1 or not isinstance(body["messages"], list):
+            raise ValueError("Invalid request")
+        budget = min(asked, AGENT_ANSWER_TOKENS)
+        shaping = ("messages", "tools", "tool_choice", "chat_template_kwargs")
+        tokens = self._tokens({name: body[name] for name in shaping if name in body})
+        sent = json.dumps({**body, "max_tokens": budget}).encode()
+        return Request("agent", tokens, budget, 0.0, body=sent)
+
+    def _tokens(self, template: dict[str, Any]) -> list[int]:
+        prompt = self.server.post("/apply-template", template)["prompt"]
         tokens = self.server.post(
             "/tokenize", {"content": prompt, "add_special": False, "parse_special": True}
         )["tokens"]
         if not isinstance(tokens, list) or not all(type(token) is int for token in tokens):
             raise ValueError("Invalid tokens")
-        return Request(role, tokens, budget, float(temperature))
+        return tokens
 
     @staticmethod
     def _fits(request: Request) -> bool:
-        return request.prompt_tokens + request.budget <= CONTEXT_TOKENS
+        limit = AGENT_CONTEXT_TOKENS if request.role == "agent" else CONTEXT_TOKENS
+        return request.prompt_tokens + request.budget <= limit
 
     def complete(self, payload_json: str) -> str:
         """Direct callers wait for the answer; the queue is what the provider uses."""
@@ -269,7 +345,8 @@ class Agents:
         for key, request in list(self.requests.items()):
             expired = request.finished is not None and now - request.finished > RESULT_TTL
             waited_too_long = request.future is None and now - request.created >= REQUEST_TTL
-            if expired or waited_too_long:
+            abandoned = request.response is None and now - request.last_polled > ABANDONED_TTL
+            if expired or waited_too_long or abandoned:
                 request.cancelled.set()
                 del self.requests[key]
 
@@ -283,14 +360,17 @@ class Agents:
         # Chat first, then the rest, each in the order it arrived.
         queue = [r for r in pending if r.role == "assistant"]
         queue += [r for r in pending if r.role != "assistant"]
-        used = sum(r.prompt_tokens + r.budget for r in self.running)
         for upcoming in queue:
-            needed = upcoming.prompt_tokens + upcoming.budget
-            if len(self.running) >= SERVER_SLOTS or used + needed > CONTEXT_TOKENS:
+            if upcoming.role == "agent":
+                own = [r for r in self.running if r.role == "agent"]
+                if len(own) >= AGENT_SLOTS or _reserved((*own, upcoming)) > AGENT_CONTEXT_TOKENS:
+                    continue
+            wanted = (*self.running, upcoming)
+            if len(wanted) > SERVER_SLOTS or _reserved(wanted) > CONTEXT_TOKENS:
                 return
-            used += needed
-            self.running = (*self.running, upcoming)
-            upcoming.future = self.pool.submit(_generate, self.server, upcoming)
+            self.running = wanted
+            answer = _generate if upcoming.body is None else _forward
+            upcoming.future = self.pool.submit(answer, self.server, upcoming)
 
     def submit(self, key: str, payload_json: str) -> str:
         try:
@@ -301,7 +381,8 @@ class Agents:
             if len(self.requests) >= MAX_REQUESTS:
                 return json.dumps(_result("busy"))
             payload = json.loads(payload_json)
-            request = self._parse(payload, payload["role"])
+            role = payload["role"]
+            request = self._parse_agent(payload) if role == "agent" else self._parse(payload, role)
             if not self._fits(request):
                 return json.dumps(_result("too_long"))
             self.requests[key] = request
@@ -310,6 +391,9 @@ class Agents:
             return json.dumps(_result("error"))
 
     def poll(self, key: str) -> str:
+        request = self.requests.get(key)
+        if request is not None:
+            request.last_polled = monotonic()
         self._run()
         request = self.requests.get(key)
         if request is None:

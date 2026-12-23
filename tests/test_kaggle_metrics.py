@@ -57,6 +57,19 @@ def test_running_queued_and_finished_are_counted_separately(shared):
     assert list(agents.requests) == ["chat", "finished", "waiting", "expired"]
 
 
+def test_the_coding_agents_requests_are_counted_with_the_others():
+    agents = kaggle_qwen4_helper.Agents(None)
+    agent = kaggle_qwen4_helper.Request("agent", [1, 2], 100, 0.0, body=b"{}")
+    agent.future = Future()
+    agents.requests["agent"], agents.running = agent, (agent,)
+
+    snapshot = kernel.queue_snapshot(type("Helper", (), {"submit": agents.submit}))
+
+    assert snapshot is not None
+    assert (snapshot["active_requests"], snapshot["active_agent"]) == (1, 1)
+    assert snapshot["reserved_context_tokens"] == 102
+
+
 def test_kernel_expression_reads_gpu_values_even_without_a_known_queue(monkeypatch):
     def nvidia_smi(args, *, capture_output, text, timeout, check):
         assert args[0] == "nvidia-smi" and timeout == 1 and check
