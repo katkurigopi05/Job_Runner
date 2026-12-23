@@ -544,6 +544,14 @@ class PostingOut(BaseModel):
     closed_at: datetime | None
 
 
+class PostingDescriptionOut(BaseModel):
+    """What the posting says, as it was crawled. None when no text was stored."""
+
+    posting_id: uuid.UUID
+    title: str | None
+    description: str | None
+
+
 class AtsFindingOut(BaseModel):
     """One observable defect, with what it costs the parse score."""
 

@@ -20,6 +20,7 @@ from packages.core.models import Posting, Profile, Resume
 from packages.core.schemas import (
     AtsFindingOut,
     PostingAtsOut,
+    PostingDescriptionOut,
     PostingOut,
     PostingSearchOut,
 )
@@ -141,6 +142,15 @@ async def get_posting(posting_id: uuid.UUID, session: SessionDep) -> Posting:
     if posting is None:
         raise ApiError(ErrorCode.NOT_FOUND, "posting not found")
     return posting
+
+
+@router.get("/{posting_id}/description", response_model=PostingDescriptionOut)
+async def posting_description(posting_id: uuid.UUID, session: SessionDep) -> PostingDescriptionOut:
+    """The posting's stored text, whole. Kept off `PostingOut`, which lists return in bulk."""
+    posting = await get_posting(posting_id, session)
+    return PostingDescriptionOut(
+        posting_id=posting.id, title=posting.title, description=posting.description_raw
+    )
 
 
 @router.get("/{posting_id}/history", response_model=PostingHistoryOut)

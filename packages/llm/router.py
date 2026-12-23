@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import TypeVar
 
 import structlog
@@ -358,16 +359,45 @@ def _for_task(task: str, preferred: str | None = None) -> LLMProvider:
     """
     selected = preferred or _chosen(task) or best_available()
     provider = build_provider(selected)
+    return FallbackProvider(provider, task) if _falls_back(selected) else provider
 
+
+def _falls_back(selected: str) -> bool:
+    """Whether the local model is asked when `selected` fails."""
     from packages.core.config import get_settings
 
-    if (
+    return (
         get_settings().llm_fallback_local
         and selected not in (LOCAL_PROVIDER, "stub", "kaggle")
         and _configured(LOCAL_PROVIDER)
-    ):
-        return FallbackProvider(provider, task)
-    return provider
+    )
+
+
+@dataclass(frozen=True)
+class TailoringRoute:
+    """Where a résumé line would go, said before it goes."""
+
+    provider: str
+    #: Named only for the local providers, whose model decides `local`.
+    model: str | None
+    #: False unless the text is known to stay on this computer.
+    local: bool
+    fallback: str | None
+
+
+def tailoring_route() -> TailoringRoute:
+    """The provider `tailor_resume` would use. Asks it nothing."""
+    from packages.llm.audit import LOCAL_PROVIDERS, stays_on_machine
+
+    selected = _chosen("tailor_resume") or best_available()
+    on_this_machine = selected in LOCAL_PROVIDERS
+    model = getattr(build_provider(selected), "model", None) if on_this_machine else None
+    return TailoringRoute(
+        provider=selected,
+        model=model,
+        local=stays_on_machine(selected, model),
+        fallback=LOCAL_PROVIDER if _falls_back(selected) else None,
+    )
 
 
 def classify_inbound_email() -> LLMProvider:

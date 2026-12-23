@@ -162,6 +162,8 @@ async def list_matches(
     session: SessionDep,
     feed_filters: Annotated[MatchFeedFilterQuery, Depends()],
     profile_id: uuid.UUID | None = None,
+    #: One posting's score. The other filters still apply to it.
+    posting_id: uuid.UUID | None = None,
     min_score: float = Query(default=0.0, ge=0.0, le=1.0),
     include_applied: bool = True,
     #: Only the career-ops Map's unchecked leads, which are otherwise left out.
@@ -275,6 +277,7 @@ async def list_matches(
         session,
         filters,
         profile_id=profile_id,
+        posting_id=posting_id,
         min_score=min_score,
         include_applied=include_applied,
         undecided_only=undecided_only,
@@ -412,6 +415,7 @@ async def _match_candidates(
     filters: SearchFilters,
     *,
     profile_id: uuid.UUID | None,
+    posting_id: uuid.UUID | None = None,
     min_score: float,
     include_applied: bool,
     undecided_only: bool,
@@ -422,6 +426,8 @@ async def _match_candidates(
     conditions = [Match.score >= min_score, is_lead() if leads else ~is_unread()]
     if profile_id is not None:
         conditions.append(Match.profile_id == profile_id)
+    if posting_id is not None:
+        conditions.append(Match.posting_id == posting_id)
     if undecided_only:
         conditions.append(Match.decision.is_(None))
     if not filters.include_closed:
