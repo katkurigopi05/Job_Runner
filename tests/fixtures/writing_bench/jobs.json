@@ -5,12 +5,14 @@
     "resume": "resume-backend",
     "title": "Backend Engineer for Parcel Routing",
     "company": "Example Hushbarrow",
-    "text": "Our parcel routing team maintains the service that assigns transfer windows to small sorting depots. You will own changes from design through rollout and spend part of each week reviewing slow queries and responding to feedback from depot staff. The first assignment is to make failed reservations safe to retry during busy collection hours. We track duplicate bookings and time spent waiting for a reservation as separate measures.\n\nRequirements\nBuild production APIs in Python and be comfortable maintaining indexes and migrations in PostgreSQL. Use Redis where it improves read latency, and document how cached values are invalidated. Familiarity with Temporal is useful for a planned workflow migration. We also value experience with Kafka and gRPC for two partner integrations. Explain how you test recovery when a worker stops in the middle of a transfer.",
+    "text": "Our parcel routing team maintains the service that assigns transfer windows to small sorting depots. You will own changes from design through rollout and spend part of each week reviewing slow queries and responding to feedback from depot staff. The first assignment is to make failed reservations safe to retry during busy collection hours. We track duplicate bookings and time spent waiting for a reservation as separate measures.\n\nRequirements\nBuild production APIs in Python and be comfortable maintaining indexes and migrations in Postgres. Use Redis where it improves read latency, and document how cached values are invalidated. Familiarity with Temporal is useful for a planned workflow migration. We also value experience with Kafka and gRPC for two partner integrations. Explain how you test recovery when a worker stops in the middle of a transfer.",
     "backed": [
       "Python",
-      "PostgreSQL",
       "Redis",
       "Temporal"
+    ],
+    "reworded": [
+      "Postgres"
     ],
     "not_backed": [
       "Kafka",
@@ -26,12 +28,15 @@
     "resume": "resume-data-ml",
     "title": "Machine Learning Engineer for Service Forecasts",
     "company": "Example Ashweft",
-    "text": "The maintenance planning team forecasts which pieces of sorting equipment will need attention each week. You will maintain the training data and turn model output into a brief used by regional planners. The initial project compares the current simple forecast with a model that incorporates recent inspection notes. You will meet with technicians to understand which errors cause unnecessary visits and which create delays.\n\nRequirements\nWrite readable Python and use Airflow to manage scheduled feature updates. Experience building and evaluating XGBoost models is expected. Use MLflow to track runs and explain changes in accuracy across equipment groups. Familiarity with Spark and Databricks would help with a planned move of historical records. Be ready to describe how you kept training data aligned with the information available at prediction time.",
+    "text": "The maintenance planning team forecasts which pieces of sorting equipment will need attention each week. You will maintain the training data and turn model output into a brief used by regional planners. The initial project compares the current simple forecast with a model that incorporates recent inspection notes. You will meet with technicians to understand which errors cause unnecessary visits and which create delays.\n\nRequirements\nWrite readable Python, build ETL for service records, and use Airflow to manage scheduled feature updates. Experience building and evaluating XGBoost models is expected. Use MLflow to track runs and explain changes in accuracy across equipment groups. Familiarity with Spark and Databricks would help with a planned move of historical records. Be ready to describe how you kept training data aligned with the information available at prediction time.",
     "backed": [
       "Python",
       "Airflow",
       "XGBoost",
       "MLflow"
+    ],
+    "reworded": [
+      "ETL"
     ],
     "not_backed": [
       "Spark",
@@ -47,12 +52,14 @@
     "resume": "resume-cloud",
     "title": "Platform Engineer for Archive Reliability",
     "company": "Example Hearthsedge",
-    "text": "Our team runs a document archive whose availability matters most during scheduled bulk imports. You will help service owners set sensible alert thresholds, update deployment templates, and rehearse recovery before import windows. The first quarter includes a restore exercise that measures how long teams need to rebuild an archive namespace and check document counts. Engineers take turns coordinating incidents and share written notes with application teams afterward.\n\nRequirements\nMaintain Kubernetes workloads and review changes to Terraform modules. Use Prometheus to build alerts that an engineer can investigate without access to a developer laptop. Familiarity with Velero is useful for restore drills. We also welcome exposure to Argo CD and Istio as we evaluate changes to delivery and traffic management. Describe how you would verify that a restored namespace contains the expected workloads and data.",
+    "text": "Our team runs a document archive whose availability matters most during scheduled bulk imports. You will help service owners set sensible alert thresholds, update deployment templates, and rehearse recovery before import windows. The first quarter includes a restore exercise that measures how long teams need to rebuild an archive namespace and check document counts. Engineers take turns coordinating incidents and share written notes with application teams afterward.\n\nRequirements\nMaintain K8s workloads and review changes to Terraform modules. Use Prometheus to build alerts that an engineer can investigate without access to a developer laptop. Familiarity with Velero is useful for restore drills. We also welcome exposure to Argo CD and Istio as we evaluate changes to delivery and traffic management. Describe how you would verify that a restored namespace contains the expected workloads and data.",
     "backed": [
-      "Kubernetes",
       "Terraform",
       "Prometheus",
       "Velero"
+    ],
+    "reworded": [
+      "K8s"
     ],
     "not_backed": [
       "Argo CD",
@@ -68,12 +75,15 @@
     "resume": "resume-new-grad",
     "title": "Associate Frontend Engineer",
     "company": "Example Cloverweld",
-    "text": "We build a scheduling console used by technicians who reserve shared workshop equipment. As an associate engineer, you will pair with a mentor to improve forms, fix keyboard navigation problems, and ship small features on a regular release schedule. Your first project will help users recover an unfinished booking after selecting an unavailable time. The team reviews each change with someone who uses the console during their shift.\n\nRequirements\nWrite TypeScript and build maintainable components with React. Apply accessibility practices to form validation and focus management. Experience with Playwright can come from a class or personal project. Familiarity with Storybook and Next.js is helpful as we refresh our component examples and routing. We are interested in how you turned feedback from a teammate or a user into a concrete change.",
+    "text": "We build a scheduling console used by technicians who reserve shared workshop equipment. As an associate engineer, you will pair with a mentor to improve forms, fix keyboard navigation problems, and ship small features on a regular release schedule. Your first project will help users recover an unfinished booking after selecting an unavailable time. The team reviews each change with someone who uses the console during their shift.\n\nRequirements\nWrite TypeScript and build maintainable components with React. Bring experience with automated testing. Apply accessibility practices to form validation and focus management. Experience with Playwright can come from a class or personal project. Familiarity with Storybook and Next.js is helpful as we refresh our component examples and routing. We are interested in how you turned feedback from a teammate or a user into a concrete change.",
     "backed": [
       "TypeScript",
       "React",
       "accessibility",
       "Playwright"
+    ],
+    "reworded": [
+      "automated testing"
     ],
     "not_backed": [
       "Storybook",
@@ -96,6 +106,7 @@
       "Stan",
       "mixed-effects models"
     ],
+    "reworded": [],
     "not_backed": [
       "JAGS",
       "MARK"
@@ -110,12 +121,14 @@
     "resume": "resume-backend",
     "title": "Backend Engineer for Billing Reconciliation",
     "company": "Example Kettlemere",
-    "text": "Our billing team reconciles charges submitted by small suppliers after a delivery closes. You will maintain the queue workers that normalize incoming records and own the rules for sending suspicious entries to review. The first project replaces a manual spot check with a daily reconciliation report. Finance staff will help you choose examples that cover duplicate records, incomplete invoices, and totals that disagree across exports.\n\nRequirements\nWrite Go for services that process jobs asynchronously and use PostgreSQL to investigate and correct data problems. Practice contract testing for partner integrations that change independently. Experience with DuckDB is useful for comparing exported snapshots during migration. Familiarity with RabbitMQ and Protocol Buffers would support later integration work. Explain how you would make a reprocessed invoice produce the same reconciliation result.",
+    "text": "Our billing team reconciles charges submitted by small suppliers after a delivery closes. You will maintain the queue workers that normalize incoming records and own the rules for sending suspicious entries to review. The first project replaces a manual spot check with a daily reconciliation report. Finance staff will help you choose examples that cover duplicate records, incomplete invoices, and totals that disagree across exports.\n\nRequirements\nWrite Go for services that process jobs asynchronously and use Postgres to investigate and correct data problems. Practice contract testing for partner integrations that change independently. Experience with DuckDB is useful for comparing exported snapshots during migration. Familiarity with RabbitMQ and Protocol Buffers would support later integration work. Explain how you would make a reprocessed invoice produce the same reconciliation result.",
     "backed": [
       "Go",
-      "PostgreSQL",
       "contract testing",
       "DuckDB"
+    ],
+    "reworded": [
+      "Postgres"
     ],
     "not_backed": [
       "RabbitMQ",
@@ -138,6 +151,7 @@
       "scikit-learn",
       "SentenceTransformers"
     ],
+    "reworded": [],
     "not_backed": [
       "Elasticsearch",
       "Vespa"
@@ -159,6 +173,7 @@
       "incident response",
       "OPA"
     ],
+    "reworded": [],
     "not_backed": [
       "Falco",
       "Kyverno"
@@ -179,6 +194,7 @@
       "Git",
       "unit tests"
     ],
+    "reworded": [],
     "not_backed": [
       "Swift",
       "Kotlin",
@@ -192,11 +208,14 @@
     "resume": "resume-research",
     "title": "Clinical Trial Analysis Lead",
     "company": "Example Frostlatch",
-    "text": "Our methods group supports a clinical study program that collects recurring assessments at several clinics. The analysis lead owns the final analysis datasets, checks the output against the protocol, and answers questions from the study operations team. The first assignment is to reconcile changes in site reporting before a planned review. You will lead review meetings with data managers and agree on who resolves each discrepancy.\n\nRequirements\nLead statistical programming in SAS and maintain CDISC deliverables. Bring prior experience coding safety events with MedDRA and coordinating an independent review of analysis outputs. Use R and Python for exploratory summaries when a site reports an unexpected pattern. Explain how you support reproducibility across successive data cuts, including how you record the inputs and the decisions that affected the results.",
+    "text": "Our methods group supports a clinical study program that collects recurring assessments at several clinics. The analysis lead owns the final analysis datasets, checks the output against the protocol, and answers questions from the study operations team. The first assignment is to reconcile changes in site reporting before a planned review. You will lead review meetings with data managers and agree on who resolves each discrepancy.\n\nRequirements\nLead statistical programming in SAS and maintain CDISC deliverables. Bring prior experience coding safety events with MedDRA and coordinating an independent review of analysis outputs. Maintain ETL for site data, and use R and Python for exploratory summaries when a site reports an unexpected pattern. Explain how you support reproducibility across successive data cuts, including how you record the inputs and the decisions that affected the results.",
     "backed": [
       "R",
       "Python",
       "reproducibility"
+    ],
+    "reworded": [
+      "ETL"
     ],
     "not_backed": [
       "SAS",
@@ -217,6 +236,7 @@
       "Python",
       "contract testing"
     ],
+    "reworded": [],
     "not_backed": [
       "Oracle RAC",
       "GoldenGate",
@@ -230,12 +250,15 @@
     "resume": "resume-data-ml",
     "title": "Machine Learning Engineer for Inspection Scoring",
     "company": "Example Alderflume",
-    "text": "Our inspection planning team builds scores that help supervisors prioritize equipment checks. The opening project establishes a repeatable baseline and compares it with the current rules in two service regions. Analysts expect to examine a slice of recent cases every week and explain score changes to technicians. Operations asks the scoring team to keep the same weekly schedule through peak season and publish a short record of each run.\n\nRequirements\nWrite Python, prepare features in SQL, and evaluate an XGBoost model against the existing rules. Use MLflow to record the comparison. Prior work with Kubeflow and Feast would help during infrastructure review. Two operating policies apply to the same weekly training run.\nYou must use inspection records from the preceding seven days in each weekly training run.\nYou must never use inspection records from the preceding seven days in each weekly training run.",
+    "text": "Our inspection planning team builds scores that help supervisors prioritize equipment checks. The opening project establishes a repeatable baseline and compares it with the current rules in two service regions. Analysts expect to examine a slice of recent cases every week and explain score changes to technicians. Operations asks the scoring team to keep the same weekly schedule through peak season and publish a short record of each run.\n\nRequirements\nWrite Python, maintain ETL, prepare features in SQL, and evaluate an XGBoost model against the existing rules. Use MLflow to record the comparison. Prior work with Kubeflow and Feast would help during infrastructure review. Two operating policies apply to the same weekly training run.\nYou must use inspection records from the preceding seven days in each weekly training run.\nYou must never use inspection records from the preceding seven days in each weekly training run.",
     "backed": [
       "Python",
       "XGBoost",
       "SQL",
       "MLflow"
+    ],
+    "reworded": [
+      "ETL"
     ],
     "not_backed": [
       "Kubeflow",
@@ -257,6 +280,7 @@
       "incident response",
       "Prometheus"
     ],
+    "reworded": [],
     "not_backed": [
       "z/OS",
       "JCL",
@@ -277,6 +301,7 @@
       "accessibility",
       "Playwright"
     ],
+    "reworded": [],
     "not_backed": [
       "Cypress",
       "Figma"
@@ -297,6 +322,7 @@
       "Python",
       "reproducibility"
     ],
+    "reworded": [],
     "not_backed": [
       "ENVI",
       "SNAP",
@@ -310,12 +336,14 @@
     "resume": "resume-backend",
     "title": "Backend Engineer for Stock Reservations",
     "company": "Example Dunethread",
-    "text": "Our stock reservation service allocates materials to crews that assemble repair kits. You will maintain the reservation API and work with inventory staff to reduce errors during overlapping requests. The next release changes how reservations survive a service restart. Distribution supervisors have asked for a clear statement of what a confirmation guarantees, since crews now use the confirmation as their cue to begin packing.\n\nRequirements\nBuild APIs in Python, maintain PostgreSQL queries, and use Redis for fast stock lookups. Use contract testing to verify behavior for downstream clients. Familiarity with NATS and CockroachDB is useful for research into future changes. The current release has two acceptance criteria for the same successful request.\nYou must write the reservation to durable storage before replying with a success response.\nYou must never write the reservation to durable storage before replying with a success response.",
+    "text": "Our stock reservation service allocates materials to crews that assemble repair kits. You will maintain the reservation API and work with inventory staff to reduce errors during overlapping requests. The next release changes how reservations survive a service restart. Distribution supervisors have asked for a clear statement of what a confirmation guarantees, since crews now use the confirmation as their cue to begin packing.\n\nRequirements\nBuild APIs in Python, maintain Postgres queries, and use Redis for fast stock lookups. Use contract testing to verify behavior for downstream clients. Familiarity with NATS and CockroachDB is useful for research into future changes. The current release has two acceptance criteria for the same successful request.\nYou must write the reservation to durable storage before replying with a success response.\nYou must never write the reservation to durable storage before replying with a success response.",
     "backed": [
       "Python",
-      "PostgreSQL",
       "Redis",
       "contract testing"
+    ],
+    "reworded": [
+      "Postgres"
     ],
     "not_backed": [
       "NATS",
@@ -329,12 +357,14 @@
     "resume": "resume-cloud",
     "title": "Platform Engineer for Restore Validation",
     "company": "Example Coppicewake",
-    "text": "Our shared computing team runs a cluster used for converting batches of older archive records. You will plan quarterly restore rehearsals and capture evidence that restored services can process a batch without help from the original cluster. The next exercise covers one namespace whose workloads expect to retrieve sample input from a neighboring service. Service owners can provide test cases and verify the resulting records after the rehearsal.\n\nRequirements\nMaintain Kubernetes and Terraform, and troubleshoot restore validation on Linux. Familiarity with Velero is useful for defining recovery scenarios. Prior work with Longhorn and OpenShift would help with related environments. The recovery review lists two constraints for the same exercise.\nYou must connect the restored namespace to the original cluster network during the exercise.\nYou must never connect the restored namespace to the original cluster network during the exercise.",
+    "text": "Our shared computing team runs a cluster used for converting batches of older archive records. You will plan quarterly restore rehearsals and capture evidence that restored services can process a batch without help from the original cluster. The next exercise covers one namespace whose workloads expect to retrieve sample input from a neighboring service. Service owners can provide test cases and verify the resulting records after the rehearsal.\n\nRequirements\nMaintain K8s and Terraform, and troubleshoot restore validation on Linux. Familiarity with Velero is useful for defining recovery scenarios. Prior work with Longhorn and OpenShift would help with related environments. The recovery review lists two constraints for the same exercise.\nYou must connect the restored namespace to the original cluster network during the exercise.\nYou must never connect the restored namespace to the original cluster network during the exercise.",
     "backed": [
-      "Kubernetes",
       "Terraform",
       "Linux",
       "Velero"
+    ],
+    "reworded": [
+      "K8s"
     ],
     "not_backed": [
       "Longhorn",
@@ -357,6 +387,7 @@
       "XGBoost",
       "MLflow"
     ],
+    "reworded": [],
     "not_backed": [
       "DVC",
       "River"
@@ -371,12 +402,15 @@
     "resume": "resume-new-grad",
     "title": "Research Assistant for Interface Usability",
     "company": "Example Hazelbrink",
-    "text": "The study team builds short interface tasks to learn how people recover when reservation forms present errors. You will work with a researcher to prepare prototype screens, pilot the instructions, and record changes between study sessions. The first pilot compares two ways to show which booking fields need attention. Participants will use sample schedules and scripted workshop scenarios. The team will review where users hesitate and whether the prototype captures those decisions consistently.\n\nRequirements\nBuild small prototypes in TypeScript and React or Svelte. Apply basic accessibility practices when implementing task screens. Familiarity with PsychoPy and Tobii Pro Lab would help with equipment used in a later study. Coursework or project experience is welcome. Describe one change you made after observing someone use software you built and how you could test whether the change helped.",
+    "text": "The study team builds short interface tasks to learn how people recover when reservation forms present errors. You will work with a researcher to prepare prototype screens, pilot the instructions, and record changes between study sessions. The first pilot compares two ways to show which booking fields need attention. Participants will use sample schedules and scripted workshop scenarios. The team will review where users hesitate and whether the prototype captures those decisions consistently.\n\nRequirements\nBuild small prototypes in TypeScript and React or Svelte. Add automated testing where a prototype will be reused. Apply basic accessibility practices when implementing task screens. Familiarity with PsychoPy and Tobii Pro Lab would help with equipment used in a later study. Coursework or project experience is welcome. Describe one change you made after observing someone use software you built and how you could test whether the change helped.",
     "backed": [
       "TypeScript",
       "React",
       "accessibility",
       "Svelte"
+    ],
+    "reworded": [
+      "automated testing"
     ],
     "not_backed": [
       "PsychoPy",
@@ -400,6 +434,7 @@
       "Stan",
       "Quarto"
     ],
+    "reworded": [],
     "not_backed": [
       "NIMBLE",
       "TMB"

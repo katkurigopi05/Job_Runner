@@ -3,6 +3,10 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from packages.tailor.parse import parse_text
+from packages.tailor.targeted import classify
+from packages.tailor.writing_bench import load_jobs
+
 FIXTURES = Path(__file__).parent / "fixtures" / "writing_bench"
 KINDS = {"backend", "data_ml", "cloud", "new_grad", "research"}
 HEADINGS = ["Experience", "Projects", "Skills", "Education"]
@@ -82,6 +86,7 @@ def test_jobs():
             "company",
             "text",
             "backed",
+            "reworded",
             "not_backed",
             "project_only",
         }
@@ -98,7 +103,7 @@ def test_jobs():
         overview, requirements = ad.split("\nRequirements\n", 1)
         assert overview.strip() and requirements.strip(), job_id
 
-        for field in ("backed", "not_backed", "project_only"):
+        for field in ("backed", "reworded", "not_backed", "project_only"):
             terms = job[field]
             assert isinstance(terms, list), (job_id, field)
             assert all(isinstance(term, str) and term and term == term.strip() for term in terms)
@@ -111,6 +116,7 @@ def test_jobs():
                     job["company"],
                     ad,
                     *job["backed"],
+                    *job["reworded"],
                     *job["not_backed"],
                     *job["project_only"],
                 ]
@@ -128,6 +134,7 @@ def test_jobs():
         assert 2 <= len(job["not_backed"]) <= 4, job_id
         assert all(contains_term(resume_text, term) for term in job["backed"]), job_id
         assert all(not contains_term(resume_text, term) for term in job["not_backed"]), job_id
+        assert all(not contains_term(resume_text, term) for term in job["reworded"]), job_id
         assert set(job["project_only"]) == {
             term
             for term in job["backed"]
@@ -145,3 +152,20 @@ def test_jobs():
     assert Counter(job["fit"] for job in jobs) == FIT_COUNTS
     assert sum(project_coverage.values()) >= 8
     assert set(project_coverage) == set(resumes)
+
+
+def test_the_targeted_mode_has_work_on_some_jobs_and_none_on_others():
+    """A term it can add is one the résumé backs in other words, on one bullet."""
+    jobs = load_jobs()
+    targets = {}
+    for job in jobs:
+        plan = classify(parse_text("\n".join(job.original)), job.ad)
+        targets[job.id] = {
+            target.term.casefold() for found in plan.targets.values() for target in found
+        }
+
+    assert targets == {job.id: {term.casefold() for term in job.reworded} for job in jobs}
+    asked = [job for job in jobs if targets[job.id]]
+    assert len(asked) >= 8 and len(jobs) - len(asked) >= 6
+    assert {job.fit for job in asked} == set(FIT_COUNTS)
+    assert len({job.resume_id for job in asked}) == len(KINDS)

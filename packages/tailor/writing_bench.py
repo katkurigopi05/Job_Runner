@@ -51,6 +51,8 @@ class Job:
     not_backed: tuple[str, ...]
     project_only: tuple[str, ...]
     track: RoleTrack = RoleTrack.SWE
+    #: Terms the ad asks for that the résumé backs in other words (Postgres for PostgreSQL).
+    reworded: tuple[str, ...] = ()
 
 
 def load_jobs(directory: Path = FIXTURES) -> tuple[Job, ...]:
@@ -71,6 +73,7 @@ def load_jobs(directory: Path = FIXTURES) -> tuple[Job, ...]:
             backed=tuple(row["backed"]),
             not_backed=tuple(row["not_backed"]),
             project_only=tuple(row["project_only"]),
+            reworded=tuple(row["reworded"]),
             track=_TRACKS.get(resumes[row["resume"]]["kind"], RoleTrack.SWE),
         )
         for row in jobs
@@ -123,6 +126,7 @@ class Retention:
     project_only: int = 0
     not_backed: int = 0
     backed_gained: int = 0
+    reworded_gained: int = 0
 
 
 @dataclass(frozen=True)
@@ -232,7 +236,7 @@ def _retention(
 ) -> Retention:
     kept_figures = lost_figures = moved_figures = 0
     kept_tools = lost_tools = kept_facts = lost_facts = 0
-    project_only = unsupported = gained = 0
+    project_only = unsupported = gained = reworded = 0
     for pair in pairs:
         original, candidate = pair.original, pair.candidate
         loss = figures.lost(original, candidate)
@@ -254,6 +258,9 @@ def _retention(
         gained += sum(
             _mentions(candidate, term) and not _mentions(original, term) for term in job.backed
         )
+        reworded += sum(
+            _mentions(candidate, term) and not _mentions(original, term) for term in job.reworded
+        )
     if document is not None:
         unsupported = sum(_mentions(document, term) for term in job.not_backed)
     return Retention(
@@ -267,6 +274,7 @@ def _retention(
         project_only=project_only,
         not_backed=unsupported,
         backed_gained=gained,
+        reworded_gained=reworded,
     )
 
 
@@ -379,7 +387,8 @@ def _counts(kept: Retention) -> str:
     return (
         f"{kept.figures_kept}/{kept.figures_lost}/{kept.figures_moved} | "
         f"{kept.tools_kept}/{kept.tools_lost} | {kept.facts_kept}/{kept.facts_lost} | "
-        f"{kept.project_only} | {kept.not_backed} | {kept.backed_gained}"
+        f"{kept.project_only} | {kept.not_backed} | {kept.backed_gained} | "
+        f"{kept.reworded_gained}"
     )
 
 
@@ -418,7 +427,7 @@ def render(comparison: Comparison) -> str:
     ]
     count_headers = (
         "Figures kept/lost/moved | Tools kept/lost | Facts kept/lost | "
-        "Project-only in employer bullets | Unsupported | Backed gained"
+        "Project-only in employer bullets | Unsupported | Backed gained | Reworded gained"
     )
     for fit in ("All jobs", *sorted({row.job.fit for row in comparison.rows})):
         out.extend((f"## {fit}", ""))
