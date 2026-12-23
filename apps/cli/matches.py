@@ -22,6 +22,8 @@ async def shortlist(args: argparse.Namespace) -> Result:
     # Only what was given: the feed's defaults are the owner's standing choices.
     asked = {
         "limit": args.limit,
+        # As the Matches page asks: what is left, not what was applied to.
+        "include_applied": False,
         **({"profile_id": (await api.profile(args.profile))["id"]} if args.profile else {}),
         **({"role": args.role} if args.role else {}),
         **({"keywords": args.keywords} if args.keywords else {}),

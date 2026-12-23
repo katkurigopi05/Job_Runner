@@ -7,7 +7,8 @@ from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from packages.export.canonical import canonical
+from packages.export.canonical import Canonical, canonical
+from packages.export.spellings import ORDINARY_WORDS, STREET_ENDINGS
 
 if TYPE_CHECKING:
     from packages.export.job_folder import PrivateContact, PrivateDetails
@@ -21,11 +22,9 @@ _NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:e[+-]?\d+)?", re.IGNOREC
 _AMOUNT = re.compile(r"(?<![\w.,])(\d{1,3}(?:[, ]\d{3})+|\d+)(?:\.(\d{1,3}))?\s?(k)?(?![^\W_])")
 _CURRENCY = r"(?:usd|cad|aud|eur|gbp|inr)"
 _STREET_NUMBER = re.compile(r"^(?:\d+[a-z]?\b|p\.?\s*o\.?\s+box\s+\d+)")
-_STREET_TYPE = (
-    r"(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|court|ct|boulevard|blvd|place|pl|way"
-    r"|terrace|ter|circle|cir|parkway|pkwy|highway|hwy)"
-)
-_STREET = re.compile(rf"^(\d+[a-z]?(?:\W+\w+){{1,4}}?)\W+{_STREET_TYPE}\b")
+_STREET_TYPE = rf"(?:{'|'.join(STREET_ENDINGS)})"
+#: Up to the last ending, so "Park View Road" is not cut at "View".
+_STREET = re.compile(rf"^(\d+[a-z]?(?:\W+\w+){{1,4}})\W+{_STREET_TYPE}\b")
 _ZIP = re.compile(r"\b\d{5}(?:-\d{4})?$")
 _EMAIL = re.compile(r"[^\s@<>()\[\],;:\"]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
@@ -45,7 +44,20 @@ _MIN_BROKEN, _MAX_BROKEN = 6, 200
 #: Shorter words also occur inside ids and other words, so digits end them too.
 _MIN_BESIDE_DIGITS = 5
 _MIN_NUMBER = 6
+_MIN_SAVED_ANSWER = 5
+_PLAIN_ANSWERS = {"yes", "no", "true", "false", "none", "n/a"}
+#: The group of a pattern that counts only where the text has no small letter.
+_CAPITALS = "capitals"
 _MIN_FREE_AMOUNT = 10_000
+#: Fewer words than this after an address in a message are not worth hiding.
+_MIN_QUOTED_WORDS = 3
+
+_AT = r"\s*(?:@|[\[(]\s*at\s*[\])])\s*"
+_DOT = r"(?:\.|\s*[\[(]\s*dot\s*[\])]\s*)"
+#: Between an ordinary word and the rest of a name. A full stop starts a new sentence.
+_BESIDE = r"[\s,_-]{1,3}"
+#: Before an initial: not a letter, and not the first half of "e.g."
+_NEW_WORD = r"(?<![^\W_])(?<![^\W_]\.)"
 
 
 class ExportRefused(ValueError):
@@ -55,8 +67,8 @@ class ExportRefused(ValueError):
 def is_saved_answer(value: str) -> bool:
     value = value.strip()
     return (
-        len(value) >= 5
-        and value.casefold() not in {"yes", "no", "true", "false"}
+        len(value) >= _MIN_SAVED_ANSWER
+        and value.casefold() not in _PLAIN_ANSWERS
         and _NUMBER.fullmatch(value) is None
     )
 
@@ -99,10 +111,32 @@ def _name(value: str, *, public: bool) -> Iterator[str]:
         gap = _GAP if sum(map(len, words)) < _MIN_BROKEN else rf"(?:{_GAP})?"
         for order in (words, [words[-1], *words[:-1]], [words[0], words[-1]]):
             yield _bounded(gap.join(map(_spelled, order)), "".join(order))
-    if not public:
-        for word in words:
-            if len(word) >= 3 or (len(word) == 2 and _is_uncased(word[0])):
-                yield from _literal(word)
+        # "K mark", "I will" and "a lead" are not an initial and a last name.
+        initial = words[0][0]
+        needs_dot = initial in "ai" or words[-1] in ORDINARY_WORDS
+        dot = r"\.\s{0,3}" if needs_dot else _GAP
+        yield _bounded(f"{initial}{dot}{_spelled(words[-1])}", "".join(words))
+    if public:
+        return
+    for word in words:
+        if word in ORDINARY_WORDS and len(words) >= 2:
+            yield from _beside(word, [other for other in words if other != word])
+        elif len(word) >= 3 or (len(word) == 2 and _is_uncased(word[0])):
+            yield from _literal(word)
+
+
+def _beside(word: str, others: list[str]) -> Iterator[str]:
+    """A name that is also an ordinary word, next to another part of the name."""
+    spelled = _spelled(word)
+    initials = "".join(sorted({other[0] for other in others}))
+    for other in others:
+        # The initial of a middle name may stand between two names.
+        middle = "" if other in ORDINARY_WORDS else rf"(?:[{initials}]\.?{_BESIDE})?"
+        gap = _BESIDE + middle
+        yield _bounded(f"{spelled}{gap}{_spelled(other)}", word + other)
+        yield _bounded(f"{_spelled(other)}{gap}{spelled}", other + word)
+    yield _bounded(rf"{spelled}{_BESIDE}[{initials}]\.", f"{word}.")
+    yield rf"{_NEW_WORD}[{initials}]\.\s{{0,3}}{spelled}(?![^\W_])"
 
 
 def _email(value: str) -> Iterator[str]:
@@ -114,8 +148,8 @@ def _email(value: str) -> Iterator[str]:
         yield from _literal(value)
         return
     tag = r"(?:\+[^@<>\0]{0,80})?"
-    at = r"\s*(?:@|[\[(]\s*at\s*[\])])\s*"
-    yield _bounded(rf"{_spelled(mailbox)}{_BREAK}{tag}{at}{_spelled(domain)}", value)
+    mailbox, domain = (_spelled(part).replace(r"\.", _DOT) for part in (mailbox, domain))
+    yield _bounded(rf"{mailbox}{_BREAK}{tag}{_AT}{domain}", value)
 
 
 def _phone(value: str) -> Iterator[str]:
@@ -157,7 +191,7 @@ def _links(value: str, *, public: bool) -> Iterator[str]:
     account = _account(host, link.path)
     if not account:
         return
-    spelled = _spelled(account)
+    spelled = re.sub(r"\\-|_", "[-_]", _spelled(account))
     outside = r"(?<![\w.-])"
     yield (
         rf"{outside}{prefix}{_LINK_HOST}(?:/[^/\s?#<>\0]+)*/{_BREAK}[@~]?{spelled}"
@@ -166,7 +200,7 @@ def _links(value: str, *, public: bool) -> Iterator[str]:
     if len(account) >= 4:
         yield rf"{outside}{prefix}{spelled}\.{_LINK_HOST}(?:/[^\s<>\0]*)?"
     if not public:
-        yield from _literal(account)
+        yield _bounded(spelled, account)
 
 
 def _address(value: str, *, public: bool) -> Iterator[str]:
@@ -174,23 +208,34 @@ def _address(value: str, *, public: bool) -> Iterator[str]:
     parts = [part.strip() for part in value.split(",") if part.strip()]
     if not parts:
         return
-    if not public or _STREET_NUMBER.match(parts[0]):
-        yield from _literal(value)
-        yield from _literal(parts[0])
+    if _STREET_NUMBER.match(parts[0]) or not public:
+        for whole in (value, parts[0]):
+            if not _ZIP.fullmatch(whole.strip()):
+                yield from _literal(whole)
     if street := _STREET.match(parts[0]):
         yield rf"{_bounded(_spelled(street[1]), street[1])}(?:{_GAP}{_STREET_TYPE}\b\.?)?"
     if public:
         return
     for part in parts:
-        if len(part) >= 4:
+        if len(part) >= 4 and not _ZIP.fullmatch(part):
             yield from _literal(part)
     if code := _ZIP.search(value.strip()):
-        yield from _literal(code[0])
+        yield from _zip(code[0], [_ZIP.sub("", part).strip() for part in parts])
     locality = parts[:-1] if _ZIP.fullmatch(parts[-1]) else parts
     if len(locality) >= 2:
         state = _ZIP.sub("", locality[-1]).strip()
         if state:
             yield _bounded(rf"{_spelled(locality[-2])}{_GAP}{_spelled(state)}", "".join(locality))
+
+
+def _zip(code: str, places: list[str]) -> Iterator[str]:
+    """The code after a part of the address, or labelled. Alone it is any number."""
+    number = rf"{code[:5]}(?:-\d{{4}})?(?!\d)"
+    yield rf"(?<![^\W_])(?:zip|postal)(?:\s?code)?\W{{0,3}}{number}"
+    for place in filter(None, places):
+        # A state may be spelled out between the city and the code.
+        state = rf"(?:[^\W\d_]+{_GAP}){{0,2}}" if len(place) >= 4 else ""
+        yield _bounded(rf"{_spelled(place)}{_GAP}{state}{number}", place + code)
 
 
 def _amount(whole: str, fraction: str | None, *, is_thousands: bool) -> Iterator[str]:
@@ -237,11 +282,26 @@ def _answer(value: str) -> Iterator[str]:
         yield from _literal(value)
 
 
+def _work_authorization(value: str) -> Iterator[str]:
+    """`TN` and `OPT` count only in capitals, or "opt in" would be hidden as well."""
+    value = canonical(value).text.strip()
+    is_short = 2 <= len(value) < _MIN_SAVED_ANSWER
+    if is_short and value not in _PLAIN_ANSWERS and not _NUMBER.fullmatch(value):
+        yield _bounded(f"(?P<{_CAPITALS}>{_spelled(value)})", value)
+    else:
+        yield from _answer(value)
+
+
 def _mail(value: str) -> Iterator[str]:
     yield from _literal(value)
     text = canonical(value).text
-    for address in _EMAIL.findall(text):
-        yield from _email(address)
+    addresses = list(_EMAIL.finditer(text))
+    ends = [*(address.start() for address in addresses), len(text)][1:]
+    for address, end in zip(addresses, ends, strict=True):
+        yield from _email(address[0])
+        after = re.sub(r"^[\W_]+|[\W_]+$", "", text[address.end() : end])
+        if len(after.split()) >= _MIN_QUOTED_WORDS:
+            yield from _literal(after)
     for number in _PHONE.findall(text):
         yield from _phone(number)
 
@@ -269,7 +329,9 @@ def _patterns(private: PrivateDetails, *, public: bool) -> Iterator[str]:
         return
     for salary in private.salary_answers:
         yield from _salary(salary)
-    for value in (*private.work_authorization_answers, *private.other_values):
+    for value in private.work_authorization_answers:
+        yield from _work_authorization(value)
+    for value in private.other_values:
         yield from _answer(value)
     for value in private.recruiter_mail:
         yield from _mail(value)
@@ -280,18 +342,28 @@ def pattern_for(private: PrivateDetails, *, public: bool) -> Patterns:
     return tuple(re.compile(pattern) for pattern in sorted(set(_patterns(private, public=public))))
 
 
+def _found(patterns: Patterns, read: Canonical, original: str) -> Iterator[re.Match[str]]:
+    for pattern in patterns:
+        for match in pattern.finditer(read.text):
+            if not match.group():
+                continue
+            written = original[read.starts[match.start()] : read.ends[match.end() - 1]]
+            if _CAPITALS in pattern.groupindex and any(map(str.islower, written)):
+                continue
+            yield match
+
+
 def _spans(patterns: Patterns, value: str) -> Iterable[tuple[int, int]]:
     """Where the private values are in `value`, joined where they touch."""
-    text, starts, ends = canonical(value)
+    read = canonical(value)
+    _, starts, ends = read
     found = sorted(
         (
             starts[match.start()],
             # Up to the next character kept, so a trailing accent goes as well.
             max(ends[match.end() - 1], (*starts[match.end() : match.end() + 1], len(value))[0]),
         )
-        for pattern in patterns
-        for match in pattern.finditer(text)
-        if match.group()
+        for match in _found(patterns, read, value)
     )
     joined: list[tuple[int, int]] = []
     for start, end in found:
@@ -333,9 +405,10 @@ class RedactedFields:
     def check(self) -> None:
         """Read what is left again, decoding further than `text` does."""
         for value in self.values:
-            once = canonical(value.replace(_REDACTED, _WALL)).text
-            for text in (once, canonical(once).text):
-                if any(pattern.search(text) for pattern in self.patterns or ()):
+            walled = value.replace(_REDACTED, _WALL)
+            once = canonical(walled)
+            for read, original in ((once, walled), (canonical(once.text), once.text)):
+                if any(_found(self.patterns or (), read, original)):
                     raise ExportRefused(
                         f"Export refused because {self.filename} contains a known private value"
                     )
