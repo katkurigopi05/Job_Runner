@@ -5,6 +5,7 @@ from uuid import UUID
 
 import pytest
 
+from packages.export.files import summary
 from packages.export.job_folder import (
     ApprovedFile,
     ApprovedResume,
@@ -12,7 +13,6 @@ from packages.export.job_folder import (
     JobFolder,
     PrivateDetails,
     render,
-    summary,
     write,
 )
 from packages.tailor.insights import InsightSource
@@ -108,8 +108,8 @@ def test_generated_headings_do_not_count_as_private_values() -> None:
 
 @pytest.mark.parametrize("field", ["posting_text", "next_action"])
 def test_refuses_when_final_text_contains_a_known_value(tmp_path: Path, field: str) -> None:
-    # The last check also recognizes a partially URL-encoded value.
-    folder = example().model_copy(update={field: "%61very@example.test"})
+    # Encoded four times: deeper than redaction reads, and the last check still finds it.
+    folder = example().model_copy(update={field: "%25252561very@example.test"})
     destination = tmp_path / "export"
     with pytest.raises(ValueError, match="private value"):
         write(folder, destination)
@@ -220,10 +220,12 @@ def test_resume_line_containing_only_a_phone_is_redacted() -> None:
 
 def test_fixed_paths_and_no_overwrite(tmp_path: Path) -> None:
     folder = example()
-    destination = tmp_path / "export"
+    parent = tmp_path / "chosen"
+    parent.mkdir()
+    destination = parent / "export"
     files = render(folder)
     write(folder, destination)
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["export"]
+    assert [path.name for path in parent.iterdir()] == ["export"]
     assert sorted(path.name for path in destination.iterdir()) == sorted(files)
     with pytest.raises(FileExistsError):
         write(folder, destination)

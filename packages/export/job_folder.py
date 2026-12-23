@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import hashlib
-import json
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +25,7 @@ from packages.core.models import (
     User,
 )
 from packages.core.storage import get_storage
+from packages.export.files import MANIFEST, OPTIONAL, canonical_json, sha256, write_files
 from packages.export.redaction import RedactedFields, is_saved_answer, pattern_for
 from packages.inbox.alias import AliasError, reply_address
 from packages.tailor.document_plan import build_plan
@@ -38,11 +35,7 @@ from packages.tailor.plan_contract import DocumentPlan
 from packages.tailor.studio import RoleTrack
 from packages.tailor.targeted import classify
 
-_REQUIRED = frozenset({"README.md", "job.md", "decision.md", "history.json"})
 _ArtifactName = Literal["resume.pdf", "resume.docx", "cover-letter.pdf", "cover-letter.docx"]
-_DOCUMENTS = frozenset({"resume.pdf", "resume.docx", "cover-letter.pdf", "cover-letter.docx"})
-_OPTIONAL = _DOCUMENTS | {"resume.txt", "cover-letter.txt"}
-_MANIFEST = "sources.json"
 
 
 class _Frozen(BaseModel):
@@ -127,14 +120,6 @@ def _strings(value: object) -> Iterable[str]:
         yield str(value)
 
 
-def _json(value: object) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _decision(
     folder: JobFolder, redact: RedactedFields, sources: RedactedFields
 ) -> tuple[str, dict[str, object]]:
@@ -179,7 +164,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
     summary_fields = RedactedFields("README.md", owner)
     decisions = RedactedFields("decision.md", owner)
     history_fields = RedactedFields("history.json", owner)
-    source_fields = RedactedFields(_MANIFEST, owner)
+    source_fields = RedactedFields(MANIFEST, owner)
     resume = RedactedFields("resume.txt", owner)
     letter = RedactedFields("cover-letter.txt", owner)
 
@@ -215,7 +200,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
             f"Read: {posting_date}\n\n{job.text(folder.posting_text)}\n"
         ).encode(),
         "decision.md": decision.encode(),
-        "history.json": _json(history),
+        "history.json": canonical_json(history),
     }
     if approved:
         files["resume.txt"] = resume.text(approved.text).encode()
@@ -224,7 +209,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
         if include_private:
             files.update((artifact.name, artifact.data) for artifact in approved.originals)
 
-    checksums = {name: _sha256(content) for name, content in files.items()}
+    checksums = {name: sha256(content) for name, content in files.items()}
     manifest = {
         "application_id": str(folder.application_id) if folder.application_id else None,
         "posting_id": str(folder.posting_id) if folder.posting_id else None,
@@ -235,14 +220,14 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
             "job.md": "Saved posting",
             "decision.md": "Saved posting and source résumé",
             "history.json": "Saved application, application events and résumé records",
-            **{name: "Owner-approved submission packet" for name in files.keys() & _OPTIONAL},
+            **{name: "Owner-approved submission packet" for name in files.keys() & OPTIONAL},
         },
         "sha256": checksums,
         # The manifest hashes its canonical serialization before its own digest is inserted.
         "manifest_sha256_scope": "Canonical JSON with the sources.json digest omitted",
     }
-    checksums[_MANIFEST] = _sha256(_json(manifest))
-    files[_MANIFEST] = _json(manifest)
+    checksums[MANIFEST] = sha256(canonical_json(manifest))
+    files[MANIFEST] = canonical_json(manifest)
     for fields in (job, summary_fields, decisions, history_fields, source_fields, resume, letter):
         fields.check()
     return files
@@ -250,56 +235,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
 
 def write(folder: JobFolder, path: Path, *, include_private: bool = False) -> Path:
     """Create a new export at the caller's destination after rendering succeeds."""
-    files = render(folder, include_private=include_private)
-    path.mkdir()
-    created: list[Path] = []
-    try:
-        for name, data in files.items():
-            target = path / name
-            with target.open("xb") as stream:
-                created.append(target)
-                stream.write(data)
-    except OSError:
-        for target in created:
-            target.unlink(missing_ok=True)
-        path.rmdir()
-        raise
-    return path
-
-
-def _read_regular(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Expected a regular file at {path.name}")
-    return path.read_bytes()
-
-
-def summary(path: Path) -> str:
-    """Read the README after verifying every file in the folder."""
-    raw = _read_regular(path / _MANIFEST)
-    manifest = json.loads(raw)
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("sha256"), dict):
-        raise ValueError("Invalid SHA-256 manifest")
-    checksums = manifest["sha256"]
-    names = set(checksums)
-    if not (_REQUIRED | {_MANIFEST}) <= names <= (_REQUIRED | _OPTIONAL | {_MANIFEST}) or names != {
-        entry.name for entry in path.iterdir()
-    }:
-        raise ValueError("Export files do not match the SHA-256 manifest")
-    expected = checksums.pop(_MANIFEST)
-    actual = _sha256(_json(manifest))
-    checksums[_MANIFEST] = expected
-    if actual != expected or _json(manifest) != raw:
-        raise ValueError("SHA-256 mismatch for sources.json")
-    readme = b""
-    for name, expected in checksums.items():
-        if name == _MANIFEST:
-            continue
-        data = _read_regular(path / name)
-        if _sha256(data) != expected:
-            raise ValueError(f"SHA-256 mismatch for {name}")
-        if name == "README.md":
-            readme = data
-    return readme.decode()
+    return write_files(render(folder, include_private=include_private), path)
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -351,7 +287,7 @@ def _approved(
 
     for resume in resumes:
         data = _read_artifact(resume.storage_ref)
-        if data is None or _sha256(data) not in resume_hashes:
+        if data is None or sha256(data) not in resume_hashes:
             continue
         originals = []
         suffix = Path(resume.storage_ref).suffix.lower()
@@ -369,7 +305,7 @@ def _approved(
         if application.cover_letter_ref and isinstance(file_fields, list):
             letter_data = _read_artifact(application.cover_letter_ref)
             if letter_data is not None:
-                letter_hash = _sha256(letter_data)
+                letter_hash = sha256(letter_data)
                 if any(approved.get(key) == letter_hash for key in file_fields):
                     suffix = Path(application.cover_letter_ref).suffix.lower()
                     if suffix == ".pdf":
@@ -554,32 +490,3 @@ def _next_action(status: str) -> str:
         "queued": "Wait for Job Runner to process the application.",
         "running": "Wait for Job Runner to finish processing the application.",
     }.get(status, "Check the application status in Job Runner.")
-
-
-async def _export(application_id: UUID, path: Path, *, include_private: bool) -> None:
-    from packages.core.db import get_sessionmaker
-
-    async with get_sessionmaker()() as session:
-        folder = await load(session, application_id)
-    write(folder, path, include_private=include_private)
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    export = commands.add_parser("export")
-    export.add_argument("application_id", type=UUID)
-    export.add_argument("path", type=Path)
-    export.add_argument("--include-private", action="store_true")
-    reader = commands.add_parser("summary")
-    reader.add_argument("path", type=Path)
-    args = parser.parse_args(argv)
-    if args.command == "export":
-        asyncio.run(_export(args.application_id, args.path, include_private=args.include_private))
-    else:
-        print(summary(args.path), end="")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
