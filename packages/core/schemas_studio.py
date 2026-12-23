@@ -86,6 +86,9 @@ class StudioRequest(BaseModel):
     job_description: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=25_000)
     ]
+    #: The posting's own title, when the caller has it. The plan reads the kind
+    #: of role from it, and from a pasted posting's first line without it.
+    job_title: str | None = Field(default=None, max_length=500)
     role_track: RoleTrackName = "swe"
     #: The owner's pick, in order. None ranks the eligible ones.
     selected_project_ids: list[uuid.UUID] | None = Field(default=None, max_length=8)

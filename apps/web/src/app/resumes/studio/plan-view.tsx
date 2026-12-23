@@ -10,6 +10,9 @@ export function PlanView({ plan }: { plan: StudioPlan }) {
       <h2 id="plan-heading" className="font-display text-xl">
         What this job most asks for
       </h2>
+      {plan.role ? (
+        <p className="text-sm text-ink-soft">Kind of role: {plan.role}</p>
+      ) : null}
       {plan.top_needs.length > 0 ? (
         <ul className="space-y-3">
           {plan.top_needs.map((need) => (
@@ -45,6 +48,21 @@ export function PlanView({ plan }: { plan: StudioPlan }) {
               </li>
             ))}
           </ol>
+        </div>
+      ) : null}
+      {plan.projects.length > 0 ? (
+        <div>
+          <h3 className="text-xs text-ink-soft">Your projects that fit</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-ink">
+            {plan.projects.map((project) => (
+              <li key={project.name}>
+                {project.name}{" "}
+                <span className="font-mono text-[11px] text-ink-faint">
+                  {project.serves.join(", ")}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
       {notes.length > 0 ? (
