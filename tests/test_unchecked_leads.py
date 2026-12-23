@@ -12,7 +12,8 @@ from sqlalchemy import select
 
 from packages.core.config import get_settings
 from packages.core.models import Application, Company, Match, Posting
-from packages.crawler.crawl import _close_missing, _store
+from packages.crawler import leads
+from packages.crawler.crawl import ASYNCPG_PARAMETER_LIMIT, _close_missing, _store
 from packages.crawler.discover import ingest, verify_open
 from packages.crawler.extract import ExtractedPosting, posting_hash
 from packages.crawler.fetch import PoliteFetcher
@@ -334,12 +335,51 @@ async def test_the_best_leads_are_checked_first_within_the_limit(db_session, tit
     assert asked == ["https://jobs.example.com/far"]
 
 
-async def test_a_lead_younger_than_the_limit_is_left_alone(db_session, titles) -> None:
-    now = datetime.now(UTC)
-    db_session.add(_posting("new", first_seen_at=now, last_seen_at=now))
-    await db_session.flush()
+async def test_a_new_lead_is_checked_in_the_run_that_found_it(db_session, titles) -> None:
+    card = _card("fresh")
+    server = MapServer({"Software* Engineer*": [_answer([card])]})
+    source = CareerOpsMapSource(titles=("Software Engineer",))
+    await ingest(db_session, server.fetcher(), sources=(source,), resolve_ats=False)
+    asked: list[str] = []
 
-    assert (await verify_open(db_session, _fetcher({}))).checked == 0
+    assert (await verify_open(db_session, _fetcher({}, asked))).checked == 1
+    assert asked == [card["url"]]
+
+
+@pytest.mark.parametrize("status", [200, 403])
+async def test_a_lead_just_asked_about_waits_whatever_the_answer(
+    db_session, titles, status
+) -> None:
+    await _waiting(db_session, ("a", "Data Engineer"))
+    pages = {"https://jobs.example.com/a": httpx.Response(status, text="<html>A job</html>")}
+    asked: list[str] = []
+
+    await verify_open(db_session, _fetcher(pages, asked))
+    first = len(asked)
+    result = await verify_open(db_session, _fetcher(pages, asked))
+
+    assert first
+    assert (result.checked, len(asked)) == (0, first)
+
+
+async def test_a_board_past_the_databases_value_limit_takes_over_its_lead(db_session) -> None:
+    board = Company(name="Example Corp")
+    db_session.add(board)
+    await db_session.flush()
+    lead = _posting(url=LEAD_URL, company_id=board.id)
+    db_session.add(lead)
+    await db_session.flush()
+    lead_id = lead.id
+    host = "https://boards.greenhouse.io/examplecorp/jobs"
+    listed = [
+        ExtractedPosting(external_id=str(i), url=f"{host}/{i}", ats_type="greenhouse")
+        for i in range(ASYNCPG_PARAMETER_LIMIT + 1)
+    ]
+
+    await leads.adopt(db_session, board, listed)
+
+    db_session.expire_all()
+    assert (await db_session.get(Posting, lead_id)).external_id == "701"
 
 
 async def test_leads_do_not_take_every_check_from_other_postings(db_session, titles) -> None:

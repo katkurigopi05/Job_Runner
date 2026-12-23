@@ -180,6 +180,13 @@ async def ingest(
             report.abroad += stored.abroad
             if not stored.new:
                 continue
+            if is_card:
+                # On a lead this is when the employer was last asked: not yet.
+                await session.execute(
+                    update(Posting)
+                    .where(Posting.external_id == item.posting.external_id)
+                    .values(last_seen_at=None)
+                )
 
             if not resolution.applyable:
                 continue
@@ -292,14 +299,16 @@ async def verify_open(
             )
             closed += 1
             log.info("posting_closed_on_recheck", url=posting.url, reason=verdict.reason)
-        elif posting.unread and verdict.state is State.OPEN:
-            # The next run goes on to the leads still waiting.
+        elif posting.unread:
+            # Asked, whatever the answer: the next run goes on to the others,
+            # and a page that refuses is not asked again every run.
             await session.execute(
                 update(Posting)
                 .where(Posting.id == posting.id)
                 .values(last_seen_at=datetime.now(UTC))
             )
-            read += await _read_lead(session, posting.id, body)
+            if verdict.state is State.OPEN:
+                read += await _read_lead(session, posting.id, body)
 
     await session.flush()
     return Recheck(len(due), closed, read)
@@ -308,6 +317,8 @@ async def verify_open(
 async def _due_for_recheck(session: AsyncSession, *, limit: int, cutoff: datetime) -> list[Any]:
     """The aggregator postings to check now: leads, then the others oldest first.
 
+    A lead is due until it has been asked about once, then again after the
+    cutoff. The others wait for the cutoff first: their text is already here.
     Leads take at most half the checks while others are waiting. One whose
     page cannot be read stays a lead, and enough of those would otherwise stop
     every other posting from ever being found closed.
@@ -318,10 +329,13 @@ async def _due_for_recheck(session: AsyncSession, *, limit: int, cutoff: datetim
         # Aggregator postings carry a source-namespaced id; a board posting's
         # id comes from the ATS.
         Posting.external_id.contains(":"),
-        Posting.first_seen_at < cutoff,
     )
     others = (
-        await session.execute(columns.where(~unread).order_by(Posting.first_seen_at).limit(limit))
+        await session.execute(
+            columns.where(~unread, Posting.first_seen_at < cutoff)
+            .order_by(Posting.first_seen_at)
+            .limit(limit)
+        )
     ).all()
     waiting = (
         await session.execute(

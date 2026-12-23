@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from typing import Any
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, String, and_, any_, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.orm.util import AliasedClass
 
 from packages.core.models import Company, Posting
@@ -88,6 +90,11 @@ async def is_held(session: AsyncSession, url: str) -> bool:
     return await session.scalar(copy) is not None
 
 
+def _one_of(column: InstrumentedAttribute[Any], values: Iterable[str]) -> ColumnElement[bool]:
+    """`IN`, as one array: a big board's links and keys pass asyncpg's 32,767 values."""
+    return column == any_(literal(list(values), ARRAY(String)))
+
+
 async def adopt(
     session: AsyncSession, company: Company, extracted: Iterable[ExtractedPosting]
 ) -> None:
@@ -116,9 +123,9 @@ async def adopt(
             .where(
                 _from_map(),
                 or_(
-                    Posting.url.in_(by_url),
-                    Posting.employer_job_key.in_(by_key),
-                    Posting.employer_job_collision_key.in_(by_key),
+                    _one_of(Posting.url, by_url),
+                    _one_of(Posting.employer_job_key, by_key),
+                    _one_of(Posting.employer_job_collision_key, by_key),
                 ),
             )
             .order_by(Posting.first_seen_at, Posting.id)
@@ -130,7 +137,7 @@ async def adopt(
         await session.scalars(
             select(Posting.external_id).where(
                 Posting.company_id == company.id,
-                Posting.external_id.in_([item.external_id for item in listed]),
+                _one_of(Posting.external_id, [item.external_id for item in listed]),
             )
         )
     )
