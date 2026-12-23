@@ -1,23 +1,48 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { usePathname } from "next/navigation";
-import { api } from "@/lib/api";
+import { useEffect, useState } from "react";
+import type { CrawlStatus } from "@/lib/api";
 import { backlogView, crawlerView } from "@/lib/crawler-state";
 
-/** The drawn spider and the queue's five-state label, without decorative motion. */
+/** Slow: this is a local queue, and a crawl runs for minutes, not milliseconds. */
+const POLL_MS = 10_000;
+
+/** The drawn spider and the queue's five-state label, without decorative motion.
+ * Poll failures replace the last verdict; stale work never looks current.
+ */
 export function CrawlerSpider() {
-  const pathname = usePathname();
-  const crawl = useQuery({
-    queryKey: ["crawl-status"],
-    queryFn: api.crawlStatus,
-    refetchInterval: pathname === "/matches" ? 5000 : 10_000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: false,
-  });
-  const status = crawl.data ?? null;
-  const reachable = !crawl.isError;
+  const [status, setStatus] = useState<CrawlStatus | null>(null);
+  const [reachable, setReachable] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const check = async () => {
+      try {
+        const res = await fetch("/api/crawl/status", { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as CrawlStatus;
+        if (mounted) {
+          setStatus(body);
+          setReachable(true);
+        }
+      } catch {
+        // Do not leave the previous moving state on screen. An explicit quiet
+        // failure is the only honest answer when the queue cannot be read.
+        if (mounted) setReachable(false);
+      }
+    };
+
+    void check();
+    const timer = setInterval(check, POLL_MS);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, []);
+
   const { label, tone, moving, title } = crawlerView(status, reachable);
+  // Only from a fresh response: a stale count would read as current.
   const backlog = reachable ? backlogView(status) : null;
 
   return (
