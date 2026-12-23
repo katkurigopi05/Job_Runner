@@ -258,6 +258,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
       ),
   });
 
+  // Of the version on screen: a newer save is not the base yet.
+  const isBase = makeBase.isSuccess && makeBase.variables === saved?.id;
+
   const wanted: StudioRequest = {
     candidate_id: candidateId,
     profile_id: profileId || null,
@@ -712,10 +715,10 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 {!adopt && profileId ? (
                   <Button
                     size="sm"
-                    disabled={makeBase.isPending || makeBase.isSuccess}
+                    disabled={makeBase.isPending || isBase}
                     onClick={() => makeBase.mutate(saved.id)}
                   >
-                    {makeBase.isSuccess
+                    {isBase
                       ? "Now the profile's base"
                       : "Make it the profile's base"}
                   </Button>
