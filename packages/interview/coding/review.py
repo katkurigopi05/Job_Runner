@@ -22,6 +22,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
+from apps.api.protected_questions import claims_own_protected_answer, is_refused
+from packages.interview.coding.code_prose import prose_clauses
 from packages.interview.coding.contracts import (
     MAX_CODE_BYTES,
     MAX_NOTES_CHARS,
@@ -29,7 +31,7 @@ from packages.interview.coding.contracts import (
     Language,
     Problem,
 )
-from packages.interview.coding.scene_text import scene_to_text
+from packages.interview.coding.scene_text import scene_labels, scene_to_text
 from packages.interview.live.contracts import RemoteDisclosure
 from packages.llm.provider import LLMError, LLMProvider
 from packages.llm.structured import complete_structured
@@ -205,6 +207,42 @@ def design_prompt(prompt: DesignPrompt, scene: dict[str, Any], notes: str) -> st
         "notes": notes,
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+#: Why a review with a §2.2 question in it was not sent anywhere.
+PROTECTED_REFUSAL = (
+    "Not sent (§2.2): work authorization, sponsorship, employment history and salary "
+    "answers come from your profile word for word, not from a model. Remove that text "
+    "and ask again."
+)
+
+
+def coding_touches_protected(code: str, language: Language) -> bool:
+    """§2.2 on the code: each prose clause alone, never an identifier.
+
+    Comments, docstrings and string literals are read one clause at a time
+    for the owner asking for or stating their own protected answer. Reading
+    the whole source as a message refused `salary = 0` beside a loop index
+    `i` (review 193).
+    """
+    return any(claims_own_protected_answer(clause) for clause in prose_clauses(code, language))
+
+
+def design_touches_protected(scene: dict[str, Any], notes: str) -> bool:
+    """§2.2 on the design notes and the board's labels, exactly as they would be sent.
+
+    Each label is read alone first, as exported but before board formatting:
+    a standalone `salary_expectation` is a protected field, and inside
+    `- "salary_expectation"` it no longer reads as one (review 193). Then the
+    labels are read joined, for a question split across them: the formatting
+    between two labels hid "my" + "last job" (review 198).
+    """
+    labels = scene_labels(scene)
+    return (
+        is_refused(notes)
+        or any(is_refused(label) for label in labels)
+        or is_refused(" ".join(labels))
+    )
 
 
 def review_provider(name: ReviewProviderName) -> LLMProvider:

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { request } from "@/lib/api";
+import { formatMemory, formatReading, formatUptime } from "@/lib/telemetry-format";
 
 interface QueueMetrics {
   active_requests: number;
@@ -19,12 +21,30 @@ interface GpuMetrics {
   temperature_c: number | null;
 }
 
+interface HostMetrics {
+  cpu_pct: number | null;
+  ram_used_mib: number | null;
+  ram_total_mib: number | null;
+  uptime_s: number | null;
+}
+
+interface CallTiming {
+  at: string;
+  provider: string;
+  model: string | null;
+  prompt_tokens: number | null;
+  answer_tokens: number | null;
+  first_token_ms: number | null;
+  answer_tokens_per_second: number | null;
+}
+
 interface Snapshot {
   model: string;
   shared_context: boolean;
   sampled_at: string;
   queue: QueueMetrics | null;
   gpus: GpuMetrics[];
+  host?: HostMetrics | null;
 }
 
 interface SamplingState {
@@ -50,6 +70,54 @@ function UsageBar({ label, value, max }: { label: string; value: number; max: nu
   );
 }
 
+function HostRow({ host }: { host: HostMetrics }) {
+  return (
+    <div role="group" aria-labelledby="kaggle-host-title" className="rounded-md border border-rule px-2 py-1.5">
+      <h4 id="kaggle-host-title" className="font-medium text-ink">Kaggle host</h4>
+      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-ink-soft">
+        <div className="flex gap-1"><dt>CPU</dt><dd>{formatReading(host.cpu_pct, "%")}</dd></div>
+        <div className="flex gap-1"><dt>RAM</dt><dd>{formatMemory(host.ram_used_mib)} / {formatMemory(host.ram_total_mib)}</dd></div>
+        <div className="flex gap-1"><dt>Uptime</dt><dd>{formatUptime(host.uptime_s)}</dd></div>
+      </dl>
+    </div>
+  );
+}
+
+function TimingsTable({ calls }: { calls: CallTiming[] | null | undefined }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left tabular-nums">
+        <caption className="pb-1 text-left font-medium text-ink">Last 20 calls</caption>
+        <thead className="text-ink-soft">
+          <tr>
+            {["Provider", "Model", "Tokens in", "Tokens out", "First token", "Tokens/s"].map((heading) => (
+              <th key={heading} scope="col" className="whitespace-nowrap px-2 py-1 font-medium">{heading}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="text-ink">
+          {calls?.length ? calls.map((call, index) => (
+            <tr key={`${call.at}-${index}`} className="border-t border-rule align-top">
+              <td className="px-2 py-1">{call.provider}</td>
+              <td className="px-2 py-1 [overflow-wrap:anywhere]">{call.model ?? "—"}</td>
+              <td className="px-2 py-1">{formatReading(call.prompt_tokens)}</td>
+              <td className="px-2 py-1">{formatReading(call.answer_tokens)}</td>
+              <td className="whitespace-nowrap px-2 py-1">{formatReading(call.first_token_ms, " ms")}</td>
+              <td className="px-2 py-1">{formatReading(call.answer_tokens_per_second)}</td>
+            </tr>
+          )) : (
+            <tr className="border-t border-rule">
+              <td colSpan={6} className="px-2 py-1 text-ink-soft">
+                {calls === undefined ? "Loading timings…" : calls === null ? "Call timings unavailable" : "No calls recorded"}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function KaggleTelemetry({
   model, slots, contextTokens,
 }: {
@@ -58,17 +126,14 @@ export function KaggleTelemetry({
   contextTokens: number | null;
 }) {
   const [state, setState] = useState<SamplingState>();
+  const [calls, setCalls] = useState<CallTiming[] | null>();
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
     let active: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    async function sample() {
-      if (document.visibilityState !== "visible") return;
-      const controller = new AbortController();
-      active = controller;
-      const deadline = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    async function sampleSnapshot(controller: AbortController) {
       let lastGood: SamplingState["lastGood"];
       try {
         const response = await fetch("/api/chat/kaggle/metrics", {
@@ -81,11 +146,8 @@ export function KaggleTelemetry({
         }
       } catch {
         // Transport errors and timeouts both count as missed samples.
-      } finally {
-        clearTimeout(deadline);
       }
       if (active !== controller) return;
-      active = undefined;
       setState((previous) => {
         const current = previous?.model === model ? previous : undefined;
         return {
@@ -94,6 +156,29 @@ export function KaggleTelemetry({
           failures: lastGood ? 0 : (current?.failures ?? 0) + 1,
         };
       });
+    }
+
+    async function sampleTimings(controller: AbortController) {
+      try {
+        const latest = await request<CallTiming[]>("/llm/timings?limit=20", { signal: controller.signal });
+        if (active === controller && !controller.signal.aborted) setCalls(latest);
+      } catch {
+        if (active === controller) setCalls((previous) => previous ?? null);
+      }
+    }
+
+    async function sample() {
+      if (document.visibilityState !== "visible") return;
+      const controller = new AbortController();
+      active = controller;
+      const deadline = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      try {
+        await Promise.all([sampleSnapshot(controller), sampleTimings(controller)]);
+      } finally {
+        clearTimeout(deadline);
+      }
+      if (active !== controller) return;
+      active = undefined;
       timer = setTimeout(() => void sample(), REFRESH_MS);
     }
 
@@ -191,6 +276,8 @@ export function KaggleTelemetry({
           ))}
         </div>
       ) : <p className="text-ink-soft">GPU readings unavailable</p>)}
+      {snapshot?.host && <HostRow host={snapshot.host} />}
+      <TimingsTable calls={calls} />
     </section>
   );
 }

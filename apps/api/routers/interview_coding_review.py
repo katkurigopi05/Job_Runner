@@ -2,10 +2,11 @@
 
 The page sends a request only after the owner turned the review on and saw
 the disclosure, and says so with `acknowledged: true`; a request without it
-is refused before anything is sent; this router builds what leaves from server-side data
-(`packages.interview.coding.review`), never from anything the page claims a
-problem says. The provider is the owner's choice for that request, with no
-fallback. Logs carry sizes and timings, never text.
+is refused before anything is sent, and so, acknowledged or not, is one
+whose free text (code, notes, board labels) touches §2.2. This router
+builds what leaves from server-side data (`packages.interview.coding.review`),
+never from anything the page claims a problem says. The provider is the
+owner's choice for that request, with no fallback. Logs carry sizes and timings, never text.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from apps.api.errors import ApiError
+from apps.api.provider_errors import PROVIDER_FAILURES, provider_error
 from packages.core.enums import ErrorCode
 from packages.interview.coding import review
 from packages.interview.coding.contracts import MAX_CODE_BYTES, MAX_SCENE_BYTES
@@ -34,9 +36,6 @@ from packages.interview.coding.review import (
     ReviewDisclosures,
     ReviewProviderName,
 )
-from packages.llm.audit import AuditUnavailable
-from packages.llm.provider import LLMError
-from packages.llm.quota import QuotaExceeded
 
 router = APIRouter(prefix="/interview", tags=["interview-coding-review"])
 log = structlog.get_logger(__name__)
@@ -60,15 +59,10 @@ async def _reviewed[T: BaseModel](
     try:
         provider = review.review_provider(provider_name)
         feedback = await review.run_review(provider, system, user, schema)
-    except QuotaExceeded as exc:
-        raise ApiError(ErrorCode.RATE_LIMITED, str(exc)) from exc
-    except (LLMError, AuditUnavailable) as exc:
-        log.warning(
-            "interview_review_failed", kind=kind, provider=provider_name, error=type(exc).__name__
-        )
-        raise ApiError(
-            ErrorCode.INVALID_STATE, f"The {provider_name} model could not review this: {exc}"
-        ) from exc
+    except PROVIDER_FAILURES as exc:
+        raise provider_error(
+            exc, local=provider_name == "local", code=ErrorCode.INVALID_STATE
+        ) from None
     log.info(
         "interview_review_done",
         kind=kind,
@@ -88,11 +82,18 @@ def _require_consent(body: CodingReviewRequest | DesignReviewRequest) -> None:
         )
 
 
+def _refuse_protected(touches: bool) -> None:
+    """§2.2 before anything is sent, whether or not the disclosure was acknowledged."""
+    if touches:
+        raise ApiError(ErrorCode.INVALID_REQUEST, review.PROTECTED_REFUSAL)
+
+
 @router.post("/coding/review", response_model=CodingReviewOut)
 async def review_code(body: CodingReviewRequest) -> CodingReviewOut:
-    _require_consent(body)
     if len(body.code.encode("utf-8", "surrogatepass")) > MAX_CODE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Code exceeds 64 KiB.")
+    _refuse_protected(review.coding_touches_protected(body.code, body.language))
+    _require_consent(body)
     problem = load_problems().get(body.problem_id)
     if problem is None:
         raise ApiError(ErrorCode.NOT_FOUND, "Coding problem not found.")
@@ -111,9 +112,10 @@ def _scene_size(scene: dict[str, Any]) -> int:
 
 @router.post("/design/review", response_model=DesignReviewOut)
 async def review_design(body: DesignReviewRequest) -> DesignReviewOut:
-    _require_consent(body)
     if _scene_size(body.scene) > MAX_SCENE_BYTES:
         raise ApiError(ErrorCode.INVALID_REQUEST, "Scene exceeds 2 MiB.")
+    _refuse_protected(review.design_touches_protected(body.scene, body.notes))
+    _require_consent(body)
     prompt = next((p for p in load_design_prompts() if p.id == body.prompt_id), None)
     if prompt is None:
         raise ApiError(ErrorCode.NOT_FOUND, "Design prompt not found.")

@@ -11,6 +11,7 @@ from fastapi import APIRouter, status
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.provider_errors import PROVIDER_FAILURES
 from packages.career.contracts import FollowupOut, FollowupRequest, ThreadOut
 from packages.career.followups import (
     PROVIDER_NAMES,
@@ -21,7 +22,6 @@ from packages.career.followups import (
     thread_for,
 )
 from packages.core.enums import ErrorCode
-from packages.llm.provider import LLMError
 
 router = APIRouter(prefix="/applications/{application_id}", tags=["followups"])
 
@@ -50,8 +50,8 @@ async def create_followup(
         raise _not_found(exc) from exc
     except DraftRefused as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
-    except LLMError as exc:
-        raise did_not_answer(PROVIDER_NAMES[body.provider], exc) from exc
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(PROVIDER_NAMES[body.provider], exc) from None
 
 
 @router.get("/followups", response_model=list[FollowupOut])

@@ -92,8 +92,16 @@ export const PROBLEM_DIFFICULTY_LABELS: Record<ProblemDifficulty, string> = {
   hard: "Hard",
 };
 export const RUNNER_LABELS: Record<RunnerName, { label: string; detail: string }> = {
-  docker: { label: "Docker", detail: "Runs in a container with no network" },
-  local: { label: "Local", detail: "Runs as you, on this Mac" },
+  docker: {
+    label: "Docker",
+    detail: "Runs in a container with no network. Memory (256 MiB) and disk (64 MiB) are hard limits.",
+  },
+  local: {
+    label: "Local",
+    detail:
+      "Runs as you, on this Mac. Reads are denied by default; memory (256 MiB) and disk " +
+      "(64 MiB) are checked every 50 ms, not hard limits.",
+  },
 };
 
 /** Unsaved code by problem and language, so a switch never loses work. */

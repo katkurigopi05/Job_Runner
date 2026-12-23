@@ -419,6 +419,29 @@ async def test_the_local_model_always_sees_recruiter_mail(
     assert "recruiter@bigco.example" in seen["user"]
 
 
+async def test_a_local_model_on_another_host_is_treated_as_remote(
+    client: AsyncClient, worker_session, monkeypatch
+) -> None:
+    """Local means loopback. An Ollama on another computer gets no mail unasked."""
+    import apps.api.routers.chat as chat_module
+
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://gpu.example.net:11434")
+    application_id = await _application_with_mail(worker_session)
+    recorder, seen = _recorder()
+    monkeypatch.setattr(chat_module.llm_router, "build_provider", lambda name=None: recorder())
+
+    answered = await client.post(
+        "/chat",
+        json={"message": "any replies?", "application_id": application_id, "share_mail": False},
+    )
+
+    assert answered.status_code == 200
+    body = answered.json()
+    assert body["shared_mail"] is False
+    assert body["local"] is False
+    assert "recruiter@bigco.example" not in seen["user"]
+
+
 @pytest.mark.parametrize("provider", ["gemini", "kaggle"])
 async def test_a_cloud_model_does_not_get_the_mail_unless_asked(
     client: AsyncClient, worker_session, monkeypatch, provider: str
@@ -564,7 +587,8 @@ async def test_a_prompt_too_long_for_the_model_is_not_a_model_that_is_down(
 
     assert answered.status_code == 400
     message = answered.json()["error"]["message"]
-    assert "6,076 tokens" in message and "4,096" in message
+    assert "too long for the model's context" in message
+    assert "6,076" not in message and "4,096" not in message
     assert "OLLAMA_NUM_CTX" in message
     assert "ollama serve" not in message and "ollama pull" not in message
     assert "Nothing fell back to another model" in message

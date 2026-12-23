@@ -100,7 +100,9 @@ test("missed samples preserve the last readings and show their age", async ({ pa
     if (count < 4) await expect(unavailable).toHaveCount(0);
   }
   await expect(unavailable).toBeVisible();
-  await expect(panel.getByText(/Last updated 1[5-8] s ago/)).toBeVisible();
+  // Three missed polls is 15 s at least. The installed clock also runs in real
+  // time, so a slow machine reads later than that.
+  await expect(panel.getByText(/Last updated (1[5-9]|[2-9]\d) s ago/)).toBeVisible();
   await expect(panel.getByText("Utilization 20%")).toBeVisible();
 
   await page.clock.runFor(5100);
@@ -159,4 +161,46 @@ test("unknown queue readings are marked as not reported", async ({ page }) => {
   await expect(panel.getByText(/Last updated/)).toBeVisible();
   const context = panel.getByText("Context reserved", { exact: true }).locator("..");
   await expect(context.getByText("not reported", { exact: true })).toBeVisible();
+});
+
+test("Kaggle panel shows host readings and the latest call timings", async ({ page }) => {
+  await mockReadyKaggle(page);
+  await page.route("**/api/chat/kaggle/metrics", (route) => route.fulfill({
+    json: {
+      ...sample,
+      host: { cpu_pct: 0, ram_used_mib: 2048, ram_total_mib: 16384, uptime_s: 3660 },
+    },
+  }));
+
+  const panel = await openKaggle(page);
+  const host = panel.getByRole("group", { name: "Kaggle host" });
+  await expect(host.getByText("0%", { exact: true })).toBeVisible();
+  await expect(host.getByText("2 GiB / 16 GiB")).toBeVisible();
+  await expect(host.getByText("1 h 1 min")).toBeVisible();
+
+  const timings = panel.getByRole("table", { name: "Last 20 calls" });
+  const known = timings.getByRole("row").filter({ hasText: "fixture-kaggle" });
+  await expect(known.getByRole("cell")).toHaveText([
+    "kaggle", "fixture-kaggle", "42", "18", "250 ms", "12.5",
+  ]);
+  const unknown = timings.getByRole("row").filter({ hasText: "ollama" });
+  await expect(unknown.getByRole("cell")).toHaveText(["ollama", "—", "0", "—", "—", "—"]);
+});
+
+test("Kaggle panel hides the host for older snapshots and marks missing readings", async ({ page }) => {
+  await mockReadyKaggle(page);
+  await page.route("**/api/chat/kaggle/metrics", (route) => route.fulfill({ json: sample }));
+  const panel = await openKaggle(page);
+  await expect(panel.getByText(/Last updated/)).toBeVisible();
+  const host = panel.getByRole("group", { name: "Kaggle host" });
+  await expect(host).toHaveCount(0);
+
+  await page.route("**/api/chat/kaggle/metrics", (route) => route.fulfill({
+    json: {
+      ...sample,
+      host: { cpu_pct: null, ram_used_mib: null, ram_total_mib: 16384, uptime_s: null },
+    },
+  }));
+  await expect(host.getByText("—", { exact: true })).toHaveCount(2);
+  await expect(host.getByText("— / 16 GiB")).toBeVisible();
 });

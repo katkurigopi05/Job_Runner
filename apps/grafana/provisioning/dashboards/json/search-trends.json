@@ -247,37 +247,46 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "Kaggle Daily Quota Used",
-      "description": "Share of LLM_DAILY_REMOTE_CALLS consumed by Kaggle calls today (UTC).",
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
-      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "title": "Kaggle Tokens/s (p50, last 24 h)",
+      "description": "Median answer tokens per second for Kaggle calls in the last 24 hours, from llm-timings.jsonl. Kaggle has no daily call cap since #386, so the old quota panel was removed (wave 6). Unknown rates are left out, never counted as 0.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "yellow", "value": 0.75 },
-              { "color": "red", "value": 0.9 }
-            ]
-          }
+          "unit": "short",
+          "decimals": 1
         },
         "overrides": []
       },
       "options": {
         "colorMode": "value",
         "graphMode": "none",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobrunner-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE((SELECT COUNT(*)::double precision FROM telemetry.llm_audit_events WHERE provider = 'kaggle' AND left_machine AND (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date) / NULLIF((SELECT daily_remote_limit FROM telemetry.llm_quota_snapshot WHERE id = 1), 0), 0.0) AS value",
+          "rawSql": "SELECT PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY answer_tokens_per_s) AS value FROM telemetry.llm_call_timings WHERE provider = 'kaggle' AND answer_tokens_per_s IS NOT NULL AND at > now() - interval '24 hours'",
           "refId": "A"
         }
       ]
@@ -881,28 +890,51 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Local LLM Latency Over Time (p50 TTFT & Total)",
-      "description": "Daily p50 before-first-token and total call latency from llm-timings.jsonl (Ollama daemon measurements).",
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 74 },
+      "title": "LLM Time to First Token by Provider (daily p50)",
+      "description": "Daily median time before the first token, per provider, from llm-timings.jsonl. Ollama reports it from the daemon; Kaggle only when the reply was streamed (otherwise unknown and left out, never the whole duration).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 74
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
-          "custom": { "drawStyle": "line", "lineWidth": 2 }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "jobrunner-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobrunner-postgres"
+          },
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT date_trunc('day', at) AS \"time\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY before_first_token_ms) AS \"p50 before first token (ms)\", PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_ms) AS \"p50 total (ms)\" FROM telemetry.llm_call_timings WHERE total_ms IS NOT NULL AND $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", provider AS metric, PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY before_first_token_ms) AS value FROM telemetry.llm_call_timings WHERE before_first_token_ms IS NOT NULL AND $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1, 2 ORDER BY 1",
           "refId": "A"
         }
       ]
@@ -978,6 +1010,59 @@
           "format": "time_series",
           "rawQuery": true,
           "rawSql": "SELECT date_trunc('week', created_at) AS \"time\", tailored_by AS metric, COUNT(*)::bigint AS value FROM telemetry.tailored_resumes_facts WHERE $__timeFilter(created_at) GROUP BY 1, 2 ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "Tokens per Second by Provider (daily p50)",
+      "description": "Daily median answer tokens per second, per provider, from llm-timings.jsonl. Unknown rates are left out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobrunner-postgres"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 89
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobrunner-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', at) AS \"time\", provider AS metric, PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY answer_tokens_per_s) AS value FROM telemetry.llm_call_timings WHERE answer_tokens_per_s IS NOT NULL AND $__timeFilter(at) AND ('__ALL__' IN (${provider:sqlstring}) OR provider IN (${provider:sqlstring})) GROUP BY 1, 2 ORDER BY 1",
           "refId": "A"
         }
       ]

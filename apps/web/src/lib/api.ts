@@ -1184,6 +1184,16 @@ export interface SetupStatus {
   items: SetupItem[];
 }
 
+export interface SystemMetrics {
+  load_1m: number | null;
+  load_5m: number | null;
+  load_15m: number | null;
+  ram_used_mib: number | null;
+  ram_total_mib: number | null;
+  api_uptime_s: number;
+  api_peak_rss_mib: number | null;
+}
+
 export interface RegistrySyncResult {
   dry_run: boolean;
   summary: string;
@@ -1314,6 +1324,7 @@ export const api = {
     }),
   discoveryStatus: () => request<DiscoveryStatus>("/companies/status"),
   setupStatus: () => request<SetupStatus>("/setup/status"),
+  systemMetrics: () => request<SystemMetrics>("/system/metrics", { signal: AbortSignal.timeout(7000) }),
   registrySync: (dryRun: boolean) =>
     request<RegistrySyncResult>("/setup/registry-sync", {
       method: "POST",

@@ -46,6 +46,7 @@ from apps.api.routers import (
     search_preferences,
     setup,
     submissions,
+    system,
     tracking,
 )
 from packages.core.config import get_settings
@@ -107,6 +108,7 @@ app.include_router(offers.router)
 app.include_router(calendar.router)
 app.include_router(events.router)
 app.include_router(submissions.router)
+app.include_router(system.router)
 app.include_router(queue.router)
 app.include_router(company_issues.router)
 

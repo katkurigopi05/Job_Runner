@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import errno
+import functools
 import json
 import os
+import re
 import shutil
 import signal
 import sys
 import tempfile
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,7 +52,10 @@ _RUNTIMES: dict[Language, tuple[str, ...]] = {
 }
 _HARNESSES = {"python": _harness.PYTHON, "javascript": _harness.JAVASCRIPT}
 _SANDBOX = "/usr/bin/sandbox-exec"
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+# Reads are denied unless listed: system libraries, three devices, the run's own
+# directory, and each runtime's executable, standard library and loaded dylibs.
+# Other ancestor folders may be stat'ed but never listed. "/" alone also keeps
+# read-data: without it macOS aborts every process at startup, even /usr/bin/true.
 _PROFILE = """
 (version 1)
 (allow default)
@@ -58,8 +65,24 @@ _PROFILE = """
 (allow signal (target self))
 (deny file-write*)
 (allow file-write* (subpath (param "RUN_DIR")) (literal "/dev/null"))
-(deny file-read* (subpath (param "OWNER_HOME")) (subpath (param "REPO_ROOT")))
+(deny file-read*)
+(allow file-read-metadata file-read-data (literal "/"))
+(allow file-read* (subpath "/usr/lib") (subpath "/System/Library"))
+(allow file-read* (subpath "/System/Cryptexes"))
+(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
+(allow file-read* (subpath (param "RUN_DIR")))
 """
+_SYSTEM_LIBRARIES = (Path("/usr/lib"), Path("/System"))
+_RUNTIME_PROBES: dict[Language, tuple[str, ...]] = {
+    "python": ("-I", "-S", "-c", "pass"),
+    "javascript": ("--openssl-config=/dev/null", "-e", "0"),
+}
+# Homebrew's Node reads an OpenSSL config outside its prefix when it starts.
+_LOCAL_FLAGS: dict[Language, tuple[str, ...]] = {"javascript": ("--openssl-config=/dev/null",)}
+_DYLD_FOUND = re.compile(r'found: dylib-from-disk: "(/[^"]+)"')
+# Readable dylib files, and symlinked folders on their paths (metadata only).
+_Grants = tuple[tuple[Path, ...], tuple[Path, ...]]
+_LIBRARIES: dict[Path, _Grants] = {}
 _LIMITS = """
 import os
 import resource
@@ -67,7 +90,7 @@ import sys
 
 resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
+resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 os.execve(sys.argv[1], sys.argv[1:], {"PATH": os.environ["PATH"]})
 """
@@ -100,6 +123,20 @@ require("node:vm").runInThisContext(
 _DOCKER_REMOVE_TIMEOUT_S = 10.0
 _SLOT = asyncio.Semaphore(1)
 _MARKER = b"\n[truncated]\n"
+# Aggregate local limits, matching the Docker runner. macOS refuses to lower
+# RLIMIT_AS, so a watchdog samples the process footprint and the run folder.
+MAX_RUN_MEMORY_BYTES = 256 * 1024 * 1024
+MAX_RUN_DIR_BYTES = 64 * 1024 * 1024
+_WATCH_INTERVAL_S = 0.05
+# How long a finished run waits for the watchdog's final disk scan.
+_GUARD_FINISH_S = 5.0
+#: Under _GUARD_FINISH_S, so a scan thread always ends before the guard gives up on it.
+_SCAN_DEADLINE_S = 2.0
+_SCAN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW)
+# A run the watchdog failed reports this code when the process itself exited 0.
+_GUARD_FAILED_EXIT = 1
+_MIN_ENTRY_BYTES = 4096  # An empty file or folder still costs a block.
+_RUSAGE_INFO_V0 = 0
 _LOG = structlog.get_logger(__name__)
 
 
@@ -142,6 +179,141 @@ def _kill(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
+class _RusageInfo(ctypes.Structure):
+    """`rusage_info_v0` from <sys/resource.h>."""
+
+    _fields_ = [
+        ("ri_uuid", ctypes.c_uint8 * 16),
+        *(
+            (name, ctypes.c_uint64)
+            for name in (
+                "ri_user_time",
+                "ri_system_time",
+                "ri_pkg_idle_wkups",
+                "ri_interrupt_wkups",
+                "ri_pageins",
+                "ri_wired_size",
+                "ri_resident_size",
+                "ri_phys_footprint",
+                "ri_proc_start_abstime",
+                "ri_proc_exit_abstime",
+            )
+        ),
+    ]
+
+
+@functools.cache
+def _libproc() -> ctypes.CDLL:
+    return ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+
+
+def _footprint(pid: int) -> int | None:
+    """Physical footprint (resident plus compressed), or None once the process is gone."""
+    info = _RusageInfo()
+    if _libproc().proc_pid_rusage(pid, _RUSAGE_INFO_V0, ctypes.byref(info)) == 0:
+        return int(info.ri_phys_footprint)
+    if ctypes.get_errno() == errno.ESRCH:
+        return None
+    raise OSError(ctypes.get_errno(), "proc_pid_rusage failed")
+
+
+def _disk_usage(directory: str, limit: int) -> int:
+    """Bytes held under a folder, counted until the limit is passed.
+
+    Entries removed mid-scan are skipped; any other OSError propagates, and so
+    does a missing root or a scan past its deadline. No path component may be a
+    symlink when a folder is opened: the run could swap one in between the stat
+    and the open and send the scan across the whole disk.
+    """
+    deadline = monotonic() + _SCAN_DEADLINE_S
+    root = os.path.realpath(directory)
+    total, pending = 0, [root]
+    while pending:
+        if monotonic() > deadline:
+            raise TimeoutError("disk scan passed its deadline")
+        path = pending.pop()
+        try:
+            folder = os.open(path, _SCAN_FLAGS)
+        except FileNotFoundError:
+            if path == root:
+                raise
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if monotonic() > deadline:
+                        raise TimeoutError("disk scan passed its deadline")
+                    with suppress(FileNotFoundError):
+                        stat = entry.stat(follow_symlinks=False)
+                        total += max(stat.st_size, stat.st_blocks * 512, _MIN_ENTRY_BYTES)
+                        if total > limit:
+                            return total
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(os.path.join(path, entry.name))
+        finally:
+            os.close(folder)
+    return total
+
+
+async def _disk_note(directory: str, *, running: bool) -> str:
+    """A disk note, or "" within the limit. A failed scan fails the run."""
+    ending = "; the run was stopped." if running else "."
+    try:
+        used = await asyncio.to_thread(_disk_usage, directory, MAX_RUN_DIR_BYTES)
+    except OSError:
+        _LOG.exception("interview_coding_disk_unmeasured")
+        return "Disk use could not be measured" + ending
+    if used > MAX_RUN_DIR_BYTES:
+        return f"Disk limit exceeded ({MAX_RUN_DIR_BYTES >> 20} MiB)" + ending
+    return ""
+
+
+async def _breach(pid: int, directory: str) -> str | None:
+    """A limit note, "" when within limits, or None once the process is gone."""
+    try:
+        footprint = _footprint(pid)
+    except OSError:
+        _LOG.error("interview_coding_memory_unmeasured")
+        return "Memory use could not be measured; the run was stopped."
+    if footprint is None:
+        return None
+    if footprint > MAX_RUN_MEMORY_BYTES:
+        return f"Memory limit exceeded ({MAX_RUN_MEMORY_BYTES >> 20} MiB); the run was stopped."
+    return await _disk_note(directory, running=True)
+
+
+async def _guard(directory: str, process: asyncio.subprocess.Process) -> str:
+    """Kill the process group once a sample passes a limit or cannot be taken."""
+    while process.returncode is None:
+        await asyncio.sleep(_WATCH_INTERVAL_S)
+        note = await _breach(process.pid, directory)
+        if note is None:
+            break
+        if note:
+            _kill(process)
+            return note
+    # A run that wrote past the cap between two samples, or exited fast, still fails.
+    return await _disk_note(directory, running=False)
+
+
+async def _guard_note(watch: asyncio.Task[str] | None) -> str:
+    """Wait for the watchdog's final scan; a watchdog that cannot finish fails the run."""
+    if watch is None:
+        return ""
+    try:
+        return await asyncio.wait_for(watch, _GUARD_FINISH_S)
+    except Exception:
+        _LOG.exception("interview_coding_guard_failed")
+        return "Resource use could not be confirmed; the run failed."
+
+
+async def _kill_and_reap(process: asyncio.subprocess.Process) -> None:
+    """Kill a probe and wait briefly; wait() can hang while a pipe stays open."""
+    _kill(process)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), 3)
+
+
 async def _probe(*command: str, timeout: float = 3) -> bool:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -159,8 +331,72 @@ async def _probe(*command: str, timeout: float = 3) -> bool:
         return False
     finally:
         if process.returncode is None:
-            _kill(process)
-            await process.wait()
+            await _kill_and_reap(process)
+
+
+def _trusted_roots(executable: Path) -> tuple[Path, ...]:
+    """System libraries plus the runtime's own install prefix (Homebrew's, or above bin/)."""
+    parts = executable.parts
+    prefix = (
+        Path(*parts[: parts.index("Cellar")]) if "Cellar" in parts else executable.parent.parent
+    )
+    return _SYSTEM_LIBRARIES if prefix == Path("/") else (*_SYSTEM_LIBRARIES, prefix)
+
+
+def _is_system(path: Path) -> bool:
+    return any(path.is_relative_to(root) for root in _SYSTEM_LIBRARIES)
+
+
+def _library_grants(executable: Path, found: list[str]) -> _Grants:
+    """Keep the dylib files dyld opened under trusted roots; their symlinked folders get stat only.
+
+    The sandbox checks the path dyld opens, its symlinked folders and the real file.
+    """
+    roots = _trusted_roots(executable)
+    reads: set[Path] = set()
+    links: set[Path] = set()
+    for raw in found:
+        opened = Path(os.path.normpath(raw))
+        real = opened.resolve()
+        names = {opened, opened.parent.resolve() / opened.name, real}
+        if not real.is_file() or not all(
+            any(name.is_relative_to(root) for root in roots) for name in names
+        ):
+            continue
+        reads |= names
+        links |= {parent for parent in opened.parents if parent.is_symlink()}
+    return (
+        tuple(sorted(path for path in reads if path != executable and not _is_system(path))),
+        tuple(sorted(path for path in links if not _is_system(path))),
+    )
+
+
+async def _loaded_libraries(executable: Path, language: Language) -> _Grants:
+    """Return the trusted non-system dylibs a runtime opens, as dyld reports them."""
+    if executable in _LIBRARIES:
+        return _LIBRARIES[executable]
+    environment = {"PATH": os.environ.get("PATH", os.defpath), "DYLD_PRINT_SEARCHING": "1"}
+    try:
+        process = await asyncio.create_subprocess_exec(
+            str(executable),
+            *_RUNTIME_PROBES[language],
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            env=environment,
+            start_new_session=True,
+        )
+    except OSError:
+        return (), ()
+    try:
+        _, report = await asyncio.wait_for(process.communicate(), 5)
+    except TimeoutError:
+        await _kill_and_reap(process)
+        return (), ()
+    found = _DYLD_FOUND.findall(report.decode("utf-8", "replace"))
+    grants = _library_grants(executable, found)
+    _LIBRARIES[executable] = grants
+    return grants
 
 
 def _validate(
@@ -233,6 +469,7 @@ async def _execute(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
     cleanup: Callable[[], Awaitable[str]] | None = None,
+    guard: Callable[[asyncio.subprocess.Process], Coroutine[Any, Any, str]] | None = None,
 ) -> RunResult:
     started = monotonic()
     try:
@@ -250,6 +487,7 @@ async def _execute(
 
     assert process.stdin is not None and process.stdout is not None and process.stderr is not None
     stdout, stderr = _Capture(), _Capture()
+    watch = asyncio.create_task(guard(process)) if guard is not None else None
     io = asyncio.gather(
         _feed(process.stdin, input_data),
         stdout.drain(process.stdout),
@@ -274,14 +512,17 @@ async def _execute(
                 await asyncio.wait_for(io, 3)
 
     duration_ms = int((monotonic() - started) * 1000)
-    out, err = stdout.output(), stderr.output(cleanup_note)
+    guard_note = await _guard_note(watch)
+    notes = (guard_note, cleanup_note)
+    out, err = stdout.output(), stderr.output("\n".join(note for note in notes if note))
     truncated = stdout.truncated or stderr.truncated
     timed_out |= process.returncode == -signal.SIGXCPU
+    exit_code = process.returncode
+    if guard_note and exit_code == 0:
+        exit_code = _GUARD_FAILED_EXIT
     results = None
     if tests is not None:
-        results = _case_results(
-            out, tests, process.returncode == 0 and not timed_out and not truncated
-        )
+        results = _case_results(out, tests, exit_code == 0 and not timed_out and not truncated)
         out = ""
 
     _LOG.info(
@@ -289,12 +530,12 @@ async def _execute(
         language=language,
         runner=name,
         duration_ms=duration_ms,
-        exit_code=process.returncode,
+        exit_code=exit_code,
     )
     result = RunResult(
         stdout=out,
         stderr=err,
-        exit_code=process.returncode,
+        exit_code=exit_code,
         timed_out=timed_out,
         truncated=truncated,
         runner=name,
@@ -409,42 +650,40 @@ class LocalRunner:
     name: RunnerName = "local"
 
     @staticmethod
-    def _sandbox(directory: str, runtimes: dict[Language, Path]) -> list[str]:
-        home = Path.home().resolve()
-        repo = _REPO_ROOT.resolve()
-        command = [_SANDBOX, "-D", f"RUN_DIR={directory}", "-D", f"OWNER_HOME={home}"]
-        command += ["-D", f"REPO_ROOT={repo}"]
-        profile = _PROFILE
+    async def _sandbox(directory: str, runtimes: dict[Language, Path]) -> list[str]:
+        command = [_SANDBOX, "-D", f"RUN_DIR={directory}"]
+        rules: list[str] = []
+        folders: set[Path] = set(Path(directory).parents)
 
-        def read_rule(action: str, scope: str, path: Path) -> None:
-            nonlocal profile
-            path = path.resolve()
-            if path.is_relative_to(home) or path.is_relative_to(repo):
-                parameter = f"RUNTIME_{len(command)}"
-                command.extend(["-D", f"{parameter}={path}"])
-                profile += f'({action} file-read* ({scope} (param "{parameter}")))\n'
+        def rule(action: str, operation: str, scope: str, path: Path) -> None:
+            # Paths go in as parameters so no path text is parsed as profile syntax.
+            parameter = f"PATH_{len(command)}"
+            command.extend(["-D", f"{parameter}={path}"])
+            rules.append(f'({action} {operation} ({scope} (param "{parameter}")))')
 
-        pythons = {Path(sys.executable).resolve()}
-        if "python" in runtimes:
-            pythons.add(runtimes["python"])
-        for executable in pythons:
-            read_rule("allow", "literal", executable)
-            prefix = executable.parent.parent
-            # Python installations can use either a macOS framework or a Unix layout.
-            read_rule("allow", "literal", prefix / "Python")
-            for library in prefix.glob("lib/libpython*.dylib"):
-                read_rule("allow", "literal", library)
-            for stdlib in prefix.glob("lib/python3.*"):
-                if stdlib.is_dir():
-                    read_rule("allow", "subpath", stdlib)
-                    read_rule("deny", "subpath", stdlib / "site-packages")
-        if node := runtimes.get("javascript"):
-            read_rule("allow", "literal", node)
-            for library in node.parent.parent.glob("lib/libnode*.dylib"):
-                read_rule("allow", "literal", library)
+        def allow(scope: str, path: Path) -> None:
+            rule("allow", "file-read*", scope, path)
+            folders.update(path.parents)
 
-        profile += '(allow file-read* (subpath (param "RUN_DIR")))\n'
-        return [*command, "-p", profile]
+        executables: dict[Path, Language] = {Path(sys.executable).resolve(): "python"}
+        executables.update({path: language for language, path in runtimes.items()})
+        for executable, language in executables.items():
+            allow("literal", executable)
+            libraries, links = await _loaded_libraries(executable, language)
+            for library in libraries:
+                allow("literal", library)
+            folders.update(link for path in links for link in (path, *path.parents))
+            if language == "python":
+                roots = _trusted_roots(executable)
+                for found in executable.parent.parent.glob("lib/python3.*"):
+                    stdlib = found.resolve()
+                    if stdlib.is_dir() and any(stdlib.is_relative_to(root) for root in roots):
+                        allow("subpath", stdlib)
+                        rule("deny", "file-read*", "subpath", stdlib / "site-packages")
+        # Runtimes resolve their own paths: stat their folders, never list them.
+        for folder in sorted(folders - {Path("/")}):
+            rule("allow", "file-read-metadata", "literal", folder)
+        return [*command, "-p", _PROFILE + "\n".join(rules) + "\n"]
 
     async def available(self) -> tuple[bool, str]:
         return await self._available(*_RUNTIMES)
@@ -459,10 +698,13 @@ class LocalRunner:
             if not executable:
                 return False, f"The local runner could not find {program} on PATH."
             runtimes[language] = Path(executable).resolve()
+        probes = [(Path(sys.executable).resolve(), _RUNTIME_PROBES["python"])]
+        probes += [(runtimes[language], _RUNTIME_PROBES[language]) for language in languages]
         with tempfile.TemporaryDirectory(prefix="jobrunner-coding-") as directory:
-            command = self._sandbox(os.path.realpath(directory), runtimes)
-            if not await _probe(*command, "/usr/bin/true"):
-                return False, "macOS sandbox-exec could not apply the local isolation profile."
+            command = await self._sandbox(os.path.realpath(directory), runtimes)
+            for runtime, arguments in probes:
+                if not await _probe(*command, str(runtime), *arguments):
+                    return False, f"{runtime.name} cannot start inside the macOS read-only sandbox."
         return True, ""
 
     async def run(
@@ -488,13 +730,14 @@ class LocalRunner:
                 directory = os.path.realpath(temp)
                 executable = os.path.realpath(executable)
                 command = [
-                    *self._sandbox(directory, {language: Path(executable)}),
+                    *await self._sandbox(directory, {language: Path(executable)}),
                     os.path.realpath(sys.executable),
                     "-I",
                     "-S",
                     "-c",
-                    _LIMITS,
+                    _LIMITS.replace("FILE_LIMIT", str(MAX_RUN_DIR_BYTES)),
                     executable,
+                    *_LOCAL_FLAGS.get(language, ()),
                     *flags,
                 ]
                 if tests is None:
@@ -516,6 +759,7 @@ class LocalRunner:
                     tests,
                     cwd=directory,
                     env={"PATH": os.environ.get("PATH", os.defpath)},
+                    guard=functools.partial(_guard, directory),
                 )
                 if result.exit_code == 71 and result.stderr.startswith("sandbox-exec:"):
                     raise RunnerUnavailable(self.name, "macOS sandbox-exec could not start.")

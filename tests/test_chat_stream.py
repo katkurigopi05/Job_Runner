@@ -295,7 +295,7 @@ async def test_a_model_that_stops_part_way_says_so_in_the_stream(
 
     assert [frame["type"] for frame in frames] == ["delta", "delta", "error"]
     assert "stopped part way" in frames[-1]["message"]
-    assert "model runner has stopped" in frames[-1]["message"]
+    assert "model runner has stopped" not in frames[-1]["message"]
 
 
 async def test_a_provider_that_cannot_stream_sends_its_answer_whole(

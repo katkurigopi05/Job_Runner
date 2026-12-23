@@ -39,6 +39,42 @@ How it differs from the other two practice tools:
 
 None of the three stores audio or video.
 
+## What waves 1-5 added (2026-12-15 to 2026-12-22)
+
+Every page here runs on this Mac by default. A remote model (your Kaggle
+notebook) is used only where you tick it for that request, and none of these
+pages stores audio or video (owner, 2026-12-15).
+
+| Page | What it is for | Wave |
+|---|---|---|
+| `/interview/live` | timed spoken mock interview with follow-ups and a report | 1 |
+| `/interview/history` | past sessions, as transcripts and scores | 1 |
+| live coaching strip | pace, fillers and pauses while you answer | 2 |
+| `/interview/questions` | company and posting questions, cited to their source | 2 |
+| `/interview/analytics` | how your answers trend across sessions | 2 |
+| `/interview/learning` | what to practise next, from your weak categories | 2 |
+| `/interview/coding` | a coding workspace: Docker runner by default, a local runner as a fallback | 4 |
+| `/interview/system-design` | a whiteboard with review of the design and notes | 4 |
+| `/insights` | conversion by source, company and résumé version; salary and skill trends | 5 |
+| `/offers` | offers you enter, a weighted comparison and a decision matrix | 5 |
+| calendar (Setup) | a read-only calendar feed; interviews and deadlines from it | 5 |
+| follow-up drafts | drafts on the tracker; nothing is ever sent | 5 |
+
+What holds on all of them:
+
+- **§2.2 first.** Work authorization, sponsorship, employment history and
+  salary questions are refused in code before any model is reached: in
+  chat, the live interview, the Coach, coding and design review, follow-up
+  drafts and the MCP tools.
+- **You approve each answer** that leaves a live session, and only the
+  answers you tick are sent.
+- **Offers are numbers you type.** No model makes up a figure; questions
+  about an offer in chat are answered from what you saved.
+- **The local code runner** denies file reads outside its run folder and
+  stops a run past 256 MiB of memory or 64 MiB on disk. Those caps are
+  sampled every 50 ms, not hard limits; Docker's are hard, and it stays the
+  default.
+
 ## Compare retrieval and inspect recovery
 
 ```bash

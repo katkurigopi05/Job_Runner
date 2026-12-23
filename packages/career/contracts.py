@@ -87,7 +87,9 @@ class ThreadOut(_Model):
 
 class FollowupRequest(_Model):
     provider: DraftProvider = "local"
-    share_mail: bool = False  # only meaningful with provider="kaggle" (§14)
+    share_mail: bool = Field(
+        default=False, strict=True
+    )  # only meaningful with provider="kaggle" (§14)
 
 
 class FollowupOut(_Model):

@@ -31,6 +31,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from apps.api.chat_selection import is_bare_selection
+from apps.api.provider_errors import PROVIDER_FAILURES
 from apps.api.routers.chat import (
     ANSWER_TEMPERATURE,
     ANSWER_TOKENS,
@@ -47,7 +48,7 @@ from apps.api.routers.chat import (
 )
 from packages.core import db as core_db
 from packages.core.schemas import ChatReply, ChatRequest
-from packages.llm.provider import LLMError, stream_text
+from packages.llm.provider import stream_text
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -100,13 +101,12 @@ async def _written(
         async for piece in pieces:
             written.append(piece)
             yield _frame("delta", text=piece)
-    except LLMError as exc:
+    except PROVIDER_FAILURES as exc:
+        error = did_not_answer(ready.selected, exc)
         yield _frame(
             "error",
-            message=(
-                f"{model or ready.selected} stopped part way through the answer ({exc}). "
-                "Nothing fell back to another model. Ask again."
-            ),
+            code=error.code.value,
+            message=f"The model stopped part way through the answer. {error.message}",
         )
         return
     finally:
@@ -194,8 +194,8 @@ async def chat_stream(body: ChatRequest) -> StreamingResponse:
         )
         first = await anext(pieces, "")
         model = getattr(provider, "model", model)
-    except LLMError as exc:
-        raise did_not_answer(ready.selected, exc) from exc
+    except PROVIDER_FAILURES as exc:
+        raise did_not_answer(ready.selected, exc) from None
     return StreamingResponse(
         _written(first, pieces, ready, model),
         media_type=STREAM_MEDIA_TYPE,
