@@ -493,6 +493,14 @@ def vet(
         report.dropped_figures = loss.dropped
         return False, loss.reason, report
 
+    swapped = figures.moved(original, candidate)
+    if swapped is not None:
+        return (
+            False,
+            f"swaps {swapped[0]!r} and {swapped[1]!r} between the things the bullet counts",
+            report,
+        )
+
     stronger = claim_strength_refusal(original, candidate)
     if stronger is not None:
         if enforce:

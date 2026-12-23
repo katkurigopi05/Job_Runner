@@ -956,10 +956,11 @@ make rescore dry=1
 Recomputes match scores for all profiles, one named profile, or in read-only preview mode.
 
 ```bash
-make workers n=4
+make workers        # 100 of them
+make workers n=4    # fewer
 ```
 
-Runs several queue claimants in one process. Start with `make worker`; use multiple workers only when you understand the browser and queue workload.
+Runs several queue claimants in one process. Start with `make worker`; use multiple workers only when you understand the browser and queue workload. A hundred need up to 200 database connections, which `docker-compose.yml` allows for; run `docker compose up -d postgres` once after pulling that change.
 
 ```bash
 make import-portals f=/path/to/portals.yml ARGS=--dry-run
@@ -1002,7 +1003,7 @@ make crawl
 
 # 6. Drain the queue. This is what does the work, and it is interruptible —
 #    ^C and run it again, nothing is lost and nothing is repeated.
-make workers n=4
+make workers
 ```
 
 Progress, at any point:
