@@ -277,4 +277,7 @@ test("a layout picked for the draft is saved with it, and changing it hides the 
   await expect(page.getByText("in the ATS-friendly layout.")).toBeVisible();
   await expect(pdf).toBeVisible();
   expect(saved[1].layout).toBe("ats");
+  const latex = page.getByRole("link", { name: "Download LaTeX" });
+  await expect(latex).toHaveAttribute("href", /\/api\/resumes\/.+\/latex$/);
+  await expect(latex).toHaveAccessibleDescription(/not compiled here/);
 });

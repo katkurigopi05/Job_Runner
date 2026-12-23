@@ -698,6 +698,16 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 >
                   <Download className="h-3 w-3" aria-hidden /> DOCX
                 </a>
+                <a
+                  className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                  href={`/api/resumes/${saved.id}/latex`}
+                  aria-describedby="latex-note"
+                >
+                  <Download className="h-3 w-3" aria-hidden /> Download LaTeX
+                </a>
+                <span id="latex-note" className="text-ink-soft">
+                  The LaTeX was not compiled here. Open it in Overleaf and check the PDF it makes.
+                </span>
                 {!adopt && profileId ? (
                   <Button
                     size="sm"

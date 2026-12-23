@@ -985,6 +985,13 @@ async def test_a_draft_is_saved_and_later_edited_in_the_layout_picked_for_it(
     assert text[None] == text["standard"]
     assert len({text["standard"], text["compact"], text["ats"]}) == 3
 
+    latex = await client.get(f"/resumes/{resume_id}/latex")
+    assert latex.status_code == 200 and ".tex" in latex.headers["content-disposition"]
+    assert latex.text.startswith("% Written by JobRunner and not compiled there")
+    assert "telemetry pipeline that cut report time by 40\\%" in latex.text
+    uploaded = await client.get(f"/resumes/{preview['base_resume_id']}/latex")
+    assert uploaded.status_code == 400
+
     edited = await client.post(
         f"/resumes/{resume_id}/edit",
         json={"contact": preview["contact"], "sections": preview["sections"]},
