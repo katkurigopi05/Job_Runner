@@ -117,11 +117,18 @@ def _job_key(url: str) -> str | None:
     return employer_job_key(parts._replace(query="", fragment="").geturl()) if parts else None
 
 
+def _place(parts: SplitResult) -> tuple[str, str, str]:
+    """Host, path and any route after the hash, without trailing slashes."""
+    route = parts.fragment.rstrip("/") if parts.fragment.startswith(("/", "!")) else ""
+    return parts.netloc.lower(), parts.path.rstrip("/"), route
+
+
 def is_same_job(one: str, other: str) -> bool:
     """Whether two links are one job: the same employer job key, or the same address.
 
     The address leaves out the query and a trailing slash, unless both links
     give one parameter different values: on many sites that is the job's id.
+    So is a route after the hash (`#/job/123`); a plain anchor is not.
     """
     key, other_key = _job_key(one), _job_key(other)
     if key is not None or other_key is not None:
@@ -129,10 +136,7 @@ def is_same_job(one: str, other: str) -> bool:
     first, second = _parts(one), _parts(other)
     if first is None or second is None:
         return False
-    if (first.netloc.lower(), first.path.rstrip("/")) != (
-        second.netloc.lower(),
-        second.path.rstrip("/"),
-    ):
+    if _place(first) != _place(second):
         return False
     query, other_query = parse_qs(first.query), parse_qs(second.query)
     return all(query[name] == other_query[name] for name in query.keys() & other_query.keys())

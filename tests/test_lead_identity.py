@@ -402,3 +402,30 @@ async def test_the_worker_runs_a_pasted_link_nobody_stored(
     with pytest.raises(_Opened):
         await apply_job._run_pipeline(worker_session, application, None, None)
     await worker_session.rollback()
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        (
+            "https://careers.example.com/jobs#/job/123",
+            "https://careers.example.com/jobs#/job/456",
+            False,
+        ),
+        ("https://careers.example.com/jobs#!/123", "https://careers.example.com/jobs#!/456", False),
+        ("https://careers.example.com/jobs#/job/123", "https://careers.example.com/jobs", False),
+        (
+            "https://careers.example.com/jobs#/job/123",
+            "https://careers.example.com/jobs#/job/123/",
+            True,
+        ),
+        (
+            "https://careers.example.com/jobs/123#apply",
+            "https://careers.example.com/jobs/123",
+            True,
+        ),
+    ],
+)
+def test_a_route_after_the_hash_names_the_job(one, other, same) -> None:
+    assert leads.is_same_job(one, other) is same
+    assert leads.is_same_job(other, one) is same
