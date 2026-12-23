@@ -7,9 +7,10 @@ save that judges both again (`line_edit._judge`).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from packages.matching.skill_vocab import Skill, find_skills
+from packages.tailor.actions import is_action, new_actions
 from packages.tailor.aliases import equivalents
 from packages.tailor.bullets import _IRREGULAR_PAST
 from packages.tailor.figures import _CLAUSE, _LINKING
@@ -68,7 +69,14 @@ _DOUBT = (
     (r"drafts?", r"draft(?:s|ed|ing)?"),
     (r"partly|partially", r"partly|partially|partial|parts?"),
     (r"some", r"some|certain|a few|part of"),
+    (r"only", r"only|just|solely|exclusively|limited to"),
 )
+#: Words that say a thing was not done or not there.
+_NOT = re.compile(r"\b(?:not|never|no|without|cannot|nor|neither|none|zero)\b|n['’]t\b")
+#: The same said with a verb: "avoided overlaps" for "no overlaps".
+_KEPT_OUT = re.compile(r"\b(?:avoid|prevent|eliminat|exclud|block|stop|refus|remov|skip)\w*")
+#: Words between "not" and what it denies: "did not store addresses".
+_DENIED_WITHIN = 6
 
 
 #: Words that join a sentence and claim nothing, beside `_LINKING`.
@@ -84,6 +92,8 @@ _CONTENT = re.compile(r"[a-z][a-z0-9+#]*(?:-[a-z0-9]+)*")
 _PLAIN_FORM = {"built": "build", "wrote": "write", "ran": "run", "led": "lead"}
 _TWO_WORDS = re.compile(r"([a-z]+) and ([a-z]+)")
 _TWO_ACTIONS = re.compile(r"[-•*\s]*([a-z]+) and ([a-z]+)\b")
+#: "A simulator that ran offline" for "an offline simulator": the verb joins.
+_IT_RAN = re.compile(r"\b(?:that|which)\s+(?:ran|runs?|works?|worked)\b", re.IGNORECASE)
 #: Letters two spellings of one word share: "process" and "processing".
 _ROOT = 5
 #: New words a refusal names.
@@ -101,6 +111,8 @@ def enlarges(original: str, candidate: str, evidence: str = "") -> tuple[str, ..
         *_wider(original, candidate),
         *_unshared(original, candidate),
         *_surer(original, candidate),
+        *_denies_otherwise(original, candidate),
+        *_done_instead(original, candidate),
         *_second_action(original, candidate),
         *_added(original, candidate, evidence),
     )
@@ -193,6 +205,49 @@ def _surer(original: str, candidate: str) -> list[str]:
     ]
 
 
+def _denies_otherwise(original: str, candidate: str) -> list[str]:
+    """A "not" the candidate drops, or one it adds."""
+    was, now = original.lower(), candidate.lower()
+    if _NOT.search(now) and not (_NOT.search(was) or _KEPT_OUT.search(was)):
+        return ["says something was not done, which your line does not say"]
+    denied = [word for word in map(_denied_by(was), _NOT.finditer(was)) if word]
+    if not _NOT.search(now) and not _KEPT_OUT.search(now):
+        lost = _NOT.search(was)
+        return [f"leaves out {lost.group(0)!r}, which turns your line around"] if lost else []
+    still = {near for found in _NOT.finditer(now) for near in _after(now, found)}
+    said = _WORD.findall(now)
+    turned = next((w for w in denied if w in said and w not in still), None)
+    if turned is None or _KEPT_OUT.search(now):
+        return []
+    return [f"says {turned!r} was so, where your line says it was not"]
+
+
+def _denied_by(text: str) -> Callable[[re.Match[str]], str | None]:
+    return lambda found: next((w for w in _after(text, found) if w not in _JOINING), None)
+
+
+def _after(text: str, found: re.Match[str]) -> list[str]:
+    """The words a "not" can reach: the next few in its own clause."""
+    return _WORD.findall(_CLAUSE.split(text[found.end() :], maxsplit=1)[0])[:_DENIED_WITHIN]
+
+
+def _done_instead(original: str, candidate: str) -> list[str]:
+    """Work the candidate says was done and the line does not: "Deployed" for "Tested".
+
+    Never backed by a linked repository: its files show a tool, not who did what.
+    """
+    named = frozenset(
+        [
+            *(word for skill in find_skills(candidate) for word in _named_by(skill, candidate)),
+            *_practices_shown(original, candidate),
+        ]
+    )
+    return [
+        f"says {word!r}, which your line does not say you did"
+        for word in new_actions(original, candidate, named)
+    ]
+
+
 def _second_action(original: str, candidate: str) -> list[str]:
     """A second thing done at the start of the line: "Reviewed and fixed" for "Fixed".
 
@@ -225,8 +280,9 @@ def _added(original: str, candidate: str, evidence: str) -> list[str]:
     "ensuring system reliability", "Designed and built". A known tool is left
     to `rewrite.vet`, which asks whether the résumé backs it.
     """
-    had, has = _content(original), _content(candidate)
-    backed = [*_content(evidence), *_practices_shown(original, candidate)]
+    had, has = _content(original), _content(_IT_RAN.sub(" ", candidate))
+    shown = [word for word in _content(evidence) if not is_action(word)]
+    backed = [*shown, *_practices_shown(original, candidate)]
     tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}
     new = [
         word

@@ -11,7 +11,8 @@ import pytest
 from packages.llm.provider import StubProvider
 from packages.tailor import facts
 from packages.tailor.guard import SourceCorpus
-from packages.tailor.rewrite import tailor_bullet
+from packages.tailor.parse import parse_text
+from packages.tailor.rewrite import tailor_bullet, vet
 from packages.tailor.scope import enlarges
 
 CONTRACT = "Expanded contract testing to cover 18 partner integration paths."
@@ -218,6 +219,111 @@ def test_a_tool_written_in_lowercase_is_not_dropped(
     assert facts.dropped(original, candidate) == lost
 
 
+SIMULATOR = "Tested Python scripts for the parcel simulator."
+PARSER = "Built a Python parser for depot manifests."
+MANIFESTS = "Kubernetes deployment manifests."
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate", "evidence", "word"),
+    [
+        (SIMULATOR, SIMULATOR.replace("Tested", "Deployed"), "", "deployed"),
+        (
+            "Designed and tested Python scripts for a parcel simulator.",
+            "Designed and deployed Python scripts for a parcel simulator.",
+            "",
+            "deployed",
+        ),
+        (PARSER, PARSER[:-1] + " and deployed it.", MANIFESTS, "deployed"),
+        (
+            "Built a parser for deployment manifests.",
+            "Built a parser for manifests and deployed it.",
+            "",
+            "deployed",
+        ),
+        ("Helped test the scanner.", "Helped deploy the scanner.", "", "deploy"),
+        ("Worked on the parcel index.", "Built the parcel index.", "", "built"),
+    ],
+)
+def test_other_work_than_the_line_says_is_named(
+    original: str, candidate: str, evidence: str, word: str
+) -> None:
+    """Codex's review 242: one verb for another passed a count of added words."""
+    assert any(repr(word) in reason for reason in enlarges(original, candidate, evidence))
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate", "evidence"),
+    [
+        ("Built a parcel index in Go.", "Developed a parcel index in Go.", ""),
+        ("Cut load time from 9s to 4s.", "Reduced load time from 9s to 4s.", ""),
+        ("Checked 240 records by hand.", "Verified 240 records by hand.", ""),
+        ("Handled deployment of the depot site.", "Deployed the depot site.", ""),
+        ("Used Playwright to exercise the form.", "Used Playwright to test the form.", ""),
+        ("Built manifests for the depot.", "Built deployment manifests for the depot.", MANIFESTS),
+        (
+            "Maintained an offline inventory simulator.",
+            "Maintained an inventory simulator that ran offline.",
+            "",
+        ),
+    ],
+)
+def test_the_same_work_in_another_word_adds_nothing(
+    original: str, candidate: str, evidence: str
+) -> None:
+    assert not enlarges(original, candidate, evidence)
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        ("The simulator did not store addresses.", "The simulator did store addresses."),
+        (
+            "Built an exporter that never logged names and did not store addresses.",
+            "Built an exporter that never logged names and did store addresses.",
+        ),
+        ("Built an exporter that only copied rows.", "Built an exporter that copied rows."),
+        ("Moved the site overnight.", "Moved the site without downtime."),
+    ],
+)
+def test_a_not_is_neither_dropped_nor_added(original: str, candidate: str) -> None:
+    assert enlarges(original, candidate)
+
+
+@pytest.mark.parametrize(
+    ("original", "candidate"),
+    [
+        ("Moved the site with no downtime.", "Migrated the site without downtime."),
+        (
+            "Wrote checks so bookings never overlapped.",
+            "Wrote checks that prevented overlapping bookings.",
+        ),
+        (
+            "Worked without manual steps and without downtime.",
+            "Worked without manual steps or downtime.",
+        ),
+    ],
+)
+def test_a_not_may_be_said_another_way(original: str, candidate: str) -> None:
+    assert not enlarges(original, candidate)
+
+
+@pytest.mark.parametrize(
+    ("line", "backed"),
+    [
+        ("Built data pipelines that only copied readings into an archive.", False),
+        ("Built data pipelines that cleaned readings for an archive.", True),
+    ],
+)
+def test_a_pipeline_that_only_copies_is_not_etl(line: str, backed: bool) -> None:
+    corpus = SourceCorpus.from_texts(f"Experience\n- {line}")
+    named = line.replace("data pipelines", "data pipelines (ETL)")
+
+    accepted, _, _ = vet(line, named, corpus, fabrication_guard=True)
+
+    assert accepted is backed
+
+
 class Says(StubProvider):
     def __init__(self, answer: str) -> None:
         super().__init__()
@@ -243,3 +349,20 @@ async def test_ordinary_tailoring_is_held_to_it(
     else:
         assert rewrite.tailored == candidate
         assert any("accessibility" in reason for reason in rewrite.unverified)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_ordinary_tailoring_reads_the_entrys_own_evidence(
+    linked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without it, a line of a linked project loses words its repository backs."""
+    monkeypatch.setattr("packages.tailor.rewrite.guard_enforced", lambda _=None: True)
+    line = "Built backend applications for the web."
+    served = "Built backend applications and web services for the web."
+    resume = parse_text(f"Jordan Example\nProjects\nWidget\n- {line}\n- Wrote web services tests.")
+    says = {"Widget": "Widget: Python web services for customers."} if linked else {}
+    corpus = SourceCorpus.from_resume(resume, linked=says)
+
+    rewrite = await tailor_bullet(Says(served), f"- {line}", "Web services", corpus)
+
+    assert (served in rewrite.tailored) is linked

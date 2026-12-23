@@ -354,6 +354,15 @@ LOWERCASE_NAMES = frozenset(
 )
 
 
+_ETL = re.compile(r"\b(?:etl|elt|extract[, ]+transform)\b", re.IGNORECASE)
+#: What an entry says when its pipeline changes the data it moves.
+_TRANSFORMS = re.compile(
+    r"\b(?:etl|elt|transform|clean(?:s|ed|ing)?\b|normali[sz]|aggregat|pars(?:e|ing)|enrich|"
+    r"de-?dup|join(?:s|ed|ing)?\b|merg|convert|extract|reshap|featur)",
+    re.IGNORECASE,
+)
+
+
 def _unbacked_skills(
     original: str, candidate: str, corpus: SourceCorpus, *, section: str | None
 ) -> tuple[str, ...]:
@@ -378,11 +387,14 @@ def _unbacked_skills(
         if skill.key not in had and (match := skill.pattern.search(candidate))
     ]
     lowercase = [(w, w) for w in re.findall(r"[a-z]+", candidate) if w in LOWERCASE_NAMES]
-    return tuple(
-        dict.fromkeys(
-            name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
-        )
+    unbacked = (
+        name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
     )
+    # "Data pipelines" is another name for ETL (`aliases`), which a pipeline
+    # that only copies is not.
+    etl = _ETL.search(candidate)
+    copied = [etl.group(0)] if etl and not _TRANSFORMS.search(entry) else []
+    return tuple(dict.fromkeys((*unbacked, *copied)))
 
 
 def vet(
