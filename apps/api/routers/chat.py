@@ -942,6 +942,39 @@ def _postings_section(
     return "\n".join(lines)
 
 
+def selection_prompt(
+    question: str,
+    found: Retrieval,
+    evidence: tuple[EvidenceItem, ...],
+    earlier: tuple[Passage, ...] = (),
+    excerpt_labels: frozenset[str] | None = None,
+    *,
+    gaps: _PostingGaps | None = None,
+    skills: dict[uuid.UUID, list[str]] | None = None,
+) -> str:
+    """What the model that selects evidence is sent, live and in a replay."""
+    allowed = [item for item in evidence if excerpt_labels is None or item.id in excerpt_labels]
+    context = _postings_section(found, gaps, skills, excerpt_labels=excerpt_labels)
+    if earlier:
+        context += "\n" + chat_history.postings_section(
+            tuple(p for p in earlier if excerpt_labels is None or p.label in excerpt_labels)
+        )
+    return (
+        "EVIDENCE_SELECTION\nCONTEXT:\n"
+        + context
+        + "\n"
+        + json.dumps(
+            {
+                "question": question,
+                "evidence": [
+                    {"id": item.id, "source_label": item.source_label} for item in allowed
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
 #: Square brackets, and the lenticular 【】 some models cite with — Nemotron on
 #: OpenRouter wrote 【P1】, and a citation the parser cannot see is shown as
 #: one the answer did not use.
@@ -1316,38 +1349,15 @@ async def prepare(
         if not selection_evidence:
             factual_answer = selection_summary
 
-        def render_selection_prompt(excerpt_labels: frozenset[str] | None = None) -> str:
-            allowed = [
-                item
-                for item in selection_evidence or ()
-                if excerpt_labels is None or item.id in excerpt_labels
-            ]
-            context = _postings_section(
-                found,
-                posting_gaps,
-                skill_lines(found, named_skills, requirements),
-                excerpt_labels=excerpt_labels,
-            )
-            if earlier:
-                context += "\n" + chat_history.postings_section(
-                    tuple(p for p in earlier if excerpt_labels is None or p.label in excerpt_labels)
-                )
-            return (
-                "EVIDENCE_SELECTION\nCONTEXT:\n"
-                + context
-                + "\n"
-                + json.dumps(
-                    {
-                        "question": question,
-                        "evidence": [
-                            {"id": item.id, "source_label": item.source_label} for item in allowed
-                        ],
-                    },
-                    ensure_ascii=False,
-                )
-            )
-
-        render = render_selection_prompt
+        render = partial(
+            selection_prompt,
+            question,
+            found,
+            selection_evidence,
+            earlier,
+            gaps=posting_gaps,
+            skills=skill_lines(found, named_skills, requirements),
+        )
         # The selection path supplies postings only, never mailbox,
         # application, resume or previous model-written context.
         include_mail = False
