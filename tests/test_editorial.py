@@ -12,8 +12,9 @@ from pydantic import ValidationError
 from packages.core.config import get_settings
 from packages.core.schemas_studio import StudioRequest
 from packages.llm.provider import LLMError, StubProvider
-from packages.tailor.editorial import MAX_BULLETS, EditorialMode, enlarges
+from packages.tailor.editorial import MAX_BULLETS, EditorialMode
 from packages.tailor.parse import ParsedResume
+from packages.tailor.scope import enlarges
 from packages.tailor.studio import Draft, RoleTrack, synthesize
 from packages.tailor.studio_sources import build_source
 
@@ -212,9 +213,9 @@ async def test_a_line_never_grows_in_scope(original: str, candidate: str) -> Non
 
 
 def test_rewording_is_not_enlarging() -> None:
-    assert enlarges(LINE, BETTER) is None
-    assert enlarges("Helped build a scanner", "Helped the crew build a scanner") is None
-    assert enlarges("Ran all depots in production", "Kept all depots in production running") is None
+    assert not enlarges(LINE, BETTER)
+    assert not enlarges("Helped build a scanner", "Helped the crew build a scanner")
+    assert not enlarges("Ran all depots in production", "Kept all depots in production running")
 
 
 ASKED = {"candidate_id": "00000000-0000-0000-0000-000000000001", "job_description": "Python"}

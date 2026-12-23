@@ -2,16 +2,16 @@
 
 One proposal comes back beside the original. Nothing is saved here. Every
 question about whether a proposal is safe is answered by the code that already
-answers it: `rewrite.vet` for what it says, and `figures`, `technologies` and
-`facts` for what it leaves out. The owner's instruction reaches the prompt as
-quoted text and reaches no check.
+answers it: `rewrite.vet` for what it says, `scope.enlarges` for how much it
+claims, and `figures`, `technologies` and `facts` for what it leaves out. The
+owner's instruction reaches the prompt as quoted text and reaches no check.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 
 import structlog
@@ -31,6 +31,7 @@ from packages.tailor.keywords import TermReport, analyze, scoped_terms
 from packages.tailor.parse import ParsedResume
 from packages.tailor.plan_contract import LineAsk, LineProposal
 from packages.tailor.rewrite import _clean, guard_enforced, is_substantive, vet
+from packages.tailor.scope import enlarges
 from packages.tailor.targeted import MAX_ATTEMPTS, run_rewrites
 
 log = structlog.get_logger(__name__)
@@ -181,13 +182,11 @@ def prepare(
     enforced: bool,
     wanted: str = "",
     writing_sample: str = "",
-    also_refused: Callable[[str, str], str | None] | None = None,
 ) -> Callable[[], Awaitable[Tried]]:
     """The work of one line, for `run_rewrites`. `terms` is `analyze` of the posting.
 
-    `wanted` replaces the action's own words, `writing_sample` is quoted for
-    its style alone, and `also_refused` is given the owner's line and a
-    candidate that passed every check here.
+    `wanted` replaces the action's own words, and `writing_sample` is quoted
+    for its style alone.
     """
     scoped = scoped_terms(terms, corpus, line.scope)
     return partial(
@@ -207,7 +206,6 @@ def prepare(
             wanted=wanted or _WANTED[ask.action],
             writing_sample=writing_sample,
         ),
-        also_refused=also_refused,
     )
 
 
@@ -232,7 +230,6 @@ async def _attempt(
     nothing: LineProposal,
     enforced: bool,
     prompt: Callable[[str | None], str],
-    also_refused: Callable[[str, str], str | None] | None,
 ) -> Tried:
     judged = _Judged(None)
     sent_to: tuple[str, ...] = ()
@@ -255,8 +252,6 @@ async def _attempt(
         candidate = " ".join(_clean(raw, line.current).split())
         with step(Step.CHECKS):
             judged = _judge(candidate, line, corpus, off_limits, enforced)
-            if judged.refusal is None and also_refused is not None:
-                judged = replace(judged, refusal=also_refused(line.original, candidate))
         if judged.refusal is None:
             found = _with(
                 nothing,
@@ -289,7 +284,10 @@ def _judge(
     off_limits: tuple[str, ...],
     enforced: bool,
 ) -> _Judged:
-    """`vet` against the owner's own line, and nothing lost from either version."""
+    """`vet` and `enlarges` against the owner's own line, and nothing lost from either version.
+
+    A wider claim is refused while the guard is on, and listed while it is off.
+    """
     accepted, reason, report = vet(
         line.original,
         candidate,
@@ -303,9 +301,12 @@ def _judge(
         return _Judged(reason or "it could not be used", lost=lost)
     if lost:
         return _Judged("drops " + ", ".join(repr(fact) for fact in lost), lost=lost)
+    wider = enlarges(line.original, candidate)
+    if wider and enforced:
+        return _Judged(wider[0])
     if not is_substantive(line.current, candidate):
         return _Judged(_SAME)
-    return _Judged(None, unsupported=report.waived)
+    return _Judged(None, unsupported=(*report.waived, *wider))
 
 
 def _lost(candidate: str, line: DraftLine, corpus: SourceCorpus) -> tuple[str, ...]:

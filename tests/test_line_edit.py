@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 import pytest
 
+from packages.core.config import get_settings
 from packages.llm.audit import AuditUnavailable
 from packages.llm.prompts import identify
 from packages.llm.provider import LLMError, StubProvider
@@ -133,6 +134,50 @@ def test_with_the_guard_off_an_unsupported_claim_is_listed() -> None:
     found = run(Scripted(WITH_KAFKA), guard=False)
     assert found.proposed == WITH_KAFKA and found.guard == "off"
     assert any("Kafka" in claim for claim in found.unsupported)
+
+
+WIDER = f"{LINE} across the company"
+
+
+def test_a_wider_scope_is_refused_and_never_saved_with_the_guard_on() -> None:
+    found = run(Scripted(WIDER, WIDER))
+    assert found.proposed is None and "'company'" in found.reason
+    assert not saved(("experience:1", LINE, WIDER))
+
+
+def test_with_the_guard_off_a_wider_scope_is_listed_and_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = run(Scripted(WIDER), guard=False)
+    assert found.proposed == WIDER
+    assert any("'company'" in claim for claim in found.unsupported)
+    monkeypatch.setattr(get_settings(), "tailor_fabrication_guard", False)
+    assert saved(("experience:1", LINE, WIDER))
+
+
+@pytest.mark.parametrize("guard", [True, False])
+def test_shared_work_does_not_become_the_owners_alone(guard: bool) -> None:
+    helped, alone = "Helped build a parcel scanner in Python", "Built a parcel scanner in Python"
+    mine = RESUME.model_copy(
+        update={"sections": {**RESUME.sections, "experience": [EMPLOYER, helped]}}
+    )
+    corpus = SourceCorpus.from_resume(mine)
+    asked = ask(current=helped)
+    found = asyncio.run(
+        propose(
+            lambda: Scripted(alone, alone),
+            mine,
+            corpus,
+            POSTING,
+            asked,
+            find_line(mine, corpus, asked),
+            fabrication_guard=guard,
+        )
+    )
+    said = [found.reason] if guard else found.unsupported
+    assert found.proposed == (None if guard else alone)
+    assert any("'Helped'" in reason for reason in said)
+    assert bool(safe_edits(mine, corpus, POSTING, [("experience:1", helped, alone)])) is False
 
 
 @pytest.mark.parametrize(

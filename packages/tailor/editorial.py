@@ -5,14 +5,13 @@ term it backs; this one may change a bullet that misses nothing. Each bullet is
 one `line_edit` request, with the same prompt, checks, one call and one repair,
 so what may be written here is what may be written there.
 
-Two rules are stricter than for a line the owner asked about. The guard refuses
-whatever the owner's setting says, and `enlarges` refuses a wider claim, because
-nobody reads these proposals one at a time before the draft shows them.
+One rule is stricter than for a line the owner asked about. The guard, and so
+`scope.enlarges`, refuses whatever the owner's setting says, because nobody
+reads these proposals one at a time before the draft shows them.
 """
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -24,7 +23,7 @@ from packages.core.timing import Step, step
 from packages.llm.provider import LLMProvider
 from packages.tailor.bullets import rewritable_indices, tailorable_sections
 from packages.tailor.document_plan import build_plan
-from packages.tailor.guard import SourceCorpus, singular
+from packages.tailor.guard import SourceCorpus
 from packages.tailor.keywords import analyze
 from packages.tailor.line_edit import Tried, failure_reason, find_line, prepare
 from packages.tailor.parse import ParsedResume
@@ -37,26 +36,6 @@ log = structlog.get_logger(__name__)
 
 MAX_BULLETS = 8
 _WANTED = "Make it clearer and stronger without enlarging what was done."
-
-_WORD = re.compile(r"[a-z]+(?:-[a-z]+)*")
-#: Words that widen who, where or how much. New in a line, they are a new claim.
-_REACH_TEXT = """
-all any every each entire whole full multiple several many numerous various
-countless dozens hundreds thousands millions million billion
-company companywide company-wide organization organisation organization-wide
-organisation-wide enterprise enterprise-wide enterprise-grade firm business
-department division global globally worldwide international internationally
-national nationally nationwide regional industry industry-wide cross-functional
-customer client user stakeholder executive production large large-scale massive
-major critical mission-critical business-critical high-traffic high-volume scale
-end-to-end full-scale solely alone independently single-handedly entirely
-completely always
-"""
-_REACH = frozenset(_REACH_TEXT.split())
-#: Words that say the work was shared. Losing one claims all of it.
-_SHARED = re.compile(
-    r"\b(?:help|assist|contribut|support|participat|collaborat|co-)\w*|\bpart of\b", re.IGNORECASE
-)
 
 
 @dataclass(frozen=True)
@@ -74,25 +53,6 @@ class EditorialPass:
     rewrites: Mapping[int, BulletRewrite]
     calls: int = 0
     model: LLMProvider | None = None
-
-
-def enlarges(original: str, candidate: str) -> str | None:
-    """Why `candidate` claims a wider scope than `original`, or None.
-
-    Word lists, not a reading of the sentence. A refusal costs one rewording.
-    """
-    had = set(_WORD.findall(original.lower()))
-    known = had | {singular(word) for word in had}
-    for word in _WORD.findall(candidate.lower()):
-        one = singular(word)
-        if word in had:
-            continue
-        if one in had or {word, one} & (_REACH - known):
-            return f"says {word!r}, which is more than your line says"
-    shared = _SHARED.search(original)
-    if shared and not _SHARED.search(candidate):
-        return f"leaves out {shared.group(0)!r}, which says the work was shared"
-    return None
 
 
 async def improve(
@@ -147,7 +107,6 @@ async def improve(
             enforced=True,
             wanted=_WANTED,
             writing_sample=mode.writing_sample,
-            also_refused=enlarges,
         )
         for ask in chosen.values()
     ]
