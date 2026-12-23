@@ -23,7 +23,10 @@ a gap and stays one.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections import Counter
+from contextlib import suppress
 
 import pytest
 from sqlalchemy import func, select
@@ -31,8 +34,8 @@ from sqlalchemy import func, select
 from packages.core.models import Application, Candidate, Match, Profile, Resume, User
 from packages.core.storage import get_storage
 from packages.llm.prompts import TAILOR_TARGETED_SYSTEM, identify
-from packages.llm.provider import StubProvider
-from packages.tailor import figures, verify
+from packages.llm.provider import LLMError, StubProvider
+from packages.tailor import figures, targeted, verify
 from packages.tailor.assemble import assemble_pdf
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume, extract_text
@@ -41,6 +44,7 @@ from packages.tailor.publish import apply_rewrites, publish_tailored
 from packages.tailor.rewrite import tailor_bullets, vet
 from packages.tailor.targeted import (
     NO_GAIN,
+    Plan,
     Status,
     Target,
     classify,
@@ -239,6 +243,108 @@ async def test_a_provider_that_fails_keeps_the_bullet_and_is_not_a_refusal() -> 
     loader = revision.result.bullets[1]
     assert loader.tailored == LOADER and loader.provider_failed and not loader.guard_refused
     assert revision.result.provider_failures == 1 and len(provider.calls) == 2
+
+
+async def test_sparse_rewrites_run_together_and_keep_rows_in_order() -> None:
+    second = LOADER.replace("billing", "shipping")
+    third = LOADER.replace("billing", "inventory")
+    pending = (LOADER, second, third)
+    bullets = (LOADER, LOADER, RANKER, second, HANDBOOK, CLASSIFIER, third, HANDBOOK, CLASSIFIER)
+    parsed = resume(list(bullets), skills=[SKILLS])
+    target = Target(term="automated testing", evidence="pytest", practice=True)
+    plan = Plan(
+        "experience",
+        bullets,
+        classify(parsed, POSTING).terms,
+        {
+            0: (target,),
+            2: (Target(term="machine learning", evidence="ML"),),
+            3: (target,),
+            6: (target,),
+        },
+    )
+
+    class Gated(Scripted):
+        def __init__(self, concurrency: int) -> None:
+            super().__init__()
+            self.REWRITE_CONCURRENCY = concurrency
+            self.gates = {bullet: asyncio.Event() for bullet in pending}
+            self.started: asyncio.Queue[str] = asyncio.Queue()
+            self.finished: asyncio.Queue[str] = asyncio.Queue()
+            self.attempts: Counter[str] = Counter()
+            self.active = self.peak = 0
+
+        async def complete(self, system, user, **kwargs) -> str:  # noqa: ANN001, ANN003
+            self.calls.append((system, user))
+            bullet = user.splitlines()[1]
+            self.attempts[bullet] += 1
+            attempt = self.attempts[bullet]
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                if attempt == 1:
+                    self.started.put_nowait(bullet)
+                    await self.gates[bullet].wait()
+                if bullet == third and attempt == 2:
+                    raise TimeoutError
+                if bullet in (second, third) and attempt == 1:
+                    return ADDS_A_GAP.replace("billing", bullet.split()[2])
+                return ACCEPTED.replace("billing", bullet.split()[2])
+            finally:
+                self.active -= 1
+                if attempt == 1:
+                    self.finished.put_nowait(bullet)
+
+    async def run(provider: Gated, *, reverse: bool):
+        task = asyncio.create_task(revise(provider, parsed, POSTING, plan=plan))
+        try:
+            async with asyncio.timeout(2):
+                if reverse:
+                    assert {await provider.started.get() for _ in pending} == set(pending)
+                for bullet in reversed(pending) if reverse else pending:
+                    if not reverse:
+                        assert await provider.started.get() == bullet
+                    provider.gates[bullet].set()
+                    assert await provider.finished.get() == bullet
+                return await task
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            assert provider.active == 0
+
+    serial, parallel = Gated(1), Gated(3)
+    expected = await run(serial, reverse=False)
+    actual = await run(parallel, reverse=True)
+
+    assert serial.peak == 1 and parallel.peak == 3
+    assert actual == expected
+    assert [row.original for row in actual.result.bullets] == list(bullets)
+    assert [outcome.bullet for outcome in actual.outcomes] == [0, 2, 3, 6]
+    assert [outcome.attempts for outcome in actual.outcomes] == [1, 0, 2, 2]
+    assert actual.calls == len(parallel.calls) == len(serial.calls) == 5
+    assert parallel.attempts == serial.attempts == {LOADER: 1, second: 2, third: 2}
+    assert actual.result.bullets[0].tailored == ACCEPTED
+    assert actual.result.bullets[1].tailored == LOADER
+    assert "(machine learning)" in actual.result.bullets[2].tailored
+    assert actual.result.bullets[3].tailored == ACCEPTED.replace("billing", "shipping")
+    assert len(actual.outcomes[2].refusals) == 1
+    assert actual.outcomes[3].refusals[-1] == "provider error: TimeoutError"
+    assert actual.result.bullets[6].tailored == third
+    assert actual.result.provider_failures == 1
+
+    cancelled = Gated(3)
+    task = asyncio.create_task(revise(cancelled, parsed, POSTING, plan=plan))
+    try:
+        async with asyncio.timeout(2):
+            assert {await cancelled.started.get() for _ in pending} == set(pending)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert cancelled.active == 0
+    assert cancelled.finished.qsize() == 3
+    assert len(cancelled.calls) == 3
 
 
 # --------------------------------------------------------------------------
@@ -686,3 +792,17 @@ def test_a_plan_with_nothing_to_gain_says_so() -> None:
 
     assert lines[-1] == NO_GAIN
     assert not any("would be sent" in line for line in lines)
+
+
+@pytest.mark.parametrize("cap", [1, 3])
+async def test_an_error_no_fallback_covers_reaches_the_caller_as_itself(cap: int) -> None:
+    """In a group, `except LLMError` would miss it and the owner would see a 500."""
+
+    class Capped:
+        REWRITE_CONCURRENCY = cap
+
+    async def fails() -> None:
+        raise LLMError("the reason the owner can act on")
+
+    with pytest.raises(LLMError, match="can act on"):
+        await targeted.run_rewrites(Capped(), [fails])

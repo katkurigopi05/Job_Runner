@@ -50,7 +50,7 @@ from packages.tailor.kept_findings import STUDIO_STAMP as STUDIO_STAMP
 from packages.tailor.parse import ParsedResume
 from packages.tailor.project_rewrite import (
     ProjectRewrite,
-    rewrite_project,
+    rewrite_projects,
     sends_to_model,
     with_description,
 )
@@ -385,7 +385,8 @@ async def synthesize(
 
     # Kaggle rewrites the chosen projects' descriptions too, for the owner to
     # approve (owner, 2026-12-05), and is started only when one would be sent.
-    project_rewrites = []
+    project_rewrites: list[ProjectRewrite] = []
+    project_calls = 0
     rewriter = provider
     if (
         rewriter is None
@@ -395,14 +396,12 @@ async def synthesize(
     ):
         rewriter = targeted_provider()
     if rewriter is not None and code_verified is None:
-        for project in chosen:
-            project_rewrites.append(await rewrite_project(rewriter, project, job_description))
+        project_rewrites, project_calls = await rewrite_projects(rewriter, chosen, job_description)
         descriptions = {item.project_id: item.tailored for item in project_rewrites}
         chosen = [with_description(project, descriptions[project.id]) for project in chosen]
 
     resume = apply_rewrites(working, result, posting_text=job_description)
-    calls = revision.calls if revision else 0
-    calls += sum(bool(item.original.strip()) for item in project_rewrites)
+    calls = (revision.calls if revision else 0) + project_calls
     answered = getattr(rewriter, "answered_by", None) or getattr(rewriter, "name", None)
     return Draft(
         source=source,
