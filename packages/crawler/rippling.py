@@ -254,7 +254,11 @@ class RipplingExtractor:
                 pages.truncated = True
             pages.bodies.append(response.text)
             rows.extend(page_rows)
-            if len(page_rows) != entries:
+            if len(page_rows) != entries or (
+                not page_rows and total_pages is not None and page + 1 < total_pages
+            ):
+                # An empty page before the declared end leaves pages unread,
+                # even if the row count already matches the reported total.
                 pages.truncated = True
             if total_pages is None or page + 1 >= total_pages or not page_rows:
                 break

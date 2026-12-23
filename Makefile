@@ -61,6 +61,11 @@ define with-test-controls
 	JOBRUNNER_WORKER_CONTROLS_FILE="$$test_controls_dir/worker-controls.json" $(1)
 endef
 
+.PHONY: new-reader
+new-reader: export READER_SCAFFOLD_NAME := $(value name)
+new-reader:
+	$(PY)/python scripts/new_reader.py -- "$${READER_SCAFFOLD_NAME}"
+
 # Schema drift: the migrations must fully describe the models.
 check-migrations:
 	$(call with-test-controls,$(PY)/alembic check)
