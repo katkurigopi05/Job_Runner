@@ -42,7 +42,12 @@ from packages.core.enums import SourceStatus
 from packages.core.models import Company, CompanyCrawlState
 from packages.core.queue import ClaimedTask, enqueue
 from packages.crawler import issues
-from packages.crawler.board_directory import Candidate, confirms, registrable_domain
+from packages.crawler.board_directory import (
+    DIRECTORY_ONLY_VENDORS,
+    Candidate,
+    confirms,
+    registrable_domain,
+)
 from packages.crawler.board_directory import load_default as load_directory
 from packages.crawler.company_csv import is_search_url
 from packages.crawler.defer import defer_if_host_busy
@@ -137,6 +142,19 @@ def _directory_candidates(
         return []
     found = directory.candidates(company.name, company.supplied_website or lead)
     return [candidate for candidate in found if candidate.vendor in vendors]
+
+
+def _first_board_url(named: tuple[str, str] | None, candidates: list[Candidate]) -> str | None:
+    """The first address the search asks for, or None if it is the company's own site."""
+    first = named or next(((c.vendor, c.slug) for c in candidates), None)
+    extractor = extractor_for(first[0]) if first else None
+    if first is None or extractor is None:
+        return None
+    try:
+        return extractor.board_url(first[1])
+    except ValueError:
+        # A malformed id. `fetch_board` reads it as no board.
+        return None
 
 
 async def _from_directory(
@@ -444,11 +462,11 @@ async def handle_discover_company(session: AsyncSession, claimed: ClaimedTask) -
         # boards confirmed on 2026-12-22, half of all that night's requests. And
         # ten companies were given a namesake's board instead of their link's.
         named = board_named_by(lead) if lead else None
-        candidates = [] if named else _directory_candidates(company, lead, vendors)
-        first = named or next(((c.vendor, c.slug) for c in candidates), None)
-        if first and (extractor := extractor_for(first[0])):
+        listed = (*vendors, *DIRECTORY_ONLY_VENDORS)
+        candidates = [] if named else _directory_candidates(company, lead, listed)
+        if first_board := _first_board_url(named, candidates):
             # Before the first request, so nothing is asked for twice.
-            await defer_if_host_busy(session, claimed, fetcher, extractor.board_url(first[1]))
+            await defer_if_host_busy(session, claimed, fetcher, first_board)
         found = await _from_directory(fetcher, company, lead, candidates, accept=accept)
         if found.resolved is not None:
             outcome = found.resolved

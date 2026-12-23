@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from datetime import datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -312,19 +313,30 @@ def extract(html: str, *, page_url: str) -> list[ExtractedPosting]:
     is what makes `bespoke.probe_page`'s "never raises" true rather than
     aspirational — a single odd page would otherwise end a sweep of thousands.
     """
-    postings: list[ExtractedPosting] = []
-    seen: set[str] = set()
+    # The first of each id: a site that repeats one is repeating a posting.
+    postings: dict[str, ExtractedPosting] = {}
+    for posting in _readable(html, page_url=page_url):
+        postings.setdefault(posting.external_id, posting)
+    return list(postings.values())
+
+
+def distinct(html: str, *, page_url: str) -> list[ExtractedPosting]:
+    """`extract`, but two postings with different links are two, even under one id."""
+    postings: dict[tuple[str, str], ExtractedPosting] = {}
+    for posting in _readable(html, page_url=page_url):
+        postings.setdefault((posting.external_id, posting.url), posting)
+    return list(postings.values())
+
+
+def _readable(html: str, *, page_url: str) -> Iterator[ExtractedPosting]:
     for node in job_postings(html):
         try:
             posting = to_posting(node, page_url=page_url)
         except Exception as exc:  # noqa: BLE001 — arbitrary third-party JSON
             log.debug("jsonld_posting_unreadable", error=type(exc).__name__)
             continue
-        if posting is None or posting.external_id in seen:
-            continue
-        seen.add(posting.external_id)
-        postings.append(posting)
-    return postings
+        if posting is not None:
+            yield posting
 
 
 class JsonLdExtractor:

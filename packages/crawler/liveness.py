@@ -85,13 +85,14 @@ def read_response(status: int, body: str) -> Liveness:
     return Liveness(State.OPEN, f"HTTP {status}, no closure marker")
 
 
-async def check(url: str, fetcher: PoliteFetcher) -> Liveness:
-    """Fetch one posting and say whether it is still open."""
+async def check(url: str, fetcher: PoliteFetcher) -> tuple[Liveness, str, str]:
+    """Fetch one posting: whether it is still open, the page that says so, and its address."""
     try:
         response = await fetcher.fetch(url)
     except Blocked as exc:
-        return Liveness(State.UNKNOWN, f"blocked: {exc}")
+        return Liveness(State.UNKNOWN, f"blocked: {exc}"), "", url
     except Exception as exc:  # noqa: BLE001 - unreachable is not closed
-        return Liveness(State.UNKNOWN, f"fetch failed: {type(exc).__name__}")
+        return Liveness(State.UNKNOWN, f"fetch failed: {type(exc).__name__}"), "", url
 
-    return read_response(response.status, response.text)
+    verdict = read_response(response.status, response.text)
+    return verdict, response.text, response.final_url or url

@@ -20,6 +20,7 @@ export const EVIDENCE_LABELS = {
 } satisfies Record<keyof typeof EVIDENCE_OPTIONS, string>;
 
 const FILTER_KEYS = [
+  "leads",
   "keywords",
   "role",
   "locations",

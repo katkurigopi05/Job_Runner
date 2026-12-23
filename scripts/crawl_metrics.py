@@ -22,13 +22,17 @@ from sqlalchemy import select
 
 from packages.core import db as core_db
 from packages.core.models import CrawlerHostBudget
-from packages.crawler.ratelimit import SHARED_API_HOSTS
+from packages.crawler.ratelimit import (
+    MIN_DELAY_SECONDS,
+    MIN_SHARED_API_DELAY_SECONDS,
+    SHARED_API_HOSTS,
+)
 
 
 def _row(host: str, requests: int, waited: float, network: float, shared: bool) -> str:
     per = network / requests if requests else 0.0
     share = waited / (waited + network) * 100 if (waited + network) else 0.0
-    floor = "2s" if shared else "60s"
+    floor = f"{MIN_SHARED_API_DELAY_SECONDS:.0f}s" if shared else f"{MIN_DELAY_SECONDS:.0f}s"
     return (
         f"  {host[:38]:<38} {requests:>6}  {waited:>9.1f}s {network:>9.1f}s"
         f" {per * 1000:>8.0f}ms {share:>5.0f}%  {floor}"
@@ -72,7 +76,8 @@ async def run(limit: int) -> str:
     # the reader should not have to know which way round is good.
     if network and waited / total > 0.9:
         lines.append("  Dominated by the floor, which is §2.6 working. There is no tuning here:")
-        lines.append("  a shared ATS host is 2s and a company's own site is 60s, and the way to")
+        lines.append(f"  a shared ATS host is {MIN_SHARED_API_DELAY_SECONDS:.0f}s and")
+        lines.append(f"  a company's own site is {MIN_DELAY_SECONDS:.0f}s, and the way to")
         lines.append("  finish sooner is more hosts in parallel, never less waiting per host.")
     else:
         pct = network / total * 100

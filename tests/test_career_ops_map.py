@@ -8,8 +8,9 @@ posting meets.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -68,9 +69,12 @@ def _answer(cards: list[dict], cursor: str | None = None) -> dict:
 
 
 class MapServer:
-    """The Map, answering from a script: query -> pages. Records every request."""
+    """The Map, answering from a script: query -> pages. Records every request.
 
-    def __init__(self, pages: dict[str, list[dict]], status: int = 200) -> None:
+    A page is a JSON body, or `(status, body)` for an answer that is not a 200.
+    """
+
+    def __init__(self, pages: dict[str, list], status: int = 200) -> None:
         self.pages = pages
         self.status = status
         self.requests: list[dict] = []
@@ -85,7 +89,9 @@ class MapServer:
         arguments = body["params"]["arguments"]
         pages = self.pages.get(arguments["query"], [_answer([])])
         index = int(arguments.get("cursor", "0"))
-        return httpx.Response(200, json=pages[min(index, len(pages) - 1)])
+        page = pages[min(index, len(pages) - 1)]
+        status, answer = page if isinstance(page, tuple) else (200, page)
+        return httpx.Response(status, json=answer)
 
     def fetcher(self) -> PoliteFetcher:
         clock = FakeClock()
@@ -208,6 +214,26 @@ def test_the_answer_is_read_from_its_text_block_when_not_structured() -> None:
 def test_a_refusal_or_a_pause_stops_the_run_and_says_why(body: dict, said: str) -> None:
     with pytest.raises(MapStop, match=said):
         parse_page(json.dumps(body))
+
+
+def test_a_page_whose_cards_cannot_be_read_is_not_an_empty_one() -> None:
+    cards = [{**_card(str(i)), "url": None} for i in range(3)]
+    with pytest.raises(ValueError, match="no readable card"):
+        parse_page(json.dumps(_answer(cards, "1")))
+
+
+def test_a_page_of_delisted_cards_was_read() -> None:
+    page = parse_page(json.dumps(_answer([{**_card("a"), "listed": False}], "1")))
+
+    assert page.postings == []
+    assert page.next_cursor == "1"
+
+
+@pytest.mark.parametrize("cursor", ["1\u0000", "a\nb"])
+def test_a_cursor_with_control_characters_is_refused(cursor: str) -> None:
+    """Postgres text takes no NUL, and one would roll back every source's postings."""
+    with pytest.raises(ValueError, match="control characters"):
+        parse_page(json.dumps(_answer([_card("a")], cursor)))
 
 
 def test_an_answer_of_an_unknown_shape_is_not_an_empty_one() -> None:
@@ -340,3 +366,230 @@ async def test_map_postings_meet_the_location_rules_any_board_meets(db_session) 
 
     assert report.abroad == 1, "a posting wholly abroad is not stored"
     assert report.new_postings == 3, "a US office, a mixed list and an unknown place are kept"
+
+
+async def _map_run(source, server, now):
+    server.requests.clear()
+    result = await source.fetch(server.fetcher(), now=now)
+    return result, [r["params"]["arguments"] for r in server.requests]
+
+
+async def test_map_resumes_and_advances_completed_window_from_start() -> None:
+    query = "AI Engineer*"
+    pages = [_answer([_card(str(i))], str(i + 1)) for i in range(5)] + [_answer([_card("last")])]
+    server = MapServer({query: pages})
+    source = CareerOpsMapSource(("AI Engineer",))
+    await _map_run(source, server, NOW)
+
+    result, sent = await _map_run(source, server, NOW + timedelta(hours=6))
+    assert [a["cursor"] for a in sent] == ["4", "5"]
+    assert {a["first_seen_since"] for a in sent} == {"2026-12-14T12:00:00Z"}
+    assert result.postings[-1].posting.external_id == "career-ops-map:last"
+
+    _, sent = await _map_run(source, server, NOW + timedelta(hours=12))
+    assert "cursor" not in sent[0]
+    assert sent[0]["first_seen_since"] == "2026-12-20T12:00:00Z"
+
+
+async def test_map_asks_from_the_last_full_read_however_long_ago() -> None:
+    source = CareerOpsMapSource(("AI Engineer",))
+    server = MapServer({})
+    await _map_run(source, server, NOW)
+
+    _, sent = await _map_run(source, server, NOW + timedelta(days=20))
+    assert sent[0]["first_seen_since"] == "2026-12-20T12:00:00Z"
+
+
+async def test_map_unreadable_page_does_not_advance_the_search() -> None:
+    query = "AI Engineer*"
+    server = MapServer({query: [_answer([{**_card("a"), "url": None}])]})
+    source = CareerOpsMapSource(("AI Engineer",))
+
+    result, _ = await _map_run(source, server, NOW)
+    assert result.failure == "unreadable payload: ValueError"
+
+    server.pages[query] = [_answer([_card("a")])]
+    result, sent = await _map_run(source, server, NOW + timedelta(days=1))
+    assert sent[0]["first_seen_since"] == "2026-12-15T12:00:00Z", "not a full read"
+    assert [p.posting.external_id for p in result.postings] == ["career-ops-map:a"]
+
+
+@pytest.mark.parametrize("cursors", [["1", "1"], ["1", "2", "1"]])
+async def test_map_repeated_cursor_ends_the_read_and_is_cleared(cursors) -> None:
+    query = "AI Engineer*"
+    server = MapServer({query: [_answer([_card(str(i))], c) for i, c in enumerate(cursors)]})
+    source = CareerOpsMapSource(("AI Engineer",))
+
+    result, sent = await _map_run(source, server, NOW)
+    assert len(sent) == len(cursors)
+    assert result.ok
+
+    server.pages[query] = [_answer([_card("new")])]
+    result, sent = await _map_run(source, server, NOW + timedelta(days=2))
+    assert "cursor" not in sent[0]
+    assert sent[0]["first_seen_since"] == "2026-12-16T12:00:00Z", "a loop is not a full read"
+    assert [p.posting.external_id for p in result.postings] == ["career-ops-map:new"]
+
+
+@pytest.mark.parametrize(
+    ("days", "cursor", "since"),
+    [(14, "4", "2026-12-14T12:00:00Z"), (15, None, "2026-12-29T12:00:00Z")],
+)
+async def test_map_drops_a_read_older_than_14_days(days, cursor, since) -> None:
+    server = MapServer({"AI Engineer*": [_answer([], str(i + 1)) for i in range(20)]})
+    source = CareerOpsMapSource(("AI Engineer",))
+    await _map_run(source, server, NOW)
+
+    _, sent = await _map_run(source, server, NOW + timedelta(days=days))
+    assert sent[0].get("cursor") == cursor
+    assert sent[0]["first_seen_since"] == since
+
+
+async def test_map_progress_is_specific_to_query_and_country() -> None:
+    from dataclasses import replace
+
+    server = MapServer({"AI Engineer*": [_answer([], str(i + 1)) for i in range(9)]})
+    source = CareerOpsMapSource(("AI Engineer",))
+    await _map_run(source, server, NOW)
+
+    changed = replace(source, titles=("ML Engineer",), country="CA")
+    _, sent = await _map_run(changed, server, NOW + timedelta(hours=1))
+    assert "cursor" not in sent[0]
+    assert sent[0]["first_seen_since"] == "2026-12-14T13:00:00Z"
+
+    _, sent = await _map_run(replace(source, country="CA"), server, NOW + timedelta(hours=2))
+    assert "cursor" not in sent[0]
+
+    _, sent = await _map_run(source, server, NOW + timedelta(hours=3))
+    assert sent[0]["cursor"] == "4"
+
+
+def _tool_error(text: str) -> dict:
+    return {"result": {"isError": True, "content": [{"type": "text", "text": text}]}}
+
+
+def _rpc_error(message: str) -> dict:
+    return {"error": {"code": -32602, "message": message}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        (_rpc_error("cursor has expired"), False),
+        (_rpc_error("Invalid next_cursor"), False),
+        (_tool_error("Cursor is no longer valid"), False),
+        ((400, _rpc_error("no")), False),
+        ((404, {}), False),
+        ((409, {}), False),
+        ((410, {}), False),
+        ((429, {}), True),
+        ((503, {}), True),
+        ((400, _rpc_error("Server busy")), True),
+        (_rpc_error("busy"), True),
+        (_tool_error("The index is busy, try later"), True),
+        (_tool_error(json.dumps({"error": "paused for the rebuild"})), True),
+        ({"result": {"isError": True, "structuredContent": {"paused": True}}}, True),
+        ({"result": {"structuredContent": {}}}, True),
+    ],
+)
+async def test_map_drops_a_saved_cursor_the_server_refuses(answer, kept) -> None:
+    """Whatever the refusal says; only a server that cannot answer now keeps it."""
+    query = "AI Engineer*"
+    server = MapServer({query: [_answer([], str(i + 1)) for i in range(4)] + [answer]})
+    source = CareerOpsMapSource(("AI Engineer",))
+    await _map_run(source, server, NOW)
+
+    result, sent = await _map_run(source, server, NOW + timedelta(hours=1))
+    assert result.failure is not None
+    assert [a["cursor"] for a in sent] == ["4"]
+
+    _, sent = await _map_run(source, server, NOW + timedelta(hours=2))
+    assert sent[0].get("cursor") == ("4" if kept else None)
+    since = "2026-12-14T12:00:00Z" if kept else "2026-12-14T14:00:00Z"
+    assert sent[0]["first_seen_since"] == since
+
+
+async def test_map_keeps_a_cursor_refused_in_the_run_that_received_it() -> None:
+    """It is dropped only when refused again as the next run's first request."""
+    server = MapServer({"AI Engineer*": [_answer([], "1"), _rpc_error("no")]})
+    source = CareerOpsMapSource(("AI Engineer",))
+
+    cursors = []
+    for hour in range(3):
+        _, sent = await _map_run(source, server, NOW + timedelta(hours=hour))
+        cursors.append([a.get("cursor") for a in sent])
+
+    assert cursors == [[None, "1"], ["1"], [None, "1"]]
+
+
+async def test_map_rotates_searches_past_the_request_cap() -> None:
+    titles = tuple(f"Title{i} Engineer" for i in range(8))
+    pages = [_answer([], str(i + 1)) for i in range(8)]
+    server = MapServer({title_query(title) or "": pages for title in titles})
+    source = CareerOpsMapSource(titles)
+
+    _, first = await _map_run(source, server, NOW)
+    _, second = await _map_run(source, server, NOW + timedelta(hours=1))
+    assert len(first) == len(second) == MAX_REQUESTS
+    assert second[0]["query"] == title_query(titles[6])
+    assert second[4]["query"] == title_query(titles[7])
+    assert {a["query"] for a in first + second} == {title_query(t) for t in titles}
+
+
+async def test_map_output_limit_does_not_discard_the_rest_of_a_page() -> None:
+    server = MapServer({"AI Engineer*": [_answer([_card("a"), _card("b")])]})
+    source = CareerOpsMapSource(("AI Engineer",))
+
+    first = await source.fetch(server.fetcher(), now=NOW, limit=1)
+    second = await source.fetch(server.fetcher(), now=NOW + timedelta(hours=1), limit=1)
+
+    assert [p.posting.external_id for p in first.postings] == ["career-ops-map:a"]
+    assert [p.posting.external_id for p in second.postings] == ["career-ops-map:b"]
+
+
+async def test_map_repeated_cards_are_stored_once_across_resumed_runs(db_session) -> None:
+    query = "AI Engineer*"
+    pages = [
+        _answer([_card("repeat")], "1"),
+        _answer([], "2"),
+        _answer([], "3"),
+        _answer([], "4"),
+        _answer([_card("repeat"), _card("last")]),
+    ]
+    server = MapServer({query: pages})
+
+    for expected in ("repeat", "last"):
+        report = await ingest(
+            db_session,
+            server.fetcher(),
+            sources=(CareerOpsMapSource(("AI Engineer",)),),
+            resolve_ats=False,
+        )
+        assert report.new_postings == 1
+        assert report.sources[0].postings[-1].posting.external_id == f"career-ops-map:{expected}"
+
+
+async def test_a_second_run_leaves_out_searches_the_first_holds(committing_sessionmaker) -> None:
+    server = MapServer({})
+    async with committing_sessionmaker() as one, committing_sessionmaker() as two:
+        await CareerOpsMapSource(("AI Engineer", "ML Engineer")).with_saved_searches(one)
+
+        async with asyncio.timeout(5):
+            second = await CareerOpsMapSource(
+                ("AI Engineer", "ML Engineer", "NLP Engineer")
+            ).with_saved_searches(two)
+        result, sent = await _map_run(second, server, NOW)
+        assert [a["query"] for a in sent] == ["NLP Engineer*"]
+        assert "over 1 searches" in result.sent
+        await two.commit()
+
+        async with asyncio.timeout(5):
+            held = await CareerOpsMapSource(("AI Engineer",)).with_saved_searches(two)
+        result, sent = await _map_run(held, server, NOW)
+        assert sent == []
+        assert result.failure == "no search to run: another run holds them, or no title is usable"
+
+        await one.commit()
+        free = await CareerOpsMapSource(("AI Engineer",)).with_saved_searches(two)
+        _, sent = await _map_run(free, server, NOW)
+        assert [a["query"] for a in sent] == ["AI Engineer*"]

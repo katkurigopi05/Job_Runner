@@ -428,7 +428,7 @@ async def test_a_closed_aggregator_posting_is_retired(db_session) -> None:
     )
     await ingest(db_session, fetcher, sources=(RemotiveSource(),), resolve_ats=False)
 
-    checked, closed = await verify_open(db_session, fetcher, older_than=timedelta(seconds=0))
+    checked, closed, _ = await verify_open(db_session, fetcher, older_than=timedelta(seconds=0))
 
     assert checked == 1
     assert closed == 1
@@ -449,7 +449,9 @@ async def test_an_unreachable_posting_is_not_retired(db_session) -> None:
         transport=transport({"remotive.com/j/42": httpx.Response(429, text="slow down")}),
         rate_limiter=limiter(),
     )
-    checked, closed = await verify_open(db_session, rate_limited, older_than=timedelta(seconds=0))
+    checked, closed, _ = await verify_open(
+        db_session, rate_limited, older_than=timedelta(seconds=0)
+    )
 
     assert checked == 1
     assert closed == 0
@@ -477,6 +479,6 @@ async def test_board_postings_are_left_to_the_crawler(db_session) -> None:
     await db_session.flush()
 
     fetcher = PoliteFetcher(transport=transport({}), rate_limiter=limiter())
-    checked, _ = await verify_open(db_session, fetcher, older_than=timedelta(seconds=0))
+    checked, _, _ = await verify_open(db_session, fetcher, older_than=timedelta(seconds=0))
 
     assert checked == 0

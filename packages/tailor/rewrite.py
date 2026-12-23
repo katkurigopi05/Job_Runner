@@ -20,6 +20,7 @@ import structlog
 from pydantic import BaseModel, Field
 
 from packages.core.config import get_settings
+from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
@@ -548,16 +549,17 @@ async def tailor_bullet(
         else None
     )
     try:
-        raw = await provider.complete(
-            system_prompt(enforced),
-            # `terms` is the supported/off-limits split from keywords.py —
-            # main's work. `temperature` is the per-task setting — mobile's.
-            # Both belong: one shapes what the model may say, the other how
-            # much latitude it takes while saying it.
-            _user_prompt(bullet, job_description, own_terms, enforced=enforced),
-            max_tokens=300,
-            temperature=temperature_for("tailor_resume"),
-        )
+        with step(Step.MODEL_CALLS):
+            raw = await provider.complete(
+                system_prompt(enforced),
+                # `terms` is the supported/off-limits split from keywords.py —
+                # main's work. `temperature` is the per-task setting — mobile's.
+                # Both belong: one shapes what the model may say, the other how
+                # much latitude it takes while saying it.
+                _user_prompt(bullet, job_description, own_terms, enforced=enforced),
+                max_tokens=300,
+                temperature=temperature_for("tailor_resume"),
+            )
     except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
         log.warning("tailor_provider_failed", error=type(exc).__name__)
         return BulletRewrite(
@@ -569,9 +571,10 @@ async def tailor_bullet(
 
     candidate = _clean(raw, bullet)
     forbidden = tuple(own_terms.missing) if own_terms is not None else ()
-    accepted, reason, report = vet(
-        bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
-    )
+    with step(Step.CHECKS):
+        accepted, reason, report = vet(
+            bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+        )
 
     if not accepted:
         # Never log the candidate itself — it may carry résumé content. A
