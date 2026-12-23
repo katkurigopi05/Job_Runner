@@ -41,7 +41,7 @@ class Need(_Frozen):
 
 
 class PlacedLine(_Frozen):
-    """A résumé line the first page should lead with, word for word."""
+    """A résumé line the first page should lead with, word for word, without its list mark."""
 
     line_id: str
     section: str

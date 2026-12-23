@@ -20,7 +20,7 @@ from packages.matching.requirements import Requirement, SkillMention, extract
 from packages.matching.skill_vocab import BY_KEY
 from packages.tailor import figures, practices, recruiter
 from packages.tailor.ats import SkillAsk, posting_skills
-from packages.tailor.bullets import rewritable_indices, tailorable_sections
+from packages.tailor.bullets import rewritable_indices, tailorable_sections, without_mark
 from packages.tailor.evidence import project_source_text
 from packages.tailor.guard import (
     _ATTRIBUTED_SECTIONS,
@@ -247,7 +247,10 @@ def _need(
         term=skill.term,
         required=skill.required,
         status=term.status if sources else Status.GAP,
-        sources=sources,
+        sources=tuple(
+            source.model_copy(update={"excerpt": without_mark(source.excerpt)})
+            for source in sources
+        ),
     )
 
 
@@ -336,7 +339,10 @@ def _lead_lines(resume: ParsedResume, needs: Sequence[Need]) -> tuple[PlacedLine
             serves = tuple(term for term in said if term is not None)
             if serves:
                 placed = PlacedLine(
-                    line_id=f"{section}:{index}", section=section, text=text, serves=serves
+                    line_id=f"{section}:{index}",
+                    section=section,
+                    text=without_mark(text),
+                    serves=serves,
                 )
                 lines.setdefault(line_key(text), placed)
 
