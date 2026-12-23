@@ -185,11 +185,16 @@ li::before { content: "\\2022  "; color: #555; }
 _COMPACT_PAGE = """body { margin: 0; }
 """
 
-#: Dates against the right margin, on the line of the entry they belong to. The
-#: span stays after the name in the text, so a parser still reads the employer
-#: first (`assemble._entry_head`).
-_FLUSH_RIGHT_DATES = """.entry-date { float: right; }
+#: Dates against the right margin, on the line of the entry they belong to. A
+#: flex row and not `float: right`: a float is written to the PDF before the
+#: page's text, so a parser read every date first and none beside its job
+#: (`tests/test_resume_read_back.py`). A flex item drops its leading space, so
+#: the location's separator keeps its own.
+_FLUSH_RIGHT_DATES = """.entry { display: flex; align-items: flex-start; }
+.entry-name, .entry-location { align-self: baseline; }
+.entry-date { margin-left: auto; padding-left: 6pt; white-space: nowrap; }
 .entry-date::before { content: none; }
+.entry-location::before { content: " \\00b7  "; white-space: pre; }
 """
 
 _PLAIN = """h1, h2 { letter-spacing: 0; text-transform: none; }

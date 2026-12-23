@@ -163,11 +163,7 @@ def test_the_pdf_holds_every_line(name: str, layout: ResumeLayout) -> None:
     pdf = rendered.pdf
     check = check_pdf(pdf, as_printed(resume, [REPO]), terms=TERMS)
     assert check.ok, check
-    lost = missing(extract_text(pdf, "resume.pdf"), resume)
-    if layout is ResumeLayout.COMPACT:
-        # Known, and held by the test below: its dates are not beside their entry.
-        lost = [line for line in lost if trailing_date(line) is None]
-    assert lost == []
+    assert missing(extract_text(pdf, "resume.pdf"), resume) == []
     assert outside(resume, layout) == []
     assert check.pages == rendered.pages
     # Counted in the owner's faces. A machine without them sets wider type.
@@ -176,17 +172,17 @@ def test_the_pdf_holds_every_line(name: str, layout: ResumeLayout) -> None:
         assert check.pages == PAGES[name]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="compact sets dates with `float: right`, and the PDF's text has every date "
-    "above the name, so a parser finds none beside its job (older than this test)",
-)
 @pytest.mark.parametrize("name", RESUMES)
 def test_compact_keeps_a_date_beside_its_entry(name: str) -> None:
-    resume = RESUMES[name]
-    options = studio_options([REPO], ResumeLayout.COMPACT)
-    text = extract_text(render_resume(resume, [REPO], options).pdf, "resume.pdf")
-    assert missing(text, resume) == []
+    """Floated, every date was written before the page's first word."""
+    text = extract_text(
+        render_resume(RESUMES[name], [REPO], studio_options([REPO], ResumeLayout.COMPACT)).pdf,
+        "resume.pdf",
+    )
+    dated = [line for line in RESUMES[name].section("experience") if trailing_date(line)]
+    assert len(dated) == len(JOBS)
+    for line in dated:
+        assert any(words(line) in words(printed) for printed in text.splitlines()), line
 
 
 @pytest.mark.parametrize("name", RESUMES)
