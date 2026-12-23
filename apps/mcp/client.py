@@ -125,7 +125,16 @@ class JobrunnerClient:
 
         if not response.content:
             return None
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ApiCallFailed(
+                "internal_error",
+                f"{self.base_url} gave an answer that is not JSON. "
+                "Another program may be using that address.",
+                response.status_code,
+                trace_id=trace_id,
+            ) from exc
 
     async def get(self, path: str, **params: Any) -> Any:
         return await self.request("GET", path, params=params or None)

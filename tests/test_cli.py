@@ -231,6 +231,15 @@ async def test_an_api_that_refuses_is_1_with_its_words_on_stderr(recorded, capsy
     assert out == "" and "no such thing" in err
 
 
+async def test_an_answer_from_another_program_is_1_and_one_sentence(monkeypatch, capsys) -> None:
+    """Something else on the port answers 200 with a web page."""
+    _use(monkeypatch, httpx.MockTransport(lambda _: httpx.Response(200, text="<html>")))
+    assert await run(["status", "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "not JSON" in err and "<html>" not in err
+
+
 async def test_a_taken_request_with_no_answer_is_1(monkeypatch, capsys) -> None:
     def hang(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("", request=request)
