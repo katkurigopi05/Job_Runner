@@ -56,12 +56,6 @@ export function StatusStreamProvider({
   const [counts, setCounts] = useState<StatusCounts>(initial);
   const [live, setLive] = useState(false);
 
-  // The server-rendered numbers are the truth on every navigation: a stream
-  // opened on the previous page must not hold stale counts over a fresh read.
-  useEffect(() => {
-    setCounts(initial);
-  }, [initial]);
-
   useEffect(() => {
     // EventSource reconnects on its own, but only for a *dropped* connection —
     // an HTTP error closes it for good. So the retry below covers the case its
@@ -74,7 +68,10 @@ export function StatusStreamProvider({
     const handle = (message: MessageEvent<string>) => {
       try {
         const body = JSON.parse(message.data) as StatusEvent;
-        if (body.counts) setCounts(body.counts);
+        if (body.counts) {
+          setCounts(body.counts);
+          setLive(true);
+        }
       } catch {
         // A frame we cannot parse is not a reason to tear down the stream or
         // to blank the page: keep the last good numbers.
@@ -86,7 +83,6 @@ export function StatusStreamProvider({
       source = new EventSource("/api/events/applications");
       source.addEventListener("ready", handle as EventListener);
       source.addEventListener("status", handle as EventListener);
-      source.onopen = () => setLive(true);
       source.onerror = () => {
         setLive(false);
         source?.close();
@@ -115,7 +111,8 @@ export function StatusStreamProvider({
  * that does not stream without becoming a crash.
  */
 export function useStatusCounts(fallback: StatusCounts): StreamState {
-  return useContext(StatusStreamContext) ?? { counts: fallback, live: false };
+  const stream = useContext(StatusStreamContext);
+  return stream?.live ? stream : { counts: fallback, live: false };
 }
 
 /**
