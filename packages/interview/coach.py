@@ -42,6 +42,7 @@ from packages.llm.kaggle import (
     DETAILS,
     MODEL_LABELS,
     QWEN4_MODEL,
+    HelperOutdated,
     KaggleProvider,
     connection_path,
     read_connection,
@@ -49,6 +50,7 @@ from packages.llm.kaggle import (
 from packages.llm.privacy import protect_provider
 from packages.llm.prompts import INTERVIEW_COACH_SYSTEM
 from packages.llm.provider import (
+    AnswerCutOff,
     LLMError,
     LLMProvider,
     ModelMissing,
@@ -509,6 +511,13 @@ def _kaggle_notice(exc: Exception) -> str:
         return "The Kaggle model's usage limit has been reached. Showing offline metrics only."
     if isinstance(exc, AuditUnavailable):
         return "The Kaggle model is unavailable: its audit record could not be written."
+    if isinstance(exc, HelperOutdated):
+        return (
+            "The helper in your Kaggle notebook is out of date. On the chat page, choose Qwen4 "
+            "and press Load Kaggle model, then retry. Showing offline metrics only."
+        )
+    if isinstance(exc, AnswerCutOff):
+        return "The Kaggle model's report was cut off at its limit. Showing offline metrics only."
     if isinstance(exc, ModelUnreachable | ModelMissing | ModelTimedOut):
         return "The Kaggle model is unavailable right now. Showing offline metrics only."
     return "The Kaggle model could not complete the report. Showing offline metrics only."

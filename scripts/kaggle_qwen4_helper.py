@@ -36,7 +36,10 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
-HELPER_REVISION = 1
+HELPER_REVISION = 2
+#: The longest answer one request may ask for. Must equal
+#: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
+MAX_ANSWER_TOKENS = 4096
 MAX_REQUESTS = 32
 RESULT_TTL = 60.0
 REQUEST_TTL = 300.0
@@ -212,7 +215,7 @@ class Agents:
             payload["model"] != MODEL
             or role not in {"assistant", "resume"}
             or type(budget) is not int
-            or not 1 <= budget <= 1024
+            or not 1 <= budget <= MAX_ANSWER_TOKENS
             or type(temperature) not in (int, float)
             or not 0 <= temperature <= 2
             or not isinstance(payload["system"], str)

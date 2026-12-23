@@ -64,6 +64,14 @@ class PromptTooLong(LLMError):
     """
 
 
+class AnswerCutOff(LLMError):
+    """The answer reached its token limit before it was finished.
+
+    The model is up and read the prompt, so neither starting it nor sending
+    less is the remedy.
+    """
+
+
 class ModelUnreachable(LLMError):
     """Nothing took the connection at the provider's address.
 
