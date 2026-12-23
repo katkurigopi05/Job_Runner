@@ -23,6 +23,7 @@ from packages.core.config import get_settings
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
+from packages.matching.skill_vocab import find_skills
 from packages.tailor import facts, figures, placeholders
 from packages.tailor.guard import (
     _COMMON_WORDS,
@@ -33,7 +34,13 @@ from packages.tailor.guard import (
     normalize,
     slash_members,
 )
-from packages.tailor.keywords import TermReport, analyze, borrowed_terms, scoped_terms
+from packages.tailor.keywords import (
+    TermReport,
+    analyze,
+    borrowed_terms,
+    scoped_terms,
+    split_terms,
+)
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.technologies import dropped as dropped_technologies
 
@@ -311,6 +318,70 @@ def _invention_reasons(
         )
         yield f"combines {joined} — each appears in the source, never together"
 
+    # Last, so what was refused before keeps its reason. The entity check reads
+    # a lowercase "kafka" as an ordinary word, and only a posting that names it
+    # put it on `forbidden`.
+    named = " ".join([*borrowed, *(v.entity.text for v in report.violations)]).lower()
+    unbacked = [
+        term
+        for term in _unbacked_skills(original, candidate, corpus, section=section)
+        if not any(word in named for word in term.lower().split() if len(word) > 2)
+    ]
+    if unbacked:
+        yield "names " + ", ".join(repr(term) for term in unbacked) + "; this entry does not"
+
+
+#: Tools the vocabulary matches only with a capital, and that no bullet uses as
+#: a lowercase word. "go", "react", "excel" and "spark" are words, so they are
+#: left to the posting's own off-limits list.
+LOWERCASE_NAMES = frozenset(
+    [
+        "airflow",
+        "android",
+        "angular",
+        "azure",
+        "datadog",
+        "flask",
+        "git",
+        "ios",
+        "looker",
+        "scala",
+        "snowflake",
+        "vue",
+    ]
+)
+
+
+def _unbacked_skills(
+    original: str, candidate: str, corpus: SourceCorpus, *, section: str | None
+) -> tuple[str, ...]:
+    """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
+    had = {skill.key for skill in find_skills(original)}
+    scope = corpus.locate(original, section=section)
+    evidence = scope.evidence_text if scope and scope.usable_evidence else ""
+    entry = "\n".join((original, scope.text if scope else "", evidence))
+
+    def backed(name: str) -> bool:
+        if not scoped_terms(split_terms([name], corpus), corpus, scope).missing:
+            return True
+        # "CI and CD" backs "CI/CD", and "shell scripts" backs "shell scripting".
+        words = candidate.replace("/", " ")
+        return not any(borrowed_terms(entry, words, (part,)) for part in name.split("/"))
+
+    # The label as well as the spelling: "continuous integration" is backed by
+    # a line that says "cicd", which only the label's own spellings know.
+    found = [
+        (match.group(0), skill.label)
+        for skill in find_skills(candidate)
+        if skill.key not in had and (match := skill.pattern.search(candidate))
+    ]
+    lowercase = [(w, w) for w in re.findall(r"[a-z]+", candidate) if w in LOWERCASE_NAMES]
+    return tuple(
+        dict.fromkeys(
+            name for name, label in (*found, *lowercase) if not backed(name) and not backed(label)
+        )
+    )
+
 
 def vet(
     original: str,
@@ -420,6 +491,14 @@ def vet(
     if loss is not None:
         report.dropped_figures = loss.dropped
         return False, loss.reason, report
+
+    swapped = figures.moved(original, candidate)
+    if swapped is not None:
+        return (
+            False,
+            f"swaps {swapped[0]!r} and {swapped[1]!r} between the things the bullet counts",
+            report,
+        )
 
     stronger = claim_strength_refusal(original, candidate)
     if stronger is not None:

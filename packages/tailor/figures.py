@@ -52,8 +52,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from itertools import combinations, pairwise
 
-from packages.tailor.guard import _NUMBER_WORDS, _YEAR_RE
+from packages.tailor.guard import _NUMBER_WORDS, _YEAR_RE, stem
 
 _MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
@@ -128,6 +129,14 @@ _COUNT_WINDOW = 24
 _COUNT_AFTER = re.compile(r"\s?\+|(?:\s+[\w-]+){0,2}\s+per\b|\s?/\s?[A-Za-z]", re.IGNORECASE)
 
 _WORD = re.compile(r"[A-Za-z]+")
+#: Where one count ends and the next begins. A comma inside `1,000` is neither.
+_CLAUSE = re.compile(r",(?!\d)|;|&|\b(?:and|while|plus|then)\b", re.IGNORECASE)
+#: Words that join a figure to a thing and are not the thing.
+_LINKING_TEXT = """
+a an the of in on for to from by with at as over under about per into across
+than up down more less and while plus then
+"""
+_LINKING = frozenset(_LINKING_TEXT.split())
 
 
 @dataclass(frozen=True)
@@ -195,6 +204,11 @@ def _is_a_year(text: str, start: int, end: int, digits: str) -> bool:
 
 def read(text: str) -> list[Figure]:
     """The figures `text` states, in order."""
+    return [figure for figure, _, _ in _placed(text)]
+
+
+def _placed(text: str) -> list[tuple[Figure, int, int]]:
+    """The figures `text` states, each with where it starts and ends."""
     masked = _masked(text)
     #: Each figure with where it stands and the power of ten it was scaled by.
     found: list[tuple[Figure, int, int, int]] = []
@@ -234,8 +248,8 @@ def read(text: str) -> list[Figure]:
 
     # `5-10%` and `10-15 million`: the sign or magnitude is written once, on
     # the far end, and belongs to both.
-    figures: list[Figure] = []
-    for index, (figure, _, end, exponent) in enumerate(found):
+    figures: list[tuple[Figure, int, int]] = []
+    for index, (figure, begin, end, exponent) in enumerate(found):
         if index + 1 < len(found) and not figure.percent and not exponent:
             following, start, _, shared = found[index + 1]
             if (following.percent or shared) and _RANGE_JOIN.fullmatch(masked, end, start):
@@ -244,7 +258,7 @@ def read(text: str) -> list[Figure]:
                     value=figure.value.scaleb(shared).normalize(),
                     percent=following.percent,
                 )
-        figures.append(figure)
+        figures.append((figure, begin, end))
     return figures
 
 
@@ -286,4 +300,57 @@ def dropped(original: str, candidate: str) -> tuple[str, ...]:
     return loss.dropped if loss is not None else ()
 
 
-__all__ = ["Figure", "Loss", "dropped", "lost", "read", "stated"]
+def _counted(text: str) -> dict[tuple[Decimal, bool], tuple[Figure, frozenset[str]]]:
+    """Each figure stated once, with the words nearest it: what it is a figure of.
+
+    A word belongs to one figure of its own clause, the nearest, and to the
+    one before it when two are as near ("3 models on 12 datasets").
+    """
+    counted: dict[tuple[Decimal, bool], tuple[Figure, frozenset[str]]] = {}
+    repeated: set[tuple[Decimal, bool]] = set()
+    placed = _placed(text)
+    breaks = [0, *(match.end() for match in _CLAUSE.finditer(text)), len(text) + 1]
+    for start, stop in pairwise(breaks):
+        here = [item for item in placed if start <= item[1] < stop]
+        owned: dict[int, set[str]] = {index: set() for index in range(len(here))}
+        for word in _WORD.finditer(text, start, min(stop, len(text))):
+            inside = any(begin <= word.start() < end for _, begin, end in here)
+            if not here or inside or word.group(0).lower() in _LINKING:
+                continue
+            nearest = min(
+                range(len(here)),
+                key=lambda index: _words_between(text, word.span(), here[index][1:]),
+            )
+            owned[nearest].add(stem(word.group(0).lower()))
+        for index, (figure, _, _) in enumerate(here):
+            if figure.key in counted:
+                repeated.add(figure.key)
+            counted[figure.key] = (figure, frozenset(owned[index]))
+    return {key: item for key, item in counted.items() if key not in repeated}
+
+
+def _words_between(text: str, word: tuple[int, int], figure: tuple[int, int]) -> float:
+    """How many words apart they stand. A word after a figure is a little nearer to it."""
+    if word[0] >= figure[1]:
+        return len(text[figure[1] : word[0]].split())
+    return len(text[word[1] : figure[0]].split()) + 0.5
+
+
+def moved(original: str, candidate: str) -> tuple[str, str] | None:
+    """Two figures `candidate` swapped between the things `original` counted, if any.
+
+    "4 dashboards and 8 pipelines" rewritten as "8 dashboards and 4 pipelines"
+    keeps both figures and makes two false claims (2026-12-22). Two figures
+    are swapped when each sits with more of the other's words than its own.
+    """
+    ours, theirs = _counted(original), _counted(candidate)
+    for one, other in combinations([key for key in ours if key in theirs], 2):
+        (first, mine), (second, yours) = ours[one], ours[other]
+        kept = len(mine & theirs[one][1]) + len(yours & theirs[other][1])
+        crossed = len(mine & theirs[other][1]) + len(yours & theirs[one][1])
+        if crossed > kept:
+            return first.text, second.text
+    return None
+
+
+__all__ = ["Figure", "Loss", "dropped", "lost", "moved", "read", "stated"]
