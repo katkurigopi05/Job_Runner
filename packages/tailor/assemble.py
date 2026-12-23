@@ -462,7 +462,7 @@ def _render_entries(
     tailored on another. `_reads_as_supporting` only changes how a name is
     set, never whether a line is a bullet.
     """
-    from packages.tailor.bullets import LineKind, classify
+    from packages.tailor.bullets import LineKind, classify, without_mark
 
     parts: list[str] = []
     pending_bullets: list[str] = []
@@ -483,7 +483,7 @@ def _render_entries(
             continue
         kind = classify(line)
         if kind is LineKind.BULLET:
-            pending_bullets.append(line)
+            pending_bullets.append(without_mark(line))
             continue
         flush()
 
@@ -526,11 +526,6 @@ def _with_date(entry_html: str, date: str) -> str:
     )
 
 
-#: Leading glyphs a source puts on a list item. Stripped where every line of a
-#: section becomes a bullet, so a line that had one does not print two.
-_ITEM_GLYPHS = "-•*‣◦–— "
-
-
 def _render_body(
     name: str,
     lines: list[str],
@@ -551,7 +546,9 @@ def _render_body(
         # `_ENTRY_SECTIONS`). With no date anywhere, each line is a whole
         # certificate, and the entry reading set some in bold as names and
         # others as bullets, depending on how each one happened to open.
-        return _render_lines([line.lstrip(_ITEM_GLYPHS) for line in lines if line.strip()])
+        from packages.tailor.bullets import without_mark
+
+        return _render_lines([without_mark(line) for line in lines if line.strip()])
     if name in _ENTRY_SECTIONS:
         return _render_entries(
             lines, listed=listed, split_location=name == "education", emphasis=emphasis
