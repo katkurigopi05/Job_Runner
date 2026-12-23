@@ -148,7 +148,8 @@ async def test_a_company_check_leaves_a_busy_ashby_line_for_the_next_job(
 
     assert await _run_once()
     assert asked, "the same worker went on to the company with a free site"
-    assert all("globex.com" in url for url in asked)
+    hosts = {httpx.URL(url).host for url in asked}
+    assert hosts <= {"globex.com", "www.globex.com"}, hosts
 
 
 async def test_jobs_for_one_busy_host_each_get_their_own_turn(worker, monkeypatch) -> None:
