@@ -69,7 +69,7 @@ API_COMMANDS = {
     "propose": ["propose", POSTING_ID, "experience:1", "shorter", "--yes"],
     "review": ["review"],
 }
-COMMANDS = {"doctor", *API_COMMANDS}
+COMMANDS = {"doctor", "settings", "setup", *API_COMMANDS}
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, transport: httpx.AsyncBaseTransport) -> None:

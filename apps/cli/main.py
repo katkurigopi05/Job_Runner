@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Sequence
 
 from pydantic import ValidationError
 
-from apps.cli import crawl, machine, matches, review, tailoring
+from apps.cli import crawl, machine, matches, review, setup, tailoring
 from apps.cli.output import CommandError, ExitCode, Result
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable
 from packages.core.config import SettingsEnvFileError
@@ -74,6 +74,13 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--profile", help="a profile's label or id, when there are several")
 
     add("doctor", machine.doctor, "Check this computer's setup. Works with the API down.")
+    add("setup", setup.setup, "The first-run steps: which are done, and the next command.")
+    settings = add(
+        "settings", setup.settings, "The settings you changed, by name. Never a value.", "--check"
+    )
+    settings.add_argument(
+        "--check", action="store_true", help="look for mistakes in the env file instead"
+    )
     add("status", crawl.status, "Whether the crawler is working, and how fresh the postings are.")
 
     discover = add(
@@ -131,7 +138,12 @@ async def _outcome(args: argparse.Namespace) -> Result:
     except ValidationError as exc:
         # The names only: the error itself quotes the values, and .env holds keys.
         names = ", ".join(sorted({str(part) for bad in exc.errors() for part in bad["loc"]}))
-        raise CommandError(f"These settings are not valid: {names}. Check .env.") from None
+        raise CommandError(
+            f"These settings are not valid: {names}. `jobrunner settings --check` says what "
+            "each one allows."
+        ) from None
+    except UnicodeDecodeError:
+        raise CommandError("The settings file is not UTF-8 text, so it cannot be read.") from None
 
 
 async def run(argv: Sequence[str] | None = None) -> int:

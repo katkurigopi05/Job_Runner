@@ -4,10 +4,15 @@ Check, preview and plan from a terminal, without the dashboard. For people and
 for agents such as Codex.
 
 It asks the local API, as the MCP tools do, so `make api` has to be running.
-`doctor` is the exception: it reads this computer directly.
+`doctor`, `setup` and `settings` are the exceptions: they read this computer
+directly, and none of them prints a setting's value. [SETUP.md](SETUP.md) is the
+guide for a first run.
 
 | I want to | Command |
 |---|---|
+| see which first-run steps are done, and the next command | `jobrunner setup` |
+| find a mistake in `.env` | `jobrunner settings --check` |
+| see which settings I changed from the defaults | `jobrunner settings` |
 | check this computer's setup | `jobrunner doctor` |
 | see whether the crawler is working and how fresh postings are | `jobrunner status` |
 | see what company discovery has left to do, without starting it | `jobrunner discover --preview` |
@@ -31,10 +36,10 @@ stderr, and a command that ends in an error prints nothing on stdout.
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Failed. For `doctor`, a required check failed. For `propose`, no safe change was found, and the reason is in the output |
+| 1 | Failed. For `doctor`, a required check failed. For `settings --check`, it found a mistake. For `propose`, no safe change was found, and the reason is in the output |
 | 2 | Wrong use, including several profiles and no `--profile` |
 | 3 | The API is not running |
-| 4 | Waiting for the owner: `review` found something, or `propose` needs `--yes` |
+| 4 | Waiting for the owner: `review` found something, `setup` has a step left, or `propose` needs `--yes` |
 
 ## What it will not do
 
