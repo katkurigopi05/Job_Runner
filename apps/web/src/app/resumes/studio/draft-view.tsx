@@ -193,9 +193,11 @@ export function DraftView({
               const origin: Origin = edited.has(text)
                 ? "edit"
                 : (line?.origin ?? "edit");
+              // Keyed by its text, not its place: removing a line above must not
+              // close the editor in this one. The count tells repeats apart.
               return (
                 <EditableLine
-                  key={`${section}-${index}-${text}`}
+                  key={`${text}-${lines.slice(0, index).filter((above) => above === text).length}`}
                   text={text}
                   origin={origin}
                   original={
