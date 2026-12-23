@@ -468,7 +468,7 @@ def _render_entries(
     tailored on another. `_reads_as_supporting` only changes how a name is
     set, never whether a line is a bullet.
     """
-    from packages.tailor.bullets import LineKind, classify
+    from packages.tailor.bullets import LineKind, classify, without_mark
 
     parts: list[str] = []
     pending_bullets: list[str] = []
@@ -489,7 +489,7 @@ def _render_entries(
             continue
         kind = classify(line)
         if kind is LineKind.BULLET:
-            pending_bullets.append(line)
+            pending_bullets.append(without_mark(line))
             continue
         flush()
 
