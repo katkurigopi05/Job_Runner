@@ -7,8 +7,11 @@ save that judges both again (`line_edit._judge`).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
-from packages.tailor.guard import singular
+from packages.tailor.bullets import _IRREGULAR_PAST
+from packages.tailor.figures import _CLAUSE, _LINKING
+from packages.tailor.guard import singular, stem
 
 _WORD = re.compile(r"[a-z]+(?:-[a-z]+)*")
 #: Words that widen who, where or how much. New in a line, they are a new claim.
@@ -22,12 +25,46 @@ national nationally nationwide regional industry industry-wide cross-functional
 customer client user stakeholder executive production large large-scale massive
 major critical mission-critical business-critical high-traffic high-volume scale
 end-to-end full-scale solely alone independently single-handedly entirely
-completely always
+completely always across team teams cross-team
 """
 _REACH = frozenset(_REACH_TEXT.split())
 #: Words that say the work was shared. Losing one claims all of it.
 _SHARED = re.compile(
     r"\b(?:help|assist|contribut|support|participat|collaborat|co-)\w*|\bpart of\b", re.IGNORECASE
+)
+
+#: The same, said as the action. What follows it is the shared work. "Help from
+#: the data team" and "the support team" are not the owner helping.
+_SHARED_ACTION = re.compile(
+    r"\b(?:(?:help|assist|support|contribut|participat|collaborat)(?:s|es|ed|e|ing)?"
+    r"(?!\s+(?:from|of|team|teams|staff|desk)\b)|co-\w+|part of)\b",
+    re.IGNORECASE,
+)
+#: Words of reach that say the same thing, so one may stand in for another.
+_SAME_REACH = (
+    frozenset({"multiple", "several", "various"}),
+    frozenset({"team", "crew", "squad"}),
+    frozenset({"teams", "cross-team", "crews", "squads"}),
+    frozenset({"across", "throughout"}),
+)
+#: "Across two depots" for "at two depots": the count sets the reach.
+_COUNTED_ACROSS = re.compile(
+    r"\bacross\s+(?:the\s+|all\s+)?(\d+|two|three|four|five|six|seven|eight|nine|ten)\b"
+)
+#: Words that say a thing was tried, planned or partial, with what may replace
+#: each. A list cannot see doubt said in other words ("looked into", "aimed to"),
+#: nor a kept word that now qualifies something else ("a pilot of X" and "X
+#: during a pilot"), and it refuses "planned" even where the plan was the work.
+_DOUBT = (
+    (r"whether", r"whether|if"),
+    (r"attempt(?:s|ed|ing)?", r"attempt(?:s|ed|ing)?|tried|try|trying"),
+    (r"propos(?:es?|ed|ing|als?)", r"propos(?:es?|ed|ing|als?)|suggest\w*|recommend\w*"),
+    (r"planned", r"plan(?:s|ned|ning)?"),
+    (r"prototyp(?:es?|ed|ing)", r"prototyp(?:es?|ed|ing)|proofs?[ -]of[ -]concept"),
+    (r"pilot(?:s|ed|ing)?", r"pilot(?:s|ed|ing)?|trial(?:s|led|ed)?"),
+    (r"drafts?", r"draft(?:s|ed|ing)?"),
+    (r"partly|partially", r"partly|partially|partial|parts?"),
+    (r"some", r"some|certain|a few|part of"),
 )
 
 
@@ -36,14 +73,95 @@ def enlarges(original: str, candidate: str) -> tuple[str, ...]:
 
     Word lists, not a reading of the sentence. A refusal costs one rewording.
     """
+    return (
+        *_wider(original, candidate),
+        *_unshared(original, candidate),
+        *_surer(original, candidate),
+    )
+
+
+def _wider(original: str, candidate: str) -> list[str]:
+    """Words of reach the candidate adds."""
     had = set(_WORD.findall(original.lower()))
     known = had | {singular(word) for word in had}
-    wider = [
+    for same in _SAME_REACH:
+        known |= same if known & same else frozenset()
+    counted = _COUNTED_ACROSS.search(candidate.lower())
+    if counted and re.search(rf"\b{counted.group(1)}\b", original.lower()):
+        known.add("across")
+    # "Across" last: in "across the company" the other word says what is wrong.
+    words = sorted(dict.fromkeys(_WORD.findall(candidate.lower())), key=lambda w: w == "across")
+    return [
         f"says {word!r}, which is more than your line says"
-        for word in dict.fromkeys(_WORD.findall(candidate.lower()))
+        for word in words
         if word not in had and (singular(word) in had or {word, singular(word)} & (_REACH - known))
     ]
+
+
+def _unshared(original: str, candidate: str) -> list[str]:
+    """Shared work the candidate gives to the owner alone."""
     shared = _SHARED.search(original)
-    if shared and not _SHARED.search(candidate):
-        wider.append(f"leaves out {shared.group(0)!r}, which says the work was shared")
-    return tuple(wider)
+    if shared is None:
+        return []
+    if not _SHARED.search(candidate):
+        return [f"leaves out {shared.group(0)!r}, which says the work was shared"]
+    helped, own = _split_work(original, _SHARED_ACTION)
+    still_helped, now_own = _split_work(candidate, _SHARED, whole_clause=True, helped=helped)
+    only_helped = _stems(helped) - _stems(own) - _stems(still_helped)
+    taken = next((word for word in now_own if stem(word) in only_helped), None)
+    if taken is None:
+        return []
+    return [f"says {taken!r} as your own work, where your line says it was shared"]
+
+
+def _split_work(
+    text: str,
+    marker: re.Pattern[str],
+    *,
+    whole_clause: bool = False,
+    helped: Sequence[str] = (),
+) -> tuple[list[str], list[str]]:
+    """The words of the shared work in `text`, and of the owner's own.
+
+    Shared work runs from its marker (or from the start of the marker's clause)
+    to the next clause that opens with a past-tense verb of its own: "helped
+    design and build" is one piece of work, "helped design and built" is two.
+    `helped` is the shared work already known, where "automated" may describe a thing.
+    """
+    shared: list[str] = []
+    own: list[str] = []
+    is_shared = False
+    for clause in _CLAUSE.split(text.lower()):
+        words = [word for word in _WORD.findall(clause) if word not in _LINKING]
+        found = marker.search(clause)
+        if found:
+            before = [] if whole_clause else _WORD.findall(clause[: found.start()])
+            own = [*own, *(word for word in before if word not in _LINKING)]
+            words = _WORD.findall(clause if whole_clause else clause[found.end() :])
+            shared = [*shared, *(word for word in words if word not in _LINKING)]
+            is_shared = True
+            continue
+        if is_shared and _opens_its_own_work(words, [*helped, *shared]):
+            is_shared = False
+        shared, own = ([*shared, *words], own) if is_shared else (shared, [*own, *words])
+    return shared, own
+
+
+def _opens_its_own_work(words: list[str], shared: list[str]) -> bool:
+    """Whether a clause after shared work starts with a verb the shared work did not use."""
+    opening = next((word for word in words if not word.endswith("ly") and word != "later"), "")
+    return opening not in shared and (opening.endswith("ed") or opening in _IRREGULAR_PAST)
+
+
+def _stems(words: list[str]) -> frozenset[str]:
+    return frozenset(stem(word) for word in words)
+
+
+def _surer(original: str, candidate: str) -> list[str]:
+    """Words of doubt or testing the candidate drops."""
+    return [
+        f"leaves out {found.group(0)!r}, which says how far the work went"
+        for said, kept in _DOUBT
+        if (found := re.search(rf"\b(?:{said})\b", original, re.IGNORECASE))
+        and not re.search(rf"\b(?:{kept})\b", candidate, re.IGNORECASE)
+    ]

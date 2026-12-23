@@ -51,6 +51,7 @@ from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
 from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
 from packages.tailor.parse import Contact, ParsedResume
+from packages.tailor.placement import misplaced
 from packages.tailor.plan_contract import LineProposal
 from packages.tailor.project_rewrite import validate_description, with_description
 from packages.tailor.project_selection import saved_declarations
@@ -88,6 +89,20 @@ def _line_provider(choice: str) -> Callable[[], LLMProvider]:
     if _uses_kaggle(choice):
         return partial(llm_router.build_provider, "kaggle")
     return llm_router.tailor_resume
+
+
+def _quoted(lines: list[str]) -> str:
+    """The first few of `lines`, shortened, and how many more there are."""
+    quoted = "; ".join(f"“{line[:120]}”" for line in lines[:QUOTED_REFUSALS])
+    more = len(lines) - QUOTED_REFUSALS
+    return f"{quoted} and {more} more" if more > 0 else quoted
+
+
+def _moved_message(moved: list[str]) -> str:
+    return (
+        f"{len(moved)} changed line(s) are under a different employer or project, or appear "
+        f"more than once: {_quoted(moved)}. Keep each one once, under the entry it came from."
+    )
 
 
 @router.post("/synthesize", response_model=StudioPreview)
@@ -351,15 +366,20 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
             posting=body.job_description or "",
         )
     if refused:
-        quoted = "; ".join(f"“{line[:120]}”" for line in refused[:QUOTED_REFUSALS])
-        more = (
-            f" and {len(refused) - QUOTED_REFUSALS} more" if len(refused) > QUOTED_REFUSALS else ""
-        )
         raise ApiError(
             ErrorCode.INVALID_REQUEST,
-            f"{len(refused)} line(s) are not in your sources: {quoted}{more}. "
+            f"{len(refused)} line(s) are not in your sources: {_quoted(refused)}. "
             "Type them yourself on the studio screen, or remove them.",
         )
+    moved = misplaced(
+        source.resume,
+        sections,
+        line_edits=[(e.line_id, e.original, e.tailored) for e in body.line_edits],
+        rewrites=[(r.original, r.tailored) for r in body.rewrites],
+        owner_edits=body.owner_edits,
+    )
+    if moved:
+        raise ApiError(ErrorCode.INVALID_REQUEST, _moved_message(moved))
 
     claims = []
     verified_findings: list[dict[str, object]] = []

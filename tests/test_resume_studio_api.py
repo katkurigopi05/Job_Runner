@@ -833,6 +833,32 @@ async def test_an_accepted_line_saves_and_an_altered_one_does_not(
     assert LINE not in parsed["sections"]["experience"]
 
 
+@pytest.mark.parametrize("live", [False, True], ids=["saved evidence", "live code"])
+async def test_a_changed_line_saves_only_once_and_under_its_own_employer(
+    client, complete_candidate, monkeypatch, live: bool
+) -> None:
+    save = await _line_draft(
+        client, complete_candidate, monkeypatch, live=live, posting=POSTINGS["no targets"]
+    )
+    before = await _resumes(client, complete_candidate["candidate_id"])
+    experience = save["sections"]["experience"]
+    others = [text for text in experience if text != BETTER]
+    other_employer = "Data Analyst, Example Works  Jan 2021 - Dec 2023"
+    elsewhere = [other_employer, BETTER, *others]
+    under_both = [other_employer, BETTER, *experience]
+    twice = [line for text in experience for line in ([text] * 2 if text == BETTER else [text])]
+    for lines in (elsewhere, under_both, twice):
+        body = {
+            **save,
+            "sections": {**save["sections"], "experience": lines},
+            "owner_edits": [other_employer],
+        }
+        refused = await client.post("/resumes/synthesize/save", json=body)
+        assert refused.status_code == 400, lines
+        assert "different employer or project" in refused.json()["error"]["message"]
+    assert await _resumes(client, complete_candidate["candidate_id"]) == before
+
+
 async def test_only_a_bullet_that_describes_work_is_named_as_one_to_change(
     client, complete_candidate
 ) -> None:
