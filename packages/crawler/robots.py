@@ -69,6 +69,26 @@ class _CachedRobots:
     missing: bool = False
 
 
+#: Sites whose rules every fetcher in this process knows. Each task builds its
+#: own fetcher, so one shared ATS host was asked for its rules once a board.
+MAX_SHARED_SITES = 1_000
+_shared: dict[str, _CachedRobots] = {}
+
+
+def _share(host: str, entry: _CachedRobots) -> None:
+    """Keep rules that were read. Ones that were not are asked for again next time."""
+    if not entry.reachable:
+        return
+    _shared.pop(host, None)
+    _shared[host] = entry
+    while len(_shared) > MAX_SHARED_SITES:
+        _shared.pop(next(iter(_shared)))
+
+
+def forget_shared() -> None:
+    _shared.clear()
+
+
 async def _read_capped(client: httpx.AsyncClient, url: str) -> tuple[httpx.Response, bytes]:
     """GET `url`, reading at most `ROBOTS_PARSE_LIMIT_BYTES` of the body.
 
@@ -160,13 +180,18 @@ class RobotsCache:
             )
         return self._client
 
+    @property
+    def _is_live(self) -> bool:
+        """Whether this reads real sites. A test's own transport shares nothing."""
+        return self.transport is None
+
     async def aclose(self) -> None:
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
         self._client = None
 
     def _fresh(self, host: str) -> _CachedRobots | None:
-        entry = self._cache.get(host)
+        entry = self._cache.get(host) or (_shared.get(host) if self._is_live else None)
         if entry is None:
             return None
         if time.monotonic() - entry.fetched_at > self.ttl_seconds:
@@ -226,7 +251,11 @@ class RobotsCache:
 
     async def check(self, url: str) -> RobotsDecision:
         """Whether `url` may be fetched, and any Crawl-delay the site asks for."""
-        entry = self._fresh(origin_key(url)) or await self._load(url)
+        entry = self._fresh(origin_key(url))
+        if entry is None:
+            entry = await self._load(url)
+            if self._is_live:
+                _share(origin_key(url), entry)
 
         if not entry.reachable:
             return RobotsDecision(
