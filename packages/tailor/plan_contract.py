@@ -34,6 +34,9 @@ class Need(_Frozen):
     status: Status
     #: Empty for a gap, and only then.
     sources: tuple[InsightSource, ...] = ()
+    #: The other choices when the posting takes any one of several ("Python or
+    #: Go"). One of them backed meets the need, and the rest are not gaps.
+    or_any: tuple[str, ...] = ()
 
 
 class PlacedLine(_Frozen):
