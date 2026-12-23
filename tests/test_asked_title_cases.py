@@ -1,7 +1,8 @@
 """Cases for `asked_title` and `has_title`, written without sight of their code.
 
-A role the role table knows is not an exact title, so those questions expect
-None. Extra words in a posting's title are allowed; a missing one is not.
+A plain role, or a skill beside one ("React developer"), is a search and not an
+exact title, so those questions expect None. Extra words in a posting's title
+are allowed; a missing one is not.
 """
 
 from __future__ import annotations

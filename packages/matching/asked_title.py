@@ -2,16 +2,32 @@
 
 import re
 
-from packages.matching.roles import exact_role
+from packages.matching.roles import exact_role, roles_in
 
 _WORD = re.compile(r"[^\W_]+[+#]*")
-_HIRING = re.compile(r" hiring (?:an? )?", re.I)
+_HIRING = re.compile(r" (?:hiring|looking for) (?:an? )?", re.I)
+_LOOKING_FOR = re.compile(r"looking for an? (.+) at ", re.I)
+_EMPLOYER_HAS = re.compile(r"does .+? have (?:any )?", re.I)
 _JOB_NOUN = re.compile(r" (?:jobs|roles|positions|openings)(?= (?:at|in) |$)", re.I)
 _REQUEST_PREFIX = re.compile(
     r"(?:(?:looking for|are there(?: any)?|any) )?(?:remote )?(?:an? )?", re.I
 )
 _ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager"}
-_FILLER = {"a", "an", "and", "at", "for", "in", "of", "or", "the", "to"}
+_FILLER = {"a", "an", "and", "at", "for", "in", "of", "or", "the", "to", "remote", "us"}
+#: What sets a posting's own title apart from a search: "Data Engineer, Billing".
+_QUALIFIED = re.compile(r"[,(|–—]| - ")
+#: Without that, these are a search. "React developer" and "entry level software
+#: engineer" are asking for more jobs than the ones worded that way.
+_BROAD = {
+    "administrator",
+    "analyst",
+    "architect",
+    "developer",
+    "engineer",
+    "intern",
+    "programmer",
+    "scientist",
+}
 _SENIORITY = {"senior", "junior", "staff", "principal", "lead"}
 _OCCUPATIONS = {
     "accountant",
@@ -85,11 +101,16 @@ def asked_title(question: str) -> str | None:
         title = text[hiring.end() :]
     else:
         noun = _JOB_NOUN.search(text)
-        if noun is None or len(text[noun.end() :].split()) > 7:
+        if noun is None:
+            named = _LOOKING_FOR.match(text)
+            if named is None:
+                return None
+            title = named[1]
+        elif len(text[noun.end() :].split()) > 7:
             return None
-        start = _REQUEST_PREFIX.match(text)
-        assert start is not None
-        title = text[start.end() : noun.start()]
+        else:
+            start = _EMPLOYER_HAS.match(text) or _REQUEST_PREFIX.match(text)
+            title = text[start.end() if start else 0 : noun.start()]
 
     title = title.strip(' "\u201c\u201d')
     words = _words(title)
@@ -97,9 +118,9 @@ def asked_title(question: str) -> str | None:
         return None
     if " to " in title.casefold() or not _OCCUPATIONS.intersection(words):
         return None
-    if exact_role(" ".join(words)) or exact_role(
-        " ".join(word for word in words if word not in _SENIORITY)
-    ):
+    if not _QUALIFIED.search(title) and (_BROAD.intersection(words) or roles_in(title)):
+        return None
+    if exact_role(" ".join(w for w in words if w not in _SENIORITY and w not in _FILLER)):
         return None
     return title
 

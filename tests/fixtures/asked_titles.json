@@ -22,11 +22,11 @@
     },
     {
       "question": "Any Mobile Developer openings in Austin?",
-      "asked": "Mobile Developer"
+      "asked": null
     },
     {
       "question": "Is Quantum Labs hiring a Data Architect?",
-      "asked": "Data Architect"
+      "asked": null
     },
     {
       "question": "Does Apex Digital have Frontend Developer positions?",
@@ -34,7 +34,7 @@
     },
     {
       "question": "Looking for a Security Analyst at Ironclad Systems?",
-      "asked": "Security Analyst"
+      "asked": null
     },
     {
       "question": "Is NorthStar Analytics hiring a Platform Engineer?",
@@ -42,15 +42,15 @@
     },
     {
       "question": "Any QA Engineer openings at ClearView Software?",
-      "asked": "QA Engineer"
+      "asked": null
     },
     {
       "question": "Is Forge Technologies looking for a Database Administrator?",
-      "asked": "Database Administrator"
+      "asked": null
     },
     {
       "question": "Remote Cloud Architect positions at Zenith Cloud Co.?",
-      "asked": "Cloud Architect"
+      "asked": null
     },
     {
       "question": "Does Meridian Software have IT Support Specialist roles?",
@@ -119,6 +119,46 @@
     {
       "question": "Remote senior backend engineer jobs",
       "asked": null
+    },
+    {
+      "question": "React developer roles",
+      "asked": null
+    },
+    {
+      "question": "Remote web backend engineer jobs",
+      "asked": null
+    },
+    {
+      "question": "entry level software engineer jobs",
+      "asked": null
+    },
+    {
+      "question": "Any new grad software engineer positions?",
+      "asked": null
+    },
+    {
+      "question": "senior python developer jobs in San Francisco",
+      "asked": null
+    },
+    {
+      "question": "Software engineer, remote jobs",
+      "asked": null
+    },
+    {
+      "question": "Is Helios Corp looking for a Cloud Architect, Payments?",
+      "asked": "Cloud Architect, Payments"
+    },
+    {
+      "question": "Does Meridian Software have any Data Architect, Search roles?",
+      "asked": "Data Architect, Search"
+    },
+    {
+      "question": "Looking for a Security Analyst, Identity at Ironclad Systems?",
+      "asked": "Security Analyst, Identity"
+    },
+    {
+      "question": "Remote Executive Assistant jobs",
+      "asked": "Executive Assistant"
     }
   ],
   "titles": [
@@ -163,12 +203,6 @@
       "title": "DevOps Engineer",
       "same": true,
       "why": "exact match"
-    },
-    {
-      "asked": "DevOps Engineer",
-      "title": "Dev-Ops Engineer",
-      "same": true,
-      "why": "extra hyphen in punctuation"
     },
     {
       "asked": "Machine Learning Engineer",

@@ -300,9 +300,11 @@ def test_asked_title_checks_earlier_postings_and_keeps_unknown_titles(
     assert [source.label for source in reply.sources if source.cited] == expected_cited
 
 
-@pytest.mark.parametrize("title", ["Senior Data Engineer, Billing Platform", None])
-def test_a_title_on_the_list_is_never_said_to_be_missing(title: str | None) -> None:
+@pytest.mark.parametrize("title", ["Senior Data Engineer, Billing Platform", ""])
+def test_a_title_on_the_list_is_never_said_to_be_missing(title: str) -> None:
     """The model choosing nothing is not evidence that no job has the title."""
+    from dataclasses import replace
+
     ready = _ready()
     passage = replace(ready.found.passages[0], title=title)
     ready = replace(

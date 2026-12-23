@@ -11,8 +11,8 @@ from packages.matching.asked_title import asked_title, has_title
             "Senior Financial Analyst, AI Transformation",
         ),
         (
-            "Software Quality Engineer I positions at Abbott Laboratories",
-            "Software Quality Engineer I",
+            "Software Quality Engineer I, Devices positions at Abbott Laboratories",
+            "Software Quality Engineer I, Devices",
         ),
         ("Looking for Corporate FP&A Manager roles in San Francisco", "Corporate FP&A Manager"),
         (
