@@ -9,7 +9,7 @@ Map is fast: the boards were read before anyone asked.
 
 **What leaves the machine** is each search's `arguments` and nothing else: the
 title words of one `CAREER_OPS_MAP_TITLES` entry, `CAREER_OPS_MAP_COUNTRY`, a
-date a week back, a page size and the server's own cursor. Never a résumé, the
+first-seen date, a page size and the server's own cursor. Never a résumé, the
 profile or an application. `request_body` is the one place a request is built
 and refuses any other key, every request is logged as sent
 (`career_ops_map_request`), and the run's `SourceResult.sent` says it in words.
@@ -28,14 +28,18 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
 import structlog
+from sqlalchemy import select, tuple_
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import Settings
+from packages.core.models import CareerOpsMapSearchState
 from packages.crawler.aggregators import (
     DEFAULT_LIMIT,
     AggregatorPosting,
@@ -58,6 +62,7 @@ MAX_PAGES_PER_SEARCH = 4
 MAX_REQUESTS = 24
 #: How far back a run asks for postings first seen: career-ops' first window.
 FIRST_SEEN_WINDOW = timedelta(days=7)
+FIRST_SEEN_OVERLAP = timedelta(days=1)
 #: Words per title, and characters per query, the server takes.
 MAX_QUERY_WORDS = 10
 MAX_QUERY_CHARS = 200
@@ -73,6 +78,24 @@ _AND = re.compile(r"\s+\+\s+")
 
 class MapStop(Exception):
     """The server refused the search, is busy, or asked not to be called again."""
+
+
+class MapCursorRefused(MapStop):
+    """The server rejected the cursor itself."""
+
+
+_CURSOR_REFUSAL = re.compile(
+    r"\b(?:invalid|bad|expired|malformed|unknown|rejected)\s+(?:pagination\s+)?cursor\b"
+    r"|\bcursor (?:is )?(?:invalid|expired|malformed|unknown|rejected|not valid)\b"
+    r"|\bcursor (?:does not match|mismatch)\b",
+    re.IGNORECASE,
+)
+
+
+def _refusal(value: object) -> MapStop:
+    reason = _said(value)
+    error = MapCursorRefused if _CURSOR_REFUSAL.search(reason) else MapStop
+    return error(f"refused: {reason}")
 
 
 @dataclass(frozen=True)
@@ -147,13 +170,13 @@ def parse_page(body: str) -> MapPage:
     if not isinstance(payload, dict):
         raise ValueError("not a JSON-RPC object")
     if isinstance(payload.get("error"), dict):
-        raise MapStop(f"refused: {_said(payload['error'].get('message'))}")
+        raise _refusal(payload["error"].get("message"))
     result = payload.get("result")
     if not isinstance(result, dict):
         raise ValueError("no result")
     content = _content(result)
     if result.get("isError") is True:
-        raise MapStop(f"refused: {_said(content.get('error'))}")
+        raise _refusal(content.get("error"))
     if content.get("paused") is True:
         raise MapStop("paused for now")
     cards = content.get("results")
@@ -242,52 +265,94 @@ class CareerOpsMapSource:
     country: str = "US"
     name: str = SOURCE_NAME
 
-    def searches(self, now: datetime) -> list[dict[str, object]]:
-        """One search per distinct title query, in the owner's order."""
-        since = (now - FIRST_SEEN_WINDOW).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        queries = dict.fromkeys(q for q in map(title_query, self.titles) if q is not None)
-        return [
-            {
-                "query": query,
-                "candidate_country": self.country,
-                "first_seen_since": since,
-                "limit": PAGE_SIZE,
-            }
-            for query in queries
-        ]
+    states: dict[tuple[str, str], CareerOpsMapSearchState] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+
+    def _queries(self) -> dict[str, None]:
+        return dict.fromkeys(q for q in map(title_query, self.titles) if q is not None)
+
+    async def with_saved_searches(self, session: AsyncSession) -> CareerOpsMapSource:
+        """Lock this source's progress until discovery commits the cards and cursors."""
+        keys = sorted((query, self.country) for query in self._queries())
+        if not keys:
+            return self
+        table_key = tuple_(CareerOpsMapSearchState.query, CareerOpsMapSearchState.country)
+        await session.execute(
+            insert(CareerOpsMapSearchState)
+            .values([{"query": query, "country": country} for query, country in keys])
+            .on_conflict_do_nothing(index_elements=["query", "country"])
+        )
+        rows = await session.scalars(
+            select(CareerOpsMapSearchState)
+            .where(table_key.in_(keys))
+            .order_by(CareerOpsMapSearchState.query, CareerOpsMapSearchState.country)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return replace(self, states={(row.query, row.country): row for row in rows})
 
     async def fetch(
         self, fetcher: PoliteFetcher, *, limit: int = DEFAULT_LIMIT, now: datetime | None = None
     ) -> SourceResult:
-        """Every search, page by page, until the caps. Never raises."""
-        searches = self.searches(now or datetime.now(UTC))
+        """Read each search for up to four pages, giving the longest waiting first turn."""
+        started_at = (now or datetime.now(UTC)).astimezone(UTC)
+        floor = started_at - FIRST_SEEN_WINDOW
+        searches = []
+        for query in self._queries():
+            key = (query, self.country)
+            if key not in self.states:
+                self.states[key] = CareerOpsMapSearchState(query=query, country=self.country)
+            searches.append(self.states[key])
+        searches.sort(key=lambda state: state.last_attempt_at or datetime.min.replace(tzinfo=UTC))
+
         found: dict[str, AggregatorPosting] = {}
         sent, failure = 0, None
-        for arguments in searches:
+        sent_dates: set[str] = set()
+        for state in searches:
             budget = MAX_REQUESTS - sent
             if budget <= 0 or len(found) >= limit:
                 break
-            postings, used, failure = await _read_search(fetcher, arguments, budget)
+            since = state.first_seen_since or floor
+            if state.first_seen_since is None and state.last_full_read_started_at is not None:
+                since = max(floor, state.last_full_read_started_at - FIRST_SEEN_OVERLAP)
+            since_filter = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+            arguments = {
+                "query": state.query,
+                "candidate_country": state.country,
+                "first_seen_since": since_filter,
+                "limit": PAGE_SIZE,
+            }
+            state.last_attempt_at = started_at
+            used, failure = await _read_search(
+                fetcher, arguments, budget, state, found, limit, since, started_at
+            )
             sent += used
-            found.update((p.posting.external_id, p) for p in postings)
+            if used:
+                sent_dates.add(since_filter)
             if failure is not None:
                 break
-        receipt = _receipt(searches, sent, self.country)
+        receipt = _receipt(len(searches), sent, self.country, sent_dates)
         log.info("career_ops_map_done", requests=sent, postings=len(found), failure=failure)
         if failure is None and not found:
             failure = "parsed cleanly but returned no postings"
-        return SourceResult(
-            self.name, postings=list(found.values())[:limit], failure=failure, sent=receipt
-        )
+        return SourceResult(self.name, postings=list(found.values()), failure=failure, sent=receipt)
 
 
 async def _read_search(
-    fetcher: PoliteFetcher, arguments: Mapping[str, object], budget: int
-) -> tuple[list[AggregatorPosting], int, str | None]:
-    """One search's pages: the postings, the requests sent, and why it stopped early."""
-    found: list[AggregatorPosting] = []
-    cursor: str | None = None
-    for used in range(min(budget, MAX_PAGES_PER_SEARCH)):
+    fetcher: PoliteFetcher,
+    arguments: Mapping[str, object],
+    budget: int,
+    state: CareerOpsMapSearchState,
+    found: dict[str, AggregatorPosting],
+    limit: int,
+    since: datetime,
+    started_at: datetime,
+) -> tuple[int, str | None]:
+    """Advance only after a readable page whose cards are included in the run."""
+    page_cap = min(budget, MAX_PAGES_PER_SEARCH)
+    for used in range(page_cap):
+        cursor = state.next_cursor
         page_arguments = {**arguments, **({"cursor": cursor} if cursor else {})}
         log.info("career_ops_map_request", **page_arguments)
         try:
@@ -295,30 +360,57 @@ async def _read_search(
                 MAP_ENDPOINT, method="POST", json=request_body(page_arguments, used + 1)
             )
         except Blocked as exc:
-            return found, used, f"blocked: {exc}"
+            return used, f"blocked: {exc}"
         except Exception as exc:  # noqa: BLE001 - one bad source must not end the run
-            return found, used + 1, f"fetch failed: {type(exc).__name__}"
-        if not response.ok:
+            return used + 1, f"fetch failed: {type(exc).__name__}"
+        if not response.ok and response.status not in {400, 410, 422}:
             detail = "rate limited" if response.status == 429 else "http error"
-            return found, used + 1, f"{detail}: HTTP {response.status}"
+            return used + 1, f"{detail}: HTTP {response.status}"
         try:
             page = parse_page(response.text)
+        except MapCursorRefused as exc:
+            if cursor is not None:
+                state.clear_progress()
+            return used + 1, str(exc)
         except MapStop as exc:
-            return found, used + 1, str(exc)
+            return used + 1, str(exc)
         except (ValueError, TypeError, KeyError) as exc:
-            return found, used + 1, f"unreadable payload: {type(exc).__name__}"
-        found.extend(page.postings)
+            if response.ok:
+                return used + 1, f"unreadable payload: {type(exc).__name__}"
+            return used + 1, f"http error: HTTP {response.status}"
+        if not response.ok:
+            return used + 1, f"http error: HTTP {response.status}"
+
+        state.first_seen_since = since
+        state.read_started_at = state.read_started_at or started_at
+        already_returned = set(state.page_seen_ids or [])
+        seen = already_returned.copy()
+        for item in page.postings:
+            external_id = item.posting.external_id
+            if external_id in already_returned:
+                continue
+            if external_id not in found and len(found) >= limit:
+                state.page_seen_ids = sorted(seen)
+                return used + 1, None
+            found[external_id] = item
+            seen.add(external_id)
+
+        state.page_seen_ids = []
+        state.next_cursor = page.next_cursor
         if page.next_cursor is None:
-            return found, used + 1, None
-        cursor = page.next_cursor
-    return found, min(budget, MAX_PAGES_PER_SEARCH), None
+            state.last_full_read_started_at = state.read_started_at
+            state.clear_progress()
+            return used + 1, None
+        if len(found) >= limit:
+            return used + 1, None
+    return page_cap, None
 
 
-def _receipt(searches: list[dict[str, object]], sent: int, country: str) -> str:
-    since = searches[0]["first_seen_since"] if searches else ""
+def _receipt(searches: int, sent: int, country: str, dates: set[str]) -> str:
+    date_filter = f" and first seen since {', '.join(sorted(dates))}" if dates else ""
     return (
-        f"Sent to the career-ops Map: {sent} requests over {len(searches)} searches by job "
-        f"title, each with country {country} and first seen since {since}. "
+        f"Sent to the career-ops Map: {sent} requests over {searches} searches by job "
+        f"title, each with country {country}{date_filter}. "
         "No résumé, profile or application was sent."
     )
 

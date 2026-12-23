@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.config import Settings, get_settings
 from packages.core.models import Company, Posting
 from packages.crawler.aggregators import SOURCES, Source, SourceResult, fetch_all
-from packages.crawler.career_ops_map import configured_source
+from packages.crawler.career_ops_map import CareerOpsMapSource, configured_source
 from packages.crawler.crawl import _store
 from packages.crawler.extract import CompanySeed, load_seed
 from packages.crawler.fetch import PoliteFetcher
@@ -123,7 +123,12 @@ async def ingest(
 ) -> DiscoveryReport:
     """Fetch every aggregator, store what is new, resolve where it applies."""
     chosen = default_sources() if sources is None else sources
-    report = DiscoveryReport(sources=await fetch_all(fetcher, chosen, limit=limit))
+    prepared: list[Source] = []
+    for source in chosen:
+        if isinstance(source, CareerOpsMapSource):
+            source = await source.with_saved_searches(session)
+        prepared.append(source)
+    report = DiscoveryReport(sources=await fetch_all(fetcher, tuple(prepared), limit=limit))
 
     for source_result in report.sources:
         for item in source_result.postings:

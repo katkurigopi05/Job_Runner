@@ -665,6 +665,29 @@ class CrawlRun(Base):
     )
 
 
+class CareerOpsMapSearchState(Base):
+    """Pagination and scheduling for one exact Map query and country."""
+
+    __tablename__ = "career_ops_map_search_states"
+
+    query: Mapped[str] = mapped_column(Text, primary_key=True)
+    country: Mapped[str] = mapped_column(Text, primary_key=True)
+    next_cursor: Mapped[str | None] = mapped_column(Text)
+    first_seen_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_full_read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    page_seen_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+
+    def clear_progress(self) -> None:
+        self.next_cursor = None
+        self.first_seen_since = None
+        self.read_started_at = None
+        self.page_seen_ids = []
+
+
 class CompanyCrawlState(Base):
     """Scheduling and health for one company's board, kept off the registry row.
 
