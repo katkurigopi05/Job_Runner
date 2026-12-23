@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import uuid
 
+import pytest
+
 from packages.core.models import Project
 from packages.tailor import ats, recruiter
 from packages.tailor.document_plan import MAX_LEAD_LINES, build_plan
@@ -262,6 +264,13 @@ def test_a_pasted_postings_first_line_is_its_title_only_when_it_is_short() -> No
 
     assert titled(None, f"\nData Engineer\n\n{POSTING}").role == "data engineer"
     assert titled(None, f"{long}\n{POSTING}").role is None
+
+
+@pytest.mark.parametrize(
+    "line", ["Our data engineer left", "Data Engineer Weekly is hiring a cook"]
+)
+def test_a_short_sentence_is_not_a_title(line: str) -> None:
+    assert titled(None, f"{line}\n\n{POSTING}").role is None
 
 
 def test_the_project_that_backs_more_of_the_required_needs_comes_first() -> None:

@@ -46,6 +46,8 @@ MAX_LEAD_LINES = 5
 _MAX_EXCERPT = 200
 #: A longer first line is a sentence about the company, not a title.
 _MAX_TITLE_WORDS = 10
+#: "of", "and", "for": left in small letters in a title.
+_SMALL_WORD = 3
 _NO_ITEMS = SourceCorpus.from_texts()
 _OR = re.compile(r"\bor\b|/", re.IGNORECASE)
 _AND = re.compile(r"\band\b(?!\s*/\s*or\b)|&", re.IGNORECASE)
@@ -131,8 +133,15 @@ def build_plan(
 def _role(title: str | None, job_description: str) -> str | None:
     if title is None:
         first = next((line for line in job_description.splitlines() if line.strip()), "")
-        title = first if len(first.split()) <= _MAX_TITLE_WORDS else ""
+        title = first if _reads_as_a_title(first) else ""
     return roles.kind_of(title)
+
+
+def _reads_as_a_title(line: str) -> bool:
+    """Short, with its words in capitals: "Our data engineer left" is a sentence."""
+    words = line.split()
+    long = [word for word in words if len(word) > _SMALL_WORD and word[0].isalpha()]
+    return len(words) <= _MAX_TITLE_WORDS and all(word[0].isupper() for word in long)
 
 
 def _projects(
