@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, api, type MergedContributions } from "@/lib/api";
+import { CITATION_LINK } from "@/lib/external";
 import { savedAge } from "@/lib/studio-refresh";
 
 const MINUTE_MS = 60_000;
@@ -39,8 +40,7 @@ function Found({ result }: { result: MergedContributions }) {
               <div className="min-w-0 flex-1 basis-64">
                 <a
                   href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  {...CITATION_LINK}
                   className="text-sm text-ink underline-offset-4 [overflow-wrap:anywhere] hover:underline"
                 >
                   {item.title}
