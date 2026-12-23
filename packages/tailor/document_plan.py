@@ -9,6 +9,7 @@ résumé backs a term is answered by the code that already answers it:
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,8 @@ from packages.tailor.targeted import Plan, Said, Status, Term
 MAX_LEAD_LINES = 5
 _MAX_EXCERPT = 200
 _NO_ITEMS = SourceCorpus.from_texts()
+_OR = re.compile(r"\bor\b|/", re.IGNORECASE)
+_AND = re.compile(r"\band\b(?!\s*/\s*or\b)|&", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,10 @@ class _Ask:
     skill: SkillAsk
     #: One of several choices ("Python or Go"), so its absence is not a miss.
     option: bool
+    #: The clause as quoted, and where the skill stands in the posting.
+    quote: str
+    start: int
+    end: int
 
 
 def build_plan(
@@ -66,10 +73,17 @@ def build_plan(
     résumé's own order. A line serves a need by its own words only, so a
     project, a linked repository or the skills list never lends one to an
     employer's line.
+
+    **Choices.** "Python or Go" is one need. A backed choice meets it, and the
+    others are then no gap; with none backed, one gap names them all.
     """
     mentions = {mention.skill: mention for mention in extract(job_description).skills}
     asks = _in_posting_order(job_description, mentions)
-    needs = [_need(ask.skill, resume, corpus, classified, projects) for ask in asks]
+    groups = _choices(" ".join(job_description.split()), asks)
+    needs = [
+        _met([_need(ask.skill, resume, corpus, classified, projects) for ask in group])
+        for group in groups
+    ]
     top = tuple(needs[:TOP_NEEDS])
     lead = _lead_lines(resume, top)
     return DocumentPlan(
@@ -81,7 +95,9 @@ def build_plan(
         concerns=_concerns(resume, job_description),
         lead_with=lead,
         gaps=tuple(
-            _gap(ask) for ask, need in zip(asks, needs, strict=True) if need.status is Status.GAP
+            _gap(group)
+            for group, need in zip(groups, needs, strict=True)
+            if need.status is Status.GAP
         ),
         unknowns=_unknowns(resume, top, mentions.values()),
     )
@@ -91,14 +107,56 @@ def _in_posting_order(job_description: str, mentions: dict[str, SkillMention]) -
     """`posting_skills`, required first, then by where the asking clause stands."""
     text = " ".join(job_description.split())
 
-    def place(skill: SkillAsk) -> int:
-        quote = mentions[skill.key].quote.removesuffix("…")
-        start = max(text.find(quote), 0)
+    def placed(skill: SkillAsk) -> _Ask:
+        mention = mentions[skill.key]
+        start = max(text.find(mention.quote.removesuffix("…")), 0)
         found = BY_KEY[skill.key].pattern.search(text, start)
-        return found.start() if found else start
+        start, end = found.span() if found else (start, start)
+        return _Ask(skill, mention.option, mention.quote, start, end)
 
-    asked = sorted(posting_skills(job_description), key=lambda s: (not s.required, place(s)))
-    return [_Ask(skill, mentions[skill.key].option) for skill in asked]
+    asks = [placed(skill) for skill in posting_skills(job_description)]
+    return sorted(asks, key=lambda ask: (not ask.skill.required, ask.start))
+
+
+def _choices(text: str, asks: Sequence[_Ask]) -> list[tuple[_Ask, ...]]:
+    """`asks` with the choices the posting offers together in one group each."""
+    groups: list[tuple[_Ask, ...]] = []
+    for ask in asks:
+        if groups and _continues(text, groups[-1], ask):
+            groups = [*groups[:-1], (*groups[-1], ask)]
+        else:
+            groups = [*groups, (ask,)]
+    return groups
+
+
+def _continues(text: str, group: Sequence[_Ask], ask: _Ask) -> bool:
+    """Whether `ask` is one more choice of `group`, by the words between them.
+
+    An "or" joins two choices. A comma joins them only while the list has had
+    no "or" yet: in "Python or Go, AWS or GCP" the comma starts a second
+    choice. An "and" starts one too, except inside one pair of brackets, where
+    "one of (Python and Go)" still offers both.
+    """
+    last = group[-1]
+    if not (last.option and ask.option and last.quote == ask.quote):
+        return False
+    if last.skill.required != ask.skill.required:
+        return False
+    between = text[last.end : ask.start]
+    if _AND.search(between):
+        opened = text.rfind("(", 0, group[0].start)
+        bracketed = opened != -1 and ")" not in text[opened : ask.start]
+        return bracketed and not _OR.search(text[group[0].start : ask.start])
+    if _OR.search(between):
+        return True
+    return "," in between and not _OR.search(text[group[0].start : last.start])
+
+
+def _met(choices: Sequence[Need]) -> Need:
+    """One need for the choices of one ask: the first backed one, or the first."""
+    chosen = next((need for need in choices if need.status is not Status.GAP), choices[0])
+    others = tuple(need.term for need in choices if need is not chosen)
+    return chosen.model_copy(update={"or_any": others})
 
 
 def _need(
@@ -201,14 +259,15 @@ def _saying(form: str, lines: Iterable[str]) -> str | None:
 
 
 def _lead_lines(resume: ParsedResume, needs: Sequence[Need]) -> tuple[PlacedLine, ...]:
-    required = {need.term for need in needs if need.required}
-    backed = [need.term for need in needs if need.status is not Status.GAP]
+    backed = [need for need in needs if need.status is not Status.GAP]
+    required = {term for need in needs if need.required for term in (need.term, *need.or_any)}
     lines: dict[str, PlacedLine] = {}
     for section in tailorable_sections(resume):
         written = resume.section(section)
         for index in rewritable_indices(written):
             text = written[index]
-            serves = tuple(term for term in backed if _says(term, text))
+            said = (_choice_said(need, text) for need in backed)
+            serves = tuple(term for term in said if term is not None)
             if serves:
                 placed = PlacedLine(
                     line_id=f"{section}:{index}", section=section, text=text, serves=serves
@@ -225,6 +284,11 @@ def _lead_lines(resume: ParsedResume, needs: Sequence[Need]) -> tuple[PlacedLine
     return tuple(sorted(lines.values(), key=rank)[:MAX_LEAD_LINES])
 
 
+def _choice_said(need: Need, line: str) -> str | None:
+    """The choice of `need` that `line` says itself, if it says one."""
+    return next((term for term in (need.term, *need.or_any) if _says(term, line)), None)
+
+
 def _says(term: str, line: str) -> bool:
     return (
         _has(term, line) or Said(line).says(term) or practices.affirmed_in(term, line) is not None
@@ -236,12 +300,16 @@ def _concerns(resume: ParsedResume, job_description: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(f"{f.detail}: “{f.line}”" if f.line else f.detail for f in findings))
 
 
-def _gap(ask: _Ask) -> str:
-    term = ask.skill.term
-    if ask.option:
-        asks = f"names {term} as one of several choices"
+def _gap(group: Sequence[_Ask]) -> str:
+    terms = [ask.skill.term for ask in group]
+    verb = "requires" if group[0].skill.required else "prefers"
+    if len(terms) > 1:
+        named = f"{', '.join(terms[:-1])} or {terms[-1]}"
+        return f"The posting {verb} any one of {named}. Your résumé says none of them."
+    if group[0].option:
+        asks = f"names {terms[0]} as one of several choices"
     else:
-        asks = f"requires {term}" if ask.skill.required else f"prefers {term}"
+        asks = f"{verb} {terms[0]}"
     return f"The posting {asks}. Your résumé does not say it."
 
 

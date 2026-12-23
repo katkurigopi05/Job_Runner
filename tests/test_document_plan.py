@@ -148,11 +148,46 @@ def test_gaps_are_stated_and_never_offered() -> None:
         assert not {"add", "include", "consider", "mention it"} & set(gap.lower().split())
 
 
-def test_one_of_several_choices_is_not_called_required() -> None:
-    found = plan(resume(), "Requirements:\n- Experience with Python or Scala required\n")
-    assert [gap for gap in found.gaps if "Scala" in gap] == [
-        "The posting names Scala as one of several choices. Your résumé does not say it."
-    ]
+def test_one_backed_choice_meets_the_need_and_the_rest_are_not_gaps() -> None:
+    for posting in ("Experience with Python or Scala required", "Scala, Rust, or Python required"):
+        found = plan(resume(), f"Requirements:\n- {posting}\n")
+        (need,) = found.top_needs
+        assert need.term == "Python" and need.required and need.sources
+        assert "Scala" in need.or_any and "Python" not in need.or_any
+        assert found.gaps == ()
+
+
+def test_choices_nothing_backs_are_one_gap_that_names_them_all() -> None:
+    found = plan(resume(), "Requirements:\n- Scala, Rust, or Terraform required\n")
+    (need,) = found.top_needs
+    assert (need.term, need.or_any) == ("Scala", ("Rust", "Terraform"))
+    assert need.status is Status.GAP and need.sources == ()
+    assert found.gaps == (
+        "The posting requires any one of Scala, Rust or Terraform. Your résumé says none of them.",
+    )
+
+
+def test_two_choices_in_one_line_are_two_needs() -> None:
+    for joined in ("Python or Scala, and AWS or Azure", "Python or Scala, AWS or Azure"):
+        found = plan(resume(), f"Requirements:\n- {joined} required\n")
+        assert [(n.term, n.or_any) for n in found.top_needs] == [
+            ("Python", ("Scala",)),
+            ("AWS", ("Azure",)),
+        ]
+        assert len(found.gaps) == 1 and "AWS or Azure" in found.gaps[0]
+
+
+def test_a_skill_beside_a_choice_is_still_its_own_need() -> None:
+    found = plan(resume(), "Requirements:\n- Python or Scala required\n- Terraform required\n")
+    assert [need.term for need in found.top_needs] == ["Python", "Terraform"]
+    assert len(found.gaps) == 1 and "Terraform" in found.gaps[0]
+
+
+def test_a_line_leads_for_the_choice_it_says_itself() -> None:
+    line = "Built Scala jobs that settle depot invoices each night for finance."
+    parsed = resume(experience=[EMPLOYER, line], skills=["Languages: Python"])
+    found = plan(parsed, "Requirements:\n- Python or Scala required\n")
+    assert [(placed.text, placed.serves) for placed in found.lead_with] == [(line, ("Scala",))]
 
 
 def test_a_posting_with_no_named_skills_invents_no_needs() -> None:

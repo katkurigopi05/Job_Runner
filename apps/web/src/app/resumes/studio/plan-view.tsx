@@ -1,9 +1,10 @@
 import { Badge } from "@/components/ui/badge";
 import type { StudioPlan } from "@/lib/studio-api";
-import { planNotes, whereItIs } from "@/lib/studio-plan";
+import { needName, planConcerns, planNotes, whereItIs } from "@/lib/studio-plan";
 
 export function PlanView({ plan }: { plan: StudioPlan }) {
   const notes = planNotes(plan);
+  const concerns = planConcerns(plan);
   return (
     <section aria-labelledby="plan-heading" className="space-y-4">
       <h2 id="plan-heading" className="font-display text-xl">
@@ -14,7 +15,7 @@ export function PlanView({ plan }: { plan: StudioPlan }) {
           {plan.top_needs.map((need) => (
             <li key={need.term} className="border-l-2 border-rule pl-3">
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium text-ink">{need.term}</span>
+                <span className="font-medium text-ink">{needName(need)}</span>
                 <Badge variant={need.sources.length > 0 ? "go" : "stop"}>
                   {need.required ? "required" : "preferred"}
                 </Badge>
@@ -52,6 +53,18 @@ export function PlanView({ plan }: { plan: StudioPlan }) {
             <li key={note}>{note}</li>
           ))}
         </ul>
+      ) : null}
+      {concerns.length > 0 ? (
+        <div>
+          <h3 className="text-xs text-ink-soft">
+            What a recruiter may ask about
+          </h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-ink">
+            {concerns.map((concern) => (
+              <li key={concern}>{concern}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </section>
   );

@@ -179,12 +179,16 @@ export interface StudioPlanNeed {
     ref: string;
     excerpt: string;
   }[];
+  /** The other choices when the posting takes any one of several. */
+  or_any: string[];
 }
 
 /** What to put first for the posting. Read before any word was changed. */
 export interface StudioPlan {
   top_needs: StudioPlanNeed[];
   lead_with: { line_id: string; section: string; text: string; serves: string[] }[];
+  /** What a recruiter may question, most telling first. */
+  concerns: string[];
   gaps: string[];
   unknowns: string[];
 }
