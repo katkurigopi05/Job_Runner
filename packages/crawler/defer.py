@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import String, cast, func, literal, select, tuple_
+from sqlalchemy import DateTime, String, cast, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -94,12 +94,13 @@ async def defer_if_host_busy(
     if waiting < threshold:
         return
 
-    ahead = await _waiting_for(session, claimed.task.kind, host)
-    turn_s = waiting + ahead * limiter.delay_for(host)
+    frees_at = (now or datetime.now(UTC)) + timedelta(seconds=waiting)
+    run_after = await _free_turn(
+        session, claimed.task.kind, host, frees_at, timedelta(seconds=limiter.delay_for(host))
+    )
     payload["deferrals"] = deferrals + 1
     payload["waiting_for"] = host
     claimed.task.payload_json = payload
-    run_after = (now or datetime.now(UTC)) + timedelta(seconds=turn_s)
     if not await defer_task(session, claimed, run_after=run_after):
         raise ClaimOwnershipLost(str(claimed.task_id))
     log.info(
@@ -107,38 +108,49 @@ async def defer_if_host_busy(
         kind=claimed.task.kind,
         host=host,
         waiting_s=round(waiting, 1),
-        ahead=ahead,
+        turn_s=round((run_after - frees_at).total_seconds() + waiting, 1),
         deferrals=deferrals + 1,
     )
     raise TaskDeferred(f"{host} busy for {waiting:.1f}s", run_after=run_after)
 
 
-async def _waiting_for(session: AsyncSession, kind: str, host: str) -> int:
-    """How many tasks of this kind were already handed back for `host`.
+async def _free_turn(
+    session: AsyncSession, kind: str, host: str, frees_at: datetime, turn: timedelta
+) -> datetime:
+    """The first moment from `frees_at` that no other task of this kind has for `host`.
 
-    Each takes the turn after them. All handed back to the moment the host
-    frees, they came due together, met again, and after `MAX_DEFERRALS` rounds
-    every worker was asleep in the host's line anyway: 190 s of it, with 100
-    workers, on 2026-12-22.
+    All handed back to the moment the host frees, they came due together, met
+    again, and after `MAX_DEFERRALS` rounds every worker was asleep in the
+    host's line anyway: 190 s of it, with 100 workers, on 2026-12-22. Placed by
+    the line's *length*, as they were next, a task that lost its turn went to
+    the end and left a hole: nothing was due for 17 minutes that night with
+    2,800 waiting. A failed task's retry, hours off, is only a turn far away.
 
-    A count, not the latest `run_after`: a failed task keeps `waiting_for` and
-    its retry can be hours off. Of one kind, so a board read is not placed
-    behind the company checks it goes ahead of in the queue (§24). The lock is
-    held until the deferral commits, so two workers never count the same line.
+    Of one kind, so a board read is not placed behind the company checks it
+    goes ahead of in the queue (§24). The lock is held until the deferral
+    commits, so two workers never take the same turn.
     """
     await session.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"host-line:{host}", 0)))
     )
-    waiting = await session.scalar(
-        select(func.count())
-        .select_from(QueueTask)
-        .where(
-            QueueTask.kind == kind,
-            QueueTask.status == QueueTaskStatus.PENDING.value,
-            QueueTask.payload_json["waiting_for"].astext == host,
+    before = frees_at - turn
+    taken = select(QueueTask.run_after.label("at")).where(
+        QueueTask.kind == kind,
+        QueueTask.status == QueueTaskStatus.PENDING.value,
+        QueueTask.payload_json["waiting_for"].astext == host,
+        QueueTask.run_after > before,
+    )
+    # `before` stands in for a turn just taken, so `frees_at` itself can be free.
+    line = union_all(select(literal(before, DateTime(timezone=True)).label("at")), taken).subquery()
+    turns = select(
+        line.c.at, func.lead(line.c.at).over(order_by=line.c.at).label("next")
+    ).subquery()
+    last = await session.scalar(
+        select(func.min(turns.c.at)).where(
+            or_(turns.c.next.is_(None), turns.c.next - turns.c.at >= 2 * turn)
         )
     )
-    return waiting or 0
+    return (last or before) + turn
 
 
 def zone_boards_at_once() -> int:
