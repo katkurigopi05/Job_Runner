@@ -15,11 +15,16 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from apps.worker.run import CONNECTIONS_PER_CLAIMANT, pool_shortfall
 from packages.core import db as core_db
 from packages.core.config import Settings, get_settings
 
 REPO = Path(__file__).resolve().parents[1]
+
+#: The pool's own overflow (10), the API's pool (15), and the rest for scripts and psql.
+SPARE_CONNECTIONS = 40
 
 
 def test_the_engine_is_built_with_the_configured_pool(monkeypatch) -> None:
@@ -66,3 +71,18 @@ def test_make_workers_sizes_the_pool_to_the_count() -> None:
 
     assert f"DB_POOL_SIZE={20 * CONNECTIONS_PER_CLAIMANT} " in printed
     assert "--workers 20" in printed
+
+
+def test_make_workers_starts_a_hundred_the_database_can_hold() -> None:
+    """The owner's default since 2026-12-22, and room beside it for the API and scripts."""
+    printed = subprocess.run(
+        ["make", "-n", "workers"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text(encoding="utf-8"))
+    settings = dict(
+        value.split("=", 1) for value in compose["services"]["postgres"]["command"] if "=" in value
+    )
+
+    assert "--workers 100" in printed
+    assert f"DB_POOL_SIZE={100 * CONNECTIONS_PER_CLAIMANT} " in printed
+    assert int(settings["max_connections"]) >= 100 * CONNECTIONS_PER_CLAIMANT + SPARE_CONNECTIONS
