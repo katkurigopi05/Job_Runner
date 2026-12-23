@@ -75,6 +75,14 @@
     },
     "next": {
       "postcss": "8.5.26"
+    },
+    "@excalidraw/excalidraw": {
+      "katex": "^0.18.2",
+      "lodash-es": "^4.18.0",
+      "nanoid": "^3.3.18",
+      "@excalidraw/mermaid-to-excalidraw": {
+        "nanoid": "^5.1.16"
+      }
     }
   }
 }
