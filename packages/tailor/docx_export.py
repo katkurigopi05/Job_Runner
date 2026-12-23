@@ -23,7 +23,7 @@ from docx.text.paragraph import Paragraph
 
 from packages.core.models import Project
 from packages.tailor.assemble import SECTION_ORDER, SECTION_TITLES
-from packages.tailor.bullets import LineKind, classify
+from packages.tailor.bullets import LineKind, classify, without_mark
 from packages.tailor.parse import ParsedResume
 from packages.tailor.projects import ProjectEntry
 
@@ -65,7 +65,7 @@ def _heading(document: WordDocument, title: str) -> None:
 def _entry_line(document: WordDocument, line: str) -> None:
     kind = classify(line)
     if kind is LineKind.BULLET:
-        _spaced(document.add_paragraph(line, style=_LIST_STYLE), 0, 1.5)
+        _spaced(document.add_paragraph(without_mark(line), style=_LIST_STYLE), 0, 1.5)
         return
     paragraph = _spaced(document.add_paragraph(), 3 if kind is LineKind.ENTRY else 0, 1.5)
     paragraph.paragraph_format.keep_with_next = True
