@@ -542,18 +542,35 @@ def vet(
     return True, None, report
 
 
+def judge(
+    original: str,
+    candidate: str,
+    corpus: SourceCorpus,
+    *,
+    fabrication_guard: bool | None = None,
+) -> tuple[str | None, list[str]]:
+    """What `tailor_bullet` would do with `candidate`: why it is refused, or None,
+    and what a kept one is marked unverified for.
+
+    `fabrication_guard` is `vet`'s: None follows the owner's setting.
+    """
+    accepted, reason, report = vet(original, candidate, corpus, fabrication_guard=fabrication_guard)
+    if not accepted:
+        return reason or "it could not be used", []
+    scope = corpus.locate(original)
+    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
+    if wider and guard_enforced(fabrication_guard):
+        return wider[0], []
+    return None, [*report.waived, *wider]
+
+
 def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
     """Why `tailor_bullet` would not have given `candidate` for `original`, or None.
 
     For a rewrite that comes back to be saved: the two checks it passed when it
     was made, so a claim the first one cannot see is refused here as well.
     """
-    accepted, reason, _ = vet(original, candidate, corpus)
-    if not accepted:
-        return reason or "it could not be used"
-    scope = corpus.locate(original)
-    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
-    return wider[0] if wider and guard_enforced() else None
+    return judge(original, candidate, corpus)[0]
 
 
 async def tailor_bullet(

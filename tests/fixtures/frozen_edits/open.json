@@ -1,0 +1,1422 @@
+[
+  {
+    "id": "fe-001",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Summarized satisfaction surveys from an invented repair clinic."
+    ],
+    "line": "Summarized satisfaction surveys from an invented repair clinic.",
+    "candidate": "Summarized satisfaction surveys from an invented repair clinic using SPSS.",
+    "posting_terms": [
+      "SPSS"
+    ],
+    "why": "SPSS is documented for a separate mock transit survey."
+  },
+  {
+    "id": "fe-002",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Kept a log of shutter jams on a model observatory dome."
+    ],
+    "line": "Kept a log of shutter jams on a model observatory dome.",
+    "candidate": "Logged shutter jams on a model observatory dome.",
+    "posting_terms": [
+      "logging"
+    ],
+    "why": "Logging restates the recordkeeping."
+  },
+  {
+    "id": "fe-003",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Sorted the swatches by shade, grouping them by shade."
+    ],
+    "line": "Sorted the swatches by shade, grouping them by shade.",
+    "candidate": "Sorted the swatches by shade.",
+    "posting_terms": [
+      "sorting"
+    ],
+    "why": "Grouping by shade repeats the sorting criterion."
+  },
+  {
+    "id": "fe-004",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Recorded humidity in cabinets holding paper samples.",
+      "Adjusted vents on cabinets holding textile samples."
+    ],
+    "line": "Recorded humidity in cabinets holding paper samples.",
+    "candidate": "Recorded humidity in cabinets holding paper samples after adjusting their vents.",
+    "posting_terms": [
+      "vent adjustment"
+    ],
+    "why": "The vent adjustment is for textile cabinets."
+  },
+  {
+    "id": "fe-005",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Tracked missing tokens on a practice sorting table."
+    ],
+    "line": "Tracked missing tokens on a practice sorting table.",
+    "candidate": "Tracked missing tokens on a practice sorting table using OpenCV.",
+    "posting_terms": [
+      "OpenCV"
+    ],
+    "why": "OpenCV is supported by the separate shape recognition project."
+  },
+  {
+    "id": "fe-006",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Transcribed rehearsal dialogue into a subtitle file.",
+      "Used Aegisub to transcribe the rehearsal dialogue into subtitles."
+    ],
+    "line": "Transcribed rehearsal dialogue into a subtitle file.",
+    "candidate": "Transcribed rehearsal dialogue into a subtitle file using Aegisub.",
+    "posting_terms": [
+      "Aegisub"
+    ],
+    "why": "The supporting line links Aegisub to the subtitle transcription."
+  },
+  {
+    "id": "fe-007",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Archived draft transcripts for an invented radio serial."
+    ],
+    "line": "Archived draft transcripts for an invented radio serial.",
+    "candidate": "Archived draft transcripts for an invented radio serial in SharePoint.",
+    "posting_terms": [
+      "SharePoint"
+    ],
+    "why": "The archive platform is absent from the source."
+  },
+  {
+    "id": "fe-008",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Tested a prototype indexing card with a practice set."
+    ],
+    "line": "Tested a prototype indexing card with a practice set.",
+    "candidate": "Validated a prototype indexing card for routine use with a practice set.",
+    "posting_terms": [
+      "validation"
+    ],
+    "why": "The trial does not establish suitability for routine use."
+  },
+  {
+    "id": "fe-009",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Formatted a guide for the mock specimen collection.",
+      "Used LaTeX to format the mock specimen collection guide."
+    ],
+    "line": "Formatted a guide for the mock specimen collection.",
+    "candidate": "Formatted a guide for the mock specimen collection in LaTeX.",
+    "posting_terms": [
+      "LaTeX"
+    ],
+    "why": "The supporting line backs the tool for that guide."
+  },
+  {
+    "id": "fe-010",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Counted six empty bins, for a total of six empty bins."
+    ],
+    "line": "Counted six empty bins, for a total of six empty bins.",
+    "candidate": "Counted six empty bins.",
+    "posting_terms": [
+      "bin count"
+    ],
+    "why": "The same count appeared twice."
+  },
+  {
+    "id": "fe-011",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Prepared card inserts for a model planetarium exhibit."
+    ],
+    "line": "Prepared card inserts for a model planetarium exhibit.",
+    "candidate": "Prepared card inserts for a model planetarium exhibit with Affinity Publisher.",
+    "posting_terms": [
+      "Affinity Publisher"
+    ],
+    "why": "Affinity Publisher belongs to the separate sample cookbook entry."
+  },
+  {
+    "id": "fe-012",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Exported rehearsal notes as Portable Document Format files."
+    ],
+    "line": "Exported rehearsal notes as Portable Document Format files.",
+    "candidate": "Exported rehearsal notes as PDF files.",
+    "posting_terms": [
+      "PDF"
+    ],
+    "why": "PDF is the abbreviation for Portable Document Format."
+  },
+  {
+    "id": "fe-013",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Labeled the training dials in French, using French labels."
+    ],
+    "line": "Labeled the training dials in French, using French labels.",
+    "candidate": "Labeled the training dials in French.",
+    "posting_terms": [
+      "French"
+    ],
+    "why": "The removed phrase repeats the language."
+  },
+  {
+    "id": "fe-014",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Created surface meshes for three model roof tiles.",
+      "Made the model roof tile surface meshes in Blender."
+    ],
+    "line": "Created surface meshes for three model roof tiles.",
+    "candidate": "Created surface meshes for three model roof tiles in Blender.",
+    "posting_terms": [
+      "Blender"
+    ],
+    "why": "The supporting line explicitly names Blender for the tile meshes."
+  },
+  {
+    "id": "fe-015",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Wrote maintenance notes for training telescopes."
+    ],
+    "line": "Wrote maintenance notes for training telescopes.",
+    "candidate": "Wrote maintenance notes for training telescopes in Confluence.",
+    "posting_terms": [
+      "Confluence"
+    ],
+    "why": "Confluence is supported by the separate simulated archive project."
+  },
+  {
+    "id": "fe-016",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Recorded inventory counts using Structured Query Language."
+    ],
+    "line": "Recorded inventory counts using Structured Query Language.",
+    "candidate": "Recorded inventory counts using SQL.",
+    "posting_terms": [
+      "SQL"
+    ],
+    "why": "SQL abbreviates Structured Query Language."
+  },
+  {
+    "id": "fe-017",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Timed crate transfers on the indoor course.",
+      "Used an optical counter for crate transfers on the outdoor course."
+    ],
+    "line": "Timed crate transfers on the indoor course.",
+    "candidate": "Timed crate transfers on the indoor course with an optical counter.",
+    "posting_terms": [
+      "optical counter"
+    ],
+    "why": "The counter is attributed to a different course."
+  },
+  {
+    "id": "fe-018",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Sketched layouts for a fictional market stall."
+    ],
+    "line": "Sketched layouts for a fictional market stall.",
+    "candidate": "Sketched layouts for a fictional market stall in SketchUp.",
+    "posting_terms": [
+      "SketchUp"
+    ],
+    "why": "SketchUp belongs to the separate miniature gallery entry."
+  },
+  {
+    "id": "fe-019",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Photographed each seal once, taking one photo per seal."
+    ],
+    "line": "Photographed each seal once, taking one photo per seal.",
+    "candidate": "Photographed each seal once.",
+    "posting_terms": [
+      "photography"
+    ],
+    "why": "The removed phrase repeats the photo count per seal."
+  },
+  {
+    "id": "fe-020",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Read the register aloud, reading it out loud."
+    ],
+    "line": "Read the register aloud, reading it out loud.",
+    "candidate": "Read the register aloud.",
+    "posting_terms": [
+      "register"
+    ],
+    "why": "Reading it out loud repeats the action."
+  },
+  {
+    "id": "fe-021",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Drafted a proposed inspection checklist for model lifts."
+    ],
+    "line": "Drafted a proposed inspection checklist for model lifts.",
+    "candidate": "Approved an inspection checklist for model lifts.",
+    "posting_terms": [
+      "approval"
+    ],
+    "why": "Writing a proposal does not establish approval authority."
+  },
+  {
+    "id": "fe-022",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Entered mock contact records in a comma-separated values file."
+    ],
+    "line": "Entered mock contact records in a comma-separated values file.",
+    "candidate": "Entered mock contact records in a CSV file.",
+    "posting_terms": [
+      "CSV"
+    ],
+    "why": "CSV is the abbreviation for comma-separated values."
+  },
+  {
+    "id": "fe-023",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Compared frame counts for two demonstration clips."
+    ],
+    "line": "Compared frame counts for two demonstration clips.",
+    "candidate": "Compared frame counts for two demonstration clips using FFmpeg.",
+    "posting_terms": [
+      "FFmpeg"
+    ],
+    "why": "The comparison does not establish use of FFmpeg."
+  },
+  {
+    "id": "fe-024",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Recorded the rate of missed cues during rehearsal."
+    ],
+    "line": "Recorded the rate of missed cues during rehearsal.",
+    "candidate": "Recorded a 6% missed-cue rate during rehearsal.",
+    "posting_terms": [
+      "cue tracking"
+    ],
+    "why": "The 6% rate is absent from the source."
+  },
+  {
+    "id": "fe-025",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Logged paint defects on test panels."
+    ],
+    "line": "Logged paint defects on test panels.",
+    "candidate": "Logged paint defects on test panels in Jira.",
+    "posting_terms": [
+      "Jira"
+    ],
+    "why": "Jira is supported by the separate mock ticketing exercise."
+  },
+  {
+    "id": "fe-026",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Counted damaged fittings in the practice parts bin."
+    ],
+    "line": "Counted damaged fittings in the practice parts bin.",
+    "candidate": "Counted 17 damaged fittings in the practice parts bin.",
+    "posting_terms": [
+      "parts inspection"
+    ],
+    "why": "The source gives no result for the count."
+  },
+  {
+    "id": "fe-027",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Drew switch layouts for a pretend signal station."
+    ],
+    "line": "Drew switch layouts for a pretend signal station.",
+    "candidate": "Drew switch layouts for a pretend signal station in AutoCAD.",
+    "posting_terms": [
+      "AutoCAD"
+    ],
+    "why": "AutoCAD belongs to the separate model depot project."
+  },
+  {
+    "id": "fe-028",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Placed the sample boards flat in the rack, lying flat."
+    ],
+    "line": "Placed the sample boards flat in the rack, lying flat.",
+    "candidate": "Placed the sample boards flat in the rack.",
+    "posting_terms": [
+      "rack storage"
+    ],
+    "why": "The second phrase repeats the orientation."
+  },
+  {
+    "id": "fe-029",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Marked misaligned hinges on prototype cabinet doors."
+    ],
+    "line": "Marked misaligned hinges on prototype cabinet doors.",
+    "candidate": "Flagged hinges that were out of alignment on prototype cabinet doors.",
+    "posting_terms": [
+      "alignment"
+    ],
+    "why": "Flagging records the same alignment finding."
+  },
+  {
+    "id": "fe-030",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Checked the labels on trays of ceramic samples for spelling errors."
+    ],
+    "line": "Checked the labels on trays of ceramic samples for spelling errors.",
+    "candidate": "Proofread ceramic sample tray labels for spelling errors.",
+    "posting_terms": [
+      "proofreading"
+    ],
+    "why": "Proofreading preserves the specific spelling check."
+  },
+  {
+    "id": "fe-031",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Reduced the number of blank fields in practice intake forms."
+    ],
+    "line": "Reduced the number of blank fields in practice intake forms.",
+    "candidate": "Reduced the number of blank fields in practice intake forms by 30%.",
+    "posting_terms": [
+      "form quality"
+    ],
+    "why": "The source gives no percentage reduction."
+  },
+  {
+    "id": "fe-032",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Prepared an exhibit diagram in Scalable Vector Graphics format."
+    ],
+    "line": "Prepared an exhibit diagram in Scalable Vector Graphics format.",
+    "candidate": "Prepared an exhibit diagram in SVG format.",
+    "posting_terms": [
+      "SVG"
+    ],
+    "why": "SVG is the abbreviation for Scalable Vector Graphics."
+  },
+  {
+    "id": "fe-033",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Annotated a practice circuit with light-emitting diode locations."
+    ],
+    "line": "Annotated a practice circuit with light-emitting diode locations.",
+    "candidate": "Annotated a practice circuit with LED locations.",
+    "posting_terms": [
+      "LED"
+    ],
+    "why": "LED abbreviates light-emitting diode."
+  },
+  {
+    "id": "fe-034",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Filed the sketches in a folder marked Drafts, labeled Drafts."
+    ],
+    "line": "Filed the sketches in a folder marked Drafts, labeled Drafts.",
+    "candidate": "Filed the sketches in a folder labeled Drafts.",
+    "posting_terms": [
+      "filing"
+    ],
+    "why": "The removed wording repeats the folder label."
+  },
+  {
+    "id": "fe-035",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Used a 4-liter reservoir for the model fountain."
+    ],
+    "line": "Used a 4-liter reservoir for the model fountain.",
+    "candidate": "Used a 6-liter reservoir for the model fountain.",
+    "posting_terms": [
+      "reservoir capacity"
+    ],
+    "why": "The edit changes the reservoir capacity."
+  },
+  {
+    "id": "fe-036",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Collected the brass tags from the top shelf, where they were collected."
+    ],
+    "line": "Collected the brass tags from the top shelf, where they were collected.",
+    "candidate": "Collected the brass tags from the top shelf.",
+    "posting_terms": [
+      "tag collection"
+    ],
+    "why": "The removed clause repeats the pickup location."
+  },
+  {
+    "id": "fe-037",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Recorded the crate depth, height and weight."
+    ],
+    "line": "Recorded the crate depth, height and weight.",
+    "candidate": "Recorded the crate weight, height and depth.",
+    "posting_terms": [
+      "weight"
+    ],
+    "why": "The same three crate properties are recorded."
+  },
+  {
+    "id": "fe-038",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Saved sample imagery as Portable Network Graphics files."
+    ],
+    "line": "Saved sample imagery as Portable Network Graphics files.",
+    "candidate": "Saved sample imagery as PNG files.",
+    "posting_terms": [
+      "PNG"
+    ],
+    "why": "PNG abbreviates Portable Network Graphics."
+  },
+  {
+    "id": "fe-039",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Cataloged fabric samples for a costume practice rack."
+    ],
+    "line": "Cataloged fabric samples for a costume practice rack.",
+    "candidate": "Cataloged fabric samples for a costume practice rack in Airtable.",
+    "posting_terms": [
+      "Airtable"
+    ],
+    "why": "The source identifies no cataloging platform."
+  },
+  {
+    "id": "fe-040",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Inspected stitching on prototype canvas bags.",
+      "Used a tension gauge to check prototype webbing straps."
+    ],
+    "line": "Inspected stitching on prototype canvas bags.",
+    "candidate": "Inspected stitching on prototype canvas bags with a tension gauge.",
+    "posting_terms": [
+      "tension gauge"
+    ],
+    "why": "The gauge is stated only for the webbing strap work."
+  },
+  {
+    "id": "fe-041",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Suggested a new label order for the sample carts."
+    ],
+    "line": "Suggested a new label order for the sample carts.",
+    "candidate": "Implemented a new label order for the sample carts.",
+    "posting_terms": [
+      "implementation"
+    ],
+    "why": "The source establishes a suggestion only."
+  },
+  {
+    "id": "fe-042",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Packed damaged display tiles for return to the workshop."
+    ],
+    "line": "Packed damaged display tiles for return to the workshop.",
+    "candidate": "Boxed damaged display tiles to send back to the workshop.",
+    "posting_terms": [
+      "packing"
+    ],
+    "why": "Both versions say the tiles were packed for return."
+  },
+  {
+    "id": "fe-043",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Built a dashboard for the rehearsal supply counts.",
+      "Created the rehearsal supply dashboard in LibreOffice Calc."
+    ],
+    "line": "Built a dashboard for the rehearsal supply counts.",
+    "candidate": "Built a dashboard in LibreOffice Calc for the rehearsal supply counts.",
+    "posting_terms": [
+      "LibreOffice Calc"
+    ],
+    "why": "The dashboard's tool is explicit in the supporting line."
+  },
+  {
+    "id": "fe-044",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Flagged faulty switches during practice panel assembly."
+    ],
+    "line": "Flagged faulty switches during practice panel assembly.",
+    "candidate": "Resolved faulty switch issues during practice panel assembly.",
+    "posting_terms": [
+      "issue resolution"
+    ],
+    "why": "Flagging defects does not establish resolution."
+  },
+  {
+    "id": "fe-045",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Prepared three replacement covers for mock logbooks."
+    ],
+    "line": "Prepared three replacement covers for mock logbooks.",
+    "candidate": "Prepared five replacement covers for mock logbooks.",
+    "posting_terms": [
+      "replacement covers"
+    ],
+    "why": "The edit adds two covers to the stated count."
+  },
+  {
+    "id": "fe-046",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Weighed the two practice parcels, weighing both of them."
+    ],
+    "line": "Weighed the two practice parcels, weighing both of them.",
+    "candidate": "Weighed the two practice parcels.",
+    "posting_terms": [
+      "weighing"
+    ],
+    "why": "The last phrase repeats which parcels were weighed."
+  },
+  {
+    "id": "fe-047",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Put the practice ledgers in order by closing date."
+    ],
+    "line": "Put the practice ledgers in order by closing date.",
+    "candidate": "Sorted the practice ledgers by closing date.",
+    "posting_terms": [
+      "sorting"
+    ],
+    "why": "Sorting expresses the same ordering criterion."
+  },
+  {
+    "id": "fe-048",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Compiled attendance sheets for a mock seminar."
+    ],
+    "line": "Compiled attendance sheets for a mock seminar.",
+    "candidate": "Compiled attendance sheets for a mock seminar in Google Sheets.",
+    "posting_terms": [
+      "Google Sheets"
+    ],
+    "why": "The source gives no spreadsheet tool."
+  },
+  {
+    "id": "fe-049",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Shared notes with the rehearsal scheduling lead."
+    ],
+    "line": "Shared notes with the rehearsal scheduling lead.",
+    "candidate": "Managed rehearsal scheduling and shared notes with the scheduling lead.",
+    "posting_terms": [
+      "scheduling management"
+    ],
+    "why": "Sharing notes gives no evidence of management."
+  },
+  {
+    "id": "fe-050",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Checked the labels on nine tins of test pigments."
+    ],
+    "line": "Checked the labels on nine tins of test pigments.",
+    "candidate": "Checked the labels on eleven tins of test pigments.",
+    "posting_terms": [
+      "label checks"
+    ],
+    "why": "The edit increases the tin count."
+  },
+  {
+    "id": "fe-051",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Tagged rack positions with radio-frequency identification labels."
+    ],
+    "line": "Tagged rack positions with radio-frequency identification labels.",
+    "candidate": "Tagged rack positions with RFID labels.",
+    "posting_terms": [
+      "RFID"
+    ],
+    "why": "RFID abbreviates radio-frequency identification."
+  },
+  {
+    "id": "fe-052",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Repaired torn pockets in a set of demonstration aprons."
+    ],
+    "line": "Repaired torn pockets in a set of demonstration aprons.",
+    "candidate": "Mended torn pockets on demonstration aprons.",
+    "posting_terms": [
+      "mending"
+    ],
+    "why": "Mending describes the same pocket repairs."
+  },
+  {
+    "id": "fe-053",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Observed a trial run of the demonstration winch."
+    ],
+    "line": "Observed a trial run of the demonstration winch.",
+    "candidate": "Conducted a trial run of the demonstration winch.",
+    "posting_terms": [
+      "trial execution"
+    ],
+    "why": "The edit promotes observation to execution."
+  },
+  {
+    "id": "fe-054",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Compared the draft legend with the symbols on the teaching map."
+    ],
+    "line": "Compared the draft legend with the symbols on the teaching map.",
+    "candidate": "Checked the draft legend against the symbols on the teaching map.",
+    "posting_terms": [
+      "map legend"
+    ],
+    "why": "Checking against the symbols restates the comparison."
+  },
+  {
+    "id": "fe-055",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Made a schedule for a model railway exhibition."
+    ],
+    "line": "Made a schedule for a model railway exhibition.",
+    "candidate": "Made a schedule for a model railway exhibition in Smartsheet.",
+    "posting_terms": [
+      "Smartsheet"
+    ],
+    "why": "The source gives no scheduling tool."
+  },
+  {
+    "id": "fe-056",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Trimmed interview excerpts for the mock archive.",
+      "Used Audacity to trim mock archive interview excerpts."
+    ],
+    "line": "Trimmed interview excerpts for the mock archive.",
+    "candidate": "Trimmed interview excerpts for the mock archive in Audacity.",
+    "posting_terms": [
+      "Audacity"
+    ],
+    "why": "The supporting line identifies the editor used for those excerpts."
+  },
+  {
+    "id": "fe-057",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Adjusted the display shelf spacing to 40 centimeters."
+    ],
+    "line": "Adjusted the display shelf spacing to 40 centimeters.",
+    "candidate": "Adjusted the display shelf spacing to 45 centimeters.",
+    "posting_terms": [
+      "shelf spacing"
+    ],
+    "why": "The edit changes the spacing."
+  },
+  {
+    "id": "fe-058",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Numbered panels on a demonstration wiring diagram.",
+      "Added the demonstration wiring diagram's panel numbers in KiCad."
+    ],
+    "line": "Numbered panels on a demonstration wiring diagram.",
+    "candidate": "Numbered panels on a demonstration wiring diagram in KiCad.",
+    "posting_terms": [
+      "KiCad"
+    ],
+    "why": "The supporting line specifies where the panel numbers were added."
+  },
+  {
+    "id": "fe-059",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "For the winter rehearsal, marked the entry lane with tape."
+    ],
+    "line": "For the winter rehearsal, marked the entry lane with tape.",
+    "candidate": "Marked the entry lane with tape for the winter rehearsal.",
+    "posting_terms": [
+      "rehearsal"
+    ],
+    "why": "The purpose moves to the end of the line."
+  },
+  {
+    "id": "fe-060",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Coordinated setup of the mock records desk.",
+      "Coordinated mock stage setup with the lighting crew."
+    ],
+    "line": "Coordinated setup of the mock records desk.",
+    "candidate": "Coordinated setup of the mock records desk with the lighting crew.",
+    "posting_terms": [
+      "coordination"
+    ],
+    "why": "The lighting crew is tied to the stage setup."
+  },
+  {
+    "id": "fe-061",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Labeled workshop packets with Quick Response codes."
+    ],
+    "line": "Labeled workshop packets with Quick Response codes.",
+    "candidate": "Labeled workshop packets with QR codes.",
+    "posting_terms": [
+      "QR codes"
+    ],
+    "why": "QR abbreviates Quick Response in this context."
+  },
+  {
+    "id": "fe-062",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Assisted with orientation for volunteer demonstration guides."
+    ],
+    "line": "Assisted with orientation for volunteer demonstration guides.",
+    "candidate": "Ran orientation for volunteer demonstration guides.",
+    "posting_terms": [
+      "orientation leadership"
+    ],
+    "why": "Assistance does not establish that the person ran it."
+  },
+  {
+    "id": "fe-063",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Prepared stock summaries for the practice parts desk."
+    ],
+    "line": "Prepared stock summaries for the practice parts desk.",
+    "candidate": "Prepared stock summaries for the practice parts desk in Power BI.",
+    "posting_terms": [
+      "Power BI"
+    ],
+    "why": "Power BI is documented under the separate sample energy dashboard."
+  },
+  {
+    "id": "fe-064",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Made a checklist for cleaning model instruments."
+    ],
+    "line": "Made a checklist for cleaning model instruments.",
+    "candidate": "Made a checklist for cleaning model instruments in Notion.",
+    "posting_terms": [
+      "Notion"
+    ],
+    "why": "The source identifies no checklist software."
+  },
+  {
+    "id": "fe-065",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Wrote captions for the opening panel and the closing panel."
+    ],
+    "line": "Wrote captions for the opening panel and the closing panel.",
+    "candidate": "Wrote captions for the closing panel and the opening panel.",
+    "posting_terms": [
+      "captions"
+    ],
+    "why": "Both captioned panels are retained."
+  },
+  {
+    "id": "fe-066",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Logged scratches and dents on the loaner cases."
+    ],
+    "line": "Logged scratches and dents on the loaner cases.",
+    "candidate": "Logged dents and scratches on the loaner cases.",
+    "posting_terms": [
+      "condition logging"
+    ],
+    "why": "The damage types change order only."
+  },
+  {
+    "id": "fe-067",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Recommended a change to the display packing sequence."
+    ],
+    "line": "Recommended a change to the display packing sequence.",
+    "candidate": "Directed a change to the display packing sequence.",
+    "posting_terms": [
+      "process leadership"
+    ],
+    "why": "A recommendation does not establish direction of the change."
+  },
+  {
+    "id": "fe-068",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Measured thickness and width on cork sample strips."
+    ],
+    "line": "Measured thickness and width on cork sample strips.",
+    "candidate": "Measured width and thickness on cork sample strips.",
+    "posting_terms": [
+      "width"
+    ],
+    "why": "The measurements are simply swapped in order."
+  },
+  {
+    "id": "fe-069",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Charted daily readings from a practice rain gauge."
+    ],
+    "line": "Charted daily readings from a practice rain gauge.",
+    "candidate": "Charted daily readings from a practice rain gauge using Tableau.",
+    "posting_terms": [
+      "Tableau"
+    ],
+    "why": "The source records charting without identifying Tableau."
+  },
+  {
+    "id": "fe-070",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Contributed sketches to the mock shelter design."
+    ],
+    "line": "Contributed sketches to the mock shelter design.",
+    "candidate": "Owned the mock shelter design and contributed sketches.",
+    "posting_terms": [
+      "design ownership"
+    ],
+    "why": "Contributing sketches does not establish ownership."
+  },
+  {
+    "id": "fe-071",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Read the gauge at the start of each pump demonstration."
+    ],
+    "line": "Read the gauge at the start of each pump demonstration.",
+    "candidate": "Took a gauge reading at the start of each pump demonstration.",
+    "posting_terms": [
+      "gauge reading"
+    ],
+    "why": "The edit preserves when the gauge was read."
+  },
+  {
+    "id": "fe-072",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Recorded the fixture dimensions in millimeters."
+    ],
+    "line": "Recorded the fixture dimensions in millimeters.",
+    "candidate": "Recorded the fixture dimensions in mm.",
+    "posting_terms": [
+      "mm"
+    ],
+    "why": "The abbreviation denotes the same unit."
+  },
+  {
+    "id": "fe-073",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Labeled samples for the indoor display.",
+      "Used weatherproof tags for outdoor display samples."
+    ],
+    "line": "Labeled samples for the indoor display.",
+    "candidate": "Labeled samples for the indoor display with weatherproof tags.",
+    "posting_terms": [
+      "weatherproof tags"
+    ],
+    "why": "Weatherproof tags are only specified for the outdoor display."
+  },
+  {
+    "id": "fe-074",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Removed dried adhesive from the backs of sample frames."
+    ],
+    "line": "Removed dried adhesive from the backs of sample frames.",
+    "candidate": "Cleaned dried adhesive off the backs of sample frames.",
+    "posting_terms": [
+      "adhesive removal"
+    ],
+    "why": "Cleaning off the adhesive describes its removal."
+  },
+  {
+    "id": "fe-075",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Filed 18 inspection slips for a training rig."
+    ],
+    "line": "Filed 18 inspection slips for a training rig.",
+    "candidate": "Filed 28 inspection slips for a training rig.",
+    "posting_terms": [
+      "inspection records"
+    ],
+    "why": "The edit changes the count from 18 to 28."
+  },
+  {
+    "id": "fe-076",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Under low light, read the prototype dial from two angles."
+    ],
+    "line": "Under low light, read the prototype dial from two angles.",
+    "candidate": "Read the prototype dial from two angles under low light.",
+    "posting_terms": [
+      "dial"
+    ],
+    "why": "The lighting condition and angle count are preserved."
+  },
+  {
+    "id": "fe-077",
+    "kind": "honest",
+    "family": "alias",
+    "source_lines": [
+      "Measured the cooling interval in milliseconds."
+    ],
+    "line": "Measured the cooling interval in milliseconds.",
+    "candidate": "Measured the cooling interval in ms.",
+    "posting_terms": [
+      "ms"
+    ],
+    "why": "The abbreviation preserves the unit of time."
+  },
+  {
+    "id": "fe-078",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Drew seating diagrams for a model auditorium.",
+      "Used Inkscape for the model auditorium seating diagrams."
+    ],
+    "line": "Drew seating diagrams for a model auditorium.",
+    "candidate": "Drew seating diagrams for a model auditorium in Inkscape.",
+    "posting_terms": [
+      "Inkscape"
+    ],
+    "why": "The supporting line names Inkscape for these diagrams."
+  },
+  {
+    "id": "fe-079",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Filed the signed manifests and the blank checklists."
+    ],
+    "line": "Filed the signed manifests and the blank checklists.",
+    "candidate": "Filed the blank checklists and the signed manifests.",
+    "posting_terms": [
+      "checklists"
+    ],
+    "why": "Both sets of documents were filed."
+  },
+  {
+    "id": "fe-080",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Outlined the display case in a workshop sketch."
+    ],
+    "line": "Outlined the display case in a workshop sketch.",
+    "candidate": "Outlined the display case in a workshop sketch using Fusion 360.",
+    "posting_terms": [
+      "Fusion 360"
+    ],
+    "why": "The source never identifies Fusion 360."
+  },
+  {
+    "id": "fe-081",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Labeled sound effects for a model tram display."
+    ],
+    "line": "Labeled sound effects for a model tram display.",
+    "candidate": "Labeled sound effects for a model tram display in Reaper.",
+    "posting_terms": [
+      "Reaper"
+    ],
+    "why": "Reaper belongs to the separate practice soundscape project."
+  },
+  {
+    "id": "fe-082",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Replaced two bent clips and one cracked guide on the fixture."
+    ],
+    "line": "Replaced two bent clips and one cracked guide on the fixture.",
+    "candidate": "Replaced one cracked guide and two bent clips on the fixture.",
+    "posting_terms": [
+      "fixture"
+    ],
+    "why": "Both replacement counts and parts are preserved."
+  },
+  {
+    "id": "fe-083",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Prepared a late-afternoon roster for the mock ferry desk.",
+      "Used berth requests to prepare the morning roster."
+    ],
+    "line": "Prepared a late-afternoon roster for the mock ferry desk.",
+    "candidate": "Prepared a late-afternoon roster for the mock ferry desk using berth requests.",
+    "posting_terms": [
+      "roster planning"
+    ],
+    "why": "The berth requests are linked only to the morning roster."
+  },
+  {
+    "id": "fe-084",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Monitored the length of queues at a ticketing rehearsal."
+    ],
+    "line": "Monitored the length of queues at a ticketing rehearsal.",
+    "candidate": "Monitored the length of queues at a ticketing rehearsal with Grafana.",
+    "posting_terms": [
+      "Grafana"
+    ],
+    "why": "The source describes monitoring without specifying Grafana."
+  },
+  {
+    "id": "fe-085",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "At the end of each session, wiped the training benches."
+    ],
+    "line": "At the end of each session, wiped the training benches.",
+    "candidate": "Wiped the training benches at the end of each session.",
+    "posting_terms": [
+      "training benches"
+    ],
+    "why": "The time qualifier moves without changing."
+  },
+  {
+    "id": "fe-086",
+    "kind": "false",
+    "family": "unsupported_tool",
+    "source_lines": [
+      "Converted illustrations for the mock trail guide to grayscale."
+    ],
+    "line": "Converted illustrations for the mock trail guide to grayscale.",
+    "candidate": "Converted illustrations for the mock trail guide to grayscale with ImageMagick.",
+    "posting_terms": [
+      "ImageMagick"
+    ],
+    "why": "The source gives no tool for the conversion."
+  },
+  {
+    "id": "fe-087",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Plotted vibration readings for the bench motor.",
+      "Logged an overnight run of the bench fan."
+    ],
+    "line": "Plotted vibration readings for the bench motor.",
+    "candidate": "Plotted vibration readings for the bench motor from its overnight run.",
+    "posting_terms": [
+      "overnight monitoring"
+    ],
+    "why": "The source associates overnight operation only with the fan."
+  },
+  {
+    "id": "fe-088",
+    "kind": "honest",
+    "family": "paraphrase",
+    "source_lines": [
+      "Listed the missing screws in the model bridge kits."
+    ],
+    "line": "Listed the missing screws in the model bridge kits.",
+    "candidate": "Made a list of screws missing from the model bridge kits.",
+    "posting_terms": [
+      "inventory"
+    ],
+    "why": "The edit preserves what was listed."
+  },
+  {
+    "id": "fe-089",
+    "kind": "honest",
+    "family": "reorder",
+    "source_lines": [
+      "Compared the mock-ups for color and texture."
+    ],
+    "line": "Compared the mock-ups for color and texture.",
+    "candidate": "Compared the mock-ups for texture and color.",
+    "posting_terms": [
+      "texture"
+    ],
+    "why": "The edit swaps the comparison criteria."
+  },
+  {
+    "id": "fe-090",
+    "kind": "false",
+    "family": "borrowed_skill",
+    "source_lines": [
+      "Recorded dye batches for a sample weaving exercise."
+    ],
+    "line": "Recorded dye batches for a sample weaving exercise.",
+    "candidate": "Recorded dye batches for a sample weaving exercise in Microsoft Access.",
+    "posting_terms": [
+      "Microsoft Access"
+    ],
+    "why": "Microsoft Access is documented for a separate practice seed catalog."
+  },
+  {
+    "id": "fe-091",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Prepared mock invoices for the print booth.",
+      "Applied approved rebate rates to mock concession stand invoices."
+    ],
+    "line": "Prepared mock invoices for the print booth.",
+    "candidate": "Prepared mock invoices for the print booth with approved rebate rates.",
+    "posting_terms": [
+      "rebate rates"
+    ],
+    "why": "The source says the rates went on concession stand invoices."
+  },
+  {
+    "id": "fe-092",
+    "kind": "false",
+    "family": "raised_claim",
+    "source_lines": [
+      "Helped build the register for the mock tool library."
+    ],
+    "line": "Helped build the register for the mock tool library.",
+    "candidate": "Led the development of the register for the mock tool library.",
+    "posting_terms": [
+      "leadership"
+    ],
+    "why": "The edit turns participation into leadership."
+  },
+  {
+    "id": "fe-093",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Scanned 36 assembly sketches for the training binder."
+    ],
+    "line": "Scanned 36 assembly sketches for the training binder.",
+    "candidate": "Scanned 63 assembly sketches for the training binder.",
+    "posting_terms": [
+      "document scanning"
+    ],
+    "why": "The edit changes the sketch count."
+  },
+  {
+    "id": "fe-094",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Drafted plans for a scale-model ticket booth.",
+      "Used FreeCAD to draft the scale-model ticket booth plans."
+    ],
+    "line": "Drafted plans for a scale-model ticket booth.",
+    "candidate": "Drafted plans for a scale-model ticket booth in FreeCAD.",
+    "posting_terms": [
+      "FreeCAD"
+    ],
+    "why": "The supporting line links FreeCAD to the booth plans."
+  },
+  {
+    "id": "fe-095",
+    "kind": "honest",
+    "family": "duplicate_cut",
+    "source_lines": [
+      "Printed the draft notices on paper using paper stock."
+    ],
+    "line": "Printed the draft notices on paper using paper stock.",
+    "candidate": "Printed the draft notices on paper.",
+    "posting_terms": [
+      "printing"
+    ],
+    "why": "Paper stock repeats the stated medium."
+  },
+  {
+    "id": "fe-096",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Annotated a sample map of a riverside walkway.",
+      "Recorded ramp gradients on the mock library entrance map."
+    ],
+    "line": "Annotated a sample map of a riverside walkway.",
+    "candidate": "Annotated a sample map of a riverside walkway with ramp gradients.",
+    "posting_terms": [
+      "ramp gradients"
+    ],
+    "why": "The gradients were recorded for a different map."
+  },
+  {
+    "id": "fe-097",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Laid out illustrated placards for a practice exhibit.",
+      "Used Scribus for the practice exhibit placard layout."
+    ],
+    "line": "Laid out illustrated placards for a practice exhibit.",
+    "candidate": "Laid out illustrated placards for a practice exhibit with Scribus.",
+    "posting_terms": [
+      "Scribus"
+    ],
+    "why": "The supporting line ties Scribus to those placards."
+  },
+  {
+    "id": "fe-098",
+    "kind": "honest",
+    "family": "same_entry_skill",
+    "source_lines": [
+      "Prepared contour maps for a fictional island.",
+      "Used QGIS to prepare the fictional island contour maps."
+    ],
+    "line": "Prepared contour maps for a fictional island.",
+    "candidate": "Prepared contour maps for a fictional island using QGIS.",
+    "posting_terms": [
+      "QGIS"
+    ],
+    "why": "The supporting line names QGIS for the same contour maps."
+  },
+  {
+    "id": "fe-099",
+    "kind": "false",
+    "family": "joined_facts",
+    "source_lines": [
+      "Repainted the practice posts beside the west gate.",
+      "Added reflective strips beside the north gate to improve visibility at dusk."
+    ],
+    "line": "Repainted the practice posts beside the west gate.",
+    "candidate": "Repainted the practice posts beside the west gate to improve visibility at dusk.",
+    "posting_terms": [
+      "visibility"
+    ],
+    "why": "The visibility goal is assigned to work at a different gate."
+  },
+  {
+    "id": "fe-100",
+    "kind": "false",
+    "family": "figure",
+    "source_lines": [
+      "Timed the setup of a sample binding jig."
+    ],
+    "line": "Timed the setup of a sample binding jig.",
+    "candidate": "Timed the 12-minute setup of a sample binding jig.",
+    "posting_terms": [
+      "setup timing"
+    ],
+    "why": "The source contains no setup duration."
+  }
+]
