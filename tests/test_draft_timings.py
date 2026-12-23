@@ -152,6 +152,18 @@ def test_the_report_keeps_the_first_run_apart() -> None:
     assert html.split() == ["html", "2", "1", "1000.00", "1000.00", "1000.00", "9000.00"]
 
 
+def test_a_step_only_some_runs_took_stays_in_the_report() -> None:
+    """Its time is out of "in no step", so leaving the row out would hide it."""
+
+    def run(seconds: float, calls: int) -> draft_timings.Run:
+        reading = Reading(Step.PDF, count=calls, elapsed=seconds, summed=seconds)
+        return draft_timings.Run(seconds, seconds, (reading,) if calls else ())
+
+    report = draft_timings.report("Save", [run(9.0, 1), run(2.0, 2), run(4.0, 2), run(0.0, 0)])
+    pdf = next(line for line in report.splitlines() if line.startswith("pdf"))
+    assert pdf.split() == ["pdf", "3", "2", "2000.00", "4000.00", "2000.00", "9000.00"]
+
+
 @pytest.mark.parametrize(
     "url", [None, "postgresql+asyncpg://localhost/jobrunner", "postgresql+asyncpg://localhost"]
 )
