@@ -360,7 +360,7 @@ def _unbacked_skills(
     """Known skills the rewrite adds that the bullet's own entry does not back, as written."""
     had = {skill.key for skill in find_skills(original)}
     scope = corpus.locate(original, section=section)
-    evidence = scope.evidence_text if scope and scope.usable_evidence else ""
+    evidence = scope.usable_evidence_text if scope else ""
     entry = "\n".join((original, scope.text if scope else "", evidence))
 
     def backed(name: str) -> bool:
@@ -544,11 +544,8 @@ async def tailor_bullet(
     # Held to what this bullet's own entry backs, not the whole résumé: a
     # phrase only a project or a certification holds is still off-limits here
     # (`scoped_terms`; with the guard off it is offered and kept unverified).
-    own_terms = (
-        scoped_terms(terms, corpus, corpus.locate(bullet, section=section))
-        if terms is not None
-        else None
-    )
+    scope = corpus.locate(bullet, section=section)
+    own_terms = scoped_terms(terms, corpus, scope) if terms is not None else None
     try:
         with step(Step.MODEL_CALLS):
             raw = await provider.complete(
@@ -610,7 +607,7 @@ async def tailor_bullet(
     # `vet` traces tools, names and figures. "Ensuring system reliability" is
     # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
     # with the guard on (2026-12-22). The line editor's own check reads it.
-    wider = enlarges(bullet, candidate)
+    wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
     if wider and enforced:
         log.info("tailor_rejected_wider_claim", reasons=len(wider))
         return BulletRewrite(

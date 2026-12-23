@@ -538,6 +538,11 @@ class CorpusItem:
         """`evidence`, when its kind may back this unit's section (`may_back`)."""
         return self.evidence if may_back(self.evidence_kind, self.section) else frozenset()
 
+    @property
+    def usable_evidence_text(self) -> str:
+        """`evidence_text` as written, under the same rule."""
+        return self.evidence_text if self.usable_evidence else ""
+
 
 def _flat(text: str) -> str:
     """`text` lowercased with its whitespace runs as single spaces (`locate`)."""

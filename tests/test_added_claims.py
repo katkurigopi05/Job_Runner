@@ -155,6 +155,17 @@ def test_a_second_name_for_the_same_thing_adds_nothing(original: str, candidate:
     assert not enlarges(original, candidate)
 
 
+def test_what_the_entrys_own_evidence_says_is_not_added() -> None:
+    """§2.1: a linked repository backs its project's bullets, in its words and no others."""
+    line = "Built backend applications for the web."
+    evidence = "Widget: Python web services for customers."
+    served = "Built backend applications and web services for the web."
+
+    assert enlarges(line, served)
+    assert not enlarges(line, served, evidence)
+    assert enlarges(line, "Built reliable backend applications for the web.", evidence)
+
+
 class Says(StubProvider):
     def __init__(self, answer: str) -> None:
         super().__init__()

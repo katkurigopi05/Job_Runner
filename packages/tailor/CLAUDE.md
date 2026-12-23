@@ -1122,6 +1122,10 @@ no score showed.
   "implement retry logic" is refused.
 - **A tool from Skills may still be worked in** (§2.1). `rewrite.vet` asks
   whether the résumé backs it.
+- **A linked repository's own words are not added claims.** The first version
+  read the bullet alone and refused "web services" on the one project whose
+  repository says it (`test_guard_review181.py`). `enlarges` takes the
+  entry's `usable_evidence_text`.
 - **"PostgreSQL (Postgres)" is one fact.** `recombination.find` read the two
   names as facts from different lines, so targeted mode had 8 of its 10
   revisions refused. The source is now read under `aliases.py`'s other names,

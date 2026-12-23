@@ -237,6 +237,13 @@ def test_a_linked_repository_backs_its_own_project_line_and_is_cited() -> None:
     assert ("project_metadata", PROJECT) in [(s.kind, s.ref) for s in found.sources]
 
 
+def test_plain_words_a_linked_repository_says_are_its_lines_too() -> None:
+    better = KAFKA_LINE.rstrip(".") + " with web services."
+    linked = {PROJECT: "Python web services for depots"}
+    found = run(Scripted(better, better), ask("projects:1", KAFKA_LINE), linked=linked)
+    assert found.proposed == better, found.reason
+
+
 @pytest.mark.parametrize("failure", [LLMError("secret-url down"), TimeoutError()])
 def test_a_provider_failure_leaves_the_line_and_is_not_retried(failure: Exception) -> None:
     provider = Scripted(failure)

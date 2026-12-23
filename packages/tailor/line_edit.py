@@ -301,7 +301,8 @@ def _judge(
         return _Judged(reason or "it could not be used", lost=lost)
     if lost:
         return _Judged("drops " + ", ".join(repr(fact) for fact in lost), lost=lost)
-    wider = enlarges(line.original, candidate)
+    evidence = line.scope.usable_evidence_text if line.scope else ""
+    wider = enlarges(line.original, candidate, evidence)
     if wider and enforced:
         return _Judged(wider[0])
     if not is_substantive(line.current, candidate):
@@ -326,7 +327,7 @@ def _lost(candidate: str, line: DraftLine, corpus: SourceCorpus) -> tuple[str, .
 
 def _served(supported: list[str], line: DraftLine) -> tuple[str, ...]:
     """Posting terms the line itself says, or its own linked evidence does."""
-    evidence = line.scope.evidence_text if line.scope and line.scope.usable_evidence else ""
+    evidence = line.scope.usable_evidence_text if line.scope else ""
     return tuple(
         term
         for term in supported

@@ -85,16 +85,18 @@ _ROOT = 5
 _NAMED = 4
 
 
-def enlarges(original: str, candidate: str) -> tuple[str, ...]:
+def enlarges(original: str, candidate: str, evidence: str = "") -> tuple[str, ...]:
     """Each way `candidate` claims more than `original`. Empty when it does not.
 
-    Word lists, not a reading of the sentence. A refusal costs one rewording.
+    `evidence` is what the line's own linked repository says, which may be
+    worked in (§2.1). Word lists, not a reading of the sentence. A refusal
+    costs one rewording.
     """
     return (
         *_wider(original, candidate),
         *_unshared(original, candidate),
         *_surer(original, candidate),
-        *_added(original, candidate),
+        *_added(original, candidate, evidence),
     )
 
 
@@ -185,7 +187,7 @@ def _surer(original: str, candidate: str) -> list[str]:
     ]
 
 
-def _added(original: str, candidate: str) -> list[str]:
+def _added(original: str, candidate: str, evidence: str) -> list[str]:
     """What the candidate says on top of the line, when it is more than a swap.
 
     A rewording trades a word for another ("cutting" for "reducing"). One that
@@ -193,13 +195,13 @@ def _added(original: str, candidate: str) -> list[str]:
     "ensuring system reliability", "Designed and built". A known tool is left
     to `rewrite.vet`, which asks whether the résumé backs it.
     """
-    had, has = _content(original), _content(candidate)
+    had, has, backed = _content(original), _content(candidate), _content(evidence)
     tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}
     new = [
         word
         for word in has
         if word not in tools
-        and not any(_same_word(word, old) for old in had)
+        and not any(_same_word(word, said) for said in (*had, *backed))
         and not _another_name(word, original)
     ]
     gone = [old for old in had if not any(_same_word(old, w) for w in has)]
