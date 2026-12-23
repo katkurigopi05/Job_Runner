@@ -129,8 +129,9 @@ def _redacted(url: str) -> str:
     """
     try:
         parsed = urlparse(url)
+        # `?password=` is a password too, so nothing after the path is shown.
         if parsed.password is None:
-            return url
+            return url.partition("?")[0].partition("#")[0]
         scheme = parsed.scheme
         host = parsed.hostname or ""
         port = f":{parsed.port}" if parsed.port else ""
