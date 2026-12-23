@@ -970,6 +970,24 @@ export interface Project {
   resume_listed?: boolean;
 }
 
+/** A merged pull request in a repository the owner does not own. To look at only. */
+export interface Contribution {
+  repository: string;
+  url: string;
+  title: string;
+  merged_at: string;
+  files_changed: number;
+}
+
+export interface MergedContributions {
+  username: string;
+  contributions: Contribution[];
+  /** How many GitHub found; more than are listed when `complete` is false. */
+  found: number;
+  complete: boolean;
+  read_at: string;
+}
+
 /** A résumé's Projects entries, and which repository plainly is which. */
 export interface ProjectEntries {
   entries: string[];
@@ -1389,6 +1407,9 @@ export const api = {
 
   projects: (candidateId: string) =>
     request<Project[]>(`/projects?candidate_id=${encodeURIComponent(candidateId)}`),
+  /** Read from GitHub now, and stored nowhere. */
+  mergedContributions: (username: string) =>
+    request<MergedContributions>(`/projects/contributions?username=${encodeURIComponent(username)}`),
   projectEntries: (resumeId: string) =>
     request<ProjectEntries>(`/projects/entries?resume_id=${encodeURIComponent(resumeId)}`),
   /** Curate a repository (`include`, `pinned`, or linked résumé project). */

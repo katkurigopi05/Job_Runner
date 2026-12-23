@@ -46,6 +46,8 @@ let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKi
 let calls = [];
 let savedMatchFilters = {};
 let weekActions = [];
+const noContributions = { contributions: [], found: 0, complete: true };
+let contributions = noContributions;
 // A recurring-gap answer (`ChatReply.graph_gaps`): 37 jobs counted, the first
 // ten carried in full, the rest read again by id through POST /chat/gap-jobs.
 const gapSha = "0123456789abcdef0123456789abcdef01234567";
@@ -153,7 +155,7 @@ const server = createServer(async (req, res) => {
     studioProjects = [];
     calls = [];
     failures.length = 0;
-    savedMatchFilters = {}; weekActions = [];
+    savedMatchFilters = {}; weekActions = []; contributions = noContributions;
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
@@ -176,6 +178,7 @@ const server = createServer(async (req, res) => {
     return json(interviewInsights.setMode(body));
   }
   if (key === "POST /__week-actions") { weekActions = body; return json({ ok: true }); }
+  if (key === "POST /__contributions") { contributions = body; return json({ ok: true }); }
   if (key === "POST /__studio-projects") { studioProjects = body; return json({ ok: true }); }
   if (key === "POST /__coding-mode") return json(coding.setMode(body));
   if (key === "POST /__career-insights-mode") return json(careerInsights.setMode(body));
@@ -193,6 +196,10 @@ const server = createServer(async (req, res) => {
   if (key === "GET /resumes") return json([resume]);
   if (key === `GET /resumes/${resumeId}/parsed`) return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
   if (key === "GET /projects") return json(studioProjects);
+  if (key === "GET /projects/contributions") {
+    if (contributions.error) return json({ error: contributions.error }, contributions.status);
+    return json({ ...contributions, username: url.searchParams.get("username"), read_at: new Date().toISOString() });
+  }
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
   if (key === "GET /applications") return json(applications);
   if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);

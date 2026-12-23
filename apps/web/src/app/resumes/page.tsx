@@ -10,6 +10,7 @@ import {
   type ResumeParsed,
 } from "@/lib/api";
 import { ErrorPanel } from "@/components/error-panel";
+import { MergedContributionsPanel } from "@/components/merged-contributions";
 import { ProjectLinks } from "@/components/project-links";
 import { RefreshButton } from "@/components/refresh-button";
 import { ResumeUpload } from "@/components/resume-upload";
@@ -114,6 +115,8 @@ export default async function ResumesPage() {
           suggestions={entries.suggestions}
         />
       ) : null}
+
+      <MergedContributionsPanel githubUser={linkTarget ? githubUserOf(parsed.get(linkTarget.id)) : ""} />
 
       {resumes.length === 0 ? (
         <p className="border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-faint">
