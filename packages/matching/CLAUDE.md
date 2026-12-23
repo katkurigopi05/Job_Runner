@@ -918,6 +918,12 @@ No live rows or settings were changed. Count-only labels and employer site
 names with no geographic evidence remain unknown; US state qualifiers and a
 California office beside a foreign office still keep their normal precedence.
 
+A US state immediately before the country takes precedence over an
+ambiguous city name. City, county, country addresses count as outside
+California only for recognized non-California counties when the city is
+not a known California place. A repeated US country suffix can separate
+comma-delimited offices so a California office still keeps the posting.
+
 Primary provenance for the less obvious site labels:
 - Sysco Regina: https://www.sysco.ca/location/regina
 - Ranjangaon: https://www.jabil.com/global-entities.html
