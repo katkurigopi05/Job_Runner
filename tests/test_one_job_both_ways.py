@@ -424,6 +424,21 @@ async def _approve(client: AsyncClient, job: Job) -> None:
 APPROVED = {"approve": True, "note": None, "answers": {}}
 
 
+async def test_the_exported_plan_finds_what_the_studios_does(
+    client, job, terminal, tmp_path
+) -> None:
+    plan = (await _studio_draft(client, job))["plan"]
+    decision = (await _exported(terminal, job, tmp_path / "plan"))["decision.md"].decode()
+    met, gaps = decision.split("## Needs met")[1].split("## Gaps")
+    gaps = gaps.split("\n## ")[0]
+
+    for need in plan["top_needs"]:
+        assert (f"- {need['term']} (" in met) == (need["status"] != "gap"), need["term"]
+        assert (need["term"] in gaps) == (need["status"] == "gap"), need["term"]
+    # Docker is only in the repository linked to this entry.
+    assert "- Paper Mill: " in decision and "Docker" in decision.split("projects that fit")[1]
+
+
 async def test_the_export_is_the_approved_resume(client, job, terminal, tmp_path) -> None:
     before = await _exported(terminal, job, tmp_path / "before")
     assert json.loads(before["history.json"])["approved_resume_id"] is None
