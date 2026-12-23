@@ -47,8 +47,10 @@ from packages.core.config import get_settings
 from packages.crawler.extract import ExtractedPosting
 from packages.crawler.find_boards import VENDORS
 
-#: Name and website lookup also supports systems with directory-listed boards.
-_DIRECTORY_VENDORS = frozenset((*VENDORS, "paylocity", "jazzhr"))
+#: Systems whose boards are read when a directory lists them, and never guessed:
+#: a Paylocity board is a UUID, and a JazzHR name is not tried for every company.
+DIRECTORY_ONLY_VENDORS: tuple[str, ...] = ("paylocity", "jazzhr")
+_DIRECTORY_VENDORS = frozenset((*VENDORS, *DIRECTORY_ONLY_VENDORS))
 
 #: At most this many candidates are probed per company. Each is one request to
 #: a shared ATS host; the directories rarely offer more than two plausible ones.
