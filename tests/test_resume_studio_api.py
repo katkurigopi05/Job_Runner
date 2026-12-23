@@ -740,7 +740,7 @@ async def test_one_line_is_proposed_and_nothing_is_saved(
     assert response.status_code == 200, response.text
     found = response.json()
     assert (found["original"], found["proposed"]) == (LINE, better)
-    assert found["sent_to"] == "scripted" and len(calls) == 1
+    assert found["sent_to"] == ["scripted"] and len(calls) == 1
     assert await _resumes(client, complete_candidate["candidate_id"]) == before
 
 

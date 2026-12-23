@@ -7,9 +7,11 @@ from collections.abc import Sequence
 
 import pytest
 
+from packages.llm.audit import AuditUnavailable
 from packages.llm.prompts import identify
 from packages.llm.provider import LLMError, StubProvider
 from packages.llm.quota import QuotaExceeded
+from packages.llm.router import FallbackProvider
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
 from packages.tailor.parse import ParsedResume
@@ -85,7 +87,7 @@ def test_a_truthful_rephrase_is_proposed_beside_the_original() -> None:
     assert found.proposed == REPHRASED
     assert (found.original, found.current) == (LINE, LINE)
     assert (found.lost, found.unsupported, found.guard) == ((), (), "on")
-    assert found.sent_to == "scripted" and len(provider.calls) == 1
+    assert found.sent_to == ("scripted",) and len(provider.calls) == 1
     assert [(s.kind, s.ref, s.excerpt) for s in found.sources] == [
         ("resume_entry", "experience:1", LINE)
     ]
@@ -195,12 +197,12 @@ def test_a_provider_failure_leaves_the_line_and_is_not_retried(failure: Exceptio
     provider = Scripted(failure)
     found = run(provider)
     assert found.proposed is None and found.current == LINE
-    assert "secret-url" not in found.reason and found.sent_to == "scripted"
+    assert "secret-url" not in found.reason and found.sent_to == ("scripted",)
     assert len(provider.calls) == 1
 
 
 def test_a_call_that_was_never_made_names_no_provider() -> None:
-    assert run(Scripted(QuotaExceeded("scripted", 5, 5))).sent_to is None
+    assert run(Scripted(QuotaExceeded("scripted", 5, 5))).sent_to == ()
 
     def unavailable() -> StubProvider:
         raise LLMError("not configured")
@@ -208,7 +210,38 @@ def test_a_call_that_was_never_made_names_no_provider() -> None:
     corpus = SourceCorpus.from_resume(RESUME)
     line = find_line(RESUME, corpus, ask())
     found = asyncio.run(propose(unavailable, RESUME, corpus, POSTING, ask(), line))
-    assert found.proposed is None and found.sent_to is None and found.reason
+    assert found.proposed is None and found.sent_to == () and found.reason
+
+
+class Named(Scripted):
+    def __init__(self, name: str, *answers: str | Exception) -> None:
+        super().__init__(*answers)
+        self.name = name
+
+
+def with_local_behind(cloud: Named, local: Named) -> FallbackProvider:
+    model = FallbackProvider(cloud, "tailor_resume")
+    model._local = lambda: local  # type: ignore[method-assign]
+    return model
+
+
+@pytest.mark.parametrize(
+    ("cloud", "local", "sent_to"),
+    [
+        ([LLMError("down")], [REPHRASED], ("cloud", "ollama")),
+        ([QuotaExceeded("cloud", 5, 5)], [REPHRASED], ("ollama",)),
+        ([AuditUnavailable()], [REPHRASED], ("ollama",)),
+        ([LLMError("down")], [LLMError("down too")], ("cloud", "ollama")),
+        ([LLMError("down")], [AuditUnavailable()], ("cloud",)),
+        ([WITH_KAFKA, LLMError("down")], [REPHRASED], ("cloud", "ollama")),
+        ([LLMError("down"), REPHRASED], [WITH_KAFKA], ("cloud", "ollama")),
+    ],
+)
+def test_everyone_the_line_went_to_is_named_in_order(
+    cloud: list[str | Exception], local: list[str | Exception], sent_to: tuple[str, ...]
+) -> None:
+    found = run(with_local_behind(Named("cloud", *cloud), Named("ollama", *local)))  # type: ignore[arg-type]
+    assert found.sent_to == sent_to
 
 
 def test_the_same_words_back_are_no_change() -> None:

@@ -94,6 +94,6 @@ class LineProposal(_Frozen):
     unsupported: tuple[str, ...] = ()
     #: Figures, tools and names the proposal would drop. Always refused.
     lost: tuple[str, ...] = ()
-    #: The provider that was sent the line, or None when none was called.
-    sent_to: str | None = None
+    #: Every provider the line went to, in order: one that failed is in it too.
+    sent_to: tuple[str, ...] = ()
     guard: GuardMode

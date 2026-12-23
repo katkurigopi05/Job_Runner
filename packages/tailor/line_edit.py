@@ -165,7 +165,7 @@ async def _attempt(
     enforced: bool,
 ) -> LineProposal:
     judged = _Judged(None)
-    sent_to: str | None = None
+    sent_to: tuple[str, ...] = ()
     for number in range(1, MAX_ATTEMPTS + 1):
         try:
             with step(Step.MODEL_CALLS):
@@ -177,9 +177,8 @@ async def _attempt(
                 )
         except Exception as exc:  # noqa: BLE001 - a provider failure keeps the line
             log.warning("line_edit_provider_failed", error=type(exc).__name__, attempt=number)
-            sent = sent_to if isinstance(exc, _NOT_SENT) else _answered_by(model)
-            return _with(nothing, reason=_failure(exc), sent_to=sent)
-        sent_to = _answered_by(model)
+            return _with(nothing, reason=_failure(exc), sent_to=_reached(sent_to, model, exc))
+        sent_to = _reached(sent_to, model)
         candidate = " ".join(_clean(raw, line.current).split())
         with step(Step.CHECKS):
             judged = _judge(candidate, line, corpus, off_limits, enforced)
@@ -298,6 +297,16 @@ def _sources(
 
 def _answered_by(model: LLMProvider) -> str:
     return str(getattr(model, "answered_by", None) or getattr(model, "name", "unknown"))
+
+
+def _reached(
+    before: tuple[str, ...], model: LLMProvider, exc: Exception | None = None
+) -> tuple[str, ...]:
+    """`before`, and every provider this call reached, each named once."""
+    handed = getattr(model, "sent_to", None)
+    if handed is None:
+        handed = () if isinstance(exc, _NOT_SENT) else (_answered_by(model),)
+    return tuple(dict.fromkeys((*before, *handed)))
 
 
 def _failure(exc: Exception) -> str:
