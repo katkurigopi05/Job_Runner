@@ -206,9 +206,12 @@ standardizing test tested validate validated validating
 # phrase. Removing either from the checked set would cost a real check to buy
 # a cosmetic one.
 
-#: Plain verbs a line may open with. Only the capital made "Fixed" a name.
-#: Whether the work was done is `actions.new_actions`'s question. Verbs that
-#: claim rank ("supervised", "founded", "hired") stay out, and stay checked.
+_COMMON_WORDS: frozenset[str] = frozenset(_COMMON_WORDS_TEXT.split())
+
+#: Plain verbs a line may open with, read for its first word only. Only the
+#: capital made "Fixed" a name; whether the work was done is
+#: `actions.new_actions`'s question. Verbs that claim rank ("supervised",
+#: "founded", "hired") stay out, and stay checked.
 _OPENING_VERBS_TEXT = """
 accelerated analysed analyzed archived assembled assessed audited authored
 began benchmarked boosted captured changed checked cleaned cleared collected
@@ -224,7 +227,7 @@ transferred transformed tuned tutored updated upgraded validated verified
 watched wrote
 """
 
-_COMMON_WORDS: frozenset[str] = frozenset(f"{_COMMON_WORDS_TEXT} {_OPENING_VERBS_TEXT}".split())
+_OPENING_VERBS: frozenset[str] = frozenset(_OPENING_VERBS_TEXT.split())
 
 
 class EntityKind(StrEnum):
@@ -481,12 +484,14 @@ def extract_entities(text: str) -> list[Entity]:
     seen: set[tuple[str, EntityKind]] = set()
     entities: list[Entity] = []
 
-    for match in _TOKEN_RE.finditer(text):
+    for position, match in enumerate(_TOKEN_RE.finditer(text)):
         token = match.group(0)
         kind = _classify(token)
         if kind is None:
             continue
         normalized = normalize(token)
+        if position == 0 and normalized in _OPENING_VERBS:
+            continue
         if not normalized:
             continue
         key = (normalized, kind)
