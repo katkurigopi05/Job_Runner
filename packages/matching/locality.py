@@ -999,6 +999,82 @@ _US_COUNTRY_RE = re.compile(
     r"(?<![a-z])(?:united[- ]states|usa|u\.s\.a\.?|u\.s\.?|us|usca)(?![a-z])", re.I
 )
 
+_US_COUNTRY_SUFFIX = r"(?i:united[- ]states(?: of america)?|usa|u\.s\.a\.?|u\.s\.?|us)"
+_US_COUNTRY_SUFFIX_RE = re.compile(r"(?<![^\s,–—-])" + _US_COUNTRY_SUFFIX + r"\Z")
+_US_STATE_SUFFIX_RE = re.compile(
+    r"(?<![^\s,–—-])(?:"
+    + "|".join(_US_STATE_CODES)
+    + r"|(?i:california|"
+    + "|".join(_US_STATE_NAMES)
+    + r"))\Z"
+)
+
+_US_COUNTY_NAMES = frozenset(
+    {"nassau", "suffolk", "westchester", "dutchess", "fairfield", "palm beach", "litchfield"}
+)
+_CALIFORNIA_COUNTIES = frozenset(
+    {
+        "alameda",
+        "alpine",
+        "amador",
+        "butte",
+        "calaveras",
+        "colusa",
+        "contra costa",
+        "del norte",
+        "el dorado",
+        "fresno",
+        "glenn",
+        "humboldt",
+        "imperial",
+        "inyo",
+        "kern",
+        "kings",
+        "lake",
+        "lassen",
+        "los angeles",
+        "madera",
+        "marin",
+        "mariposa",
+        "mendocino",
+        "merced",
+        "modoc",
+        "mono",
+        "monterey",
+        "napa",
+        "nevada",
+        "orange",
+        "placer",
+        "plumas",
+        "riverside",
+        "sacramento",
+        "san benito",
+        "san bernardino",
+        "san diego",
+        "san francisco",
+        "san joaquin",
+        "san luis obispo",
+        "san mateo",
+        "santa barbara",
+        "santa clara",
+        "santa cruz",
+        "shasta",
+        "sierra",
+        "siskiyou",
+        "solano",
+        "sonoma",
+        "stanislaus",
+        "sutter",
+        "tehama",
+        "trinity",
+        "tulare",
+        "tuolumne",
+        "ventura",
+        "yolo",
+        "yuba",
+    }
+)
+
 #: Boards very often write only the city — "Austin", "Seattle" — with no state
 #: and no country. Without these the commonest form of American location is
 #: `UNPLACED` and a US-only search throws away most of its own results.
@@ -1259,6 +1335,40 @@ def _is_california(text: str, original: str) -> bool:
     return bool(_CALIFORNIA_RE.search(text) or _CALIFORNIA_CODE_RE.search(original))
 
 
+@lru_cache(maxsize=4096)
+def _us_region_before_country(location: str) -> Locality | None:
+    """Read a state qualifier or a recognizable city, county, country address."""
+    country = _US_COUNTRY_SUFFIX_RE.search(location)
+    if country is None:
+        return None
+    prefix = location[: country.start()]
+    address = prefix.rstrip().rstrip(",–—-").rstrip()
+    state = _US_STATE_SUFFIX_RE.search(address)
+    if state is not None:
+        if state[0].lower() not in {"ca", "california"}:
+            return Locality.UNITED_STATES
+        if _BAY_AREA_RE.search(address[: state.start()]):
+            return Locality.BAY_AREA
+        return Locality.CALIFORNIA
+
+    fields = prefix.split(",")
+    if len(fields) != 3 or fields[2].strip():
+        return None
+    city, county = (field.strip().lower() for field in fields[:2])
+    if (
+        not city
+        or _BAY_AREA_RE.search(city)
+        or _CALIFORNIA_CITY_RE.search(city)
+        or city in _AMBIGUOUS_CALIFORNIA_CITIES
+    ):
+        return None
+    if county in _US_COUNTY_NAMES or (
+        county.endswith(" county") and county.removesuffix(" county") not in _CALIFORNIA_COUNTIES
+    ):
+        return Locality.UNITED_STATES
+    return None
+
+
 # A full match set repeats the same board locations across many titles.
 # Cache only these pure, bounded classifications, never posting bodies.
 @lru_cache(maxsize=4096)
@@ -1275,6 +1385,10 @@ def locality_of(location: str | None) -> Locality:
     # as probably-foreign.
     if names_no_place(original):
         return Locality.UNKNOWN
+
+    qualified = _us_region_before_country(original)
+    if qualified is not None:
+        return qualified
 
     text = original.lower()
 
@@ -1390,9 +1504,10 @@ def names_us_region(location: str | None) -> bool:
     # Read as `locality_of` reads it, or the two disagree: "St. Louis" and
     # "UT - Cottonwood Heights" were American there and named no region here,
     # so on-site roles in Missouri and Utah were kept as if remote.
-    location = _fold(location)
+    location = _fold(location.strip())
     return bool(
-        _us_state_codes(location)
+        _us_region_before_country(location)
+        or _us_state_codes(location)
         or _US_STATE_NAME_RE.search(location)
         or _US_CITY_RE.search(location)
         or _US_CITY_CODE_RE.search(location)
@@ -1470,9 +1585,12 @@ def reachable(locality: Locality, *, remote: bool) -> bool:
     return remote or onsite_ok(locality)
 
 
-#: Where a board separates one office from the next. Not commas: `San Jose,
-#: CA` is one place. A capitalised `OR` after a comma is Oregon, not "or".
-_LOCATION_SEPARATOR_RE = re.compile(r"\s*(?:;|\||•|\n|(?<!,)\s+(?:or|OR)\s+)\s*")
+#: Office separators. A capitalized `OR` after a comma or before the US
+#: country suffix can be Oregon.
+_LOCATION_SEPARATOR_RE = re.compile(
+    r"\s*(?:;|\||•|\n|(?<!,)\s+(?:or|OR(?![ \t,–—-]{1,16}" + _US_COUNTRY_SUFFIX + r"\b))\s+)\s*"
+)
+_US_OFFICE_SEPARATOR_RE = re.compile(r"(?<=,)[ \t]{0,16}(" + _US_COUNTRY_SUFFIX + r")[ \t]{0,16},")
 
 
 def locations_in(location: str | None) -> list[str]:
@@ -1483,8 +1601,22 @@ def locations_in(location: str | None) -> list[str]:
     the Ontario code decided the whole thing and the San Francisco office was
     dropped as foreign.
     """
-    parts = [part.strip(" ,") for part in _LOCATION_SEPARATOR_RE.split(location or "")]
-    return [part for part in parts if part]
+    offices = []
+    for part in _LOCATION_SEPARATOR_RE.split(location or ""):
+        part = part.strip(" ,")
+        if not part:
+            continue
+        # Some boards separate full US addresses with commas as well.
+        start = 0
+        if _US_COUNTRY_SUFFIX_RE.search(part):
+            for country in _US_OFFICE_SEPARATOR_RE.finditer(part):
+                offices.append(part[start : country.end(1)].strip())
+                start = country.end()
+        tail = part[start:].strip()
+        # A repeated bare country at the end adds no office.
+        if not start or not _US_COUNTRY_SUFFIX_RE.fullmatch(tail):
+            offices.append(tail)
+    return offices
 
 
 @lru_cache(maxsize=4096)

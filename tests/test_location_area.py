@@ -101,6 +101,52 @@ def test_outside_the_area(location: str) -> None:
     assert _excluded(location) is not None
 
 
+@pytest.mark.parametrize(
+    "location",
+    [
+        "IL, United States",
+        "Wilmington NC USA",
+        "Devens - MA - US",
+        "Clackamas OR US",
+        "Richmond, Virginia, United States of America",
+        "Glendale, Arizona, United States",
+        "California, Maryland, United States",
+        "Melville, Suffolk, United States",
+        "Melville, Suffolk County, United States",
+        "Anytown, Middlesex County, US",
+        "Alpharetta, Georgia, United States, Scottsdale, Arizona, United States, United States",
+    ],
+)
+def test_us_state_or_county_places_an_office_outside_california(location: str) -> None:
+    assert _excluded(location) == f"location {location!r} is on-site outside California"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "Remote, US",
+        "United States",
+        "San Francisco, CA, US; Remote, US",
+        "CA or Remote",
+        "San Francisco, California, US; Richmond, Virginia, US",
+        "South San Francisco, California, United States, Princeton, New Jersey, United States",
+        "California, United States, Oregon, United States, Hawaii, United States",
+        "Richmond, Virginia, US or Remote",
+        "Remote - Richmond, Virginia, US",
+        "Wilmington nc USA",
+        "Anytown, Unknown, US",
+        "Anytown, Los Angeles County, US",
+        "Anytown, Yolo County, US",
+        "Anytown, Mariposa County, US",
+        "San Francisco, Suffolk, US",
+        "San Francisco Office, Suffolk, US",
+        "Fairfield, Suffolk County, US",
+    ],
+)
+def test_us_country_suffix_preserves_reachable_and_unknown_locations(location: str) -> None:
+    assert _excluded(location) is None
+
+
 @pytest.mark.parametrize("location", KEEP + DROP)
 def test_the_gate_the_feed_and_the_rule_agree(location: str) -> None:
     """They disagreed on 107 postings while each kept its own copy."""
