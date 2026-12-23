@@ -63,7 +63,9 @@ jobs:
     # pinned Playwright, and `latest` began resolving to 26.04, which that
     # Playwright refuses. See `.github/CLAUDE.md`, "The gates runner is named".
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # 22 minutes on a usual runner on 2026-12-23. A slow one hit the old limit
+    # of 25 with every test passing (PR #472).
+    timeout-minutes: 40
 
     services:
       postgres:
