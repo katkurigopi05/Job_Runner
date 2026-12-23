@@ -267,6 +267,21 @@ class ApplicationEventOut(BaseModel):
     at: datetime
 
 
+class ExportedFileOut(BaseModel):
+    """One file of an export. Base64, because an approved résumé can be a PDF."""
+
+    name: str
+    content_base64: str
+
+
+class ApplicationExportOut(BaseModel):
+    """The files of one application's folder, for the caller to write."""
+
+    application_id: uuid.UUID
+    include_private: bool
+    files: list[ExportedFileOut]
+
+
 # --------------------------------------------------------------------------
 # Projects
 # --------------------------------------------------------------------------

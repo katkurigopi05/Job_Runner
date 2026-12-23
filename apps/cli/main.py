@@ -9,10 +9,11 @@ import json
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 
 from pydantic import ValidationError
 
-from apps.cli import crawl, machine, matches, review, setup, tailoring
+from apps.cli import crawl, export, machine, matches, review, setup, tailoring
 from apps.cli.output import CommandError, ExitCode, Result
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable
 from packages.core.config import SettingsEnvFileError
@@ -48,11 +49,25 @@ def _posting_id(text: str) -> uuid.UUID:
         ) from None
 
 
+def _application_id(text: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an application id") from None
+
+
+def _resume_id(text: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a résumé id") from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jobrunner",
         description="Check, preview and plan from a terminal. Nothing here approves, submits, "
-        "starts a crawl or saves a résumé.",
+        "starts a crawl or saves a résumé in Job Runner.",
         epilog=EXIT_CODES,
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -121,6 +136,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     add("review", review.review, "What is waiting for your decision, and where to decide.")
+
+    exported = add(
+        "export",
+        export.export,
+        "Write one application as a new folder, without your private details.",
+        f"{SAMPLE_ID} ./acme",
+    )
+    exported.add_argument(
+        "application", nargs="?", type=_application_id, metavar="APPLICATION", help="its id"
+    )
+    exported.add_argument("dir", nargs="?", type=Path, metavar="DIR", help="a folder to create")
+    exported.add_argument(
+        "--read", type=Path, metavar="DIR", help="check an export and print its summary instead"
+    )
+    exported.add_argument(
+        "--include-private", action="store_true", help="keep your private details; needs --yes"
+    )
+    exported.add_argument("--yes", action="store_true", help="agree to write private details")
+
+    rendered = add(
+        "render",
+        export.render,
+        "Save a résumé as a file.",
+        f"{SAMPLE_ID} --format pdf --out resume.pdf",
+    )
+    rendered.add_argument("resume", type=_resume_id, metavar="RESUME", help="a résumé's id")
+    rendered.add_argument("--format", choices=export.FORMATS, required=True)
+    rendered.add_argument("--out", type=Path, required=True, metavar="FILE")
+    rendered.add_argument("--force", action="store_true", help="replace the file if it is there")
     return parser
 
 

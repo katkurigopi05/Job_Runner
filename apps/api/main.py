@@ -9,6 +9,7 @@ from apps.api.errors import register_error_handlers
 from apps.api.middleware import LocalhostOnlyMiddleware, TraceContextMiddleware
 from apps.api.routers import (
     analytics,
+    application_export,
     applications,
     audit,
     calendar,
@@ -74,6 +75,7 @@ app.include_router(detect.router)
 app.include_router(candidates.router)
 app.include_router(profiles.router)
 app.include_router(applications.router)
+app.include_router(application_export.router)
 app.include_router(followups.router)
 app.include_router(projects.router)
 app.include_router(resumes.router)

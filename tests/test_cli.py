@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -68,6 +69,8 @@ API_COMMANDS = {
     "plan": ["plan", POSTING_ID],
     "propose": ["propose", POSTING_ID, "experience:1", "shorter", "--yes"],
     "review": ["review"],
+    "export": ["export", POSTING_ID, "never-made-by-a-test"],
+    "render": ["render", POSTING_ID, "--format", "pdf", "--out", "never-made-by-a-test"],
 }
 COMMANDS = {"doctor", "settings", "setup", *API_COMMANDS}
 
@@ -139,6 +142,13 @@ def test_no_route_approves_submits_crawls_or_saves() -> None:
         assert route.path != "/crawl"
 
 
+def test_the_routes_that_carry_private_files_are_these() -> None:
+    files = {route.path for route in api.Route if "resume_id" in route.path}
+    assert files == {f"/resumes/{{resume_id}}/{name}" for name in ("file", "docx", "latex")}
+    exports = [route for route in api.Route if "application_id" in route.path]
+    assert exports == [api.Route.EXPORT] and api.Route.EXPORT.method == "GET"
+
+
 def test_every_route_is_one_the_api_serves() -> None:
     from apps.api.main import app
 
@@ -173,7 +183,7 @@ async def test_each_command_asks_only_for_listed_routes(name, recorded, capsys) 
     crawl = {"running": False, "pending": 0, "stalled": False, "paused": False, "backlog": []}
     asked = recorded(answers={"/crawl/status": crawl, "/companies/status": {}})
     await run(API_COMMANDS[name])
-    listed = {(route.method, route.path.replace("{posting_id}", POSTING_ID)) for route in api.Route}
+    listed = {(route.method, re.sub(r"{\w+}", POSTING_ID, route.path)) for route in api.Route}
     assert asked and {(r.method, r.url.path) for r in asked} <= listed
 
 
