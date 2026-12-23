@@ -22,6 +22,7 @@ from packages.core.settings_check import (
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "sk-Planted9SecretValue"
 #: The shape `make vault-key` prints. Alone on a line it parses as a name.
+#: Put together here, so that no key is written in the repository.
 FERNET = "zPlantedKey0" + "fake" * 7 + "fak="
 TOKEN_AS_NAME = "FAKE_TOKEN_X7"
 
