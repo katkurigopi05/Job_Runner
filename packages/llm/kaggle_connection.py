@@ -105,11 +105,12 @@ def current_notebook(health: KaggleStatus, kernel_id: UUID) -> KaggleStatus:
     )
 
 
-async def saved_status() -> KaggleStatus:
-    try:
-        connection = read_connection(connection_path())
-    except LLMError:
-        return KaggleStatus(state="unconfigured", detail=DETAILS["unconfigured"])
+async def saved_status(connection: Connection | None = None) -> KaggleStatus:
+    if connection is None:
+        try:
+            connection = read_connection(connection_path())
+        except LLMError:
+            return KaggleStatus(state="unconfigured", detail=DETAILS["unconfigured"])
     try:
         kernels = await asyncio.to_thread(discover_kernels, connection.server_url)
     except LLMError as exc:
