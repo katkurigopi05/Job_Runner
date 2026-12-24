@@ -85,16 +85,21 @@ async def _load_helper(saved: Connection, model: str) -> None:
         # Session HTTP calls are synchronous. Keep setup off the API event loop
         # and independent of the browser request/proxy timeout.
         provider, status = await asyncio.to_thread(lambda: asyncio.run(prepare()))
-        if status.state == "ready":
+        if status.state == "ready" and admission.load_report(model) is None:
+            update_progress("Testing the model…")
+            report = None
             try:
-                if admission.load_report(model) is None:
-                    update_progress("Testing the model…")
-                    report = await run_entry_test(provider)
-                    if report.model == model:
-                        admission.save_report(report)
+                report = await run_entry_test(provider)
             except Exception:
-                # Test and storage failures must leave the loaded connection ready.
                 _log.warning("Could not complete the Kaggle entry test for %s.", model)
+            status = await provider.health()
+            if status.state != "ready":
+                raise ConnectionFailure(status.state)
+            if report is not None and report.model == model:
+                try:
+                    admission.save_report(report)
+                except Exception:
+                    _log.warning("Could not save the Kaggle entry test for %s.", model)
         _setup_status = SetupStatus(detail=status.detail, connection=status)
     except ConnectionFailure as exc:
         _setup_status = SetupStatus(error=DETAILS[exc.state])

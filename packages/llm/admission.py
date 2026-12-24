@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from packages.core.config import get_settings
 from packages.llm import entry_test
@@ -41,6 +41,8 @@ _warned_untested = False
 
 
 class _SavedReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     identity: dict[str, object]
     probes_hash: str
     report: EntryReport
@@ -64,7 +66,9 @@ def _probes_hash() -> str:
         (probe.name, probe.job, probe.needed, probe.system, [case.prompt for case in probe.cases])
         for probe in entry_test.PROBES
     ]
-    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
+    fingerprint = hashlib.sha256(Path(entry_test.__file__).read_bytes())
+    fingerprint.update(json.dumps(data, ensure_ascii=False).encode())
+    return fingerprint.hexdigest()
 
 
 def load_report(model: str) -> EntryReport | None:
@@ -73,12 +77,13 @@ def load_report(model: str) -> EntryReport | None:
         return None
     try:
         saved = _SavedReport.model_validate_json(_report_path(model).read_bytes())
+        fingerprint = _probes_hash()
     except (OSError, ValidationError):
         return None
     if (
         saved.report.model != model
         or saved.identity != card.identity
-        or saved.probes_hash != _probes_hash()
+        or saved.probes_hash != fingerprint
         or any(probe.errors for probe in saved.report.results)
     ):
         return None
@@ -96,7 +101,7 @@ def save_report(report: EntryReport) -> None:
     try:
         with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as temp:
             temporary_path = Path(temp.name)
-            temp.write(saved.model_dump_json(indent=2) + "\n")
+            temp.write(saved.model_dump_json(indent=2, exclude={"report": {"allowed_jobs"}}) + "\n")
         os.replace(temporary_path, path)
     finally:
         if temporary_path is not None:

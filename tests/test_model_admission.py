@@ -1,6 +1,8 @@
 """Kaggle job admission, with no notebook or model calls."""
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -9,7 +11,7 @@ from pydantic import SecretStr
 
 from packages.llm import admission, entry_test, kaggle, prompts
 from packages.llm.entry_test import EntryReport, ProbeResult
-from packages.llm.provider import LLMError
+from packages.llm.provider import LLMError, StubProvider
 
 MODEL = kaggle.QWEN4_MODEL
 
@@ -27,7 +29,12 @@ def report_for(model=MODEL, *, failed="writing", errors=0):
                 passed=0 if probe.job == failed else probe.needed,
                 errors=errors if probe.job == failed else 0,
                 seconds=0,
-                reasons=(),
+                cases=(
+                    (("call_failed",) * errors + ("wrong_value",) * (len(probe.cases) - errors))
+                    if probe.job == failed
+                    else ("passed",) * probe.needed
+                    + ("wrong_value",) * (len(probe.cases) - probe.needed)
+                ),
             )
             for probe in entry_test.PROBES
         ),
@@ -83,6 +90,58 @@ def test_outdated_reports_are_ignored(report_dir, monkeypatch, changed):
     assert admission.verdict(MODEL, "writing") == "untested"
 
 
+def test_grading_source_change_makes_the_report_untested(report_dir, tmp_path, monkeypatch):
+    source = tmp_path / "entry_test.py"
+    source.write_bytes(Path(entry_test.__file__).read_bytes())
+    monkeypatch.setattr(entry_test, "__file__", str(source))
+    admission.save_report(report_for())
+    assert admission.verdict(MODEL, "writing") == "failed"
+
+    source.write_bytes(source.read_bytes() + b"\n# grading edit\n")
+
+    assert admission.verdict(MODEL, "writing") == "untested"
+
+
+async def test_saved_report_contains_only_fixed_case_codes(report_dir):
+    address = "synthetic@example.test"
+    token = "synthetic-access-token-297"
+    probe = next(probe for probe in entry_test.PROBES if probe.name == "says none")
+
+    class ReplyProvider(StubProvider):
+        model = MODEL
+
+        async def complete(self, system, user, **kwargs):
+            if user == probe.cases[0].prompt:
+                return f"{address} {token}"
+            return "NONE"
+
+    report = await entry_test.run_entry_test(ReplyProvider(), (probe,))
+    admission.save_report(report)
+    stored = next(report_dir.iterdir()).read_text()
+    assert address not in stored
+    assert token not in stored
+    assert probe.cases[0].prompt not in stored
+    score = json.loads(stored)["report"]["results"][0]
+    assert score["passed"] == 7
+    assert score["cases"] == ["answered_without_evidence", *(["passed"] * 7)]
+
+
+@pytest.mark.parametrize("field", ["reasons", "reply", "cases"])
+def test_legacy_report_with_reply_is_untested_and_replaced(report_dir, field):
+    reply = "synthetic@example.test synthetic-access-token-297"
+    report = report_for()
+    admission.save_report(report)
+    path = next(report_dir.iterdir())
+    stored = json.loads(path.read_text())
+    stored["report"]["results"][0][field] = [reply]
+    path.write_text(json.dumps(stored))
+
+    assert admission.verdict(MODEL, "writing") == "untested"
+    admission.save_report(report)
+    assert reply not in path.read_text()
+    assert admission.verdict(MODEL, "writing") == "failed"
+
+
 def test_unreadable_report_is_ignored(report_dir):
     admission.save_report(report_for())
     next(report_dir.iterdir()).write_bytes(b"\xff")
@@ -127,6 +186,7 @@ async def test_kaggle_gates_before_submission_and_leaves_probes_ungated(report_d
 
     with pytest.raises(LLMError, match="did not pass the writing test"):
         await provider.complete(prompts.TAILOR_SYSTEM.text, "a résumé")
+    health.assert_not_awaited()
     exchange.assert_not_awaited()
     assert await provider.complete(prompts.CHAT_SYSTEM.text, "a question") == "sample answer"
 

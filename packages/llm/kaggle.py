@@ -472,6 +472,11 @@ class KaggleProvider:
         out_of_range = "Kaggle answer budget or temperature is outside the supported range."
         if not 1 <= max_tokens <= max(MAX_ANSWER_TOKENS.values()) or not 0 <= temperature <= 2:
             raise LLMError(out_of_range)
+        prompt = identify(system)
+        task = self._audit_task or (prompt.task if prompt else None)
+        job = admission.TASK_JOBS.get(task) if task is not None else None
+        if job is not None:
+            admission.require(self.model or self._preferred_model, job)
         health = await self.health()
         if health.state != "ready":
             raise LLMError(health.detail) from None
@@ -484,11 +489,6 @@ class KaggleProvider:
             and (health.helper_revision or 0) < LONG_ANSWER_REVISION
         ):
             raise HelperOutdated("The Qwen4 helper in the notebook is older than this request.")
-        prompt = identify(system)
-        task = self._audit_task or (prompt.task if prompt else None)
-        job = admission.TASK_JOBS.get(task) if task is not None else None
-        if job is not None:
-            admission.require(self.model, job)
         role = "resume" if task == "tailor_resume" else "assistant"
         payload = json.dumps(
             dict(
