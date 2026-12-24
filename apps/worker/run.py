@@ -41,6 +41,7 @@ from apps.worker.inbox_job import INBOX_TASK_KIND, ensure_inbox_poll, handle_inb
 from apps.worker.interview_job import INTERVIEW_TASK_KIND, handle_interview
 from apps.worker.rescore_job import RESCORE_TASK_KIND, handle_rescore
 from packages.core import db as core_db
+from packages.core import network
 from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND, VerifyCareersCorrectionTask
 from packages.core.config import get_settings
 from packages.core.enums import FailureReason
@@ -151,7 +152,7 @@ async def run_once(
 ) -> bool:
     """Claim and run at most one task. Returns True if one was processed."""
     available = list(HANDLERS) if only is None else [kind for kind in HANDLERS if kind == only]
-    active_kinds = load_worker_controls().active_kinds(available)
+    active_kinds = load_worker_controls().active_kinds(available, has_network=network.has_network())
     if not active_kinds:
         return False
     async with core_db.get_sessionmaker()() as session:

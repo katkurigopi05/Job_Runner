@@ -480,6 +480,14 @@ def _tmp_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
 
 
 @pytest.fixture(autouse=True)
+def _has_a_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The suite runs the same on a machine that is offline."""
+    from packages.core import network
+
+    monkeypatch.setattr(network, "has_network", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def search_reservations(request, monkeypatch) -> list[tuple[str, int]]:
     """Brave and Tavily credits a test spent, recorded instead of counted (§11).
 
