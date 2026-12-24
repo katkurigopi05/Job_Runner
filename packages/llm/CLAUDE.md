@@ -49,6 +49,13 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   bridge needs helper revision 3 and refuses an older one: sent another way
   its requests would go uncounted again. When the program that asked hangs
   up, its request is cancelled in the notebook.
+- **The coding agent does not say whether its tests pass** (2026-12-23).
+  `scripts/agent_receipt.py` runs them after it stops: the files its brief
+  allowed, on a clean copy of the commit it started from, behind a macOS fence
+  with no network and no database. Blocked, empty, skipped, timed-out and
+  since-changed work is never `Passed`. Receipts go outside the folders the
+  agent may write, with its own words last. Keep the runner's `.venv`, never
+  the worktree's: the agent can replace that link.
 - **A caller silent for a minute loses its place** (`ABANDONED_TTL`). A Mac that
   slept or a process that crashed never cancels, and its requests held slots.
 - **Setup reloads an older helper** (`kaggle_setup._current`). Qwen4 health
