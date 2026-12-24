@@ -1191,3 +1191,12 @@ off changed 131 of 182 lines, and one reader found 66 of them saying something
 the résumé does not. With it on, 21 changed and 3 overstated. Neither covered
 one more skill any posting asked for. Ordering took Qwen4 about 14 seconds a
 résumé at four at once, against about 121 for rewriting every line.
+
+## The finished PDF is read back as an employer would (2026-12-23)
+
+`readback.readback_findings` reads the text of the file that is sent and says
+on the review screen when the email, the phone or a whole section is not in
+it, or when there is no text at all. `verify.check_pdf` does the same for a
+revision's terms and figures. It blocks nothing, and no message repeats the
+contact detail it is about. The owner's 27 stored PDFs had nothing to report.
+`tests/test_readback.py`.
