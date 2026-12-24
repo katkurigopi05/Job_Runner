@@ -33,7 +33,7 @@ from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
 from packages.tailor.project_order import ProjectOrder, order_projects
 from packages.tailor.project_order import wanted as order_wanted
-from packages.tailor.publish import apply_rewrites
+from packages.tailor.publish import apply_rewrites, was_answered
 from packages.tailor.repair import MAX_REPAIRS
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
 from packages.tailor.summary import tailor_summary
@@ -75,9 +75,11 @@ class Tailored:
     refusals: tuple[str, ...] = ()
     #: Why the projects are in the owner's order although another was asked for.
     order_note: str | None = None
-    #: Calls actually made. Zero means no model wrote any of this document,
-    #: so nothing may be recorded as having answered it.
+    #: Calls actually made, answered or not: what the quota is charged.
     calls: int = 0
+    #: Whether any call was answered. Without one no model wrote any of this
+    #: document, so nothing may be recorded as having answered it.
+    answered: bool = False
 
     @property
     def message(self) -> str:
@@ -190,7 +192,12 @@ def _with_order(tailored: Tailored, chosen: ProjectOrder) -> Tailored:
         refusals = (*refusals, f"projects kept in your order: {chosen.refused}")
     note = "the model did not answer" if chosen.provider_failed else chosen.refused
     return replace(
-        tailored, result=result, refusals=refusals, order_note=note, calls=tailored.calls + 1
+        tailored,
+        result=result,
+        refusals=refusals,
+        order_note=note,
+        calls=tailored.calls + 1,
+        answered=tailored.answered or not chosen.provider_failed,
     )
 
 
@@ -209,7 +216,13 @@ def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored
     refusals = tailored.refusals
     if rewrite.guard_refused and rewrite.rejected_reason:
         refusals = (*refusals, rewrite.rejected_reason)
-    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
+    return replace(
+        tailored,
+        result=result,
+        refusals=refusals,
+        calls=tailored.calls + 1,
+        answered=tailored.answered or not rewrite.provider_failed,
+    )
 
 
 async def _tailor_bullets(
@@ -245,6 +258,7 @@ async def _tailor_bullets(
             gained=revision.gained,
             refusals=tuple(r for outcome in revision.outcomes for r in outcome.refusals),
             calls=revision.calls,
+            answered=revision.was_answered,
         )
 
     lines = tailorable_lines(parsed)
@@ -256,7 +270,7 @@ async def _tailor_bullets(
         [section for section, _ in lines],
     )
     calls = sum(bullet.attempts + bullet.opinions for bullet in result.bullets)
-    return Tailored(result=result, mode=chosen, calls=calls)
+    return Tailored(result=result, mode=chosen, calls=calls, answered=was_answered(result))
 
 
 @dataclass(frozen=True)

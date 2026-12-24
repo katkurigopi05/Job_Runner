@@ -130,6 +130,8 @@ class Checked:
     cleared: str | None = None
     #: How many times a second opinion was asked for.
     opinions: int = 0
+    #: One was asked for and did not come.
+    opinion_missing: bool = False
 
     @property
     def to_correct(self) -> tuple[str, ...]:

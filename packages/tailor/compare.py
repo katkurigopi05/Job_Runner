@@ -60,7 +60,7 @@ from packages.tailor.evidence import evidence_digest, linked_evidence
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.parse import ParsedResume
-from packages.tailor.publish import publish_tailored
+from packages.tailor.publish import publish_tailored, was_answered
 from packages.tailor.rewrite import tailor_bullets
 from packages.tailor.targeted import NO_GAIN, classify
 
@@ -213,8 +213,12 @@ async def tailor_with(
         return Candidate(requested=provider_name, error=_reason(exc))
 
     # After the call, not before — §7's fallback rewrites this only once the
-    # primary has actually failed.
-    answered_by = getattr(provider, "answered_by", None) or getattr(provider, "name", provider_name)
+    # primary has actually failed. Nobody when no call was answered.
+    answered_by = (
+        getattr(provider, "answered_by", None) or getattr(provider, "name", provider_name)
+        if was_answered(result)
+        else None
+    )
     summary = summarize(result)
 
     published = await publish_tailored(
@@ -357,7 +361,7 @@ async def _targeted_side(
 
     # After the calls, as on the other sides. And nobody when the plan had no
     # bullet to send: that document is the base with its projects added.
-    answered_by = (getattr(provider, "answered_by", None) or name) if tailored.calls else None
+    answered_by = (getattr(provider, "answered_by", None) or name) if tailored.answered else None
     summary = summarize(tailored.result)
 
     published = await publish_tailored(

@@ -12,7 +12,8 @@ from packages.llm import prompts
 from packages.llm.cards import CARDS
 from packages.tailor.cache import tailoring_key
 from packages.tailor.guard import SourceCorpus
-from packages.tailor.rewrite import BulletRewrite, tailor_bullet
+from packages.tailor.publish import unanswered
+from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullet
 
 QWEN4 = next(card.id for card in CARDS.values() if card.checks_rewrites)
 OTHER = next(card.id for card in CARDS.values() if not card.checks_rewrites)
@@ -110,6 +111,14 @@ async def test_with_no_answer_the_guard_decides_alone(answer: object) -> None:
 
     assert kept.tailored == KEPT_BY_GUARD and kept.cleared_reason is None
     assert refused.tailored == LINE and refused.guard_refused
+    # It may be sent and not reused: the next run asks again.
+    assert [unanswered(TailorResult(bullets=[row])) for row in (kept, refused)] == [1, 1]
+
+
+async def test_an_answered_line_may_be_reused() -> None:
+    for opinion in (True, False):
+        row = await _tailor(Qwen([KEPT_BY_GUARD, KEPT_BY_GUARD], [opinion, opinion]))
+        assert unanswered(TailorResult(bullets=[row])) == 0
 
 
 async def test_another_model_is_not_asked() -> None:

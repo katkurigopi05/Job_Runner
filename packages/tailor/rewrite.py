@@ -44,6 +44,7 @@ from packages.tailor.keywords import (
     split_terms,
 )
 from packages.tailor.listed import unknown_products
+from packages.tailor.own_capitals import keep_own_capitals
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.same_work import claims_more, entry_lines
 from packages.tailor.technologies import dropped as dropped_technologies
@@ -109,6 +110,8 @@ class BulletRewrite(BaseModel):
     cleared_reason: str | None = None
     #: How many second opinions were asked for, each one a call.
     opinions: int = 0
+    #: One was due and none came, so the guard decided alone.
+    opinion_missing: bool = False
 
     @property
     def used_fallback(self) -> bool:
@@ -600,7 +603,7 @@ def _check_answer(
     section: str | None,
 ) -> repair.Checked:
     """Every check an answer must pass. The first and the second try both run this."""
-    candidate = _clean(raw, bullet)
+    candidate = keep_own_capitals(_clean(raw, bullet), bullet)
     accepted, reason, report = vet(
         bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
     )
@@ -731,7 +734,7 @@ async def tailor_bullet(
         )
 
     latest = await judged(raw)
-    best, attempts, opinions, refused_again = latest, 1, latest.opinions, None
+    best, attempts, tries, refused_again = latest, 1, [latest], None
     while attempts <= repair.MAX_REPAIRS:
         request = repair.request(prompt, latest.candidate, latest.to_correct)
         if request is None:
@@ -741,7 +744,7 @@ async def tailor_bullet(
         if error is not None:
             break
         latest = await judged(raw)
-        opinions += latest.opinions
+        tries.append(latest)
         if repair.is_better(latest, best):
             best = latest
         elif best.refused is not None:
@@ -750,7 +753,8 @@ async def tailor_bullet(
     rewrite = _as_rewrite(bullet, best).model_copy(
         update={
             "attempts": attempts,
-            "opinions": opinions,
+            "opinions": sum(checked.opinions for checked in tries),
+            "opinion_missing": any(checked.opinion_missing for checked in tries),
             "repair_refused_reason": refused_again if best.refused is not None else None,
         }
     )

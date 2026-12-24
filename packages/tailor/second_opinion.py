@@ -80,7 +80,7 @@ async def settle(
     opinion = await _ask(provider, line, checked.candidate, entry)
     heard = replace(checked, opinions=checked.opinions + 1)
     if opinion is None:
-        return heard
+        return replace(heard, opinion_missing=True)
     if opinion.same_facts:
         return replace(heard, refused=None, findings=(), cleared=checked.refused)
     if checked.refused is not None:
