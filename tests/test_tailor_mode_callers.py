@@ -443,6 +443,52 @@ async def test_nothing_to_gain_still_asks_for_the_summary_when_it_is_on(
     assert len(await _rows(db_session, profile)) == 1
 
 
+TWO_PROJECTS = [
+    "Ledger Checker [GitHub]",
+    "Python, pandas",
+    "Built a checker that finds missing rows in ledger exports with pandas.",
+    "Fire Forecasts [GitHub]",
+    "Python, pandas",
+    "Built a classification model of fire size from public records in Python.",
+]
+
+
+@pytest.mark.parametrize("rendered", [True, False], ids=["attached", "no-document"])
+async def test_the_review_names_the_projects_order_only_when_that_file_is_sent(
+    db_session, monkeypatch, targeted, no_projects, rendered: bool
+) -> None:
+    """No bullet to revise, but `TAILOR_PROJECT_ORDER` wants the order: one
+    call. With no document made the base résumé goes, in the owner's order."""
+    from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
+
+    monkeypatch.setattr(get_settings(), "tailor_project_order", True)
+    parsed = RESUME.model_copy(update={"sections": {**RESUME.sections, "projects": TWO_PROJECTS}})
+    profile, _ = await _owner(db_session, parsed)
+    posting = await _posting(db_session, NOTHING_TO_GAIN)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted("[2, 1]")
+    _routed(monkeypatch, provider)
+    if not rendered:
+
+        async def none(*args, **kwargs):  # noqa: ANN002, ANN003
+            return None
+
+        monkeypatch.setattr("packages.tailor.publish.publish_tailored", none)
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert [system for system, _ in provider.calls] == [TAILOR_PROJECT_ORDER_SYSTEM.text]
+    assert payload is not None and payload["attached"] is rendered
+    rows = await _rows(db_session, profile)
+    if not rendered:
+        assert payload["project_order"] == [] and rows == []
+        return
+    assert payload["project_order"] == ["Fire Forecasts [GitHub]", "Ledger Checker [GitHub]"]
+    (row,) = rows
+    assert application.tailored_resume_id == row.id
+    assert row.parsed_json["sections"]["projects"] == [*TWO_PROJECTS[3:], *TWO_PROJECTS[:3]]
+
+
 async def test_a_document_no_model_wrote_is_signed_by_none(
     db_session, monkeypatch, targeted
 ) -> None:

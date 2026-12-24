@@ -168,6 +168,8 @@ export interface ResumeDiff {
   mode?: TailorMode;
   /** Terms actually gained in this revision pass. */
   gained?: string[];
+  /** Project titles in the order this résumé shows them. Empty when it is the source's own. */
+  project_order?: string[];
   /** Refusal reasons encountered during targeted revision. */
   refusals?: string[];
   /** PDF extraction check results. */
@@ -909,7 +911,8 @@ export interface Eligibility {
 
 /** Whether the posting looks real and open. Never folded into the score. */
 export interface Legitimacy {
-  tier: "high_confidence" | "caution" | "suspicious";
+  /** "unread": the description has not been read yet, and nothing else is wrong. */
+  tier: "high_confidence" | "caution" | "suspicious" | "unread";
   signals: LegitimacySignal[];
   /** True of real postings too — contract wording, a benefits mismatch. */
   advisories: LegitimacySignal[];

@@ -532,13 +532,16 @@ function RubricBars({ rubric }: { rubric: Rubric }) {
 }
 
 /**
- * Whether the posting looks real. Shown only when it is not
- * high_confidence — a warning on every card is one nobody reads.
+ * Whether the posting looks real. Shown only when something was seen that
+ * says otherwise. A warning on every card is one nobody reads, and a job
+ * whose description has not been read yet has shown nothing.
  */
 function LegitimacyPanel({ legitimacy }: { legitimacy: Legitimacy }) {
   const concerning = legitimacy.signals.filter(
     (s) => s.weight === "concerning",
   );
+  if (legitimacy.tier === "unread") return null;
+  if (concerning.length + legitimacy.advisories.length === 0) return null;
   const tone =
     legitimacy.tier === "suspicious"
       ? "aside-stop text-stop"

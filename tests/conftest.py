@@ -542,6 +542,8 @@ SHIPPED_DEFAULTS = {
     "RESUME_LAYOUT": "standard",
     # One more call per posting (`packages/tailor/summary.py`).
     "TAILOR_SUMMARY": "false",
+    # The same (`packages/tailor/project_order.py`).
+    "TAILOR_PROJECT_ORDER": "false",
     # The assistant's search experiment (`.claude/rules/assistant-search.md`).
     "CHAT_SEMANTIC_CANDIDATES": "false",
     # Corrective RAG: up to two more Kaggle calls a question (`matching/crag.py`).

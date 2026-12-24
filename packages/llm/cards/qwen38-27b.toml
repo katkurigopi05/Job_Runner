@@ -1,0 +1,17 @@
+id = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K"
+label = "Qwen3.8 27B Q6_K"
+helper = "jobrunner_qwen38_complete"
+loadable = true
+order = 2
+#: 27B was
+#: 4,096 until 2026-11-12, when the two T4s were measured with it loaded at
+#: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,
+#: and a 15,271-token prompt was answered in 42 s.
+context_tokens = 16384
+max_answer_tokens = 1024
+min_slots = 2
+
+[identity]
+gpu_count = 2
+thinking = false
+model_sha256 = "c9c206812fbe4ac7b76a729e25928b63f2ae89d37f69da7a71c20aec763cd436"
