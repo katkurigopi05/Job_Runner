@@ -68,6 +68,7 @@ from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_TARGETED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
+from packages.matching.skill_vocab import normalize_skill
 from packages.tailor import ats, practices
 from packages.tailor.aliases import equivalents
 from packages.tailor.bullets import tailorable_bullets
@@ -371,7 +372,8 @@ def classify(
             continue
 
         key = " ".join(term.lower().split())
-        alias = next((form for form in sorted(equivalents(key) - {key}) if whole.says(form)), None)
+        aliases = equivalents(key)
+        alias = next((form for form in sorted(aliases - {key}) if whole.says(form)), None)
         if alias is not None:
             holding = [
                 (index, _as_written(alias, bullet))
@@ -419,11 +421,12 @@ def classify(
         # Said, word for word or by an alias. `keywords._supported` also takes a
         # substring, and "how" is inside "show": a project's description
         # backed a term it never used.
-        forms = equivalents(key) or {key}
+        forms = aliases or {key}
 
         # A repository linked to one of the résumé's projects: the term goes on
         # that project's bullets (§2.1). Nothing in a bullet says it, so the
-        # term is its own evidence and the revision may add only the term.
+        # term is its own evidence. Only recognized skills and aliases can
+        # become rewrite targets based on a word in repository prose.
         backing = next(
             (item for item, says in repositories if any(says.says(f) for f in sorted(forms))),
             None,
@@ -440,7 +443,11 @@ def classify(
                     Status.SUPPORTED,
                     sources=(f"github-link:{backing.entry}",),
                     via=backing.entry,
-                    bullet=claim(holding, term, practice=False, from_repository=True),
+                    bullet=(
+                        claim(holding, term, practice=False, from_repository=True)
+                        if aliases or normalize_skill(term)
+                        else None
+                    ),
                 )
             )
             continue
