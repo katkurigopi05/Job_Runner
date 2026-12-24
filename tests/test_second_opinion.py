@@ -6,10 +6,13 @@ import json
 import uuid
 
 import pytest
+from pydantic import SecretStr
 
 from packages.core.config import get_settings
 from packages.llm import prompts
 from packages.llm.cards import CARDS
+from packages.llm.kaggle import HELPERS, Connection, KaggleProvider
+from packages.llm.privacy import protect_provider
 from packages.tailor.cache import tailoring_key
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.publish import unanswered
@@ -35,7 +38,7 @@ class Qwen:
         self.requests: list[str] = []
 
     async def complete(self, system: str, user: str, **_: object) -> str:
-        if not system.startswith(prompts.TAILOR_SECOND_OPINION.text):
+        if system != prompts.TAILOR_SECOND_OPINION.text:
             self.requests.append(user)
             return next(self.rewrites)
         self.asked.append(user)
@@ -92,6 +95,30 @@ async def test_these_are_never_its_call(candidate: str) -> None:
 
     assert row.tailored == LINE and row.guard_refused
     assert model.asked == [] and row.opinions == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "candidate", "asked"),
+    [
+        ("Saved 9 maps as Portable Document Format files.", "Saved 9 maps as PDF files.", True),
+        ("Wrote 5 general purpose user guides.", "Wrote 5 GPU guides.", True),
+        # Initials cover the name and nothing else that went missing.
+        ("Saved 9 maps as Portable Document Format files.", "Saved maps as PDF files.", False),
+        # SQL is a tool, whatever words its letters could come from.
+        ("Kept a sample quality log for 3 tanks.", "Kept a SQL for 3 tanks.", False),
+        # These words are not in the line at all.
+        ("Saved 9 maps as files.", "Saved 9 maps as PDF files.", False),
+    ],
+)
+async def test_a_short_name_is_kept_only_when_it_agrees(
+    line: str, candidate: str, asked: bool
+) -> None:
+    refused = await _tailor(Qwen([candidate, candidate], [False, False]), line)
+    model = Qwen([candidate, candidate], [True, True])
+    row = await _tailor(model, line)
+
+    assert refused.tailored == line and refused.guard_refused
+    assert (row.tailored == candidate, bool(model.asked)) == (asked, asked)
 
 
 async def test_a_rank_another_line_holds_is_not_its_call_either() -> None:
@@ -159,3 +186,15 @@ def test_a_changed_question_makes_only_its_own_stored_resumes_old(
     monkeypatch.setattr("packages.tailor.cache.TAILOR_SECOND_OPINION", changed)
 
     assert key(QWEN4) != before[0] and key(OTHER) == before[1]
+
+
+@pytest.mark.parametrize("model", HELPERS)
+def test_kaggle_names_its_model_before_the_first_call(model: str) -> None:
+    # The stored résumé's key, and whether Qwen4 reads the lines, are settled
+    # before a call is made. Unnamed, 27B's résumés and Qwen4's shared a key.
+    url = "https://kkb-production.jupyter-proxy.kaggle.net/k/1/sample/proxy"
+    connection = Connection(server_url=SecretStr(url), kernel_id=uuid.UUID(int=1))
+
+    provider = protect_provider(KaggleProvider(connection=connection, model=model))
+
+    assert (provider.name, provider.model) == ("kaggle", model)

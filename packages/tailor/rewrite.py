@@ -723,15 +723,16 @@ async def tailor_bullet(
         )
 
     async def judged(answer: str) -> repair.Checked:
+        check = partial(
+            _check_answer, bullet=bullet, corpus=corpus, forbidden=forbidden, section=section
+        )
         with step(Step.CHECKS):
-            check = partial(_check_answer, answer, bullet, corpus, forbidden, section=section)
-            checked = check(enforced=enforced)
-            marks = check(enforced=False).findings if enforced and checked.refused else ()
+            checked = check(answer, enforced=enforced)
         if not enforced:
             return checked
-        return await second_opinion.settle(
-            provider, bullet, checked, marks, entry_lines(corpus, scope)
-        )
+        unguarded = partial(check, enforced=False)
+        entry = entry_lines(corpus, scope)
+        return await second_opinion.settle(provider, bullet, checked, unguarded, entry)
 
     latest = await judged(raw)
     best, attempts, tries, refused_again = latest, 1, [latest], None

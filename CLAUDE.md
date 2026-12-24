@@ -53,6 +53,15 @@ These are correctness requirements, not preferences. Violating any of them is a 
      teaching or service entry backs its own bullets and nothing else. Research
      interests, coursework, the thesis, publications, talks and references back no
      bullet at all, and none of them is rewritten. A model never writes a line of it.
+   - **A product only the Skills section lists** may not be added to a project's or a
+     job's line. That entry, or the repository linked to it, has to name it. Fields and
+     ways of working (machine learning, REST, CI/CD: `skill_vocab.GENERAL`) still may be
+     (`packages/tailor/listed.py`).
+   - **Qwen4 reads a rewrite beside the guard** while the guard is on and Kaggle's Qwen4
+     wrote it (`packages/tailor/second_opinion.py`). A changed line is kept only if Qwen4
+     agrees it states the same facts, and one refused over its wording alone is kept if
+     Qwen4 does. It never overrules a figure, a tool, a dropped fact, a raised claim or a
+     placeholder. With no answer the guard decides alone.
    - **The owner can switch the guard off** on the Résumés page, or with
      `TAILOR_FABRICATION_GUARD=false` until the page's switch is used
      (`packages/tailor/guard_switch.py`; shipped on). A résumé bullet rewrite that takes a posting term the résumé does not back,
@@ -65,7 +74,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
 
    Owner decisions: linked-repository evidence 2026-10-25; the switch, the prompt and
    work-file evidence 2026-12-01 (its place on the dashboard 2026-12-23); deployment files 2026-12-10; the academic CV's details
-   file 2026-12-12. Details in `packages/tailor/CLAUDE.md`.
+   file 2026-12-12; listed products and Qwen4 beside the guard 2026-12-24. Details in
+   `packages/tailor/CLAUDE.md`.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
 3. **Nothing submits without explicit approval by default.** `AUTO_SUBMIT=false` is the

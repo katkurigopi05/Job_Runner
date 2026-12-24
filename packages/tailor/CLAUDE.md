@@ -146,9 +146,13 @@ decided by an unrelated part of the document.
 The three cases, which are the whole design:
 
 - **In this entry** — supported, as before.
-- **In Skills only, claimed by no entry** — still supported anywhere. This is
-  §2.1's shared-section allowance and it is deliberately untouched: a skill the
-  owner lists but never attributed to a job can go anywhere.
+- **In Skills only, claimed by no entry** — supported anywhere if it is a field
+  or a way of working. A product is not, since 2026-12-24 (owner): on ten real
+  postings the rewriter put Snowflake on two projects that never used it.
+  `listed.py` says which is which: `skill_vocab.GENERAL` for the skills it
+  knows, and for the rest a listed name the rewrite writes with a capital
+  inside the line. A product the owner did use has to be written under that
+  entry, or its repository linked, before a rewrite may say it.
 - **In Skills *and* in another entry** — refused here. The résumé has already
   said where it belongs, and "the owner knows this" is not "the owner did this
   here".

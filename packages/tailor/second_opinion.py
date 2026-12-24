@@ -20,7 +20,7 @@ rewrite. Its words are shown on the review screen and never logged.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import structlog
@@ -30,17 +30,20 @@ from packages.core.timing import Step, step
 from packages.llm.cards import CARDS
 from packages.llm.prompts import TAILOR_SECOND_OPINION
 from packages.llm.provider import LLMProvider
-from packages.llm.structured import complete_structured
+from packages.llm.structured import extract_json
 from packages.matching.skill_vocab import find_skills
 from packages.tailor import figures
 from packages.tailor.guard import EntityKind, extract_entities
 from packages.tailor.names import written_as_names
 from packages.tailor.repair import Checked
+from packages.tailor.short_names import spelled_out
 
 log = structlog.get_logger(__name__)
 
 #: Lines of the entry the model is shown, this one first.
 _MAX_LINES = 14
+#: Room for 25 words and the JSON around them.
+_MAX_ANSWER_TOKENS = 200
 #: The refusals that are about how a line is worded. First words of a reason,
 #: as `rewrite.vet` and `scope.enlarges` write it.
 _WORDING = re.compile(
@@ -65,17 +68,21 @@ def gives_opinions(provider: str | None, model: str | None) -> bool:
 
 
 async def settle(
-    provider: LLMProvider, line: str, checked: Checked, marks: Sequence[str], entry: Sequence[str]
+    provider: LLMProvider,
+    line: str,
+    checked: Checked,
+    unguarded: Callable[[str], Checked],
+    entry: Sequence[str],
 ) -> Checked:
     """`checked`, once the second opinion has been heard.
 
-    `marks` is what the guard would only have marked if it were off, and empty
-    when it would have refused the line even then.
+    `unguarded` runs the same checks as if the guard were off. What it still
+    refuses is never asked about, and what it marks says why the guard did.
     """
     asks = gives_opinions(getattr(provider, "name", None), getattr(provider, "model", None))
     if not checked.substantive or not asks:
         return checked
-    if checked.refused is not None and not _is_wording(line, checked.candidate, marks):
+    if checked.refused is not None and not _is_wording(line, checked.candidate, unguarded):
         return checked
     opinion = await _ask(provider, line, checked.candidate, entry)
     heard = replace(checked, opinions=checked.opinions + 1)
@@ -89,9 +96,12 @@ async def settle(
     return replace(heard, refused=reason, findings=(reason,))
 
 
-def _is_wording(line: str, candidate: str, marks: Sequence[str]) -> bool:
+def _is_wording(line: str, candidate: str, unguarded: Callable[[str], Checked]) -> bool:
     """Whether every reason is about words, and the rewrite adds no figure, name or rank."""
-    if not marks or not all(_WORDING.match(mark) for mark in marks):
+    with step(Step.CHECKS):
+        candidate = spelled_out(line, candidate)
+        left = unguarded(candidate)
+    if left.refused is not None or not all(_WORDING.match(mark) for mark in left.findings):
         return False
     if figures.stated(candidate) != figures.stated(line) or _ranks(candidate) - _ranks(line):
         return False
@@ -99,9 +109,7 @@ def _is_wording(line: str, candidate: str, marks: Sequence[str]) -> bool:
     if any(skill.key not in had for skill in find_skills(candidate)):
         return False
     said = line.lower()
-    # Letters in capitals may be the line's own words cut short: "HTML" for
-    # "HyperText Markup Language". Whether they are is what is asked.
-    return all(name.lower() in said or name.isupper() for name in written_as_names(candidate))
+    return all(name.lower() in said for name in written_as_names(candidate))
 
 
 def _ranks(text: str) -> set[str]:
@@ -116,13 +124,15 @@ async def _ask(
     source = "\n".join(f"- {own.strip()}" for own in [line, *others][:_MAX_LINES])
     try:
         with step(Step.MODEL_CALLS):
-            return await complete_structured(
-                provider,
+            # The registered words and nothing added, so the audit trail names
+            # the call and the entry test's block applies to it.
+            answer = await provider.complete(
+                TAILOR_SECOND_OPINION.text,
                 f"Source lines:\n{source}\n\nLine: {line}\nRewrite: {candidate}",
-                Opinion,
-                system=TAILOR_SECOND_OPINION.text,
-                max_retries=0,
+                max_tokens=_MAX_ANSWER_TOKENS,
+                temperature=0.0,
             )
+        return Opinion.model_validate(extract_json(answer))
     except Exception as exc:  # noqa: BLE001 - no opinion leaves the guard's answer
         log.warning("second_opinion_failed", error=type(exc).__name__)
         return None

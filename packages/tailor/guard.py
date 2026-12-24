@@ -1016,8 +1016,8 @@ class SourceCorpus:
 
         - In this entry — supported, as before.
         - In Skills only, claimed by no entry — still supported anywhere. This
-          is §2.1's shared-section allowance and it is untouched; a skill the
-          owner lists but never attributed to a job can go anywhere.
+          is §2.1's shared-section allowance. A product may not go anywhere
+          (owner, 2026-12-24): `listed.py` refuses it beside this.
         - In Skills *and* in another entry — refused here. The résumé has
           already said where it belongs.
 
