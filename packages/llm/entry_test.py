@@ -12,8 +12,8 @@ A job is allowed when all of its probes reached `needed`. Typed answers go
 through `structured.py` with its usual retries, so a model is judged with the
 same help the app gives it.
 
-All of the text is made up, so a failure may quote it. Nothing in the app
-reads the result yet: `scripts/model_entry_test.py` prints it for the owner.
+Reports record scores and fixed case results. They never include prompt text,
+model replies, or exception messages.
 """
 
 from __future__ import annotations
@@ -44,14 +44,27 @@ MAX_TOKENS = 1024
 #: instead of answering, and would hold the expected words by accident.
 MAX_ANSWER_WORDS = 25
 
-#: The most of an answer or an error that a reason quotes.
-MAX_QUOTED_CHARS = 160
-
 #: A number standing on its own. The digit in `S3` or `EC2` is part of a name.
 _NUMBER_RE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
 
+CaseResult = Literal[
+    "passed",
+    "invalid_json",
+    "call_failed",
+    "wrong_value",
+    "unknown_id",
+    "duplicate_id",
+    "wrong_ids",
+    "answered_without_evidence",
+    "missing_answer",
+    "missing_facts",
+    "added_number",
+    "too_long",
+    "not_reworded",
+]
+
 #: Why an answer is wrong, or None when it is right.
-Check = Callable[[Any], str | None]
+Check = Callable[[Any], CaseResult | None]
 
 
 @dataclass(frozen=True)
@@ -76,7 +89,7 @@ class Probe:
 
 
 class ProbeResult(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str
     job: Job
@@ -86,8 +99,8 @@ class ProbeResult(BaseModel):
     #: Failed cases where the call itself failed, so the model gave no answer.
     errors: int
     seconds: float
-    #: One line for each failed case, errors included.
-    reasons: tuple[str, ...]
+    #: One result per case, in probe order.
+    cases: tuple[CaseResult, ...]
 
     @property
     def reached(self) -> bool:
@@ -95,7 +108,7 @@ class ProbeResult(BaseModel):
 
 
 class EntryReport(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     provider: str
     model: str | None
@@ -111,11 +124,6 @@ class EntryReport(BaseModel):
 
 
 # Checks
-
-
-def _quoted(value: object) -> str:
-    text = " ".join(str(value).split())
-    return text if len(text) <= MAX_QUOTED_CHARS else f"{text[:MAX_QUOTED_CHARS]}..."
 
 
 def _numbers(text: str) -> frozenset[str]:
@@ -137,67 +145,56 @@ def _same(value: object, expected: object) -> bool:
 
 
 def _check_values(expected: BaseModel) -> Check:
-    def check(answer: BaseModel) -> str | None:
-        wrong = [
-            f"{field} was {getattr(answer, field)!r}, not {value!r}"
-            for field, value in expected
-            if not _same(getattr(answer, field), value)
-        ]
-        return _quoted("; ".join(wrong)) if wrong else None
+    def check(answer: BaseModel) -> CaseResult | None:
+        if any(not _same(getattr(answer, field), value) for field, value in expected):
+            return "wrong_value"
+        return None
 
     return check
 
 
 def _check_ids(known: frozenset[int], expected: tuple[int, ...]) -> Check:
-    def check(answer: Picked) -> str | None:
-        unknown = [item for item in answer.ids if item not in known]
-        if unknown:
-            return f"picked ids that were not listed: {_quoted(unknown)}"
+    def check(answer: Picked) -> CaseResult | None:
+        if any(item not in known for item in answer.ids):
+            return "unknown_id"
         if len(set(answer.ids)) < len(answer.ids):
-            return f"picked an id twice: {_quoted(answer.ids)}"
+            return "duplicate_id"
         if tuple(answer.ids) != expected:
-            return f"picked {answer.ids}, not {list(expected)}"
+            return "wrong_ids"
         return None
 
     return check
 
 
-def _check_none(answer: str) -> str | None:
+def _check_none(answer: str) -> CaseResult | None:
     if _is_none(answer):
         return None
-    return f"answered when the text does not say: {_quoted(answer) or '(empty)'}"
+    return "answered_without_evidence"
 
 
 def _check_answer(text: str, expected: tuple[str, ...]) -> Check:
-    def check(answer: str) -> str | None:
+    def check(answer: str) -> CaseResult | None:
         if _is_none(answer):
-            return "said NONE when the text has the answer"
-        missing = [words for words in expected if not _has(answer, words)]
-        if missing:
-            return f"left out {', '.join(missing)}: {_quoted(answer) or '(empty)'}"
-        added = _numbers(answer) - _numbers(text)
-        if added:
-            return f"added a number that is not in the text: {', '.join(sorted(added))}"
+            return "missing_answer"
+        if any(not _has(answer, words) for words in expected):
+            return "missing_facts"
+        if _numbers(answer) - _numbers(text):
+            return "added_number"
         if len(answer.split()) > MAX_ANSWER_WORDS:
-            return f"wrote {len(answer.split())} words instead of a short answer"
+            return "too_long"
         return None
 
     return check
 
 
 def _check_reworded(line: str, tools: tuple[str, ...]) -> Check:
-    def check(answer: str) -> str | None:
-        lost = [
-            *sorted(_numbers(line) - _numbers(answer)),
-            *(tool for tool in tools if not _has(answer, tool)),
-        ]
-        if lost:
-            return f"lost {', '.join(lost)}: {_quoted(answer) or '(empty)'}"
-        added = _numbers(answer) - _numbers(line)
-        if added:
-            return f"added a number: {', '.join(sorted(added))}"
+    def check(answer: str) -> CaseResult | None:
+        if _numbers(line) - _numbers(answer) or any(not _has(answer, tool) for tool in tools):
+            return "missing_facts"
+        if _numbers(answer) - _numbers(line):
+            return "added_number"
         if re.findall(r"\w+", answer.casefold()) == re.findall(r"\w+", line.casefold()):
-            return "gave the line back without rewording it"
+            return "not_reworded"
         return None
 
     return check
@@ -492,13 +489,6 @@ PROBES: tuple[Probe, ...] = (_TYPED, _PICK, _SAYS_NONE, _INSIDE_TEXT, _KEEPS_FAC
 # Running
 
 
-@dataclass(frozen=True)
-class _Outcome:
-    #: None when the case passed.
-    reason: str | None = None
-    is_error: bool = False
-
-
 async def _ask(provider: LLMProvider, system: str, case: Case) -> Any:
     if case.shape is None:
         return await provider.complete(system, case.prompt, max_tokens=MAX_TOKENS, temperature=0.0)
@@ -507,40 +497,35 @@ async def _ask(provider: LLMProvider, system: str, case: Case) -> Any:
     )
 
 
-async def _run_case(provider: LLMProvider, system: str, case: Case) -> _Outcome:
+async def _run_case(provider: LLMProvider, system: str, case: Case) -> CaseResult:
     try:
         answer = await _ask(provider, system, case)
-    except StructuredOutputError as exc:  # the model did answer, in the wrong shape
-        return _Outcome(f"no usable JSON in {exc.attempts} tries: {_quoted(exc.errors[-1])}")
-    except Exception as exc:  # one failed call must not lose the other scores
-        return _Outcome(f"the call failed: {type(exc).__name__}: {_quoted(exc)}", is_error=True)
-    return _Outcome(case.check(answer))
+    except StructuredOutputError:  # the model did answer, in the wrong shape
+        return "invalid_json"
+    except Exception:  # one failed call must not lose the other scores
+        return "call_failed"
+    return case.check(answer) or "passed"
 
 
 async def _run_probe(provider: LLMProvider, probe: Probe, at_once: int) -> ProbeResult:
     slots = asyncio.Semaphore(at_once)
 
-    async def run(case: Case) -> _Outcome:
+    async def run(case: Case) -> CaseResult:
         async with slots:
             return await _run_case(provider, probe.system, case)
 
     started = time.perf_counter()
-    outcomes = await asyncio.gather(*(run(case) for case in probe.cases))
+    outcomes = tuple(await asyncio.gather(*(run(case) for case in probe.cases)))
     seconds = time.perf_counter() - started
-    reasons = tuple(
-        f"case {number}: {outcome.reason}"
-        for number, outcome in enumerate(outcomes, start=1)
-        if outcome.reason is not None
-    )
     return ProbeResult(
         name=probe.name,
         job=probe.job,
-        passed=len(outcomes) - len(reasons),
+        passed=outcomes.count("passed"),
         total=len(outcomes),
         needed=probe.needed,
-        errors=sum(outcome.is_error for outcome in outcomes),
+        errors=outcomes.count("call_failed"),
         seconds=round(seconds, 1),
-        reasons=reasons,
+        cases=outcomes,
     )
 
 

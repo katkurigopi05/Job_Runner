@@ -214,3 +214,29 @@ async def test_a_model_that_is_not_ready_is_not_tested(dashboard, monkeypatch):
     await client.post("/chat/kaggle/setup")
     await asyncio.wait_for(api._setup_task, timeout=5)
     api.run_entry_test.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["expired", "unreachable", "kernel_missing", "helper_missing"])
+async def test_bridge_lost_during_entry_test_reports_connection_error(
+    dashboard, monkeypatch, state
+):
+    client, _ = dashboard
+    monkeypatch.setattr(api.kaggle_setup, "setup", AsyncMock())
+    health = AsyncMock(return_value=KaggleStatus(state="ready", detail="Ready"))
+    monkeypatch.setattr(api.KaggleProvider, "health", health)
+
+    async def run(provider):
+        health.return_value = KaggleStatus(state=state, detail=api.DETAILS[state])
+        return report_for()
+
+    entry = AsyncMock(side_effect=run)
+    monkeypatch.setattr(api, "run_entry_test", entry)
+    await client.post("/chat/kaggle/setup")
+    await asyncio.wait_for(api._setup_task, timeout=5)
+
+    result = (await client.get("/chat/kaggle/setup")).json()
+    entry.assert_awaited_once()
+    assert not result["running"]
+    assert result["error"] == api.DETAILS[state]
+    assert result["connection"] is None
+    assert set(admission.verdicts(DEFAULT_MODEL).values()) == {"untested"}
