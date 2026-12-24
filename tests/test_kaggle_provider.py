@@ -343,7 +343,7 @@ async def test_modern_kaggle_helper_queues_targeted_work_and_polls(connection, m
     monkeypatch.setattr(provider, "POLL_INTERVAL_S", 0)
     monkeypatch.setattr(kaggle, "record", lambda *_args, **_kwargs: None)
 
-    async def exchange(expression: str, *, timeout: float) -> dict:
+    async def exchange(expression: str, *, timeout: float, **_: object) -> dict:
         if expression == kaggle.HEALTH_EXPRESSION:
             return {
                 "state": "ready",

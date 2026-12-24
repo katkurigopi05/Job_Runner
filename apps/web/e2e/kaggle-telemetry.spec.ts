@@ -38,6 +38,7 @@ test("Kaggle panel updates queue, context and GPU metrics", async ({ page }) => 
           active_requests: running,
           active_chat: 1,
           active_resume: running - 1,
+          active_agent: 0,
           queued_requests: 1,
           oldest_queue_ms: 1200,
           reserved_context_tokens: 32000,

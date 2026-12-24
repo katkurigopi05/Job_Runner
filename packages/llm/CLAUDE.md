@@ -33,6 +33,18 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
   every running prompt and answer budget fits in the context together. A
   request that does not fit waits at the head of the queue, and chat still
   goes first.
+- **One queue for the assistant and the coding agent** (2026-12-23). The bridge
+  (`packages/llm/kaggle_bridge.py`) used to run a pool of two beside the
+  helper's four, so six requests could reach four slots and the panel showed
+  none of the agent's. Its requests now go through the helper's own queue as
+  role `agent`: at most two slots and three quarters of the context
+  (`AGENT_SLOTS`, `AGENT_CONTEXT_TOKENS`), so a question always has room. An
+  agent's answer stops at 16,384 tokens, the amount reserved for it. The
+  bridge needs helper revision 3 and refuses an older one: sent another way
+  its requests would go uncounted again. When the program that asked hangs
+  up, its request is cancelled in the notebook.
+- **A caller silent for a minute loses its place** (`ABANDONED_TTL`). A Mac that
+  slept or a process that crashed never cancels, and its requests held slots.
 - **Setup reloads an older helper** (`kaggle_setup._current`). Qwen4 health
   reports the slot count and `helper_revision`. Setup reloads the helper if
   either differs from this checkout or the revision is missing. Bump

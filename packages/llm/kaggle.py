@@ -281,6 +281,13 @@ class HelperOutdated(LLMError):
     """The notebook's helper is older than this request needs; nothing was sent."""
 
 
+class RequestTimeout(LLMError):
+    """No answer in the time allowed; the request was cancelled in the notebook."""
+
+    def __init__(self) -> None:
+        super().__init__("The Kaggle inference request exceeded its time limit.")
+
+
 class ConnectionFailure(LLMError):
     def __init__(self, state: State) -> None:
         self.state = state
@@ -465,7 +472,9 @@ class KaggleProvider:
         except (LLMError, ValidationError):
             return None
 
-    async def _complete_with_agents(self, payload: str) -> dict[str, Any]:
+    async def _complete_with_agents(
+        self, payload: str, *, max_size: int = 1024 * 1024
+    ) -> dict[str, Any]:
         key = str(uuid4())
         terminal = False
         try:
@@ -475,11 +484,13 @@ class KaggleProvider:
                 )
                 while result.get("status") == "pending":
                     await asyncio.sleep(self.POLL_INTERVAL_S)
-                    result = await self._exchange(f"{self._helper}.poll({key!r})", timeout=20)
+                    result = await self._exchange(
+                        f"{self._helper}.poll({key!r})", timeout=20, max_size=max_size
+                    )
                 terminal = True
                 return result
         except TimeoutError:
-            raise LLMError("The Kaggle inference request exceeded its time limit.") from None
+            raise RequestTimeout from None
         finally:
             if not terminal:
                 with suppress(LLMError):

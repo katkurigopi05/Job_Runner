@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from packages.llm import kaggle, kaggle_bridge
+from scripts import kaggle_qwen4_helper as helper
 from scripts.kaggle_agent import _allowed
+from tests.test_kaggle_qwen4_helper import IDENTITY, FakeServer
 
 _MODEL = kaggle_bridge.MODEL
 _PATH = "/v1/chat/completions"
@@ -245,23 +246,130 @@ async def test_credentials_are_not_reflected_by_transport_errors_or_replies(api,
         assert _SESSION_URL not in output and token not in output
 
 
-async def test_kernel_connection_uses_direct_async_job_and_preserves_reply(monkeypatch):
-    bridge = kaggle_bridge.BridgeKernel(connection=_connection(), model=kaggle.QWEN4_MODEL)
-    monkeypatch.setattr(bridge, "POLL_INTERVAL_S", 0)
-    exchanges: list[tuple[str, dict[str, Any]]] = []
-    payload = json.dumps(_REQUEST)
-    raw = json.dumps(_COMPLETION).encode()
+def _status(revision: int | None) -> kaggle.KaggleStatus:
+    return kaggle.KaggleStatus(
+        state="ready",
+        detail="ready",
+        model=kaggle.QWEN4_MODEL,
+        agent_slots=4,
+        helper_revision=revision,
+    )
 
-    async def exchange(expression, **options):
-        exchanges.append((expression, options))
-        if len(exchanges) == 1:
-            assert "'submit'" in expression and repr(payload) in expression
-            return {"state": "pending"}
-        assert "'poll'" in expression and options["max_size"] > len(raw)
-        return {"state": "done", "status": 200, "body": base64.b64encode(raw).decode()}
 
-    monkeypatch.setattr(bridge, "_exchange", exchange)
-    assert await bridge.chat(payload) == kaggle_bridge.KernelReply(200, raw)
+@pytest.mark.parametrize("revision", [None, 2])
+async def test_an_older_notebook_helper_is_refused_by_name(api, monkeypatch, revision):
+    """Sent another way, the agent's requests would go uncounted again."""
+    client, token = api
+
+    async def saved_status(connection):
+        return _status(revision)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(kaggle, "read_connection", lambda path: _connection())
+    monkeypatch.setattr(kaggle_bridge.kaggle_connection, "saved_status", saved_status)
+    reply = await client.post(_PATH, json=_REQUEST, headers={"Authorization": f"Bearer {token}"})
+    assert reply.status_code == 503
+    assert "older than this bridge" in reply.json()["error"]["message"]
+
+
+@pytest.fixture
+def notebook(monkeypatch):
+    """The real helper queue, reached through the same expressions Jupyter would run."""
+    fake = FakeServer()
+    complete = helper.install(IDENTITY, server=fake)
+
+    async def exchange(self, expression, **options):
+        return json.loads(eval(expression, {kaggle.HELPERS[kaggle.QWEN4_MODEL]: complete}))
+
+    async def health(self):
+        self.model, self._helper = kaggle.QWEN4_MODEL, kaggle.HELPERS[kaggle.QWEN4_MODEL]
+        return _status(helper.HELPER_REVISION)
+
+    monkeypatch.setattr(kaggle.KaggleProvider, "_exchange", exchange)
+    monkeypatch.setattr(kaggle.KaggleProvider, "health", health)
+    monkeypatch.setattr(kaggle.KaggleProvider, "POLL_INTERVAL_S", 0.01)
+    yield fake, complete
+    fake.release.set()
+
+
+def _agent_request(user: str) -> str:
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": user}]
+    return json.dumps({**_REQUEST, "messages": messages})
+
+
+async def _reached(fake: FakeServer, count: int) -> int:
+    async with asyncio.timeout(5):
+        while len(fake.started) < count:
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    return len(fake.started)
+
+
+async def test_the_agent_and_the_assistant_share_one_count_of_slots(notebook):
+    fake, _ = notebook
+    fake.release.clear()
+    agent = kaggle_bridge.BridgeKernel(connection=_connection(), model=kaggle.QWEN4_MODEL)
+    chat = kaggle.KaggleProvider(connection=_connection(), model=kaggle.QWEN4_MODEL)
+    calls = [asyncio.create_task(agent.chat(_agent_request(f"agent {n}"))) for n in range(3)]
+    calls += [asyncio.create_task(chat.complete("system", f"chat {n}")) for n in range(3)]
+
+    assert await _reached(fake, 4) == 4
+    fake.release.set()
+    replies = await asyncio.gather(*calls)
+    assert [reply.status for reply in replies[:3]] == [200] * 3
+    assert replies[0].body == b'{"answer": "agent 0"}'
+    assert replies[3:] == ["42"] * 3
+
+
+async def test_an_agent_prompt_over_its_share_says_so(notebook, bridge, monkeypatch):
+    fake, _ = notebook
+    fake.prompt_tokens = helper.AGENT_CONTEXT_TOKENS
+    app, file = bridge
+
+    async def open_kernel():
+        return kaggle_bridge.BridgeKernel(connection=_connection(), model=kaggle.QWEN4_MODEL)
+
+    monkeypatch.setattr(kaggle_bridge, "_open_kernel", open_kernel)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8790") as client,
+    ):
+        headers = {"Authorization": f"Bearer {file.read_text().strip()}"}
+        reply = await client.post(_PATH, content=_agent_request("long"), headers=headers)
+    assert reply.status_code == 400
+    assert "context" in reply.json()["error"]["message"]
+
+
+async def test_a_caller_that_hangs_up_has_its_request_cancelled(bridge, kernel):
+    """Checked over a real connection: an in-process client never hangs up."""
+    app, file = bridge
+    kernel.release = asyncio.Event()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
+    serving = asyncio.create_task(server.serve())
+    try:
+        async with asyncio.timeout(5):
+            while not server.started:
+                await asyncio.sleep(0.01)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            body = json.dumps(_REQUEST).encode()
+            writer.write(
+                f"POST {_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                f"Authorization: Bearer {file.read_text().strip()}\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n".encode()
+                + body
+            )
+            await writer.drain()
+            while not kernel.active:
+                await asyncio.sleep(0.01)
+            writer.close()
+            while kernel.active:
+                await asyncio.sleep(0.01)
+    finally:
+        kernel.release.set()
+        server.should_exit = True
+        await serving
+    assert len(kernel.calls) == 1
 
 
 @pytest.mark.parametrize(

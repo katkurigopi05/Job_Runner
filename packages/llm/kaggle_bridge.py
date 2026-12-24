@@ -10,13 +10,12 @@ import logging
 import os
 import secrets
 import tempfile
-from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Coroutine, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any
-from uuid import uuid4
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -25,7 +24,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from apps.api.middleware import _is_local_origin, _is_loopback
 from packages.llm import kaggle, kaggle_connection
-from packages.llm.provider import LLMError
+from packages.llm.provider import LLMError, PromptTooLong
 
 MODEL = "qwen4-35b-a3b-ud-iq4-xs"
 PORT = 8790
@@ -36,75 +35,29 @@ _NOT_LOADED = "Kaggle model is not loaded: load it from the dashboard."
 _BUSY = "Both Kaggle bridge slots are busy. Try again shortly."
 _LOG = logging.getLogger(__name__)
 
-# Network I/O runs on two kernel-side worker threads. An execute_request only
-# starts or polls a job, leaving the Jupyter shell available to the dashboard.
-# The HTTP target is fixed, direct, and does not follow redirects.
-_KERNEL = f"""
-import base64
-import http.client
-import json
-import time
-from concurrent.futures import ThreadPoolExecutor
-
-pool = ThreadPoolExecutor(max_workers=2)
-jobs = {{}}
-
-def request(payload):
-    conn = http.client.HTTPConnection("127.0.0.1", 18184, timeout=300)
-    try:
-        conn.request("POST", "/v1/chat/completions", payload.encode("utf-8"),
-                     {{"Content-Type": "application/json"}})
-        res = conn.getresponse()
-        body = res.read({_MAX_RESPONSE_BYTES + 1})
-        if len(body) > {_MAX_RESPONSE_BYTES}:
-            return {{"state": "failed"}}
-        return {{"state": "done", "status": res.status,
-                 "body": base64.b64encode(body).decode("ascii")}}
-    except Exception:
-        return {{"state": "failed"}}
-    finally:
-        conn.close()
-
-def submit(key, payload):
-    now = time.monotonic()
-    for old, (future, started) in list(jobs.items()):
-        if future.done() and now - started > 600:
-            del jobs[old]
-    if sum(not future.done() for future, _ in jobs.values()) >= 2:
-        return json.dumps({{"state": "busy"}})
-    jobs[key] = (pool.submit(request, payload), now)
-    return json.dumps({{"state": "pending"}})
-
-def poll(key):
-    job = jobs.get(key)
-    if job is None:
-        return json.dumps({{"state": "failed"}})
-    future, _ = job
-    if not future.done():
-        return json.dumps({{"state": "pending"}})
-    del jobs[key]
-    return json.dumps(future.result())
-
-def cancel(key):
-    job = jobs.get(key)
-    if job is not None and (job[0].cancel() or job[0].done()):
-        del jobs[key]
-    return json.dumps({{"state": "cancelled"}})
-"""
-_NAMESPACE = "_jobrunner_chat_bridge_v1"
-_BOOTSTRAP = (
-    f"(exec({_KERNEL!r}, globals().setdefault({_NAMESPACE!r}, {{}})) "
-    f"if {_NAMESPACE!r} not in globals() else None)"
+#: The first Qwen4 `helper_revision` whose queue takes the agent's requests.
+_AGENT_REVISION = 3
+_OUTDATED = (
+    "The notebook's Qwen4 helper is older than this bridge. Press Load Kaggle model on the "
+    "dashboard's chat page; the model stays loaded and only its helper is replaced."
 )
-_KERNEL_OBJECT = f"globals()[{_NAMESPACE!r}]"
+_TOO_LONG = "The request is longer than the agent's share of the Kaggle context."
 
 
 class ModelNotLoaded(Exception):
     """The saved Kaggle session does not have the requested server ready."""
 
 
+class HelperOutdated(Exception):
+    """The notebook's helper cannot queue the agent's requests with everyone else's."""
+
+
+class CallerLeft(Exception):
+    """The program that asked closed its connection."""
+
+
 class BridgeBusy(Exception):
-    """Both bridge slots are occupied."""
+    """The notebook's queue has no room."""
 
 
 @dataclass(frozen=True)
@@ -115,31 +68,21 @@ class KernelReply:
 
 class BridgeKernel(kaggle.KaggleProvider):
     async def chat(self, payload: str) -> KernelReply:
-        key = uuid4().hex
-        terminal = False
-        try:
-            async with asyncio.timeout(self.REQUEST_TIMEOUT_S):
-                result = await self._exchange(
-                    f"({_BOOTSTRAP}, {_KERNEL_OBJECT}['submit']({key!r}, {payload!r}))[1]",
-                    timeout=20,
-                )
-                while result.get("state") == "pending":
-                    await asyncio.sleep(self.POLL_INTERVAL_S)
-                    result = await self._exchange(
-                        f"{_KERNEL_OBJECT}['poll']({key!r})", timeout=20, max_size=_MAX_REPLY_FRAME
-                    )
-            terminal = True
-            if result.get("state") == "busy":
-                raise BridgeBusy
-            if result.get("state") != "done":
-                raise LLMError("Kaggle did not return a completion.")
-            return KernelReply(
-                int(result["status"]), base64.b64decode(result["body"], validate=True)
-            )
-        finally:
-            if not terminal:
-                with suppress(LLMError):
-                    await self._exchange(f"{_KERNEL_OBJECT}['cancel']({key!r})", timeout=2)
+        """Answered through the queue the assistant uses, so one count covers both."""
+        self._helper = kaggle.HELPERS[kaggle.QWEN4_MODEL]
+        result = await self._complete_with_agents(
+            json.dumps({"role": "agent", "body": payload}), max_size=_MAX_REPLY_FRAME
+        )
+        status = result.get("status")
+        if status in {"busy", "capacity", "expired"}:
+            raise BridgeBusy
+        if status == "too_long":
+            raise PromptTooLong(_TOO_LONG)
+        if status != "ok":
+            raise LLMError("Kaggle did not return a completion.")
+        return KernelReply(
+            int(result["http_status"]), base64.b64decode(result["body"], validate=True)
+        )
 
 
 async def _open_kernel() -> BridgeKernel:
@@ -150,7 +93,29 @@ async def _open_kernel() -> BridgeKernel:
     status = await kaggle_connection.saved_status(connection)
     if status.state != "ready" or status.model != kaggle.QWEN4_MODEL:
         raise ModelNotLoaded
+    if (status.helper_revision or 0) < _AGENT_REVISION:
+        raise HelperOutdated
     return BridgeKernel(connection=connection, model=kaggle.QWEN4_MODEL)
+
+
+async def _hung_up(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _unless_hung_up(request: Request, work: Coroutine[Any, Any, KernelReply]) -> KernelReply:
+    """The reply, or its cancellation once nobody is there to read it."""
+    answering = asyncio.create_task(work)
+    leaving = asyncio.create_task(_hung_up(request))
+    try:
+        await asyncio.wait({answering, leaving}, return_when=asyncio.FIRST_COMPLETED)
+        if not answering.done():
+            raise CallerLeft
+        return answering.result()
+    finally:
+        for task in (answering, leaving):
+            task.cancel()
+        await asyncio.gather(answering, leaving, return_exceptions=True)
 
 
 def _write_token(path: Path) -> str:
@@ -288,12 +253,18 @@ def create_app(
                 return _error(
                     400, "invalid_request", "Remove connection credentials from the request."
                 )
-            result = await kernel.chat(payload)
+            result = await _unless_hung_up(request, kernel.chat(payload))
         except ModelNotLoaded:
             return _error(503, "unavailable", _NOT_LOADED)
+        except HelperOutdated:
+            return _error(503, "unavailable", _OUTDATED)
+        except CallerLeft:
+            return Response(status_code=499)
         except BridgeBusy:
             return _error(503, "unavailable", _BUSY)
-        except TimeoutError:
+        except PromptTooLong:
+            return _error(400, "invalid_request", _TOO_LONG)
+        except kaggle.RequestTimeout:
             return _error(503, "unavailable", "Kaggle took too long to answer. Try again shortly.")
         finally:
             slots.release()

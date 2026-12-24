@@ -54,6 +54,7 @@ def queue_snapshot(helper: Any) -> dict[str, int | None] | None:
             "active_requests": len(active),
             "active_chat": sum(r.role == "assistant" for r in active),
             "active_resume": sum(r.role == "resume" for r in active),
+            "active_agent": sum(r.role == "agent" for r in active),
             "queued_requests": len(waiting),
             "oldest_queue_ms": round(age * 1000) if age is not None else None,
             "reserved_context_tokens": sum(len(r.tokens) + r.budget for r in active),
