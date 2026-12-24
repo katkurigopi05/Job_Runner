@@ -174,6 +174,7 @@ def test_lint_problems_fail_the_receipt(worktree):
         worktree, "main", ["tests/test_new.py"], ["tests/test_new.py"], fence=lambda *folders: []
     )
     assert [c.verdict for c in result.checks] == [Verdict.PASSED, Verdict.FAILED, Verdict.PASSED]
+    assert receipt.render(result, "").splitlines()[0] == "# Failed: Lint"
     assert result.verdict is Verdict.FAILED
 
 

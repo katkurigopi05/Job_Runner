@@ -376,6 +376,9 @@ def render(result: Receipt, report: str) -> str:
         title += ", by only tests the agent wrote itself"
     if result.verdict is Verdict.STALE:
         title += ": the files are not the ones that were checked"
+    elif result.verdict is not Verdict.PASSED:
+        named = [c.name for c in result.checks if c.verdict is result.verdict]
+        title += f": {', '.join(named)}"
     lines = [
         title,
         "",
