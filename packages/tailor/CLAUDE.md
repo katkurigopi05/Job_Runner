@@ -1272,7 +1272,7 @@ Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
 - **It is asked only when nothing but wording is left** (`_is_wording`). The
   checks run again as if the guard were off, and a figure, a new name, a known
   tool, a rank ("led") or a word another line of the entry says ends it there.
-  Without the last one Qwen4 put another job's scanner on this one.
+  Without the last one Qwen4 passed a tool the owner had used for other work.
 - **A short name is spelled out before the checks** (`short_names.py`), so
   initials decide what may be asked and never the answer.
 - **An opinion that never came leaves the line to the guard**, and the résumé

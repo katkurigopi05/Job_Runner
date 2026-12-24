@@ -1,8 +1,8 @@
 """A product only the Skills section lists says nothing about one project.
 
 §2.1 lets a rewrite use what a shared section backs, so "Snowflake" in Skills
-could go on any line. On ten real postings it went onto a movie-genre model
-and a building-permit study, and neither had used it. Owner, 2026-12-24: a
+could go on any line. On ten real postings it went onto two projects, and
+neither had used it. Owner, 2026-12-24: a
 product may be added to a project's or a job's line only when that entry, or
 the repository linked to it, names it. "Machine learning" and "REST" are
 fields and ways of working, and stay as they were (`skill_vocab.GENERAL`).
