@@ -39,7 +39,7 @@ from packages.core.enums import ResumeFont, TailorMode
 from packages.core.models import Application, Candidate, Match, Posting, Profile, Project, Resume
 from packages.core.models import User as Owner
 from packages.core.storage import get_storage
-from packages.llm.prompts import TAILOR_SYSTEM
+from packages.llm.prompts import TAILOR_REPAIR_SYSTEM, TAILOR_SYSTEM
 from packages.tailor import batch, cache, dispatch
 from packages.tailor import compare as compare_mod
 from packages.tailor.bullets import tailorable_bullets
@@ -218,14 +218,24 @@ async def test_a_misspelt_mode_is_refused_and_not_read_as_the_default() -> None:
 
 
 async def test_the_ordinary_key_is_the_one_cached_rows_were_written_under() -> None:
-    """Built here the way it was before there was a second mode. If this
-    changes, every résumé already cached is a miss and is tailored again."""
+    """Built here by hand. If this changes, every résumé already cached is a
+    miss and is tailored again. It last changed when a refused line began to
+    get a second try, under a prompt of its own."""
     import hashlib
 
     source = uuid.UUID(int=7)
     before = hashlib.sha256(
         "\x1f".join(
-            [str(source), "hash-1", TAILOR_SYSTEM.digest, TAILORING_REVISION, "gemini", "m-1", ""]
+            [
+                str(source),
+                "hash-1",
+                TAILOR_SYSTEM.digest,
+                TAILOR_REPAIR_SYSTEM.digest,
+                TAILORING_REVISION,
+                "gemini",
+                "m-1",
+                "",
+            ]
         ).encode("utf-8")
     ).hexdigest()
 

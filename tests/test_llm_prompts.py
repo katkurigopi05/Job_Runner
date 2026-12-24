@@ -31,6 +31,16 @@ PINNED = [
         "7514c3e6faae53daec6c463366819d9604bdd372054df095ac4afc645560d8e3",
     ),
     (
+        "tailor.repair",
+        1,
+        "887ebd990ee077f82ee1e4cf7a9568380974eb41d808f755d09d2720465a12c0",
+    ),
+    (
+        "tailor.repair.unguarded",
+        1,
+        "7b4e571befb5fd364b48500b67df3406ffed76d6f6d7831f394fc7271a6f108a",
+    ),
+    (
         "tailor.summary.system",
         1,
         "0626400eb003cdcaa8aa8946303281436848e218ce1733766df2e90205392d86",
@@ -248,7 +258,8 @@ async def test_the_tailorer_actually_passes_its_temperature() -> None:
         provider, "Maintained the billing service.", "Backend role.", SourceCorpus.from_texts("")
     )
 
-    assert provider.temperatures == [temperature_for("tailor_resume")]
+    # The stub's marker is refused, so the second try is made at the same one.
+    assert provider.temperatures == [temperature_for("tailor_resume")] * 2
 
 
 def test_structured_output_is_pinned_to_zero() -> None:
