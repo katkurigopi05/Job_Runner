@@ -49,6 +49,7 @@ from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import find_cached, tailoring_key
 from packages.tailor.dispatch import active_mode, hold_to_pdf, plan_needed_calls, tailor
 from packages.tailor.evidence import evidence_digest, linked_evidence, matched_job_terms
+from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.parse import ParsedResume
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.publish import publish_tailored
@@ -118,6 +119,7 @@ async def pending(
     return [(match, posting) for match, posting in (await session.execute(stmt)).all()]
 
 
+@keeps_guard
 async def run(
     session: AsyncSession,
     provider: LLMProvider,

@@ -58,6 +58,7 @@ from packages.tailor.diff import summarize
 from packages.tailor.dispatch import HEURISTIC_NOTICE, hold_to_pdf, tailor
 from packages.tailor.evidence import evidence_digest, linked_evidence
 from packages.tailor.guard import SourceCorpus
+from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.parse import ParsedResume
 from packages.tailor.publish import publish_tailored
 from packages.tailor.rewrite import tailor_bullets
@@ -134,6 +135,7 @@ class Candidate:
         }
 
 
+@keeps_guard
 async def tailor_with(
     session: AsyncSession,
     *,
@@ -395,6 +397,7 @@ async def _targeted_side(
     )
 
 
+@keeps_guard
 async def compare_tailorings(
     session: AsyncSession,
     *,

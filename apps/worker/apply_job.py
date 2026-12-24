@@ -70,6 +70,7 @@ from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
+from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.readiness import assess
@@ -609,6 +610,7 @@ async def _base_resume_id(
     return choice.resume_id
 
 
+@keeps_guard
 async def _tailor(
     session: AsyncSession,
     application: Application,

@@ -19,13 +19,12 @@ from dataclasses import replace
 import structlog
 from pydantic import BaseModel, Field
 
-from packages.core.config import get_settings
 from packages.core.timing import Step, step
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
 from packages.matching.skill_vocab import find_skills
-from packages.tailor import facts, figures, placeholders
+from packages.tailor import facts, figures, guard_switch, placeholders
 from packages.tailor.guard import (
     _COMMON_WORDS,
     GuardReport,
@@ -266,7 +265,7 @@ def vocabulary_overlap(original: str, candidate: str) -> float:
 
 def guard_enforced(explicit: bool | None = None) -> bool:
     """Whether the fabrication checks refuse a rewrite (§2.1, amended 2026-12-01)."""
-    return get_settings().tailor_fabrication_guard if explicit is None else explicit
+    return guard_switch.is_on() if explicit is None else explicit
 
 
 def _invention_reasons(
