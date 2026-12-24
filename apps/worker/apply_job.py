@@ -69,7 +69,14 @@ from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_m
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
-from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
+from packages.tailor.cache import (
+    MODE_STAMP,
+    UNVERIFIED_STAMP,
+    find_cached,
+    mode_of,
+    order_told,
+    tailoring_key,
+)
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
@@ -699,6 +706,7 @@ async def _tailor(
         return {
             "reused": True,
             "answered_by": prepared_row.tailored_by if prepared_row else None,
+            **(order_told(prepared_row) if prepared_row else {}),
         }
 
     resume = await session.get(Resume, base_id)
@@ -711,7 +719,6 @@ async def _tailor(
         from packages.tailor.evidence import evidence_digest, linked_evidence
         from packages.tailor.guard import SourceCorpus
         from packages.tailor.parse import ParsedResume
-        from packages.tailor.project_order import titles_shown
         from packages.tailor.project_order import wanted as order_wanted
         from packages.tailor.publish import apply_rewrites, publish_tailored, reshapes_untouched
         from packages.tailor.summary import wanted as summary_wanted
@@ -802,6 +809,8 @@ async def _tailor(
                 # this document happened in another run, so the row is the only
                 # source for which model answered it.
                 "answered_by": cached.tailored_by,
+                # So is what was done with the projects' order, or why not.
+                **order_told(cached),
             }
 
         tailored = await tailor(
@@ -851,6 +860,7 @@ async def _tailor(
             # ParsedPosting is read off the page and has no row id.
             posting_id=application.posting_id,
             mode=mode,
+            order_note=tailored.order_note,
         )
 
         # A targeted document is read back from its PDF before it is attached.
@@ -869,10 +879,9 @@ async def _tailor(
         if published is not None:
             application.tailored_resume_id = published.id if attached else None
 
-        # From the document that will be uploaded: one page can leave a project
-        # off, and the base résumé has the owner's own order.
-        sent = ParsedResume.model_validate(published.parsed_json) if published else parsed
-        project_order = titles_shown(parsed, result.project_order, sent) if attached else []
+        # Off the document that will be uploaded, as a later run that reuses it
+        # reads it. The base résumé has the owner's own order and no note.
+        order = order_told(published) if published is not None and attached else {}
 
         return {
             # Which of the two ways this was tailored, and for a targeted run
@@ -898,7 +907,8 @@ async def _tailor(
             # when TAILOR_FABRICATION_GUARD=false. Each line in `changes`
             # names its own.
             "unverified": summary.unverified,
-            "project_order": project_order,
+            "project_order": order.get("project_order", []),
+            "project_order_note": order.get("project_order_note"),
             "answered_by": answered_by,
             # The ATS score before and after this run. Hand-copied like every
             # other field here, and that is exactly how it was missed the first

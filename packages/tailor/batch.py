@@ -295,6 +295,7 @@ async def run(
             posting_id=posting.id,
             answered_by=answered_by,
             mode=mode,
+            order_note=tailored.order_note,
         )
         if published is None:
             result.failed += 1

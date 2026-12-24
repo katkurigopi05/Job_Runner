@@ -36,7 +36,7 @@ from packages.core.enums import ResumeLayout
 from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
-from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
@@ -304,8 +304,12 @@ async def publish_tailored(
     answered_by: str | None = None,
     mode: str = "rewrite",
     source_resume_id: uuid.UUID | None = None,
+    order_note: str | None = None,
 ) -> Resume | None:
     """Render the tailored résumé to PDF, store it, and return its row.
+
+    `order_note` is `dispatch.Tailored.order_note`, stored with the order the
+    projects are shown in.
 
     Returns None rather than raising if rendering fails. WeasyPrint needs
     system libraries (Pango, cairo) that a given machine may not have, and an
@@ -316,6 +320,8 @@ async def publish_tailored(
     Not committed here. The caller owns the transaction, so the new résumé and
     the application row that points at it land together or not at all.
     """
+    from packages.tailor.project_order import titles_shown
+
     tailored = apply_rewrites(parsed, result, posting_text=posting_text)
 
     options = assembly_options(parsed, options)
@@ -357,6 +363,10 @@ async def publish_tailored(
     stored_json = tailored.model_dump(mode="json")
     stored_json[MODE_STAMP] = str(mode)
     stored_json[UNVERIFIED_STAMP] = result.unverified
+    # From the page as rendered: one page can leave a project off.
+    stored_json.update(
+        order_stamp(titles_shown(parsed, result.project_order, tailored), order_note)
+    )
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
     stored_json[STYLE_STAMP] = rendered.stamp()

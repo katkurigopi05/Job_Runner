@@ -206,8 +206,10 @@ function RecruiterPanel({ recruiter }: { recruiter: NonNullable<ResumeDiff["recr
  * trying to invent, which is worth knowing before approving.
  */
 /** The projects in the order this posting's reader meets them. No line was reworded for it. */
-function ProjectOrder({ titles }: { titles: string[] }) {
-  if (titles.length === 0) return null;
+function ProjectOrder({ titles, note }: { titles: string[]; note?: string | null }) {
+  if (titles.length === 0) {
+    return note ? <p className="text-xs text-ink-soft">Projects kept in your own order: {note}.</p> : null;
+  }
   return (
     <div className="border border-rule bg-paper px-3 py-2">
       <p className="text-xs text-ink-soft">Your projects reordered for this job. No line was reworded for it.</p>
@@ -272,6 +274,7 @@ export function ResumeDiffView({
           </div>
         ))}
         <TailoredBy model={diff.answered_by} />
+        <ProjectOrder titles={diff.project_order ?? []} note={diff.project_order_note} />
       </div>
     );
   }
@@ -301,7 +304,7 @@ export function ResumeDiffView({
           ) : null}
         </p>
         <TailoredBy model={diff.answered_by} />
-        <ProjectOrder titles={projectOrder} />
+        <ProjectOrder titles={projectOrder} note={diff.project_order_note} />
         {/* Shown even here. "Tailoring changed nothing" and "your résumé
             matches a fifth of what this posting asks for" are different facts,
             and the second is the one that decides whether to apply at all. */}
@@ -324,7 +327,7 @@ export function ResumeDiffView({
 
       {diff.ats ? <AtsPanel ats={diff.ats} /> : null}
       {diff.recruiter ? <RecruiterPanel recruiter={diff.recruiter} /> : null}
-      <ProjectOrder titles={projectOrder} />
+      <ProjectOrder titles={projectOrder} note={diff.project_order_note} />
 
       <ul className="space-y-4">
         {changes.map((change, index) => {

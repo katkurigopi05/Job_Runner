@@ -370,6 +370,7 @@ async def _targeted_side(
         posting_id=posting_id,
         answered_by=answered_by,
         mode=TailorMode.TARGETED,
+        order_note=tailored.order_note,
     )
 
     error = None
