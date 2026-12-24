@@ -82,6 +82,7 @@ from packages.tailor.guard import (
     singular,
     stem,
 )
+from packages.tailor.own_capitals import keep_own_capitals
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import BulletRewrite, TailorResult, _clean, is_substantive, vet
 from packages.tailor.technologies import _separated
@@ -524,6 +525,8 @@ class Outcome:
     #: The target terms the kept revision states. Empty when none was kept.
     added: tuple[str, ...] = ()
     attempts: int = 0
+    #: How many of those the model answered.
+    answered: int = 0
     #: One per attempt that was not used, in order. Résumé words can be in
     #: these: they are for the owner's report and are never logged.
     refusals: tuple[str, ...] = ()
@@ -540,6 +543,10 @@ class Revision:
     result: TailorResult
     outcomes: tuple[Outcome, ...] = ()
     calls: int = 0
+
+    @property
+    def was_answered(self) -> bool:
+        return any(outcome.answered for outcome in self.outcomes)
 
     @property
     def gained(self) -> tuple[str, ...]:
@@ -637,7 +644,7 @@ async def _revise_bullet(
     refusals: list[str] = []
     dropped: tuple[str, ...] = ()
     failed = False
-    attempts = 0
+    attempts = answered = 0
 
     for _ in range(MAX_ATTEMPTS):
         attempts += 1
@@ -656,7 +663,8 @@ async def _revise_bullet(
             continue
 
         failed = False
-        candidate = _clean(raw, bullet)
+        answered += bool(raw.strip())
+        candidate = keep_own_capitals(_clean(raw, bullet), bullet)
         with step(Step.CHECKS):
             added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
         if added:
@@ -664,7 +672,7 @@ async def _revise_bullet(
                 BulletRewrite(
                     original=bullet, tailored=candidate, changed=True, entities_checked=checked
                 ),
-                Outcome(index, targets, added, attempts, tuple(refusals)),
+                Outcome(index, targets, added, attempts, answered, tuple(refusals)),
             )
         # The reason can name the bullet's own words. It stays on the result;
         # the log gets which attempt it was and nothing of the résumé (§10).
@@ -679,7 +687,7 @@ async def _revise_bullet(
             provider_failed=failed,
             dropped_figures=list(dropped),
         ),
-        Outcome(index, targets, (), attempts, tuple(refusals)),
+        Outcome(index, targets, (), attempts, answered, tuple(refusals)),
     )
 
 

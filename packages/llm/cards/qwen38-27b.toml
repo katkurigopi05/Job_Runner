@@ -10,6 +10,9 @@ order = 2
 context_tokens = 16384
 max_answer_tokens = 1024
 min_slots = 2
+#: Gives a rewrite its second opinion (`packages/tailor/second_opinion.py`).
+#: Not measured doing it.
+checks_rewrites = false
 
 [identity]
 gpu_count = 2

@@ -3,7 +3,8 @@
 The model is not trusted. Every rewrite it returns is run through the
 fabrication guard, and anything that does not trace to the source is
 **discarded in favour of the original bullet**. A model that invents a metric
-does not get its output softened or flagged for later; it gets ignored.
+does not get its output softened or flagged for later; it is told why once, and
+if the second answer does not pass the same checks, it gets ignored.
 
 That fallback is what makes this safe to run with any provider, including a
 local one the owner swaps in. The guard, not the prompt, is the guarantee —
@@ -15,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 
 import structlog
 from pydantic import BaseModel, Field
@@ -24,7 +26,7 @@ from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
 from packages.matching.skill_vocab import find_skills
-from packages.tailor import facts, figures, guard_switch, placeholders
+from packages.tailor import facts, figures, guard_switch, placeholders, repair, second_opinion
 from packages.tailor.guard import (
     _COMMON_WORDS,
     GuardReport,
@@ -41,8 +43,10 @@ from packages.tailor.keywords import (
     scoped_terms,
     split_terms,
 )
+from packages.tailor.listed import unknown_products
+from packages.tailor.own_capitals import keep_own_capitals
 from packages.tailor.recombination import find as find_recombinations
-from packages.tailor.scope import enlarges
+from packages.tailor.same_work import claims_more, entry_lines
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -96,6 +100,18 @@ class BulletRewrite(BaseModel):
     #: The line was kept; these are the claims nothing in the résumé backs,
     #: for the owner to read before approving. Empty while the guard enforces.
     unverified: list[str] = Field(default_factory=list)
+    #: How many times the model was asked: 2 when the line had a second try.
+    attempts: int = 1
+    #: Why the second try was refused as well. `rejected_reason` stays the
+    #: first refusal's.
+    repair_refused_reason: str | None = None
+    #: Why the guard refused this wording, when the second opinion kept it
+    #: (`second_opinion.py`). Shown on the line at review.
+    cleared_reason: str | None = None
+    #: How many second opinions were asked for, each one a call.
+    opinions: int = 0
+    #: One was due and none came, so the guard decided alone.
+    opinion_missing: bool = False
 
     @property
     def used_fallback(self) -> bool:
@@ -401,7 +417,8 @@ def _unbacked_skills(
     etl = _ETL.search(candidate)
     changes = _NOT_CHANGED.sub(" ", entry)
     copied = [etl.group(0)] if etl and not _TRANSFORMS.search(changes) else []
-    return tuple(dict.fromkeys((*unbacked, *copied)))
+    listed = unknown_products(original, candidate, corpus, scope)
+    return tuple(dict.fromkeys((*unbacked, *listed, *copied)))
 
 
 def vet(
@@ -444,7 +461,8 @@ def vet(
     and overlap bounds still refuse: those protect what the résumé already
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
-    report = check(candidate, corpus, scope=corpus.locate(original, section=section))
+    scope = corpus.locate(original, section=section)
+    report = check(candidate, corpus, scope=scope)
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -560,7 +578,7 @@ def judge(
     if not accepted:
         return reason or "it could not be used", []
     scope = corpus.locate(original)
-    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
+    wider = claims_more(original, candidate, corpus, scope)
     if wider and guard_enforced(fabrication_guard):
         return wider[0], []
     return None, [*report.waived, *wider]
@@ -575,6 +593,98 @@ def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
     return judge(original, candidate, corpus)[0]
 
 
+def _check_answer(
+    raw: str,
+    bullet: str,
+    corpus: SourceCorpus,
+    forbidden: tuple[str, ...],
+    *,
+    enforced: bool,
+    section: str | None,
+) -> repair.Checked:
+    """Every check an answer must pass. The first and the second try both run this."""
+    candidate = keep_own_capitals(_clean(raw, bullet), bullet)
+    accepted, reason, report = vet(
+        bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+    )
+    substantive = is_substantive(bullet, candidate)
+    if not accepted:
+        reason = reason or "it could not be used"
+        # The line itself handed back: asking again has nothing to correct.
+        return repair.Checked(
+            candidate, report, substantive, reason, (reason,) if substantive else ()
+        )
+    if not substantive:
+        return repair.Checked(candidate, report, substantive)
+
+    # `vet` traces tools, names and figures. "Ensuring system reliability" is
+    # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
+    # with the guard on (2026-12-22). The line editor's own check reads it.
+    scope = corpus.locate(bullet, section=section)
+    wider = claims_more(bullet, candidate, corpus, scope)
+    if wider and enforced:
+        return repair.Checked(candidate, report, substantive, wider[0], wider)
+    offered = frozenset(borrowed_terms(bullet, candidate, forbidden))
+    return repair.Checked(candidate, report, substantive, None, (*report.waived, *wider), offered)
+
+
+def _as_rewrite(bullet: str, checked: repair.Checked) -> BulletRewrite:
+    """The line this answer leaves in the document: itself, or the source."""
+    report = checked.report
+    if checked.refused is not None:
+        return BulletRewrite(
+            original=bullet,
+            tailored=bullet,
+            rejected_reason=checked.refused,
+            entities_checked=report.checked,
+            dropped_figures=list(report.dropped_figures),
+        )
+    if not checked.substantive:
+        # Vetted, but it says the same thing. Keep the source line so the
+        # document and the count agree: reporting a rewrite that a reader
+        # cannot see is the same defect as reporting none that they can.
+        return BulletRewrite(original=bullet, tailored=bullet, entities_checked=report.checked)
+    return BulletRewrite(
+        original=bullet,
+        tailored=checked.candidate,
+        changed=True,
+        entities_checked=report.checked,
+        unverified=list(checked.findings),
+        cleared_reason=checked.cleared,
+    )
+
+
+def _log_outcome(rewrite: BulletRewrite, checked: repair.Checked) -> None:
+    """Counts only: the line, the answer and the reasons are résumé content (§10)."""
+    if rewrite.guard_refused:
+        log.info(
+            "tailor_rejected",
+            attempts=rewrite.attempts,
+            reasons=len(checked.findings),
+            violations=len(checked.report.violations),
+            figures=len(rewrite.dropped_figures),
+        )
+    elif rewrite.unverified:
+        log.info(
+            "tailor_unverified_kept", attempts=rewrite.attempts, reasons=len(rewrite.unverified)
+        )
+    elif rewrite.changed and rewrite.attempts > 1:
+        log.info("tailor_repaired", attempts=rewrite.attempts)
+
+
+async def _ask(provider: LLMProvider, system: str, user: str) -> tuple[str, str | None]:
+    """The model's answer, or the name of the error it failed with."""
+    try:
+        with step(Step.MODEL_CALLS):
+            answer = await provider.complete(
+                system, user, max_tokens=300, temperature=temperature_for("tailor_resume")
+            )
+    except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
+        log.warning("tailor_provider_failed", error=type(exc).__name__)
+        return "", type(exc).__name__
+    return answer, None
+
+
 async def tailor_bullet(
     provider: LLMProvider,
     bullet: str,
@@ -586,6 +696,10 @@ async def tailor_bullet(
 ) -> BulletRewrite:
     """Rewrite one bullet, falling back to the original if it does not vet.
 
+    A refused answer is asked for once more with the reason (`repair.py`), and
+    so is one kept with marks while the guard is off. If the second does no
+    better, the result is the first's.
+
     `section` is the section `bullet` sits in, when the caller knows it. The
     prompt's term split and `vet` then use that section's entry, so the same
     words in another section never lend the bullet their scope (review 170).
@@ -596,87 +710,57 @@ async def tailor_bullet(
     # (`scoped_terms`; with the guard off it is offered and kept unverified).
     scope = corpus.locate(bullet, section=section)
     own_terms = scoped_terms(terms, corpus, scope) if terms is not None else None
-    try:
-        with step(Step.MODEL_CALLS):
-            raw = await provider.complete(
-                system_prompt(enforced),
-                # `terms` is the supported/off-limits split from keywords.py —
-                # main's work. `temperature` is the per-task setting — mobile's.
-                # Both belong: one shapes what the model may say, the other how
-                # much latitude it takes while saying it.
-                _user_prompt(bullet, job_description, own_terms, enforced=enforced),
-                max_tokens=300,
-                temperature=temperature_for("tailor_resume"),
-            )
-    except Exception as exc:  # noqa: BLE001 - a provider failure is a fallback
-        log.warning("tailor_provider_failed", error=type(exc).__name__)
+    forbidden = tuple(own_terms.missing) if own_terms is not None else ()
+    prompt = _user_prompt(bullet, job_description, own_terms, enforced=enforced)
+
+    raw, error = await _ask(provider, system_prompt(enforced), prompt)
+    if error is not None:
         return BulletRewrite(
             original=bullet,
             tailored=bullet,
-            rejected_reason=f"provider error: {type(exc).__name__}",
+            rejected_reason=f"provider error: {error}",
             provider_failed=True,
         )
 
-    candidate = _clean(raw, bullet)
-    forbidden = tuple(own_terms.missing) if own_terms is not None else ()
-    with step(Step.CHECKS):
-        accepted, reason, report = vet(
-            bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
+    async def judged(answer: str) -> repair.Checked:
+        check = partial(
+            _check_answer, bullet=bullet, corpus=corpus, forbidden=forbidden, section=section
         )
+        with step(Step.CHECKS):
+            checked = check(answer, enforced=enforced)
+        if not enforced:
+            return checked
+        unguarded = partial(check, enforced=False)
+        entry = entry_lines(corpus, scope)
+        return await second_opinion.settle(provider, bullet, checked, unguarded, entry)
 
-    if not accepted:
-        # Never log the candidate itself — it may carry résumé content. A
-        # figure is résumé content too, so that refusal is logged as a count
-        # and the number itself stays on the result.
-        loss = figures.lost(bullet, candidate) if report.dropped_figures else None
-        log.info(
-            "tailor_rejected",
-            reason=loss.loggable if loss is not None else reason,
-            violations=len(report.violations),
-            figures=len(report.dropped_figures),
-        )
-        return BulletRewrite(
-            original=bullet,
-            tailored=bullet,
-            rejected_reason=reason,
-            entities_checked=report.checked,
-            dropped_figures=list(report.dropped_figures),
-        )
+    latest = await judged(raw)
+    best, attempts, tries, refused_again = latest, 1, [latest], None
+    while attempts <= repair.MAX_REPAIRS:
+        request = repair.request(prompt, latest.candidate, latest.to_correct)
+        if request is None:
+            break
+        attempts += 1
+        raw, error = await _ask(provider, repair.system_prompt(enforced), request)
+        if error is not None:
+            break
+        latest = await judged(raw)
+        tries.append(latest)
+        if repair.is_better(latest, best):
+            best = latest
+        elif best.refused is not None:
+            refused_again = latest.refused
 
-    if not is_substantive(bullet, candidate):
-        # Vetted, but it says the same thing. Keep the source line so the
-        # document and the count agree: reporting a rewrite that a reader
-        # cannot see is the same defect as reporting none that they can.
-        return BulletRewrite(
-            original=bullet,
-            tailored=bullet,
-            changed=False,
-            entities_checked=report.checked,
-        )
-
-    # `vet` traces tools, names and figures. "Ensuring system reliability" is
-    # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
-    # with the guard on (2026-12-22). The line editor's own check reads it.
-    wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
-    if wider and enforced:
-        log.info("tailor_rejected_wider_claim", reasons=len(wider))
-        return BulletRewrite(
-            original=bullet,
-            tailored=bullet,
-            rejected_reason=wider[0],
-            entities_checked=report.checked,
-        )
-    unverified = [*report.waived, *wider]
-    if unverified:
-        # A count, never the reasons: they quote the rewrite (§10).
-        log.info("tailor_unverified_kept", reasons=len(unverified))
-    return BulletRewrite(
-        original=bullet,
-        tailored=candidate,
-        changed=True,
-        entities_checked=report.checked,
-        unverified=unverified,
+    rewrite = _as_rewrite(bullet, best).model_copy(
+        update={
+            "attempts": attempts,
+            "opinions": sum(checked.opinions for checked in tries),
+            "opinion_missing": any(checked.opinion_missing for checked in tries),
+            "repair_refused_reason": refused_again if best.refused is not None else None,
+        }
     )
+    _log_outcome(rewrite, best)
+    return rewrite
 
 
 async def tailor_bullets(

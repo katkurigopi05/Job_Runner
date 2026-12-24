@@ -183,6 +183,9 @@ class Settings(BaseSettings):
     #: explicitly when the owner's Kaggle notebook session changes.
     kaggle_connection_file: Path = Path("storage/kaggle-connection.json")
 
+    #: Entry test reports default to the model-admission folder in storage_root.
+    kaggle_admission_dir: Path | None = None
+
     #: Where to send "an application is waiting on you". Comma separated, any
     #: of: log, desktop, webhook. Unset means the log line only, which is the
     #: shipped default and sends nothing anywhere.

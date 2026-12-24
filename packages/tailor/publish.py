@@ -36,12 +36,12 @@ from packages.core.enums import ResumeLayout
 from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
-from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
 from packages.tailor.projects import LinkStyle
-from packages.tailor.rewrite import TailorResult, guard_enforced
+from packages.tailor.rewrite import BulletRewrite, TailorResult, guard_enforced
 from packages.tailor.skills import reorder_skills
 from packages.tailor.style import (
     COMPACT_STYLE,
@@ -290,6 +290,45 @@ def assembly_options(
     return house
 
 
+#: `rewrite.vet`'s reason for an empty reply. It is recorded as a refusal, and
+#: is no answer all the same.
+_EMPTY_REPLY = "model returned nothing"
+
+
+def _got_no_answer(line: BulletRewrite) -> bool:
+    return line.provider_failed or line.rejected_reason == _EMPTY_REPLY
+
+
+def _second_try_failed(line: BulletRewrite) -> bool:
+    """Refused, asked again, and nothing came back.
+
+    A second try that was answered and refused leaves its own reason.
+    """
+    return line.guard_refused and line.attempts > 1 and line.repair_refused_reason is None
+
+
+def was_answered(result: TailorResult) -> bool:
+    """Whether a model answered for any line of a pass that sent every line."""
+    return any(not _got_no_answer(line) for line in result.bullets)
+
+
+def unanswered(result: TailorResult) -> int:
+    """How many requests ended without an answer: lines, the summary, the order.
+
+    Above zero the document is not what the model would have written, so it
+    may be sent but not reused. A line the checks refused is not one of these.
+    One whose second opinion never came is (`second_opinion.py`).
+    """
+    lines = (*result.bullets, *([result.summary] if result.summary is not None else []))
+    # `provider_failures` holds the failed calls, the project order's too.
+    return result.provider_failures + sum(
+        1
+        for line in lines
+        if not line.provider_failed
+        and (_got_no_answer(line) or _second_try_failed(line) or line.opinion_missing)
+    )
+
+
 async def publish_tailored(
     session: AsyncSession,
     *,
@@ -304,8 +343,12 @@ async def publish_tailored(
     answered_by: str | None = None,
     mode: str = "rewrite",
     source_resume_id: uuid.UUID | None = None,
+    order_note: str | None = None,
 ) -> Resume | None:
     """Render the tailored résumé to PDF, store it, and return its row.
+
+    `order_note` is `dispatch.Tailored.order_note`, stored with the order the
+    projects are shown in.
 
     Returns None rather than raising if rendering fails. WeasyPrint needs
     system libraries (Pango, cairo) that a given machine may not have, and an
@@ -316,6 +359,8 @@ async def publish_tailored(
     Not committed here. The caller owns the transaction, so the new résumé and
     the application row that points at it land together or not at all.
     """
+    from packages.tailor.project_order import titles_shown
+
     tailored = apply_rewrites(parsed, result, posting_text=posting_text)
 
     options = assembly_options(parsed, options)
@@ -357,6 +402,10 @@ async def publish_tailored(
     stored_json = tailored.model_dump(mode="json")
     stored_json[MODE_STAMP] = str(mode)
     stored_json[UNVERIFIED_STAMP] = result.unverified
+    # From the page as rendered: one page can leave a project off.
+    stored_json.update(
+        order_stamp(titles_shown(parsed, result.project_order, tailored), order_note)
+    )
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
     stored_json[STYLE_STAMP] = rendered.stamp()
@@ -380,7 +429,7 @@ async def publish_tailored(
         # lookup rather than making it reusable by accident.
         # A provider outage produced a reviewable fallback, not a completed
         # tailoring. Leave it uncached so a later attempt can recover.
-        tailored_key=None if result.provider_failures else tailored_key,
+        tailored_key=None if unanswered(result) else tailored_key,
         # Independent of the key above: `tailored_key` decides reuse and is a
         # digest, this answers "which job was this written for" and is
         # readable. A posting with no content hash is uncacheable but still

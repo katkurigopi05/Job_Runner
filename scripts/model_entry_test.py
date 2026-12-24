@@ -32,7 +32,7 @@ def _line(result: ProbeResult) -> str:
 
 
 def render(report: EntryReport) -> str:
-    """One line for each probe, then the jobs. The reasons are in the saved file."""
+    """One line for each probe, then the jobs. Each case's result is in the saved file."""
     jobs = ", ".join(report.allowed_jobs) or "nothing"
     return "\n".join([*map(_line, report.results), f"Can be used for: {jobs}"])
 

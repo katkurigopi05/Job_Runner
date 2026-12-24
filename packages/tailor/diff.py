@@ -26,6 +26,9 @@ class LineChange(BaseModel):
     #: What the fabrication guard found in this line and did not refuse,
     #: because it was off. Empty while it enforces.
     unverified: list[str] = Field(default_factory=list)
+    #: Why the guard refused this wording, when Qwen4 read it as the same
+    #: facts and it was kept (`second_opinion.py`).
+    cleared_reason: str | None = None
 
 
 class AtsChange(BaseModel):
@@ -189,6 +192,7 @@ def summarize(
             tailored=bullet.tailored,
             inline_html=inline_html(bullet.original, bullet.tailored),
             unverified=list(bullet.unverified),
+            cleared_reason=bullet.cleared_reason,
         )
         for bullet in lines
         if bullet.changed

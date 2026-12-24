@@ -61,7 +61,7 @@ def test_without_a_saved_choice_the_default_is_qwen4():
     """Owner, 2026-12-08, after the 500-question benchmark; 27B is still a choice."""
     assert kaggle.DEFAULT_MODEL == QWEN4
     assert kaggle_choice.read_choice() == QWEN4
-    assert provider()._preferred_model == QWEN4
+    assert provider().model == QWEN4
 
 
 def test_a_saved_choice_is_read_back_and_kept_private(tmp_path):
@@ -362,6 +362,9 @@ async def dashboard(tmp_path, monkeypatch):
     path = tmp_path / "connection.json"
     save_connection(kaggle.Connection(server_url=SecretStr(SERVER), kernel_id=UUID(int=1)), path)
     monkeypatch.setattr(api, "connection_path", lambda: path)
+    monkeypatch.setattr(
+        api, "run_entry_test", AsyncMock(side_effect=TimeoutError("Synthetic timeout"))
+    )
     monkeypatch.setattr(api, "_setup_task", None)
     monkeypatch.setattr(api, "_setup_status", api.SetupStatus())
     monkeypatch.setattr(api.kaggle_setup, "Session", lambda url: url)

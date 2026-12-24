@@ -627,3 +627,24 @@ The entire response is parsed against an explicit evidence allowlist before
 any result is displayed. Privacy masking, audit, quota, provider choice and
 no-fallback behavior still apply. Other conversations retain their existing
 completion or streaming path.
+
+## A model does only the jobs it passed (2026-12-24)
+
+`admission.py` keeps the entry test's report for each model under
+`storage/model-admission/`, and `KaggleProvider.complete` refuses a task whose
+job the loaded model failed, before a prompt leaves this machine.
+
+- **The test runs once after a load**, from the setup helper, and the Chat
+  page says what the model passed. It is made-up text only.
+- **A report is for one model as it was tested.** The model id, its card and
+  the probes are in it. Change any of them and the model is untested again.
+- **Untested is allowed, with one warning.** Refusing it would stop the app
+  the first time the test could not run.
+- **A second opinion on a rewrite is one more thing a model has to have been
+  measured doing.** `checks_rewrites` in its card says so, and only Qwen4's
+  is true (`packages/tailor/second_opinion.py`).
+- **Kaggle's provider names its model before the first call.** Until
+  2026-12-24 it was unnamed then, so a résumé 27B wrote and one Qwen4 wrote
+  were stored under the same key and either could be reused for the other.
+- **It is a floor, not a score.** Passing says the model answers in the shape
+  asked and repeats what it was given. The guard still reads every line.

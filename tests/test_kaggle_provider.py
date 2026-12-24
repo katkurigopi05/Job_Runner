@@ -216,12 +216,13 @@ async def test_transport_failures_never_expose_url_or_prompt(connection: Path, m
 
 def test_factory_uses_explicit_configuration(connection: Path, monkeypatch) -> None:
     from packages.core.config import get_settings
+    from packages.llm.kaggle_choice import read_choice
 
     monkeypatch.setenv("KAGGLE_CONNECTION_FILE", str(connection))
     get_settings.cache_clear()
     try:
         provider = build_provider("kaggle")
-        assert provider.name == "kaggle" and provider.model is None
+        assert (provider.name, provider.model) == ("kaggle", read_choice())
         assert str(provider.connection.kernel_id) == KERNEL
     finally:
         get_settings.cache_clear()

@@ -33,7 +33,8 @@ from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
 from packages.tailor.project_order import ProjectOrder, order_projects
 from packages.tailor.project_order import wanted as order_wanted
-from packages.tailor.publish import apply_rewrites
+from packages.tailor.publish import apply_rewrites, was_answered
+from packages.tailor.repair import MAX_REPAIRS
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
 from packages.tailor.summary import tailor_summary
 from packages.tailor.summary import wanted as summary_wanted
@@ -72,9 +73,13 @@ class Tailored:
     no_gain: bool = False
     gained: tuple[str, ...] = ()
     refusals: tuple[str, ...] = ()
-    #: Calls actually made. Zero means no model wrote any of this document,
-    #: so nothing may be recorded as having answered it.
+    #: Why the projects are in the owner's order although another was asked for.
+    order_note: str | None = None
+    #: Calls actually made, answered or not: what the quota is charged.
     calls: int = 0
+    #: Whether any call was answered. Without one no model wrote any of this
+    #: document, so nothing may be recorded as having answered it.
+    answered: bool = False
 
     @property
     def message(self) -> str:
@@ -97,9 +102,13 @@ def plan_needed_calls(
 ) -> int:
     """The most calls tailoring this posting can make, for a quota check.
 
-    Rewriting sends every tailorable bullet once. A targeted run sends only
-    the bullets its plan names, each at most twice (`targeted.MAX_ATTEMPTS`),
-    and working that out asks no model.
+    Rewriting sends every tailorable bullet, and a refused one once more
+    (`repair.MAX_REPAIRS`). A targeted run sends only the bullets its plan
+    names, each at most twice (`targeted.MAX_ATTEMPTS`), and working that out
+    asks no model.
+
+    Second opinions are not in it: only Kaggle gives them, and it has no
+    daily allowance (`second_opinion.py`).
     """
     beside = int(summary_wanted(parsed)) + int(order_wanted(parsed))
     _, bullets = tailorable_bullets(parsed)
@@ -108,7 +117,7 @@ def plan_needed_calls(
     if active_mode(mode) is TailorMode.TARGETED:
         plan = classify(parsed, posting_text, projects=projects, linked=linked)
         return plan.calls_needed + beside
-    return len(bullets) + beside
+    return len(bullets) * (1 + MAX_REPAIRS) + beside
 
 
 async def tailor(
@@ -160,7 +169,9 @@ async def tailor(
         )
         tailored = _with_summary(tailored, rewrite)
     if order_wanted(parsed):
-        tailored = _with_order(tailored, await order_projects(provider(), parsed, posting_text))
+        shown = apply_rewrites(parsed, tailored.result)
+        chosen = await order_projects(provider(), parsed, posting_text, shown=shown)
+        tailored = _with_order(tailored, chosen)
     return tailored
 
 
@@ -179,7 +190,15 @@ def _with_order(tailored: Tailored, chosen: ProjectOrder) -> Tailored:
     refusals = tailored.refusals
     if chosen.refused and not chosen.provider_failed:
         refusals = (*refusals, f"projects kept in your order: {chosen.refused}")
-    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
+    note = "the model did not answer" if chosen.provider_failed else chosen.refused
+    return replace(
+        tailored,
+        result=result,
+        refusals=refusals,
+        order_note=note,
+        calls=tailored.calls + 1,
+        answered=tailored.answered or not chosen.provider_failed,
+    )
 
 
 def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored:
@@ -197,7 +216,13 @@ def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored
     refusals = tailored.refusals
     if rewrite.guard_refused and rewrite.rejected_reason:
         refusals = (*refusals, rewrite.rejected_reason)
-    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
+    return replace(
+        tailored,
+        result=result,
+        refusals=refusals,
+        calls=tailored.calls + 1,
+        answered=tailored.answered or not rewrite.provider_failed,
+    )
 
 
 async def _tailor_bullets(
@@ -233,6 +258,7 @@ async def _tailor_bullets(
             gained=revision.gained,
             refusals=tuple(r for outcome in revision.outcomes for r in outcome.refusals),
             calls=revision.calls,
+            answered=revision.was_answered,
         )
 
     lines = tailorable_lines(parsed)
@@ -243,7 +269,8 @@ async def _tailor_bullets(
         corpus or SourceCorpus.from_resume(parsed, linked=linked),
         [section for section, _ in lines],
     )
-    return Tailored(result=result, mode=chosen, calls=len(lines))
+    calls = sum(bullet.attempts + bullet.opinions for bullet in result.bullets)
+    return Tailored(result=result, mode=chosen, calls=calls, answered=was_answered(result))
 
 
 @dataclass(frozen=True)

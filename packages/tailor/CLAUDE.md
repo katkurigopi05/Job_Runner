@@ -146,9 +146,13 @@ decided by an unrelated part of the document.
 The three cases, which are the whole design:
 
 - **In this entry** — supported, as before.
-- **In Skills only, claimed by no entry** — still supported anywhere. This is
-  §2.1's shared-section allowance and it is deliberately untouched: a skill the
-  owner lists but never attributed to a job can go anywhere.
+- **In Skills only, claimed by no entry** — supported anywhere if it is a field
+  or a way of working. A product is not, since 2026-12-24 (owner): on ten real
+  postings the rewriter put Snowflake on two projects that never used it.
+  `listed.py` says which is which: `skill_vocab.GENERAL` for the skills it
+  knows, and for the rest a listed name the rewrite writes with a capital
+  inside the line. A product the owner did use has to be written under that
+  entry, or its repository linked, before a rewrite may say it.
 - **In Skills *and* in another entry** — refused here. The résumé has already
   said where it belongs, and "the owner knows this" is not "the owner did this
   here".
@@ -1200,3 +1204,80 @@ it, or when there is no text at all. `verify.check_pdf` does the same for a
 revision's terms and figures. It blocks nothing, and no message repeats the
 contact detail it is about. The owner's 27 stored PDFs had nothing to report.
 `tests/test_readback.py`.
+
+## The owner's own lines back a rewrite, and a refusal gets one more try (2026-12-24)
+
+On 100 fixed edits that say nothing new (`tests/fixtures/frozen_edits`, and a
+second half kept off the repository) the guard refused 56. It now refuses 39.
+Of 100 false ones it kept none before and keeps none now.
+
+- **Another line of the same entry backs a name only for the same work**
+  (`same_work.backed_names`). That line may say nothing else this line does
+  not, has to share its subject, and has to give the same action. A tool two
+  bullets of one project use for two different things is not lent.
+- **Matching initials prove nothing.** A short name the line's own words spell
+  out was let through for a day, until the review made "general purpose user
+  dashboards" into "GPU dashboards". The guard refuses it again unless
+  `aliases.py` knows the name, and only Qwen4 may keep it (below).
+- **A comma or a semicolon parts two words.** `recombination.py` read "Python,
+  tested" as one phrase.
+- **A line has to back itself.** The guard read only English letters, so
+  "résumé" was "r" and "sum": 25 of the owner's 170 lines (17 in each of ten
+  bases) were refused unchanged, and "résumé" backed the language R. Check
+  every own line against its own corpus after a change to `_TOKEN_RE`
+  (`tests/test_guard_reads_own_words.py`).
+- **No word list was grown for this.** What is left is 16 paraphrases and 20
+  abbreviations the résumé never writes out. A table of verbs would let the
+  same number of overstatements through.
+
+`repair.py` words the second request from the reason. The second answer passes
+the same checks as the first, and one extra call is the most a line may cost.
+With the guard off a kept line's marks are sent back too, except those about a
+posting term: the owner asked for those, so they are never taken out again.
+Targeted mode has had its own repair since 2026-10-13.
+
+### True words tied together untruly (`links.py`, 2026-12-24)
+
+200 edits nobody had tuned against (written blind, kept off the repository)
+showed what the fixed set could not: the guard kept 11 of 100 false ones, 9 of
+them two true facts joined. `links.py` reads how the sentence is built and
+refuses a pair whose halves were traded, a word taken from another line of the
+entry in place of this line's own, a figure moved to another thing, and an
+"about" or "up to" that was dropped or added. With the guard off each is a mark.
+
+- **It was written against 120 separate practice cases**, 20 of 60 false ones
+  kept before and none after. On the unseen set it is 11 to 10. Quote that one.
+- **Seven of those ten are the rule, not a miss.** They put a known tool of
+  the same entry on another line of it, which §2.1 allows.
+- **Do not read the unseen cases to fix the rest.** Its counts were looked at
+  while this was written, so the next final score needs a new set.
+
+### Qwen4 reads a rewrite beside the guard (`second_opinion.py`, 2026-12-24)
+
+Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
+
+| edits | honest kept, guard alone | with Qwen4 | false kept, guard alone | with Qwen4 |
+|---|---|---|---|---|
+| 200 unseen | 60 of 100 | 79 | 10 of 100 | 0 |
+| 200 fixed | 61 of 100 | 87 | 0 of 100 | 0 |
+| 120 practice | 42 of 60 | 38 | 0 of 60 | 0 |
+
+- **Quote the unseen row, and make a new set before the next final score.** The
+  question was reworded once on the other two, and the unseen counts were read
+  before and after. The practice row falls because its lines make the project
+  the one who did the work ("JuniperSill deployed schedulers").
+- **The first wording was too strict.** It refused "in Blender" when another
+  line said this same work was done in Blender, which §2.1 allows: 67 honest
+  kept, not 79.
+- **It is asked only when nothing but wording is left** (`_is_wording`). The
+  checks run again as if the guard were off, and a figure, a new name, a known
+  tool, a rank ("led") or a word another line of the entry says ends it there.
+  Without the last one Qwen4 passed a tool the owner had used for other work.
+- **A short name is spelled out before the checks** (`short_names.py`), so
+  initials decide what may be asked and never the answer.
+- **An opinion that never came leaves the line to the guard**, and the résumé
+  without a key, so it is made again and not reused.
+- **It still lets "dashboard" become "platform" or "system".** Two of the 30
+  lines ten real jobs changed did that; none added a tool or a figure.
+- **Only a full rewrite and a project's description are read.** Targeted mode,
+  the summary, cover letters and the line editor were not measured with it.

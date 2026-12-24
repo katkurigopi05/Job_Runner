@@ -301,3 +301,49 @@ def test_an_ordered_resume_is_not_served_for_an_unordered_one(order_on) -> None:
     get_settings().tailor_project_order = False
 
     assert ordered is not None and key() != ordered
+
+
+# --- never worse than the owner's order --------------------------------------
+
+ASKS_THREE = "Requirements:\nExperience with Python, Docker and Tableau is required."
+
+
+async def test_an_order_that_shows_fewer_asked_skills_first_is_not_used() -> None:
+    """Alpha and Beta show all three; Alpha and Gamma lose Tableau."""
+    chosen = await order_projects(Scripted("[1, 3, 2]"), RESUME, ASKS_THREE)
+
+    assert chosen.order == [] and not chosen.provider_failed
+    assert chosen.refused is not None
+    assert "shows 2 of the skills" in chosen.refused and "yours shows 3" in chosen.refused
+
+
+async def test_an_order_that_shows_as_many_asked_skills_is_used() -> None:
+    chosen = await order_projects(Scripted("[2, 1, 3]"), RESUME, ASKS_THREE)
+
+    assert chosen.order == [1, 0, 2] and chosen.refused is None
+
+
+async def test_the_skills_are_counted_on_the_resume_as_rewritten() -> None:
+    """Once no line says Tableau, moving Beta down loses nothing."""
+    lines = [line.replace(", Tableau", "") for line in RESUME.section("projects")]
+    shown = RESUME.model_copy(update={"sections": {**RESUME.sections, "projects": lines}})
+
+    chosen = await order_projects(Scripted("[1, 3, 2]"), RESUME, ASKS_THREE, shown=shown)
+
+    assert chosen.order == [0, 2, 1]
+
+
+async def test_a_worse_order_is_told_as_the_owners_own_kept(order_on) -> None:
+    tailored = await tailor(lambda: Scripted("[1, 3, 2]"), RESUME, ASKS_THREE, mode="targeted")
+
+    assert tailored.result.project_order == []
+    assert tailored.order_note is not None and "yours shows 3" in tailored.order_note
+    assert any("projects kept in your order" in reason for reason in tailored.refusals)
+
+
+async def test_a_model_that_does_not_answer_is_told_in_plain_words(order_on) -> None:
+    provider = Scripted(TimeoutError("late"))
+
+    tailored = await tailor(lambda: provider, RESUME, POSTING, mode="targeted")
+
+    assert tailored.order_note == "the model did not answer"

@@ -26,6 +26,7 @@ from functools import lru_cache
 # `borrowed_terms` has to tokenize the way the guard does to agree with it.
 from packages.tailor.guard import _TOKEN_RE as _GUARD_TOKEN_RE
 from packages.tailor.guard import CorpusItem, SourceCorpus, normalize, singular, stem
+from packages.tailor.listed import is_only_listed
 
 #: Grammatical words and posting boilerplate.
 #:
@@ -311,7 +312,7 @@ def _supported_in(term: str, corpus: SourceCorpus, scope: CorpusItem) -> bool:
     from packages.tailor.aliases import equivalents
 
     key = normalize(term)
-    if not key:
+    if not key or is_only_listed(term, corpus, scope):
         return False
 
     evidence_text = scope.evidence_text if scope.usable_evidence else ""

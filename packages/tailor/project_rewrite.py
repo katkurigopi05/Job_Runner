@@ -23,6 +23,8 @@ class ProjectRewrite:
     tailored: str
     status: str
     reason: str | None = None
+    #: How many times a model was asked about it, failures included.
+    calls: int = 0
 
 
 def corpus_for(project: Project) -> SourceCorpus:
@@ -90,13 +92,20 @@ async def rewrite_project(
         if result.changed
         else "kept"
     )
-    return ProjectRewrite(project.id, original, result.tailored, status, result.rejected_reason)
+    return ProjectRewrite(
+        project.id,
+        original,
+        result.tailored,
+        status,
+        result.rejected_reason,
+        calls=result.attempts + result.opinions,
+    )
 
 
 async def rewrite_projects(
     provider: LLMProvider, projects: Sequence[Project], job_description: str
 ) -> tuple[list[ProjectRewrite], int]:
-    """Every project's description in order, and how many a model was asked about."""
+    """Every project's description in order, and how many times a model was asked."""
     rows: dict[int, ProjectRewrite] = {}
     pending = {}
     for index, project in enumerate(projects):
@@ -106,5 +115,4 @@ async def rewrite_projects(
             rows[index] = await rewrite_project(provider, project, job_description)
 
     rows.update(zip(pending, await run_rewrites(provider, list(pending.values())), strict=True))
-    # tailor_bullet makes one provider attempt per eligible project, including failures.
-    return [rows[index] for index in range(len(projects))], len(pending)
+    return [rows[index] for index in range(len(projects))], sum(r.calls for r in rows.values())

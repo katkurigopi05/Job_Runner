@@ -15,8 +15,10 @@ from pydantic import SecretStr
 from apps.api.errors import register_error_handlers
 from apps.api.middleware import LocalhostOnlyMiddleware
 from apps.api.routers import kaggle as api
-from packages.llm.kaggle import Connection, ConnectionFailure, KaggleStatus
+from packages.llm import admission
+from packages.llm.kaggle import DEFAULT_MODEL, Connection, ConnectionFailure, KaggleStatus
 from packages.llm.kaggle_connection import save_connection
+from tests.test_model_admission import report_for
 
 SERVER = "https://kkb-production.jupyter-proxy.kaggle.net/k/123/synthetic-credential/proxy"
 KERNEL = UUID("00000000-0000-4000-8000-000000000001")
@@ -27,6 +29,8 @@ async def dashboard(tmp_path, monkeypatch):
     path = tmp_path / "connection.json"
     save_connection(Connection(server_url=SecretStr(SERVER), kernel_id=KERNEL), path)
     monkeypatch.setattr(api, "connection_path", lambda: path)
+    monkeypatch.setattr(admission, "report_directory", lambda: tmp_path / "admission")
+    monkeypatch.setattr(api, "run_entry_test", AsyncMock(return_value=report_for()))
     monkeypatch.setattr(api, "_setup_task", None)
     monkeypatch.setattr(api, "_setup_status", api.SetupStatus())
     monkeypatch.setattr(api.kaggle_setup, "Session", lambda url: url)
@@ -139,3 +143,100 @@ async def test_missing_dataset_reports_configuration_without_leaking_exception(
     assert result["error"] == DATASET_REQUIRED
     assert "synthetic-credential" not in str(result)
     assert path.read_bytes() == before
+
+
+async def test_ready_model_is_tested_once_and_verdicts_are_shown(dashboard, monkeypatch):
+    client, _ = dashboard
+    monkeypatch.setattr(api.kaggle_setup, "setup", AsyncMock())
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def run(provider):
+        started.set()
+        await release.wait()
+        return report_for()
+
+    entry = AsyncMock(side_effect=run)
+    monkeypatch.setattr(api, "run_entry_test", entry)
+    await client.post("/chat/kaggle/setup")
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        progress = (await client.get("/chat/kaggle/setup")).json()
+        assert progress["running"] and progress["detail"] == "Testing the model…"
+        models = (await client.get("/chat/kaggle/models")).json()["models"]
+        assert set(models[0]["verdicts"].values()) == {"untested"}
+        assert api._setup_task is not None and not api._setup_task.cancelled()
+    finally:
+        release.set()
+        await asyncio.wait_for(api._setup_task, timeout=5)
+
+    models = (await client.get("/chat/kaggle/models")).json()["models"]
+    assert models[0]["verdicts"] == {"writing": "failed", "answers": "passed", "typed": "passed"}
+    assert set(models[1]["verdicts"].values()) == {"untested"}
+
+    await client.post("/chat/kaggle/setup")
+    await asyncio.wait_for(api._setup_task, timeout=5)
+    entry.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(), ConnectionFailure("expired"), report_for(errors=1)]
+)
+async def test_entry_test_errors_keep_the_model_ready_without_a_report(
+    dashboard, monkeypatch, failure
+):
+    client, _ = dashboard
+    monkeypatch.setattr(api.kaggle_setup, "setup", AsyncMock())
+    entry = (
+        AsyncMock(side_effect=failure)
+        if isinstance(failure, Exception)
+        else AsyncMock(return_value=failure)
+    )
+    monkeypatch.setattr(api, "run_entry_test", entry)
+    for _ in range(2):
+        await client.post("/chat/kaggle/setup")
+        await asyncio.wait_for(api._setup_task, timeout=5)
+        result = (await client.get("/chat/kaggle/setup")).json()
+        assert result["connection"]["state"] == "ready"
+        assert not result["running"] and result["error"] is None
+        assert admission.verdict(DEFAULT_MODEL, "writing") == "untested"
+    assert entry.await_count == 2
+
+
+async def test_a_model_that_is_not_ready_is_not_tested(dashboard, monkeypatch):
+    client, _ = dashboard
+    monkeypatch.setattr(api.kaggle_setup, "setup", AsyncMock())
+    monkeypatch.setattr(
+        api.KaggleProvider,
+        "health",
+        AsyncMock(return_value=KaggleStatus(state="model_not_ready", detail="Loading")),
+    )
+    await client.post("/chat/kaggle/setup")
+    await asyncio.wait_for(api._setup_task, timeout=5)
+    api.run_entry_test.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["expired", "unreachable", "kernel_missing", "helper_missing"])
+async def test_bridge_lost_during_entry_test_reports_connection_error(
+    dashboard, monkeypatch, state
+):
+    client, _ = dashboard
+    monkeypatch.setattr(api.kaggle_setup, "setup", AsyncMock())
+    health = AsyncMock(return_value=KaggleStatus(state="ready", detail="Ready"))
+    monkeypatch.setattr(api.KaggleProvider, "health", health)
+
+    async def run(provider):
+        health.return_value = KaggleStatus(state=state, detail=api.DETAILS[state])
+        return report_for()
+
+    entry = AsyncMock(side_effect=run)
+    monkeypatch.setattr(api, "run_entry_test", entry)
+    await client.post("/chat/kaggle/setup")
+    await asyncio.wait_for(api._setup_task, timeout=5)
+
+    result = (await client.get("/chat/kaggle/setup")).json()
+    entry.assert_awaited_once()
+    assert not result["running"]
+    assert result["error"] == api.DETAILS[state]
+    assert result["connection"] is None
+    assert set(admission.verdicts(DEFAULT_MODEL).values()) == {"untested"}

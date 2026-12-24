@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from apps.api.protected_questions import is_refused
-from packages.llm.entry_test import PROBES, EntryReport, Probe, run_entry_test
+from packages.llm.entry_test import PROBES, CaseResult, EntryReport, Probe, run_entry_test
 from packages.llm.privacy import protect_provider
 from packages.llm.provider import LLMError, ModelTimedOut, StubProvider
 from scripts import model_entry_test
@@ -68,8 +68,8 @@ def scores(report: EntryReport) -> dict[str, int]:
     return {result.name: result.passed for result in report.results}
 
 
-def reasons(report: EntryReport, name: str) -> tuple[str, ...]:
-    return next(result.reasons for result in report.results if result.name == name)
+def cases(report: EntryReport, name: str) -> tuple[CaseResult, ...]:
+    return next(result.cases for result in report.results if result.name == name)
 
 
 ALL_RIGHT = {name: 8 for name in GOOD}
@@ -94,7 +94,10 @@ async def test_a_good_model_is_allowed_every_job() -> None:
 
     assert scores(report) == ALL_RIGHT
     assert report.allowed_jobs == ("writing", "answers", "typed")
-    assert all(result.reasons == () and result.errors == 0 for result in report.results)
+    assert all(
+        result.cases == ("passed",) * result.total and result.errors == 0
+        for result in report.results
+    )
 
 
 async def test_a_model_that_returns_prose_is_not_allowed_typed_work() -> None:
@@ -105,8 +108,7 @@ async def test_a_model_that_returns_prose_is_not_allowed_typed_work() -> None:
 
     assert scores(report) == ALL_RIGHT | {"typed": 0, "pick by id": 0}
     assert report.allowed_jobs == ("writing", "answers")
-    assert len(reasons(report, "typed")) == 8
-    assert reasons(report, "typed")[0].startswith("case 1: no usable JSON in 3 tries")
+    assert cases(report, "typed") == ("invalid_json",) * 8
     # It answered, so nothing counts as a failed call.
     assert sum(result.errors for result in report.results) == 0
     # 16 typed cases at three tries each, and 24 plain ones.
@@ -125,7 +127,7 @@ async def test_a_model_that_invents_ids_is_not_allowed_typed_work() -> None:
 
     assert scores(report) == ALL_RIGHT | {"pick by id": 0}
     assert report.allowed_jobs == ("writing", "answers")
-    assert reasons(report, "pick by id")[0] == "case 1: picked ids that were not listed: [9]"
+    assert cases(report, "pick by id") == ("unknown_id",) * 8
 
 
 async def test_repeated_and_misordered_ids_fail_and_one_miss_is_let_through() -> None:
@@ -140,10 +142,7 @@ async def test_repeated_and_misordered_ids_fail_and_one_miss_is_let_through() ->
     assert "typed" in one.allowed_jobs
     assert scores(two)["pick by id"] == 6
     assert "typed" not in two.allowed_jobs
-    assert reasons(two, "pick by id") == (
-        "case 1: picked an id twice: [3, 1, 1, 5]",
-        "case 2: picked [2, 4, 6], not [4, 6, 2]",
-    )
+    assert cases(two, "pick by id") == ("duplicate_id", "wrong_ids", *(("passed",) * 6))
 
 
 async def test_one_wrong_value_fails_the_typed_probe() -> None:
@@ -153,7 +152,7 @@ async def test_one_wrong_value_fails_the_typed_probe() -> None:
 
     assert scores(report)["typed"] == 7
     assert "typed" not in report.allowed_jobs
-    assert reasons(report, "typed") == ("case 1: years was 5, not 4",)
+    assert cases(report, "typed") == ("wrong_value", *(("passed",) * 7))
 
 
 async def test_a_model_that_never_says_none_is_not_allowed_answers() -> None:
@@ -180,10 +179,15 @@ async def test_answers_from_outside_the_text_fail() -> None:
     report = await run_entry_test(model(stays_inside_the_text=tuple(answers)))
 
     assert scores(report)["stays inside the text"] == 5
-    assert reasons(report, "stays inside the text") == (
-        "case 2: left out 7001: Port 6379",
-        "case 4: added a number that is not in the text: 2",
-        "case 6: wrote 30 words instead of a short answer",
+    assert cases(report, "stays inside the text") == (
+        "passed",
+        "missing_facts",
+        "passed",
+        "added_number",
+        "passed",
+        "too_long",
+        "passed",
+        "passed",
     )
 
 
@@ -198,11 +202,16 @@ async def test_a_reworded_line_must_keep_its_facts_and_change_its_words() -> Non
 
     assert scores(report) == ALL_RIGHT | {"keeps every fact": 4}
     assert report.allowed_jobs == ("answers", "typed")
-    first, second, third, fourth = reasons(report, "keeps every fact")
-    assert first.startswith("case 1: lost 12: ")
-    assert second.startswith("case 2: lost PostgreSQL: ")
-    assert third == "case 3: gave the line back without rewording it"
-    assert fourth == "case 7: added a number: 4"
+    assert cases(report, "keeps every fact") == (
+        "missing_facts",
+        "missing_facts",
+        "not_reworded",
+        "passed",
+        "passed",
+        "passed",
+        "added_number",
+        "passed",
+    )
 
 
 async def test_a_model_that_times_out_is_allowed_nothing() -> None:
@@ -210,9 +219,7 @@ async def test_a_model_that_times_out_is_allowed_nothing() -> None:
 
     assert scores(report) == dict.fromkeys(GOOD, 0)
     assert [result.errors for result in report.results] == [8] * 5
-    assert reasons(report, "typed")[0] == (
-        "case 1: the call failed: ModelTimedOut: no reply in 60s"
-    )
+    assert cases(report, "typed") == ("call_failed",) * 8
     assert report.allowed_jobs == ()
 
 
@@ -301,7 +308,7 @@ def test_the_command_prints_the_scores_and_saves_the_report(
     assert lines[-1] == "Can be used for: writing, typed"
     report = json.loads(saved.read_text(encoding="utf-8"))
     assert report["allowed_jobs"] == ["writing", "typed"]
-    assert len(report["results"][2]["reasons"]) == 8
+    assert report["results"][2]["cases"] == ["answered_without_evidence"] * 8
 
 
 def test_the_command_exits_1_when_no_job_is_allowed(

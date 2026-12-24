@@ -22,6 +22,8 @@ class ModelCard:
     context_tokens: int
     max_answer_tokens: int
     min_slots: int
+    #: Measured giving a second opinion on a rewrite (`tailor/second_opinion.py`).
+    checks_rewrites: bool
     identity: Mapping[str, object]
 
 
@@ -34,6 +36,7 @@ _CARD_FIELDS = {
     "context_tokens": int,
     "max_answer_tokens": int,
     "min_slots": int,
+    "checks_rewrites": bool,
     "identity": dict,
 }
 _IDENTITY_FIELDS = {

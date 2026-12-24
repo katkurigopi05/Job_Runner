@@ -28,6 +28,9 @@ context_tokens = 131072
 max_answer_tokens = 4096
 #: The fewest queue slots with which a helper's submit and poll are used.
 min_slots = 1
+#: Gives a rewrite its second opinion (`packages/tailor/second_opinion.py`).
+#: Measured on 200 unseen edits, 2026-12-24.
+checks_rewrites = true
 
 #: What a helper must report about its model, beyond name and context, before
 #: a prompt is sent. Compared by type too, so `True` is not a GPU count.

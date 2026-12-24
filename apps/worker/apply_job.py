@@ -69,7 +69,14 @@ from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_m
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
-from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, find_cached, mode_of, tailoring_key
+from packages.tailor.cache import (
+    MODE_STAMP,
+    UNVERIFIED_STAMP,
+    find_cached,
+    mode_of,
+    order_told,
+    tailoring_key,
+)
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
@@ -494,8 +501,8 @@ async def _resume_upload(
 
 
 async def _prepared_resume(
-    session: AsyncSession, application: Application, profile: Profile
-) -> Any | None:
+    session: AsyncSession, application: Application, profile: Profile, cache_key: str | None
+) -> Resume | None:
     """The résumé a batch already tailored for this posting, if there is one.
 
     Returns None rather than raising when the stored file has gone missing —
@@ -504,6 +511,11 @@ async def _prepared_resume(
     None as well for one prepared under the other tailoring mode. `TAILOR_MODE`
     says which kind of document a posting gets, and a row the batch wrote
     before the setting changed is not that kind.
+
+    And None unless it was stored under `cache_key`, the key of what this job
+    would get now: an edited prompt, a switched guard or another base résumé
+    since that night makes it an old document. No key on either side is
+    unknown, which is not a match.
     """
     if application.posting_id is None:
         return None
@@ -527,7 +539,10 @@ async def _prepared_resume(
     if mode_of(resume) is not TailorMode(get_settings().tailor_mode):
         log.info("prepared_resume_other_mode", prepared=mode_of(resume).value)
         return None
-    return resume.id
+    if cache_key is None or resume.tailored_key != cache_key:
+        log.info("prepared_resume_outdated", resume_id=str(resume.id))
+        return None
+    return resume
 
 
 async def _projects_for(
@@ -675,32 +690,6 @@ async def _tailor(
 
     mode = TailorMode(get_settings().tailor_mode)
 
-    # A batch run may already have tailored this posting overnight
-    # (packages/tailor/batch.py). Reusing it is the whole point: it takes the
-    # slowest step out of the critical path, and re-tailoring would spend a
-    # second set of provider calls to produce a *different* document from the
-    # one the owner may already have reviewed.
-    #
-    # A targeted run does not take this door. What a targeted document may
-    # say is set by a table that can change (`practices.PRACTICES`), and the
-    # cache key below is what knows whether a prepared one was written under
-    # today's. One that still qualifies is found there.
-    prepared = (
-        await _prepared_resume(session, application, profile)
-        if mode is TailorMode.REWRITE
-        else None
-    )
-    if prepared is not None:
-        application.tailored_resume_id = prepared
-        # No provider is built on this path, so the model cannot be read live —
-        # it has to come off the row the batch wrote. A reused résumé that
-        # cannot name its model is the case this whole field exists for.
-        prepared_row = await session.get(Resume, prepared)
-        return {
-            "reused": True,
-            "answered_by": prepared_row.tailored_by if prepared_row else None,
-        }
-
     resume = await session.get(Resume, base_id)
     if resume is None or not resume.parsed_json:
         return None
@@ -711,7 +700,6 @@ async def _tailor(
         from packages.tailor.evidence import evidence_digest, linked_evidence
         from packages.tailor.guard import SourceCorpus
         from packages.tailor.parse import ParsedResume
-        from packages.tailor.project_order import titles_shown
         from packages.tailor.project_order import wanted as order_wanted
         from packages.tailor.publish import apply_rewrites, publish_tailored, reshapes_untouched
         from packages.tailor.summary import wanted as summary_wanted
@@ -786,6 +774,30 @@ async def _tailor(
             mode=mode,
             evidence=evidence_digest(linked),
         )
+
+        # A batch run may already have tailored this posting overnight
+        # (packages/tailor/batch.py). Reusing it is the whole point: it takes
+        # the slowest step out of the critical path. Only while it is what
+        # this job would get now, which its key says.
+        #
+        # A targeted run does not take this door. One prepared under today's
+        # key is found by the lookup below.
+        prepared = (
+            await _prepared_resume(session, application, profile, cache_key)
+            if mode is TailorMode.REWRITE
+            else None
+        )
+        if prepared is not None:
+            application.tailored_resume_id = prepared.id
+            # No model is asked on this path, so its name has to come off the
+            # row the batch wrote. A reused résumé that cannot name its model
+            # is the case this whole field exists for.
+            return {
+                "reused": True,
+                "answered_by": prepared.tailored_by,
+                **order_told(prepared),
+            }
+
         cached = await find_cached(session, candidate_id=resume.candidate_id, key=cache_key)
         if cached is not None:
             # Re-applying to a posting already tailored for sends nothing to a
@@ -802,6 +814,8 @@ async def _tailor(
                 # this document happened in another run, so the row is the only
                 # source for which model answered it.
                 "answered_by": cached.tailored_by,
+                # So is what was done with the projects' order, or why not.
+                **order_told(cached),
             }
 
         tailored = await tailor(
@@ -816,10 +830,10 @@ async def _tailor(
         )
         result = tailored.result
         # After the rewrites, never before — see `_answered_by`. And nobody,
-        # when a targeted run had no bullet to send: the document below is
-        # then the base with its Projects section rebuilt, and no model wrote
-        # a word of it.
-        answered_by = _answered_by(provider) if tailored.calls else None
+        # when no call was answered or a targeted run had no bullet to send:
+        # the document below is then the base with its Projects section
+        # rebuilt, and no model wrote a word of it.
+        answered_by = _answered_by(provider) if tailored.answered else None
 
         # Scored against the same posting, before and after, so the review
         # screen can say what tailoring bought rather than only what it
@@ -851,6 +865,7 @@ async def _tailor(
             # ParsedPosting is read off the page and has no row id.
             posting_id=application.posting_id,
             mode=mode,
+            order_note=tailored.order_note,
         )
 
         # A targeted document is read back from its PDF before it is attached.
@@ -869,10 +884,9 @@ async def _tailor(
         if published is not None:
             application.tailored_resume_id = published.id if attached else None
 
-        # From the document that will be uploaded: one page can leave a project
-        # off, and the base résumé has the owner's own order.
-        sent = ParsedResume.model_validate(published.parsed_json) if published else parsed
-        project_order = titles_shown(parsed, result.project_order, sent) if attached else []
+        # Off the document that will be uploaded, as a later run that reuses it
+        # reads it. The base résumé has the owner's own order and no note.
+        order = order_told(published) if published is not None and attached else {}
 
         return {
             # Which of the two ways this was tailored, and for a targeted run
@@ -898,7 +912,8 @@ async def _tailor(
             # when TAILOR_FABRICATION_GUARD=false. Each line in `changes`
             # names its own.
             "unverified": summary.unverified,
-            "project_order": project_order,
+            "project_order": order.get("project_order", []),
+            "project_order_note": order.get("project_order_note"),
             "answered_by": answered_by,
             # The ATS score before and after this run. Hand-copied like every
             # other field here, and that is exactly how it was missed the first

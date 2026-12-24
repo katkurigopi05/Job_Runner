@@ -122,6 +122,47 @@ Reply with the rewritten bullet only — no preamble, no quotes, no commentary."
 )
 
 
+#: What a second try at a refused rewrite is told, after the first prompt's own
+#: rules (`packages/tailor/repair.py`). Bump both versions below when this
+#: changes, and the one whose first prompt changed when that does.
+_REPAIR_RULES = """
+
+You already wrote one rewrite of this bullet, and a check found something wrong
+with it. You will be given that rewrite and WHAT TO CHANGE.
+
+Make every change listed, and change nothing else that was right. Start again
+from the original bullet if that is easier. Do not put a new claim where you
+take one out. If the changes leave nothing to improve, return the original
+bullet unchanged."""
+
+TAILOR_REPAIR_SYSTEM = Prompt(
+    name="tailor.repair",
+    task="tailor_resume",
+    version=1,
+    text=TAILOR_SYSTEM.text + _REPAIR_RULES,
+)
+
+#: The second opinion on a rewrite (`packages/tailor/second_opinion.py`). The
+#: numbers there were measured with these words: measure again after a change.
+TAILOR_SECOND_OPINION = Prompt(
+    name="tailor.second_opinion",
+    task="tailor_resume",
+    version=1,
+    text="""You check a rewritten résumé line. The source lines are the owner's own, all about one project or job, and the rewrite replaces the first of them. You are strict: the owner must be able to defend every word in an interview.
+same_facts is true only when the rewrite says the same action, by the same person, on the same thing, and adds nothing the source lines do not say about that thing. A synonym, another word order, a standard abbreviation, or saying once what the line says twice is the same fact. A tool or detail named only in another source line counts as said when that line is about this same work on this same thing. It does not count when that line is about other work or another thing.
+same_facts is false when the rewrite adds a tool, number, place, result, purpose or quality no source line gives this work; claims more responsibility or a finished result; joins facts the source tells about different things; or changes who did it or what it was done to.
+First write in difference, in under 25 words, the largest difference in meaning, or 'none'. Then decide.
+Answer with JSON only: {"difference": "...", "same_facts": true}""",  # noqa: E501
+)
+
+TAILOR_UNGUARDED_REPAIR_SYSTEM = Prompt(
+    name="tailor.repair.unguarded",
+    task="tailor_resume",
+    version=1,
+    text=TAILOR_UNGUARDED_SYSTEM.text + _REPAIR_RULES,
+)
+
+
 #: The summary at the top of a résumé, written for one posting (owner,
 #: 2026-12-10). Built only from the résumé's facts whatever the guard switch
 #: says, so the posting's unbacked terms are always off limits here.
@@ -559,6 +600,9 @@ REGISTRY: tuple[Prompt, ...] = (
     TAILOR_TARGETED_SYSTEM,
     TAILOR_LINE_SYSTEM,
     TAILOR_UNGUARDED_SYSTEM,
+    TAILOR_REPAIR_SYSTEM,
+    TAILOR_UNGUARDED_REPAIR_SYSTEM,
+    TAILOR_SECOND_OPINION,
     TAILOR_SUMMARY_SYSTEM,
     TAILOR_PROJECT_ORDER_SYSTEM,
     CLASSIFY_SYSTEM,

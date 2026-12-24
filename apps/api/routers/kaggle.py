@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -10,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from apps.api.errors import ApiError
 from packages.core.enums import ErrorCode
-from packages.llm import kaggle_choice, kaggle_connection, kaggle_setup
+from packages.llm import admission, kaggle_choice, kaggle_connection, kaggle_setup
+from packages.llm.admission import Verdict
+from packages.llm.entry_test import Job, run_entry_test
 from packages.llm.kaggle import (
     CONTEXT_TOKENS,
     DEFAULT_MODEL,
@@ -30,6 +33,7 @@ from packages.llm.kaggle_qwen27 import DATASET_REQUIRED, DatasetNotConfigured
 from packages.llm.provider import LLMError
 
 router = APIRouter(prefix="/chat/kaggle", tags=["chat"])
+_log = logging.getLogger(__name__)
 
 
 class SetupStatus(BaseModel):
@@ -70,16 +74,32 @@ async def _load_helper(saved: Connection, model: str) -> None:
         global _setup_status
         _setup_status = SetupStatus(running=True, detail=line)
 
-    async def prepare() -> KaggleStatus:
+    async def prepare() -> tuple[KaggleProvider, KaggleStatus]:
         await kaggle_setup.setup(
             kaggle_setup.Session(saved.server_url), saved, destination, say=progress, model=model
         )
-        return await KaggleProvider(connection=read_connection(destination), model=model).health()
+        provider = KaggleProvider(connection=read_connection(destination), model=model)
+        return provider, await provider.health()
 
     try:
         # Session HTTP calls are synchronous. Keep setup off the API event loop
         # and independent of the browser request/proxy timeout.
-        status = await asyncio.to_thread(lambda: asyncio.run(prepare()))
+        provider, status = await asyncio.to_thread(lambda: asyncio.run(prepare()))
+        if status.state == "ready" and admission.load_report(model) is None:
+            update_progress("Testing the model…")
+            report = None
+            try:
+                report = await run_entry_test(provider)
+            except Exception:
+                _log.warning("Could not complete the Kaggle entry test for %s.", model)
+            status = await provider.health()
+            if status.state != "ready":
+                raise ConnectionFailure(status.state)
+            if report is not None and report.model == model:
+                try:
+                    admission.save_report(report)
+                except Exception:
+                    _log.warning("Could not save the Kaggle entry test for %s.", model)
         _setup_status = SetupStatus(detail=status.detail, connection=status)
     except ConnectionFailure as exc:
         _setup_status = SetupStatus(error=DETAILS[exc.state])
@@ -96,6 +116,7 @@ class ModelOption(BaseModel):
     id: str
     label: str
     context_tokens: int
+    verdicts: dict[Job, Verdict]
 
 
 class ModelChoices(BaseModel):
@@ -125,7 +146,12 @@ async def kaggle_models() -> ModelChoices:
         chosen=kaggle_choice.read_choice(),
         default=DEFAULT_MODEL,
         models=[
-            ModelOption(id=model, label=MODEL_LABELS[model], context_tokens=CONTEXT_TOKENS[model])
+            ModelOption(
+                id=model,
+                label=MODEL_LABELS[model],
+                context_tokens=CONTEXT_TOKENS[model],
+                verdicts=admission.verdicts(model),
+            )
             for model in LOADABLE
         ],
     )
