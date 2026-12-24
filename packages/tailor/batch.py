@@ -52,7 +52,7 @@ from packages.tailor.evidence import evidence_digest, linked_evidence, matched_j
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.parse import ParsedResume
 from packages.tailor.project_selection import saved_projects_for
-from packages.tailor.publish import publish_tailored
+from packages.tailor.publish import publish_tailored, unanswered
 from packages.tailor.targeted import NO_GAIN
 
 log = structlog.get_logger(__name__)
@@ -259,17 +259,18 @@ async def run(
         # And nobody, when a targeted run had no bullet to send: the document
         # is then the base with its projects added, and no model wrote it.
         answered_by = (
-            getattr(provider, "answered_by", None) or provider_name if tailored.calls else None
+            getattr(provider, "answered_by", None) or provider_name if tailored.answered else None
         )
 
         result.calls_spent += tailored.calls
 
-        if rewrites.provider_failures:
+        unfinished = unanswered(rewrites)
+        if unfinished:
             result.failed += 1
             result.per_posting.append(
                 (
                     posting.title or str(posting.id),
-                    f"{rewrites.provider_failures} provider failures; left pending for retry",
+                    f"{unfinished} provider failures; left pending for retry",
                 )
             )
             continue

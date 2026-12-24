@@ -830,10 +830,10 @@ async def _tailor(
         )
         result = tailored.result
         # After the rewrites, never before — see `_answered_by`. And nobody,
-        # when a targeted run had no bullet to send: the document below is
-        # then the base with its Projects section rebuilt, and no model wrote
-        # a word of it.
-        answered_by = _answered_by(provider) if tailored.calls else None
+        # when no call was answered or a targeted run had no bullet to send:
+        # the document below is then the base with its Projects section
+        # rebuilt, and no model wrote a word of it.
+        answered_by = _answered_by(provider) if tailored.answered else None
 
         # Scored against the same posting, before and after, so the review
         # screen can say what tailoring bought rather than only what it
