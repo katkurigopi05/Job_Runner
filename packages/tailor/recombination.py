@@ -67,6 +67,9 @@ _WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+#.\-/]*")
 #: Line breaks and sentence enders. Both bound a claim.
 _SEGMENT_RE = re.compile(r"[\n\r]+|(?<=[.!?;])\s+")
 
+#: What parts two words of one line, so they are not one phrase.
+_PAUSE_RE = re.compile(r"[,;]")
+
 
 @dataclass(frozen=True)
 class Term:
@@ -196,7 +199,14 @@ def find(
     seen: set[tuple[str, str]] = set()
 
     previous: Term | None = None
-    for token in _WORD_RE.findall(output):
+    end = 0
+    for found in _WORD_RE.finditer(output):
+        token = found.group(0)
+        if _PAUSE_RE.search(output[end : found.start()]):
+            # "After reseating the connector, retested the light" says nothing
+            # of a retested connector.
+            previous = None
+        end = found.end()
         normalized = normalize(token)
         if not normalized or len(normalized) < 3 or normalized in _COMMON_WORDS:
             # An ordinary word breaks adjacency. "Kubernetes and cooking" is

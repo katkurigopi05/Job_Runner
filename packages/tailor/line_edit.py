@@ -31,7 +31,7 @@ from packages.tailor.keywords import TermReport, analyze, scoped_terms
 from packages.tailor.parse import ParsedResume
 from packages.tailor.plan_contract import LineAsk, LineProposal
 from packages.tailor.rewrite import _clean, guard_enforced, is_substantive, vet
-from packages.tailor.scope import enlarges
+from packages.tailor.same_work import claims_more
 from packages.tailor.targeted import MAX_ATTEMPTS, run_rewrites
 
 log = structlog.get_logger(__name__)
@@ -301,8 +301,7 @@ def _judge(
         return _Judged(reason or "it could not be used", lost=lost)
     if lost:
         return _Judged("drops " + ", ".join(repr(fact) for fact in lost), lost=lost)
-    evidence = line.scope.usable_evidence_text if line.scope else ""
-    wider = enlarges(line.original, candidate, evidence)
+    wider = claims_more(line.original, candidate, corpus, line.scope)
     if wider and enforced:
         return _Judged(wider[0])
     if not is_substantive(line.current, candidate):
