@@ -90,7 +90,7 @@ US_LOCALITIES = frozenset({Locality.BAY_AREA, Locality.CALIFORNIA, Locality.UNIT
 #: probably-foreign, and "Remote" is the commonest way a *domestic* board
 #: writes a job the owner most wants to see.
 _WORKING_MODE_RE = re.compile(
-    r"\b(?:remote|hybrid|on[- ]?site|onsite|in[- ]?office|in[- ]?person|"
+    r"\b(?:(?:100\s*%\s*)?remote|hybrid|on[- ]?site|onsite|in[- ]?office|in[- ]?person|"
     r"work from home|home[- ]?based|wfh|telecommute|virtual|distributed|"
     r"flexible|anywhere|any location|multiple locations|various|"
     # Not a working mode, but no more a place: a placeholder the board left
@@ -1863,8 +1863,38 @@ def names_several_offices(location: str | None) -> bool:
     return bool(parts) and all(_OFFICE_COUNT_RE.fullmatch(part.strip()) for part in parts)
 
 
+def _remote_in_us(
+    parts: list[str], *, title: str | None, description: str | None, declared: bool
+) -> bool:
+    """Whether the job can be worked remotely from the United States.
+
+    "Remote (United States); Remote (Canada)" can. "Remote - Poland; New York,
+    NY" cannot: where some offices say remote, only those count, and a bare
+    "Remote" goes with the American office listed beside it. Otherwise the
+    whole posting's word, or the employer's own field, covers every office.
+    """
+    if all(names_no_place(part) for part in parts):
+        return declared or reads_as_remote(
+            title=title, location="; ".join(parts), description=description
+        )
+    american = [part for part in parts if is_domestic(locality_of(part))]
+    remote = [part for part in parts if reads_as_remote(title=None, location=part)]
+    if remote:
+        bare = any(names_no_place(part) for part in remote)
+        return bool(american) and (bare or any(part in remote for part in american))
+    if not american:
+        return False
+    return declared or reads_as_remote(
+        title=title, location="; ".join(parts), description=description
+    )
+
+
 def california_or_us_remote(
-    *, title: str | None, location: str | None, description: str | None
+    *,
+    title: str | None,
+    location: str | None,
+    description: str | None,
+    is_remote: bool | None = None,
 ) -> bool:
     """The owner's area read strictly: a California office, else remote in the United States.
 
@@ -1878,18 +1908,25 @@ def california_or_us_remote(
 
     Workday's "2 Locations" is the exception, by the owner's word the same
     day: a job listed at several offices will take any of them.
+
+    `is_remote` is the employer's own field (`postings.is_remote`). It counts
+    when it says yes and the title and location do not say on-site or hybrid;
+    a no never outranks a location that says remote.
     """
+    declared = is_remote is True and remote_by_metadata(title=title, location=location) is not False
     if (
         area_exclusion(
-            location, title=title, description=description, remote_outside_california=True
+            location,
+            title=title,
+            description=description,
+            remote_outside_california=True,
+            is_remote=True if declared else None,
         )
         is not None
     ):
         return False
     if names_california_office(location, title=title) or names_several_offices(location):
         return True
-    if not reads_as_remote(title=title, location=location, description=description):
-        return False
-    return all(
-        names_no_place(part) or is_domestic(locality_of(part)) for part in locations_in(location)
+    return _remote_in_us(
+        locations_in(location), title=title, description=description, declared=declared
     )

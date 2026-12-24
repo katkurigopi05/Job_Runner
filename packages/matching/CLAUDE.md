@@ -1042,3 +1042,17 @@ alike: that day 1,071 hidden for place, 678 for clearance, 672 for
 sponsorship, of 15,295, 1,214 and 2,111 in all. A refusal written in new words
 needs its line in `kind_of`; `tests/test_hidden_jobs.py` holds it to
 `apply_filters`' real output.
+
+## A US-remote job listed beside another country (2026-12-24)
+
+Owner: outside California, "US only but remote". `california_or_us_remote`
+needed every office to be American, so "Remote (United States); Remote
+(Canada)" got no Qwen vectors, and it never read the employer's own remote
+field. 97 IT postings with text were left out that way. What must hold:
+
+- One American office that is remote is enough. Where some offices say remote,
+  only those count: "Remote - Poland; New York, NY" is an on-site job here.
+- `postings.is_remote` counts when it is true and the title and location do
+  not say on-site or hybrid. False never outranks a location that says remote.
+- A bare "United States" with no word on remote still waits. 639 IT postings
+  said only that.
