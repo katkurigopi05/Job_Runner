@@ -1,0 +1,334 @@
+{
+  "questions": [
+    {
+      "question": "Is Nimbus Technologies hiring a Senior Cloud Engineer?",
+      "asked": null
+    },
+    {
+      "question": "Does Vertex Systems have any Backend Developer positions?",
+      "asked": null
+    },
+    {
+      "question": "Are there openings for a DevOps Engineer at Helios Corp?",
+      "asked": null
+    },
+    {
+      "question": "Is Solara Inc. looking for a Machine Learning Engineer?",
+      "asked": null
+    },
+    {
+      "question": "Remote Site Reliability Engineer jobs available?",
+      "asked": null
+    },
+    {
+      "question": "Any Mobile Developer openings in Austin?",
+      "asked": null
+    },
+    {
+      "question": "Is Quantum Labs hiring a Data Architect?",
+      "asked": null
+    },
+    {
+      "question": "Does Apex Digital have Frontend Developer positions?",
+      "asked": null
+    },
+    {
+      "question": "Looking for a Security Analyst at Ironclad Systems?",
+      "asked": null
+    },
+    {
+      "question": "Is NorthStar Analytics hiring a Platform Engineer?",
+      "asked": null
+    },
+    {
+      "question": "Any QA Engineer openings at ClearView Software?",
+      "asked": null
+    },
+    {
+      "question": "Is Forge Technologies looking for a Database Administrator?",
+      "asked": null
+    },
+    {
+      "question": "Remote Cloud Architect positions at Zenith Cloud Co.?",
+      "asked": null
+    },
+    {
+      "question": "Does Meridian Software have IT Support Specialist roles?",
+      "asked": "IT Support Specialist"
+    },
+    {
+      "question": "Are there data engineer jobs at any company?",
+      "asked": null
+    },
+    {
+      "question": "Looking for SDE roles in the Bay Area",
+      "asked": null
+    },
+    {
+      "question": "Any software developer positions available?",
+      "asked": null
+    },
+    {
+      "question": "Hiring for web developer jobs remotely",
+      "asked": null
+    },
+    {
+      "question": "Do you have backend engineer openings?",
+      "asked": null
+    },
+    {
+      "question": "I want a job building REST APIs and microservices",
+      "asked": null
+    },
+    {
+      "question": "Looking for work managing Kubernetes clusters and CI/CD",
+      "asked": null
+    },
+    {
+      "question": "I need someone to write SQL queries and build data pipelines",
+      "asked": null
+    },
+    {
+      "question": "Seeking a role that involves training neural networks and deploying models",
+      "asked": null
+    },
+    {
+      "question": "I want to configure firewalls and monitor network security",
+      "asked": null
+    },
+    {
+      "question": "Is Nimbus Technologies hiring a Senior Data Engineer, Billing Platform?",
+      "asked": "Senior Data Engineer, Billing Platform"
+    },
+    {
+      "question": "Remote Staff Software Engineer, Developer Tools jobs",
+      "asked": "Staff Software Engineer, Developer Tools"
+    },
+    {
+      "question": "Software Engineer II, Search Infrastructure positions at Vertex Systems",
+      "asked": "Software Engineer II, Search Infrastructure"
+    },
+    {
+      "question": "Any Machine Learning Engineer, Fraud Detection openings in Austin?",
+      "asked": "Machine Learning Engineer, Fraud Detection"
+    },
+    {
+      "question": "Which companies want someone to run Kafka in production?",
+      "asked": null
+    },
+    {
+      "question": "Remote senior backend engineer jobs",
+      "asked": null
+    },
+    {
+      "question": "React developer roles",
+      "asked": null
+    },
+    {
+      "question": "Remote web backend engineer jobs",
+      "asked": null
+    },
+    {
+      "question": "entry level software engineer jobs",
+      "asked": null
+    },
+    {
+      "question": "Any new grad software engineer positions?",
+      "asked": null
+    },
+    {
+      "question": "senior python developer jobs in San Francisco",
+      "asked": null
+    },
+    {
+      "question": "Software engineer, remote jobs",
+      "asked": null
+    },
+    {
+      "question": "Is Helios Corp looking for a Cloud Architect, Payments?",
+      "asked": "Cloud Architect, Payments"
+    },
+    {
+      "question": "Does Meridian Software have any Data Architect, Search roles?",
+      "asked": "Data Architect, Search"
+    },
+    {
+      "question": "Looking for a Security Analyst, Identity at Ironclad Systems?",
+      "asked": "Security Analyst, Identity"
+    },
+    {
+      "question": "Remote Executive Assistant jobs",
+      "asked": "Executive Assistant"
+    }
+  ],
+  "titles": [
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Senior Cloud Engineer",
+      "same": true,
+      "why": "exact match"
+    },
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Cloud Engineer, Senior",
+      "same": true,
+      "why": "reversed order"
+    },
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Sr. Cloud Engineer",
+      "same": true,
+      "why": "Sr. means Senior"
+    },
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Senior Cloud Infrastructure Engineer",
+      "same": true,
+      "why": "posting has extra qualifying words"
+    },
+    {
+      "asked": "Backend Developer",
+      "title": "backend developer",
+      "same": true,
+      "why": "case insensitive"
+    },
+    {
+      "asked": "Backend Developer",
+      "title": "Backend  Developer",
+      "same": true,
+      "why": "extra punctuation/whitespace"
+    },
+    {
+      "asked": "DevOps Engineer",
+      "title": "DevOps Engineer",
+      "same": true,
+      "why": "exact match"
+    },
+    {
+      "asked": "Machine Learning Engineer",
+      "title": "Machine Learning Engineer II",
+      "same": true,
+      "why": "posting adds level suffix"
+    },
+    {
+      "asked": "Site Reliability Engineer",
+      "title": "Senior Site Reliability Engineer",
+      "same": true,
+      "why": "posting adds seniority prefix"
+    },
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Cloud Engineer",
+      "same": false,
+      "why": "missing Senior level"
+    },
+    {
+      "asked": "Senior Cloud Engineer",
+      "title": "Senior Software Engineer",
+      "same": false,
+      "why": "different specialty"
+    },
+    {
+      "asked": "Backend Developer",
+      "title": "Frontend Developer",
+      "same": false,
+      "why": "different end of stack"
+    },
+    {
+      "asked": "Backend Developer",
+      "title": "Backend Developer I",
+      "same": true,
+      "why": "extra words in the posting's title"
+    },
+    {
+      "asked": "DevOps Engineer",
+      "title": "DevOps Engineer III",
+      "same": true,
+      "why": "extra words in the posting's title"
+    },
+    {
+      "asked": "DevOps Engineer",
+      "title": "Platform Engineer",
+      "same": false,
+      "why": "different title"
+    },
+    {
+      "asked": "Machine Learning Engineer",
+      "title": "Data Scientist",
+      "same": false,
+      "why": "different role"
+    },
+    {
+      "asked": "Mobile Developer",
+      "title": "Mobile Developer, iOS",
+      "same": true,
+      "why": "extra words in the posting's title"
+    },
+    {
+      "asked": "Mobile Developer",
+      "title": "Web Developer",
+      "same": false,
+      "why": "different platform"
+    },
+    {
+      "asked": "Security Analyst",
+      "title": "Senior Security Analyst",
+      "same": true,
+      "why": "extra words in the posting's title"
+    },
+    {
+      "asked": "Security Analyst",
+      "title": "Security Engineer",
+      "same": false,
+      "why": "different role"
+    },
+    {
+      "asked": "Senior Data Engineer, Billing Platform",
+      "title": "Senior Data Engineer",
+      "same": false,
+      "why": "the team is missing"
+    },
+    {
+      "asked": "Senior Data Engineer, Billing Platform",
+      "title": "Senior Data Engineer, Search Platform",
+      "same": false,
+      "why": "another team"
+    },
+    {
+      "asked": "Senior Data Engineer, Billing Platform",
+      "title": "Billing Platform - Sr. Data Engineer",
+      "same": true,
+      "why": "another order, Sr. for Senior"
+    },
+    {
+      "asked": "Software Engineer I, Payments",
+      "title": "Software Engineer II, Payments",
+      "same": false,
+      "why": "another level"
+    },
+    {
+      "asked": "Staff Software Engineer, Developer Tools",
+      "title": "Senior Software Engineer, Developer Tools",
+      "same": false,
+      "why": "another level"
+    },
+    {
+      "asked": "Staff Software Engineer, Developer Tools",
+      "title": "Staff Software Engineer (Developer Tools) - Remote",
+      "same": true,
+      "why": "brackets and an extra word"
+    },
+    {
+      "asked": "Machine Learning Engineer, Fraud Detection",
+      "title": "Machine Learning Engineer, Ads Ranking",
+      "same": false,
+      "why": "another product"
+    },
+    {
+      "asked": "C++ Engineer, Simulation",
+      "title": "C# Engineer, Simulation",
+      "same": false,
+      "why": "another language"
+    }
+  ]
+}
