@@ -711,6 +711,8 @@ async def _tailor(
         from packages.tailor.evidence import evidence_digest, linked_evidence
         from packages.tailor.guard import SourceCorpus
         from packages.tailor.parse import ParsedResume
+        from packages.tailor.project_order import titles_shown
+        from packages.tailor.project_order import wanted as order_wanted
         from packages.tailor.publish import apply_rewrites, publish_tailored, reshapes_untouched
         from packages.tailor.summary import wanted as summary_wanted
         from packages.tailor.targeted import NO_GAIN, classify
@@ -738,7 +740,8 @@ async def _tailor(
         # attached, no provider is built, and `_resume_path` uploads the base.
         # Unless publishing reshapes it: the compact layout sets it on one
         # page with the posting's skills in bold, and asks no model to. Or
-        # unless the summary is to be written for the posting (`summary.py`).
+        # unless the summary is to be written for the posting (`summary.py`),
+        # or its projects put in the posting's order (`project_order.py`).
         plan = None
         if mode is TailorMode.TARGETED:
             plan = classify(parsed, posting_text, projects=projects, linked=linked)
@@ -747,6 +750,7 @@ async def _tailor(
                 and not projects
                 and not reshapes_untouched()
                 and not summary_wanted(parsed)
+                and not order_wanted(parsed)
             ):
                 application.tailored_resume_id = None
                 log.info("tailoring_no_gain")
@@ -865,6 +869,11 @@ async def _tailor(
         if published is not None:
             application.tailored_resume_id = published.id if attached else None
 
+        # From the document that will be uploaded: one page can leave a project
+        # off, and the base résumé has the owner's own order.
+        sent = ParsedResume.model_validate(published.parsed_json) if published else parsed
+        project_order = titles_shown(parsed, result.project_order, sent) if attached else []
+
         return {
             # Which of the two ways this was tailored, and for a targeted run
             # what it gained and what it was refused. Named here one by one
@@ -889,6 +898,7 @@ async def _tailor(
             # when TAILOR_FABRICATION_GUARD=false. Each line in `changes`
             # names its own.
             "unverified": summary.unverified,
+            "project_order": project_order,
             "answered_by": answered_by,
             # The ATS score before and after this run. Hand-copied like every
             # other field here, and that is exactly how it was missed the first

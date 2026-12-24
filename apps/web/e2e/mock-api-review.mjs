@@ -56,7 +56,7 @@ export function createResumeReviewHandler({ now, candidateId, profileId, resumeI
       application = null;
       contradictions = [];
     },
-    park({ mismatch = false, guardOff = false } = {}) {
+    park({ mismatch = false, guardOff = false, reordered = false } = {}) {
       isGuardOff = guardOff;
       contradictions = [
         finding(droppedId, "fact_dropped", "A figure in the source is missing from the rewrite.", ["experience:1"]),
@@ -71,8 +71,9 @@ export function createResumeReviewHandler({ now, candidateId, profileId, resumeI
         review: {
           fill_rate: 1,
           resume_diff: {
-            changed: 1, unchanged: 3, rejected: 0, answered_by: "synthetic",
-            changes: [{ original, tailored, unverified: guardOff ? ["names a tool no source has: Kafka"] : [] }],
+            changed: reordered ? 0 : 1, unchanged: 3, rejected: 0, answered_by: "synthetic",
+            changes: reordered ? [] : [{ original, tailored, unverified: guardOff ? ["names a tool no source has: Kafka"] : [] }],
+            project_order: reordered ? ["Fire Forecasts", "Job Search Tool"] : [],
           },
         },
       };

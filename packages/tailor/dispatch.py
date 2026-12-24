@@ -31,6 +31,8 @@ from packages.core.storage import get_storage
 from packages.tailor.bullets import tailorable_bullets, tailorable_lines
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
+from packages.tailor.project_order import ProjectOrder, order_projects
+from packages.tailor.project_order import wanted as order_wanted
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
 from packages.tailor.summary import tailor_summary
@@ -78,6 +80,8 @@ class Tailored:
     def message(self) -> str:
         if self.revision is not None:
             return self.revision.message
+        if self.no_gain and self.result.project_order:
+            return "no bullet needed changing; projects put in this posting's order"
         if self.no_gain:
             return NO_GAIN
         return f"{self.result.changed_count} bullets rewritten"
@@ -97,14 +101,14 @@ def plan_needed_calls(
     the bullets its plan names, each at most twice (`targeted.MAX_ATTEMPTS`),
     and working that out asks no model.
     """
-    summary = 1 if summary_wanted(parsed) else 0
+    beside = int(summary_wanted(parsed)) + int(order_wanted(parsed))
     _, bullets = tailorable_bullets(parsed)
     if not bullets:
-        return summary
+        return beside
     if active_mode(mode) is TailorMode.TARGETED:
         plan = classify(parsed, posting_text, projects=projects, linked=linked)
-        return plan.calls_needed + summary
-    return len(bullets) + summary
+        return plan.calls_needed + beside
+    return len(bullets) + beside
 
 
 async def tailor(
@@ -121,8 +125,10 @@ async def tailor(
     """Tailor `parsed` for the posting, in the mode in force.
 
     `provider_factory` is called at most once, and not at all for a targeted
-    run with nothing to gain and no summary to write. With `TAILOR_SUMMARY`
-    on, the summary is one more call (`summary.py`). `linked` is
+    run with nothing to gain and nothing below to ask. With `TAILOR_SUMMARY`
+    on, the summary is one more call (`summary.py`), and with
+    `TAILOR_PROJECT_ORDER` on so is the projects' order (`project_order.py`).
+    `linked` is
     `evidence.linked_evidence`: the repositories the owner linked to the
     résumé's projects.
     """
@@ -145,15 +151,35 @@ async def tailor(
         plan=plan,
         linked=linked,
     )
-    if not summary_wanted(parsed):
-        return tailored
-    rewrite = await tailor_summary(
-        provider(),
-        parsed,
-        posting_text,
-        corpus or SourceCorpus.from_resume(parsed, linked=linked),
+    if summary_wanted(parsed):
+        rewrite = await tailor_summary(
+            provider(),
+            parsed,
+            posting_text,
+            corpus or SourceCorpus.from_resume(parsed, linked=linked),
+        )
+        tailored = _with_summary(tailored, rewrite)
+    if order_wanted(parsed):
+        tailored = _with_order(tailored, await order_projects(provider(), parsed, posting_text))
+    return tailored
+
+
+def _with_order(tailored: Tailored, chosen: ProjectOrder) -> Tailored:
+    """`tailored` with the projects' order, and why there is none where it was refused.
+
+    Not counted as a refused rewrite: the guard refused nothing, and no line
+    was going to change.
+    """
+    result = tailored.result.model_copy(
+        update={
+            "project_order": chosen.order,
+            "provider_failures": tailored.result.provider_failures + int(chosen.provider_failed),
+        }
     )
-    return _with_summary(tailored, rewrite)
+    refusals = tailored.refusals
+    if chosen.refused and not chosen.provider_failed:
+        refusals = (*refusals, f"projects kept in your order: {chosen.refused}")
+    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
 
 
 def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored:

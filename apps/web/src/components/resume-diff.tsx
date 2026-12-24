@@ -205,6 +205,21 @@ function RecruiterPanel({ recruiter }: { recruiter: NonNullable<ResumeDiff["recr
  * line. It is reported rather than hidden — a high count means the model kept
  * trying to invent, which is worth knowing before approving.
  */
+/** The projects in the order this posting's reader meets them. No line was reworded for it. */
+function ProjectOrder({ titles }: { titles: string[] }) {
+  if (titles.length === 0) return null;
+  return (
+    <div className="border border-rule bg-paper px-3 py-2">
+      <p className="text-xs text-ink-soft">Your projects reordered for this job. No line was reworded for it.</p>
+      <ol className="mt-1 list-decimal pl-5 text-sm">
+        {titles.map((title) => (
+          <li key={title}>{title}</li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 export function ResumeDiffView({
   diff,
   insights,
@@ -266,12 +281,15 @@ export function ResumeDiffView({
   const unchanged = diff.unchanged ?? 0;
   const rejected = diff.rejected ?? 0;
   const unverified = changes.filter((change) => unverifiedIn(insights, change).length > 0).length;
+  const projectOrder = diff.project_order ?? [];
 
   if (changed === 0) {
     return (
       <div className="space-y-2">
         <p className="text-sm text-ink-soft">
-          Tailoring changed nothing. Your résumé goes as written.
+          {projectOrder.length > 0
+            ? "No line was rewritten."
+            : "Tailoring changed nothing. Your résumé goes as written."}
           {rejected > 0 ? (
             <>
               {" "}
@@ -283,6 +301,7 @@ export function ResumeDiffView({
           ) : null}
         </p>
         <TailoredBy model={diff.answered_by} />
+        <ProjectOrder titles={projectOrder} />
         {/* Shown even here. "Tailoring changed nothing" and "your résumé
             matches a fifth of what this posting asks for" are different facts,
             and the second is the one that decides whether to apply at all. */}
@@ -305,6 +324,7 @@ export function ResumeDiffView({
 
       {diff.ats ? <AtsPanel ats={diff.ats} /> : null}
       {diff.recruiter ? <RecruiterPanel recruiter={diff.recruiter} /> : null}
+      <ProjectOrder titles={projectOrder} />
 
       <ul className="space-y-4">
         {changes.map((change, index) => {

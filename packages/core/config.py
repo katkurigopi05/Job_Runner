@@ -240,6 +240,10 @@ class Settings(BaseSettings):
     #: posting (`packages/tailor/summary.py`). Built only from the résumé's
     #: facts whatever `TAILOR_FABRICATION_GUARD` says.
     tailor_summary: bool = False
+    #: Put the projects a posting asks for first, one more call per posting
+    #: (`packages/tailor/project_order.py`). The model answers with numbers and
+    #: writes nothing, so `TAILOR_FABRICATION_GUARD` does not matter to it.
+    tailor_project_order: bool = False
     #: The owner's CV details file (`packages/tailor/cv_details.py`): the
     #: academic CV's own facts, which no model writes. PII, so under storage/
     #: and never committed; `seeds/cv_details.example.yaml` is the template.

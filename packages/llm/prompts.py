@@ -538,12 +538,29 @@ Return **only** this JSON object, with all 14 categories in the order above:
 )
 
 
+#: Which projects a posting should see first. The model answers with numbers and
+#: writes nothing (`packages/tailor/project_order.py`).
+TAILOR_PROJECT_ORDER_SYSTEM = Prompt(
+    name="tailor.project_order.system",
+    task="tailor_resume",
+    version=1,
+    text="""You order the projects on a résumé for one job.
+
+Put the project that best shows the work this job asks for first. Judge the
+work done, not shared words.
+
+Answer with every project number once, best first, as a JSON list of numbers
+and nothing else.""",
+)
+
+
 REGISTRY: tuple[Prompt, ...] = (
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
     TAILOR_LINE_SYSTEM,
     TAILOR_UNGUARDED_SYSTEM,
     TAILOR_SUMMARY_SYSTEM,
+    TAILOR_PROJECT_ORDER_SYSTEM,
     CLASSIFY_SYSTEM,
     CHAT_SYSTEM,
     CHAT_SELECTION_SYSTEM,

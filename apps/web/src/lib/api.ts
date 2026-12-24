@@ -168,6 +168,8 @@ export interface ResumeDiff {
   mode?: TailorMode;
   /** Terms actually gained in this revision pass. */
   gained?: string[];
+  /** Project titles in the order this résumé shows them. Empty when it is the source's own. */
+  project_order?: string[];
   /** Refusal reasons encountered during targeted revision. */
   refusals?: string[];
   /** PDF extraction check results. */

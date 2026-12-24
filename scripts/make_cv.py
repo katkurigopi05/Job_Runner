@@ -48,6 +48,7 @@ from packages.tailor.dispatch import tailor
 from packages.tailor.evidence import linked_evidence
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.parse import ParsedResume
+from packages.tailor.project_order import wanted as order_wanted
 from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult
@@ -135,7 +136,7 @@ async def _tailored(
     provider = build_provider(provider_name) if provider_name else llm_router.tailor_resume()
     name = getattr(provider, "name", "unknown")
     _, bullets = tailorable_bullets(cv)
-    needed = len(bullets) + int(summary_wanted(cv))
+    needed = len(bullets) + int(summary_wanted(cv)) + int(order_wanted(cv))
     left = quota.remaining(name)
     if left is not None and left < needed:
         raise SystemExit(f"{name} has {left} calls left today and this needs up to {needed}")
