@@ -82,6 +82,7 @@ from packages.tailor.guard import (
     singular,
     stem,
 )
+from packages.tailor.own_capitals import keep_own_capitals
 from packages.tailor.parse import ParsedResume
 from packages.tailor.rewrite import BulletRewrite, TailorResult, _clean, is_substantive, vet
 from packages.tailor.technologies import _separated
@@ -656,7 +657,7 @@ async def _revise_bullet(
             continue
 
         failed = False
-        candidate = _clean(raw, bullet)
+        candidate = keep_own_capitals(_clean(raw, bullet), bullet)
         with step(Step.CHECKS):
             added, reason, dropped, checked = judge(bullet, candidate, targets, corpus, off_limits)
         if added:

@@ -42,6 +42,7 @@ from packages.tailor.keywords import (
     scoped_terms,
     split_terms,
 )
+from packages.tailor.own_capitals import keep_own_capitals
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.same_work import claims_more, shortened, without
 from packages.tailor.technologies import dropped as dropped_technologies
@@ -596,7 +597,7 @@ def _check_answer(
     section: str | None,
 ) -> repair.Checked:
     """Every check an answer must pass. The first and the second try both run this."""
-    candidate = _clean(raw, bullet)
+    candidate = keep_own_capitals(_clean(raw, bullet), bullet)
     accepted, reason, report = vet(
         bullet, candidate, corpus, forbidden, fabrication_guard=enforced, section=section
     )
