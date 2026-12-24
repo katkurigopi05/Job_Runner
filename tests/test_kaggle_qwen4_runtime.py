@@ -37,6 +37,16 @@ def llama_archive() -> bytes:
     return buffer.getvalue()
 
 
+def cuda_archive() -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name in runtime.CUDA_LIBRARIES:
+            info = tarfile.TarInfo(f"{runtime.CUDA_DIR}/{name}")
+            info.size = 3
+            archive.addfile(info, io.BytesIO(b"lib"))
+    return buffer.getvalue()
+
+
 CONTENT = {"model.gguf": b"model weights", "engram.gguf": b"ngram table"}
 
 
@@ -57,6 +67,7 @@ class FakeMachine:
         self.answers = ["42", "36"]
         self.healthy = False
         self.release_on_kill = True
+        self.sees_gpus = True
 
     def add_process(self, pid: int, args: list[str]) -> None:
         entry = self.proc / str(pid)
@@ -90,7 +101,8 @@ class FakeMachine:
     def launch(self, args: list[str], log: Path) -> SimpleNamespace:
         self.launched.append(args)
         self.add_process(4242, args)
-        self.gpu_used = [10245, 9653]
+        if self.sees_gpus:
+            self.gpu_used = [10245, 9653]
         self.healthy = True
         return SimpleNamespace(poll=lambda: None)
 
@@ -113,15 +125,21 @@ class FakeMachine:
 @pytest.fixture
 def small_files(monkeypatch):
     """Pins for small files, so the real checks run on something this machine can hold."""
-    archive = llama_archive()
-    files = {**CONTENT, runtime.LLAMA_ARCHIVE.name: archive}
+    archive, libraries = llama_archive(), cuda_archive()
+    files = {
+        **CONTENT,
+        runtime.LLAMA_ARCHIVE.name: archive,
+        runtime.CUDA_ARCHIVE.name: libraries,
+    }
     model = artifact("model.gguf", CONTENT["model.gguf"])
     engram = artifact("engram.gguf", CONTENT["engram.gguf"])
     llama = artifact(runtime.LLAMA_ARCHIVE.name, archive)
+    cuda = artifact(runtime.CUDA_ARCHIVE.name, libraries)
     monkeypatch.setattr(runtime, "MODEL_FILE", model)
     monkeypatch.setattr(runtime, "ENGRAM_FILE", engram)
     monkeypatch.setattr(runtime, "LLAMA_ARCHIVE", llama)
-    monkeypatch.setattr(runtime, "ARTIFACTS", (model, engram, llama))
+    monkeypatch.setattr(runtime, "CUDA_ARCHIVE", cuda)
+    monkeypatch.setattr(runtime, "ARTIFACTS", (model, engram, llama, cuda))
     return files
 
 
@@ -146,15 +164,18 @@ def test_pins_agree_with_the_provider_and_the_helper():
         "https://github.com/ggml-org/llama.cpp/releases/download/b13024/"
     )
     assert runtime.LLAMA_ARCHIVE.size == 229_950_281
+    assert runtime.CUDA_ARCHIVE.url.endswith(
+        f"/{runtime.LLAMA_RELEASE}/cudart-{runtime.LLAMA_ARCHIVE.name}"
+    )
 
 
 def test_fetch_downloads_checks_and_remembers(machine, directory):
     runtime.fetch_all(directory, machine=machine, say=lambda line: None)
-    assert len(machine.downloads) == 3
+    assert len(machine.downloads) == 4
     assert all(runtime.verified(directory, item) for item in runtime.ARTIFACTS)
     assert runtime.binary_path(directory).is_file()
     runtime.fetch_all(directory, machine=machine, say=lambda line: None)
-    assert len(machine.downloads) == 3
+    assert len(machine.downloads) == 4
 
 
 def test_a_file_that_differs_from_its_pin_is_deleted(machine, directory):
@@ -249,9 +270,55 @@ def test_start_reuses_a_healthy_server_with_the_same_settings(machine, directory
     fetched(machine, directory)
     args = runtime.server_args(runtime.binary_path(directory), directory / "model.gguf", 16384)
     machine.add_process(4242, args)
-    machine.healthy = True
+    machine.healthy, machine.gpu_used = True, [10245, 9653]
     runtime.start({}, 16384, directory=directory, machine=machine, say=lambda line: None)
     assert machine.killed == [] and machine.launched == []
+
+
+def test_a_server_running_on_the_processor_is_started_again(machine, directory):
+    """Seen 2026-12-23: healthy, right answers, both GPUs empty, 3.7 tokens a second."""
+    fetched(machine, directory)
+    args = runtime.server_args(runtime.binary_path(directory), directory / "model.gguf", 16384)
+    machine.add_process(1941, args)
+    machine.healthy = True
+    runtime.start({}, 16384, directory=directory, machine=machine, say=lambda line: None)
+    assert machine.killed == [(1941, signal.SIGTERM)]
+    assert machine.launched == [args]
+
+
+def test_a_model_that_skips_the_gpus_is_stopped_and_never_called_ready(machine, directory):
+    fetched(machine, directory)
+    machine.sees_gpus = False
+    with pytest.raises(RuntimeError) as failure:
+        runtime.start({}, 16384, directory=directory, machine=machine, say=lambda line: None)
+    assert str(failure.value) == runtime.NOT_ON_GPUS
+    assert runtime.NOT_ON_GPUS in runtime.KNOWN_FAILURES
+    assert machine.asked == []
+    assert runtime.running_servers(machine.proc) == []
+
+
+def test_the_server_is_given_its_own_cuda_libraries(machine, directory, monkeypatch):
+    """Whatever CUDA the notebook image has: the build needs version 12, the image moved to 13."""
+    fetched(machine, directory)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/local/nvidia/lib64")
+    seen = {}
+    monkeypatch.setattr(
+        runtime.subprocess, "Popen", lambda args, **options: seen.update(options["env"])
+    )
+    binary = runtime.binary_path(directory)
+    runtime.Machine().launch([str(binary)], directory / "server.log")
+
+    own, libraries, image = seen["LD_LIBRARY_PATH"].split(":")
+    assert (own, image) == (str(binary.parent), "/usr/local/nvidia/lib64")
+    assert all((Path(libraries) / name).is_file() for name in runtime.CUDA_LIBRARIES)
+
+
+def test_libraries_left_half_unpacked_are_unpacked_again(machine, directory):
+    fetched(machine, directory)
+    folder = runtime.libraries_path(runtime.binary_path(directory))
+    (folder / "libcublasLt.so.12").unlink()
+    fetched(machine, directory)
+    assert (folder / "libcublasLt.so.12").read_bytes() == b"lib"
 
 
 def test_start_refuses_unchecked_files_and_a_loaded_27b(machine, directory):
@@ -405,7 +472,7 @@ def test_fetch_uses_kaggle_input_checks_once_and_symlinks(
     lines: list[str] = []
     runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines.append)
 
-    assert len(machine.downloads) == 1
+    assert len(machine.downloads) == 2
     assert runtime.LLAMA_ARCHIVE.name in machine.downloads[0]
     assert (directory / "model.gguf").is_symlink()
     assert (directory / "model.gguf").resolve() == model_src.resolve()
@@ -416,13 +483,13 @@ def test_fetch_uses_kaggle_input_checks_once_and_symlinks(
     assert any("model.gguf" in line and "found in Kaggle input" in line for line in lines)
     assert any("engram.gguf" in line and "found in Kaggle input" in line for line in lines)
     assert any(runtime.LLAMA_ARCHIVE.name in line and "downloading" in line for line in lines)
-    assert len(hashed) == 3
+    assert len(hashed) == 4
 
     # A second call in the same session reuses the markers without re-hashing or downloading.
     lines_again: list[str] = []
     runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines_again.append)
-    assert len(machine.downloads) == 1
-    assert len(hashed) == 3
+    assert len(machine.downloads) == 2
+    assert len(hashed) == 4
     assert any("model.gguf" in line and "found in Kaggle input" in line for line in lines_again)
     assert any(
         runtime.LLAMA_ARCHIVE.name in line and "already downloaded in this session" in line
@@ -441,7 +508,7 @@ def test_wrong_checksum_in_kaggle_input_falls_back_to_download(machine, director
     lines: list[str] = []
     runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lines.append)
 
-    assert len(machine.downloads) == 3
+    assert len(machine.downloads) == 4
     assert not (directory / "engram.gguf").is_symlink()
     assert (directory / "engram.gguf").read_bytes() == CONTENT["engram.gguf"]
     assert bad_input.read_bytes() == bad_bytes
@@ -457,10 +524,12 @@ def test_fetch_skips_free_space_check_for_files_from_kaggle_input(machine, direc
     (dataset / "model.gguf").write_bytes(CONTENT["model.gguf"])
     (dataset / "engram.gguf").write_bytes(CONTENT["engram.gguf"])
 
-    # Exactly enough for llama.cpp + margin, less than all three + margin.
-    machine.free = runtime.LLAMA_ARCHIVE.size + runtime.SCRATCH_MARGIN_BYTES
+    # Exactly enough for llama.cpp and its libraries + margin, less than all four + margin.
+    machine.free = (
+        runtime.LLAMA_ARCHIVE.size + runtime.CUDA_ARCHIVE.size + runtime.SCRATCH_MARGIN_BYTES
+    )
     runtime.fetch_all(directory, input_root=input_root, machine=machine, say=lambda line: None)
-    assert len(machine.downloads) == 1
+    assert len(machine.downloads) == 2
     assert all(runtime.verified(directory, item) for item in runtime.ARTIFACTS)
 
 
