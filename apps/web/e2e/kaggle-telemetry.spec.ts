@@ -11,7 +11,7 @@ const sample = {
 
 async function mockReadyKaggle(page: Page) {
   await page.route("**/api/chat/kaggle/models", (route) => route.fulfill({
-    json: { chosen: model, default: model, models: [{ id: model, label: "Qwen4", context_tokens: 131072 }] },
+    json: { chosen: model, default: model, models: [{ id: model, label: "Qwen4", context_tokens: 131072, verdicts: { writing: "passed", answers: "passed", typed: "passed" } }] },
   }));
   await page.route("**/api/chat/kaggle/setup", (route) => route.fulfill({ json: { running: false } }));
   await page.route("**/api/chat/kaggle/status", (route) => route.fulfill({
@@ -204,4 +204,31 @@ test("Kaggle panel hides the host for older snapshots and marks missing readings
   }));
   await expect(host.getByText("—", { exact: true })).toHaveCount(2);
   await expect(host.getByText("— / 16 GiB")).toBeVisible();
+});
+
+
+test("Kaggle shows the verdict for the selected model", async ({ page }) => {
+  await mockReadyKaggle(page);
+  const other = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K";
+  let otherVerdict = "untested";
+  await page.route("**/api/chat/kaggle/models", (route) => route.fulfill({
+    json: {
+      chosen: model,
+      default: model,
+      models: [
+        { id: model, label: "Qwen4", context_tokens: 131072, verdicts: { writing: "passed", answers: "passed", typed: "passed" } },
+        { id: other, label: "Qwen3.8", context_tokens: 16384, verdicts: { writing: otherVerdict, answers: otherVerdict === "failed" ? "passed" : "untested", typed: otherVerdict === "failed" ? "passed" : "untested" } },
+      ],
+    },
+  }));
+  await page.route("**/api/chat/kaggle/metrics", (route) => route.fulfill({ json: sample }));
+  await openKaggle(page);
+  await expect(page.getByText("Passed: writing, answers, typed")).toBeVisible();
+  await page.getByLabel("Kaggle model").selectOption(other);
+  await expect(page.getByText("Not tested yet")).toBeVisible();
+
+  otherVerdict = "failed";
+  await openKaggle(page);
+  await page.getByLabel("Kaggle model").selectOption(other);
+  await expect(page.getByText("Not used for: writing")).toBeVisible();
 });

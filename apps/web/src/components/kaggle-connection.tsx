@@ -33,10 +33,14 @@ interface SetupStatus {
   error: string | null;
 }
 
+const JOBS = ["writing", "answers", "typed"] as const;
+type Job = (typeof JOBS)[number];
+type Verdict = "passed" | "failed" | "untested";
+
 interface ModelChoices {
   chosen: string;
   default: string;
-  models: { id: string; label: string; context_tokens: number }[];
+  models: { id: string; label: string; context_tokens: number; verdicts: Record<Job, Verdict> }[];
 }
 
 const HEADINGS: Record<KaggleState, string> = {
@@ -88,6 +92,15 @@ export function KaggleConnection() {
   const pending = busy || loading;
   const label = (model: string | undefined) =>
     models?.models.find((option) => option.id === model)?.label ?? "the chosen model";
+
+  const selectedModel = models?.models.find((option) => option.id === selected);
+  const failedJobs = JOBS.filter((job) => selectedModel?.verdicts?.[job] === "failed");
+  const passedJobs = JOBS.filter((job) => selectedModel?.verdicts?.[job] === "passed");
+  const verdictLabel = failedJobs.length
+    ? `Not used for: ${failedJobs.join(", ")}`
+    : passedJobs.length
+      ? `Passed: ${passedJobs.join(", ")}`
+      : "Not tested yet";
 
   function showModels(choices: ModelChoices) {
     setModels(choices);
@@ -277,6 +290,7 @@ export function KaggleConnection() {
           Reconnect
         </button>
       </div>
+      {selectedModel ? <p className="text-xs text-ink-soft">{verdictLabel}</p> : null}
       <p className="text-xs text-ink-faint">
         Kaggle answers with {label(models?.chosen)}, the model last loaded here. Loading the other one
         stops this one first, since only one fits on the GPUs; Jobrunner never switches by itself.

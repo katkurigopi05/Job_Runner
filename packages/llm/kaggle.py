@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from websockets.asyncio.client import connect as WebSocketConnect
 from websockets.exceptions import InvalidStatus
 
-from packages.llm import timing
+from packages.llm import admission, timing
 from packages.llm.audit import record
 from packages.llm.cards import CARDS
 from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
@@ -486,6 +486,9 @@ class KaggleProvider:
             raise HelperOutdated("The Qwen4 helper in the notebook is older than this request.")
         prompt = identify(system)
         task = self._audit_task or (prompt.task if prompt else None)
+        job = admission.TASK_JOBS.get(task) if task is not None else None
+        if job is not None:
+            admission.require(self.model, job)
         role = "resume" if task == "tailor_resume" else "assistant"
         payload = json.dumps(
             dict(
