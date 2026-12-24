@@ -31,70 +31,34 @@ from websockets.exceptions import InvalidStatus
 
 from packages.llm import timing
 from packages.llm.audit import record
+from packages.llm.cards import CARDS
 from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
 from packages.llm.prompts import identify
 from packages.llm.provider import DEFAULT_TEMPERATURE, AnswerCutOff, LLMError, PromptTooLong
 
 MODEL = "unsloth/Qwen3-8B-bnb-4bit"
 QWEN38_MODEL = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K"
-QWEN38_SHA256 = "c9c206812fbe4ac7b76a729e25928b63f2ae89d37f69da7a71c20aec763cd436"
-#: Served by llama-server b13024 in the kernel (`scripts/kaggle_qwen4_runtime.py`).
-#: Two files from Hugging Face revision 252c8a4e: the model, and the per-layer
-#: n-gram table ("engram") that `-ot per_layer_token_embd=CPU` keeps in RAM.
 QWEN4_MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
-QWEN4_SHA256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
-QWEN4_ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
-HELPERS = {
-    QWEN38_MODEL: "jobrunner_qwen38_complete",
-    QWEN4_MODEL: "jobrunner_qwen4_complete",
-    MODEL: "jobrunner_complete",
-}
-MODEL_LABELS = {
-    QWEN38_MODEL: "Qwen3.8 27B Q6_K",
-    QWEN4_MODEL: "Qwen4 35B-A3B UD-IQ4_XS",
-    MODEL: "Qwen3 8B 4-bit",
-}
-#: What the dashboard can load. Kaggle calls answer with the one the owner
-#: loaded last (`kaggle_choice`, owner's decision 2026-12-07), never another.
-#: The legacy 8B protocol is available only by explicit selection.
-LOADABLE = (QWEN4_MODEL, QWEN38_MODEL)
-#: Asked for when the owner has saved no choice, and what `make kaggle-setup`
-#: loads then (owner, 2026-12-08). On the 500-question benchmark the two answered
-#: alike (399 against 397 of 500) and Qwen4 was faster (median 5.3 s against
-#: 7.0 s) with more of each GPU left (4.5 / 5.1 GiB against 5.7 / 2.6);
-#: `docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`. 27B stays
-#: one choice away in the dashboard.
 DEFAULT_MODEL = QWEN4_MODEL
-#: What each helper loads its model with; prompt and answer share it. 27B was
-#: 4,096 until 2026-11-12, when the two T4s were measured with it loaded at
-#: both sizes: 16,384 took 368 and 462 MiB more and left 5.7 and 2.6 GiB free,
-#: and a 15,271-token prompt was answered in 42 s. Qwen4 was measured on
-#: 2026-12-07: 16,384 took 150 MiB a GPU more than 4,096, left 4.6 and 5.2 GiB
-#: free, and answered a 15,554-token prompt in 26 s. It was 32,768 on
-#: 2026-12-08 (4.4 and 4.9 GiB free, a 32,589-token prompt in 30 s), and is
-#: 131,072 since that evening (owner): a 130,880-token prompt returned the code
-#: on its first line in 176.4 s, leaving 3,171 and 3,775 MiB free. A helper
-#: reporting another size is not ready.
-CONTEXT_TOKENS = {QWEN38_MODEL: 16384, QWEN4_MODEL: 131072, MODEL: 4096}
-#: The longest answer each helper accepts. Qwen4's was 1,024 until 2026-12-22,
-#: which cut off every Coach report. Must equal the helper's own limit.
-MAX_ANSWER_TOKENS = {QWEN38_MODEL: 1024, QWEN4_MODEL: 4096, MODEL: 1024}
+
+# Preserve the health probe's helper order, with explicit-only models last.
+_MODEL_CARDS = sorted(CARDS.values(), key=lambda card: (not card.loadable, card.id))
+HELPERS = {card.id: card.helper for card in _MODEL_CARDS}
+MODEL_LABELS = {card.id: card.label for card in _MODEL_CARDS}
+LOADABLE = tuple(
+    card.id for card in sorted(_MODEL_CARDS, key=lambda card: card.order) if card.loadable
+)
+CONTEXT_TOKENS = {card.id: card.context_tokens for card in _MODEL_CARDS}
+MAX_ANSWER_TOKENS = {card.id: card.max_answer_tokens for card in _MODEL_CARDS}
+IDENTITY = {card.id: dict(card.identity) for card in _MODEL_CARDS if card.identity}
+MIN_AGENT_SLOTS = {card.id: card.min_slots for card in _MODEL_CARDS if card.min_slots}
+QWEN38_SHA256 = str(IDENTITY[QWEN38_MODEL]["model_sha256"])
+QWEN4_SHA256 = str(IDENTITY[QWEN4_MODEL]["model_sha256"])
+QWEN4_ENGRAM_SHA256 = str(IDENTITY[QWEN4_MODEL]["engram_sha256"])
+
 #: The first Qwen4 `helper_revision` with that limit; older ones stop here.
 LONG_ANSWER_REVISION = 2
 OLDER_HELPER_ANSWER_TOKENS = 1024
-#: What a helper must report about its model, beyond name and context, before
-#: a prompt is sent. Compared by type too, so `True` is not a GPU count.
-IDENTITY: dict[str, dict[str, object]] = {
-    QWEN38_MODEL: {"gpu_count": 2, "thinking": False, "model_sha256": QWEN38_SHA256},
-    QWEN4_MODEL: {
-        "gpu_count": 2,
-        "thinking": False,
-        "model_sha256": QWEN4_SHA256,
-        "engram_sha256": QWEN4_ENGRAM_SHA256,
-    },
-}
-#: The fewest queue slots with which a helper's submit and poll are used.
-MIN_AGENT_SLOTS = {QWEN38_MODEL: 2, QWEN4_MODEL: 1}
 T = TypeVar("T", bound=BaseModel)
 
 # WebSocket debug logs include the credential-bearing request path. This
