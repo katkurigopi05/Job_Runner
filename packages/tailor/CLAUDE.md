@@ -1204,19 +1204,20 @@ contact detail it is about. The owner's 27 stored PDFs had nothing to report.
 ## The owner's own lines back a rewrite, and a refusal gets one more try (2026-12-24)
 
 On 100 fixed edits that say nothing new (`tests/fixtures/frozen_edits`, and a
-second half kept off the repository) the guard refused 56. It now refuses 29.
+second half kept off the repository) the guard refused 56. It now refuses 39.
 Of 100 false ones it kept none before and keeps none now.
 
 - **Another line of the same entry backs a name only for the same work**
   (`same_work.backed_names`). That line may say nothing else this line does
   not, has to share its subject, and has to give the same action. A tool two
   bullets of one project use for two different things is not lent.
-- **A short name is the line's own words** (`same_work.shortened`), spelled by
-  their first letters, three letters or more, and never one that is already a
-  known skill or has an alias. Dropping the long form is then not a lost fact.
+- **Matching initials prove nothing.** A short name the line's own words spell
+  out was let through for a day, until the review made "general purpose user
+  dashboards" into "GPU dashboards". It is refused again, unless `aliases.py`
+  knows the name.
 - **A comma or a semicolon parts two words.** `recombination.py` read "Python,
   tested" as one phrase.
-- **No word list was grown for this.** What is left is 16 paraphrases and 10
+- **No word list was grown for this.** What is left is 16 paraphrases and 20
   abbreviations the résumé never writes out. A table of verbs would let the
   same number of overstatements through.
 

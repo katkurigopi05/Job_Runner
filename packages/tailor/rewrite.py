@@ -43,7 +43,7 @@ from packages.tailor.keywords import (
     split_terms,
 )
 from packages.tailor.recombination import find as find_recombinations
-from packages.tailor.same_work import claims_more, shortened, without
+from packages.tailor.same_work import claims_more
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -451,8 +451,7 @@ def vet(
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
     scope = corpus.locate(original, section=section)
-    short_line, short = shortened(original, candidate)
-    report = without(check(candidate, corpus, scope=scope), short)
+    report = check(candidate, corpus, scope=scope)
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -483,9 +482,6 @@ def vet(
     # An equivalent spelling is not a deletion: `technologies.dropped` decides
     # presence through the alias table, so expanding `CI` to `continuous
     # integration` keeps the term and is allowed.
-    # What follows reads the line with those names short: "PDF" for "Portable
-    # Document Format" drops nothing.
-    original = short_line
     lost = dropped_technologies(original, candidate, corpus.technologies)
     if lost:
         return (

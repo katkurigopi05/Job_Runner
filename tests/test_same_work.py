@@ -89,33 +89,17 @@ def test_a_line_about_something_else_backs_nothing(line: str, other: str, candid
 @pytest.mark.parametrize(
     ("line", "candidate"),
     [
-        (
-            "Exported meeting notes as Portable Document Format files.",
-            "Exported meeting notes as PDF files.",
-        ),
-        (
-            "Tagged rack positions with radio-frequency identification labels.",
-            "Tagged rack positions with RFID labels.",
-        ),
-        (
-            "Entered contact records in a comma-separated values file.",
-            "Entered contact records in a CSV file.",
-        ),
-    ],
-)
-def test_a_short_name_for_the_words_the_line_spells_out(line: str, candidate: str) -> None:
-    assert _refusal(line, candidate) is None
-
-
-@pytest.mark.parametrize(
-    ("line", "candidate"),
-    [
         # These letters already mean something else to a reader.
         ("Prepared annual inventory reports for the store.", "Prepared AI reports for the store."),
         ("Kept a sample quality log for the lab.", "Kept a SQL for the lab."),
         ("Sorted machine logs by shift for the plant.", "Sorted ML by shift for the plant."),
         ("Drew assembly work schedules for the crew.", "Drew AWS for the crew."),
         # Letters the words do not spell, in order.
+        ("Built general purpose user dashboards for teams.", "Built GPU dashboards for teams."),
+        (
+            "Reviewed vendor purchase notifications for finance.",
+            "Reviewed VPN for finance.",
+        ),
         ("Exported meeting notes as portable files.", "Exported meeting notes as PDF files."),
         ("Saved notes in a format for each document.", "Saved notes in a PDF."),
         # The words are still there, so the short name is a second claim.
