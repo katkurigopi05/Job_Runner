@@ -1,5 +1,10 @@
-"""Load the packaged Kaggle model cards."""
+"""Load the packaged Kaggle model cards.
 
+A card holds a model's values. Loading a model into the notebook is code
+(`kaggle_setup.py`), so a third model needs a card and a loader.
+"""
+
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -37,6 +42,10 @@ _IDENTITY_FIELDS = {
     "model_sha256": str,
     "engram_sha256": str,
 }
+#: Without these a loaded model cannot be told from another, and prompts would
+#: go to whichever one the notebook holds.
+_LOADABLE_IDENTITY = ("gpu_count", "thinking", "model_sha256")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def _validate_fields(
@@ -52,6 +61,16 @@ def _validate_fields(
             raise ValueError(f"{path}: unknown field {prefix}{field}")
         if type(value) is not expected:
             raise ValueError(f"{path}: {prefix}{field} must be {expected.__name__}")
+
+
+def _validate_identity(path: Path, identity: Mapping[str, object], *, loadable: bool) -> None:
+    _validate_fields(path, dict(identity), _IDENTITY_FIELDS, prefix="identity.")
+    for field, value in identity.items():
+        if field.endswith("_sha256") and not _SHA256.fullmatch(str(value)):
+            raise ValueError(f"{path}: identity.{field} must be 64 lowercase hex digits")
+    missing = [field for field in _LOADABLE_IDENTITY if field not in identity]
+    if loadable and missing:
+        raise ValueError(f"{path}: a loadable model needs identity.{missing[0]}")
 
 
 def load_cards(folder: Path) -> dict[str, ModelCard]:
@@ -70,11 +89,15 @@ def load_cards(folder: Path) -> dict[str, ModelCard]:
             if field not in values:
                 raise ValueError(f"{path}: missing field {field}")
         _validate_fields(path, values, _CARD_FIELDS)
-        _validate_fields(path, values["identity"], _IDENTITY_FIELDS, prefix="identity.")
+        _validate_identity(path, values["identity"], loadable=values["loadable"])
         values["identity"] = MappingProxyType(values["identity"])
         card = ModelCard(**values)
         if card.id in cards:
             raise ValueError(f"{path}: duplicate id {card.id!r}")
+        if not card.helper or card.helper in {other.helper for other in cards.values()}:
+            raise ValueError(f"{path}: helper must be a name no other card has")
+        if card.min_slots < (1 if card.loadable else 0):
+            raise ValueError(f"{path}: min_slots is too low")
         if card.context_tokens < 1:
             raise ValueError(f"{path}: context_tokens must be at least 1")
         if card.max_answer_tokens < 1:

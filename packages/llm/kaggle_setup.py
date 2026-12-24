@@ -347,6 +347,9 @@ async def setup(
         return await _setup_8b(session, saved, destination, fresh=fresh, say=say)
     if model not in kaggle.LOADABLE:
         raise LLMError("Unsupported Kaggle startup model.")
+    if model not in LOADED_FACT:
+        # A card alone does not load a model. Said before anything is stopped.
+        raise LLMError(f"{kaggle.MODEL_LABELS[model]} has a card and no code that loads it.")
     kernels = session.kernels()
     if fresh:
         for kernel in kernels:
@@ -422,9 +425,11 @@ async def _prepare(
     if model == kaggle.QWEN4_MODEL:
         await _start_qwen4(session, kernels, facts, connection, say)
         helper, name = qwen4_helper_cell(), "Installing the Qwen4 helper"
-    else:
+    elif model == kaggle.QWEN38_MODEL:
         await _start_27b(facts, connection, say)
         helper, name = helper_cell(qwen38=True), "Installing 27B helper"
+    else:
+        raise LLMError(f"No code loads {model}.")
     status = await provider.health()
     if status.state != "ready" or not _current(status, model):
         await _step(connection, helper, name, 180, say)

@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from packages.llm import kaggle
+from packages.llm import kaggle, kaggle_setup
 from packages.llm.cards import CARDS, ModelCard, load_cards
+from packages.llm.provider import LLMError
 
 
 def test_kaggle_model_values_are_unchanged():
@@ -60,7 +61,12 @@ min_slots = 1
 [identity]
 gpu_count = 1
 thinking = true
-"""
+model_sha256 = "{sha}"
+""".replace("{sha}", "a" * 64)
+
+
+_IDENTITY = _FOURTH_CARD[_FOURTH_CARD.index("[identity]") :]
+_FINGERPRINT = _IDENTITY[_IDENTITY.index("model_sha256") :]
 
 
 def test_loads_fourth_card(tmp_path):
@@ -80,7 +86,7 @@ def test_loads_fourth_card(tmp_path):
         context_tokens=8192,
         max_answer_tokens=512,
         min_slots=1,
-        identity={"gpu_count": 1, "thinking": True},
+        identity={"gpu_count": 1, "thinking": True, "model_sha256": "a" * 64},
     )
     with pytest.raises(FrozenInstanceError):
         fourth.label = "Changed"
@@ -90,7 +96,7 @@ def test_loads_fourth_card(tmp_path):
     ("original", "replacement", "message"),
     [
         ('id = "example/fourth"\n', "", "missing field id"),
-        ("[identity]\ngpu_count = 1\nthinking = true\n", "", "missing field identity"),
+        (_IDENTITY, "", "missing field identity"),
         ("order = 4", "order = 4\nextra = 0", "unknown field extra"),
         ("thinking = true", "extra = true", r"unknown field identity\.extra"),
         ('helper = "fourth_complete"', "helper = 4", "helper must be str"),
@@ -104,6 +110,11 @@ def test_loads_fourth_card(tmp_path):
             "max_answer_tokens must be at least 1",
         ),
         ("max_answer_tokens = 512", "max_answer_tokens = 8193", "max_answer_tokens cannot exceed"),
+        ("gpu_count = 1\n", "", r"a loadable model needs identity\.gpu_count"),
+        (_FINGERPRINT, "", r"a loadable model needs identity\.model_sha256"),
+        (_FINGERPRINT, 'model_sha256 = ""\n', r"identity\.model_sha256 must be 64"),
+        ('helper = "fourth_complete"', 'helper = ""', "helper must be a name"),
+        ("min_slots = 1", "min_slots = 0", "min_slots is too low"),
     ],
 )
 def test_rejects_invalid_card(tmp_path, original, replacement, message):
@@ -124,3 +135,18 @@ def test_a_copy_icloud_made_is_not_read_as_another_model(tmp_path):
     (tmp_path / "fourth.toml").write_text(_FOURTH_CARD, encoding="utf-8")
     (tmp_path / "fourth 2.toml").write_text(_FOURTH_CARD, encoding="utf-8")
     assert list(load_cards(tmp_path)) == ["example/fourth"]
+
+
+async def test_a_model_with_a_card_and_no_loader_is_refused_before_anything_stops(
+    monkeypatch, tmp_path
+):
+    """It was loaded as the 27B, and then a kernel was deleted."""
+    monkeypatch.setattr(kaggle, "LOADABLE", (*kaggle.LOADABLE, "example/fourth"))
+    monkeypatch.setitem(kaggle.MODEL_LABELS, "example/fourth", "Fourth Model")
+
+    class Untouched:
+        def __getattr__(self, name):
+            raise AssertionError(f"setup reached the notebook: {name}")
+
+    with pytest.raises(LLMError, match="Fourth Model has a card and no code that loads it"):
+        await kaggle_setup.setup(Untouched(), Untouched(), tmp_path / "x", model="example/fourth")
