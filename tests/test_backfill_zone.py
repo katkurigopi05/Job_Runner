@@ -1,9 +1,10 @@
-"""Workday's job pages are asked for a few companies at a time.
+"""Workday's job pages are asked for one company at a time.
 
 Every Workday company is its own host behind one Cloudflare. The backfill
 opened 48 of them in one second and was refused into stopping, six paced runs
-of six in December 2026, so 31,104 open matches had no description. The same
-client asking slowly was served.
+of six in December 2026, so 31,104 open matches had no description. Four side
+by side were refused too: they waited out each refusal together and asked
+again in the same second.
 """
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ def test_the_estimate_counts_workday_as_one_site() -> None:
     assert longest_wait({"jobs.example.com": 100, "other.example.com": 90}, 5) == 500
     spread = {host: 100 for host in WORKDAY}
     assert longest_wait(spread, 5) == 5 * 1200 / ZONE_HOSTS
-    assert longest_wait(spread | {WORKDAY[0]: 1000}, 5) == 5000
+    assert longest_wait(spread | {"jobs.example.com": 5000}, 5) == 25_000
 
 
 async def test_a_crawl_spends_its_job_pages_on_it_roles_in_the_area_first() -> None:

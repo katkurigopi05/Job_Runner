@@ -65,11 +65,12 @@ READERS: dict[str, tuple[DetailUrlFor, ReadDetail]] = {
 MAX_HOSTS = 48
 
 #: Hosts of one shared zone (`ratelimit.SHARED_ZONES`, all of Workday) read at
-#: once. A run used to open 48 Workday companies in one second, and 62 to 95
-#: percent of its first 60 pages was refused, so all six paced runs in
-#: December stopped within 10 minutes. Asked slowly on 2026-12-23: one company at a time,
-#: none of 32 pages refused; four at a time, 4 of 36, at 2,600 pages an hour.
-ZONE_HOSTS = 4
+#: once. One, because hosts read side by side wait out a zone's 429 together and
+#: then ask in the same second, which is refused again. With 48, all six paced
+#: runs of December 2026 stopped within 10 minutes. With 4, on 2026-12-23, a run
+#: stopped after 49 minutes and 192 Workday pages: 65 of its 84 refusals came
+#: two or three in one second.
+ZONE_HOSTS = 1
 
 #: Answers that mean the site does not want the request, not that one job is gone.
 REFUSALS = frozenset({401, 403, 429})

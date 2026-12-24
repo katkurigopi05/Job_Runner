@@ -1096,12 +1096,15 @@ never reach every tenant at once again.
   1,065 details): about 4.5 hours with one zone counter, and about an eighth
   of that with 8 boards on their own counters. The description backfill is
   paced per host too, and still backs off with the zone.
-- **The backfill reads four Workday companies at once** (`backfill.ZONE_HOSTS`,
+- **The backfill reads one Workday company at a time** (`backfill.ZONE_HOSTS`,
   2026-12-23). It had no cap, opened 48 in one second, and all six paced runs
-  in December were refused into stopping within 10 minutes, having filled 86
-  to 335 pages. Asked slowly the same client was served: one company at a
-  time, none of 32 pages refused; four, 4 of 36. Other sites are not held up:
-  the zone's turn is waited for before a place among `MAX_HOSTS`.
+  in December were refused into stopping within 10 minutes. Four at a time
+  passed a 49-second trial and failed the real run: 192 Workday pages in 49
+  minutes, then stopped. After each 429 the four waited out the zone's minute
+  together and asked again in the same second (65 of 84 refusals came two or
+  three at once). One at a time, 32 pages in 3 minutes met no refusal, which is
+  too few to promise a long run. Other sites are not held up: the zone's turn
+  is waited for before a place among `MAX_HOSTS`.
 - **A crawl's five job pages go to IT roles in the owner's area first**
   (`details._wanted`), then to the rest in the order they had.
 - **If the 429s come back:** lower `CRAWLER_ZONE_BOARDS_AT_ONCE`. At 1 it is
