@@ -135,9 +135,7 @@ async def test_another_lines_work_is_not_its_call() -> None:
     # The guard refused the scanner because the owner's other line says it of
     # the tickets. That is a claim about the posters and not a wording.
     corpus = SourceCorpus.from_texts(LINE, "Sorted the raffle tickets with a barcode scanner.")
-    candidate = (
-        "Checked the 14 event posters for typing errors with a scanner before print."
-    )
+    candidate = "Checked the 14 event posters for typing errors with a scanner before print."
     model = Qwen([candidate, candidate], [True, True])
 
     row = await tailor_bullet(model, LINE, "Print shop", corpus)
