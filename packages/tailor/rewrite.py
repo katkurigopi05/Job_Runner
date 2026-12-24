@@ -43,7 +43,7 @@ from packages.tailor.keywords import (
     split_terms,
 )
 from packages.tailor.recombination import find as find_recombinations
-from packages.tailor.scope import enlarges
+from packages.tailor.same_work import claims_more, shortened, without
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -450,7 +450,9 @@ def vet(
     and overlap bounds still refuse: those protect what the résumé already
     says, and §2.1's amendment of 2026-12-01 did not reach them.
     """
-    report = check(candidate, corpus, scope=corpus.locate(original, section=section))
+    scope = corpus.locate(original, section=section)
+    short_line, short = shortened(original, candidate)
+    report = without(check(candidate, corpus, scope=scope), short)
     enforce = guard_enforced(fabrication_guard)
 
     if not candidate:
@@ -481,6 +483,9 @@ def vet(
     # An equivalent spelling is not a deletion: `technologies.dropped` decides
     # presence through the alias table, so expanding `CI` to `continuous
     # integration` keeps the term and is allowed.
+    # What follows reads the line with those names short: "PDF" for "Portable
+    # Document Format" drops nothing.
+    original = short_line
     lost = dropped_technologies(original, candidate, corpus.technologies)
     if lost:
         return (
@@ -566,7 +571,7 @@ def judge(
     if not accepted:
         return reason or "it could not be used", []
     scope = corpus.locate(original)
-    wider = enlarges(original, candidate, scope.usable_evidence_text if scope else "")
+    wider = claims_more(original, candidate, corpus, scope)
     if wider and guard_enforced(fabrication_guard):
         return wider[0], []
     return None, [*report.waived, *wider]
@@ -609,7 +614,7 @@ def _check_answer(
     # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
     # with the guard on (2026-12-22). The line editor's own check reads it.
     scope = corpus.locate(bullet, section=section)
-    wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
+    wider = claims_more(bullet, candidate, corpus, scope)
     if wider and enforced:
         return repair.Checked(candidate, report, substantive, wider[0], wider)
     offered = frozenset(borrowed_terms(bullet, candidate, forbidden))

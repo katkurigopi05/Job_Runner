@@ -297,24 +297,28 @@ def _added(original: str, candidate: str, evidence: str) -> list[str]:
     "ensuring system reliability", "Designed and built". A known tool is left
     to `rewrite.vet`, which asks whether the résumé backs it.
     """
-    had, has = _content(as_verbs(original)), _content(as_verbs(_IT_RAN.sub(" ", candidate)))
-    shown = [word for word in _content(evidence) if not is_action(word)]
+    had, has = (
+        content_words(as_verbs(original)),
+        content_words(as_verbs(_IT_RAN.sub(" ", candidate))),
+    )
+    shown = [word for word in content_words(evidence) if not is_action(word)]
     backed = [*shown, *_practices_shown(original, candidate)]
     tools = {word for skill in find_skills(candidate) for word in _named_by(skill, candidate)}
     new = [
         word
         for word in has
         if word not in tools
-        and not any(_same_word(word, said) for said in (*had, *backed))
+        and not any(same_word(word, said) for said in (*had, *backed))
         and not _another_name(word, original)
     ]
-    gone = [old for old in had if not any(_same_word(old, w) for w in has)]
+    gone = [old for old in had if not any(same_word(old, w) for w in has)]
     if len(new) <= len(gone):
         return []
     return ["adds " + ", ".join(repr(w) for w in new[:_NAMED]) + ", which your line does not say"]
 
 
-def _content(text: str) -> list[str]:
+def content_words(text: str) -> list[str]:
+    """The words of `text` that claim something, lower case, in order, once each."""
     words = dict.fromkeys(_CONTENT.findall(re.sub(r"['’]s\b", "", text.lower())))
     # Saying the work was shared claims less, never more.
     return [word for word in words if word not in _JOINING and not _SHARED.fullmatch(word)]
@@ -338,7 +342,8 @@ def _another_name(word: str, text: str) -> bool:
     return any(re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE) for name in names)
 
 
-def _same_word(one: str, other: str) -> bool:
+def same_word(one: str, other: str) -> bool:
+    """Whether two words are one word in two forms."""
     if {one, singular(one), stem(one)} & {other, singular(other), stem(other)}:
         return True
     short, long = sorted((one, other), key=len)
