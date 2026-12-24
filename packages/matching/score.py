@@ -17,10 +17,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import any_, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Match, MatchCheck, Posting, Profile, Project, Resume
@@ -293,6 +294,26 @@ def score_posting(
     return result
 
 
+async def closed_listings(session: AsyncSession, postings: Sequence[Posting]) -> Sequence[Any]:
+    """The closed listings of these postings' companies, for the repost check.
+
+    Asked for by itself because a batch is the open postings, and a job listed
+    again can only be told by the one that closed.
+    """
+    companies = list({p.company_id for p in postings if p.company_id is not None})
+    if not companies:
+        return []
+    found = await session.execute(
+        select(
+            Posting.id, Posting.company_id, Posting.title, Posting.location, Posting.closed_at
+        ).where(
+            Posting.closed_at.is_not(None),
+            Posting.company_id == any_(literal(companies, ARRAY(Posting.company_id.type))),
+        )
+    )
+    return found.all()
+
+
 async def score_and_store(
     session: AsyncSession,
     profile: Profile,
@@ -358,7 +379,7 @@ async def score_and_store(
 
     from packages.matching.legitimacy import sibling_index
 
-    indexed_siblings = sibling_index(postings)
+    indexed_siblings = sibling_index(await closed_listings(session, postings))
     scored: list[ScoredPosting] = []
     for posting in postings:
         result = score_posting(
@@ -368,7 +389,6 @@ async def score_and_store(
             active,
             target_seniority=target_seniority,
             profile_text_value=text,
-            siblings=postings,
             sibling_ids=indexed_siblings,
             frequencies=frequencies,
         )

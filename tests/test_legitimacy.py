@@ -45,6 +45,8 @@ def _posting(
     days_old: int = 3,
     location: str | None = "Remote - US",
     company_id: uuid.UUID | None = None,
+    closed_at: datetime | None = None,
+    first_seen_at: datetime | None = None,
 ) -> Posting:
     return Posting(
         id=uuid.uuid4(),
@@ -52,7 +54,8 @@ def _posting(
         title=title,
         location=location,
         description_raw=description,
-        first_seen_at=NOW - timedelta(days=days_old),
+        first_seen_at=first_seen_at or NOW - timedelta(days=days_old),
+        closed_at=closed_at,
     )
 
 
@@ -117,8 +120,28 @@ def test_a_short_description_cannot_state_a_scope() -> None:
     assert quality.weight is Weight.CONCERNING
 
 
-def test_repeated_postings_for_one_title_are_flagged() -> None:
-    """The classic ghost tell: the same role reappearing under new ids."""
+def test_reposted_posting_closing_10_days_earlier_is_flagged() -> None:
+    """A posting that closed 10 days ago is a repost."""
+    company = uuid.uuid4()
+    earlier = _posting(
+        company_id=company,
+        closed_at=NOW - timedelta(days=10),
+        first_seen_at=NOW - timedelta(days=40),
+    )
+    later = _posting(
+        company_id=company,
+        first_seen_at=NOW,
+        closed_at=None,
+    )
+
+    result = assess(later, siblings=[later, earlier], now=NOW)
+
+    reposting = next(s for s in result.signals if s.name == "reposting")
+    assert reposting.weight is Weight.CONCERNING
+
+
+def test_two_open_jobs_with_one_title_are_not_reposted() -> None:
+    """A company hiring two people for one role looks the same."""
     company = uuid.uuid4()
     target = _posting(company_id=company)
     siblings = [target, _posting(company_id=company), _posting(company_id=company)]
@@ -126,17 +149,96 @@ def test_repeated_postings_for_one_title_are_flagged() -> None:
     result = assess(target, siblings=siblings, now=NOW)
 
     reposting = next(s for s in result.signals if s.name == "reposting")
-    assert reposting.weight is Weight.CONCERNING
+    assert reposting.weight is Weight.POSITIVE
 
 
-def test_the_same_title_at_a_different_company_is_not_reposting() -> None:
-    target = _posting(company_id=uuid.uuid4())
-    other = _posting(company_id=uuid.uuid4())
+def test_closed_91_days_before_is_not_a_repost() -> None:
+    """Outside the repost window."""
+    company = uuid.uuid4()
+    earlier = _posting(
+        company_id=company,
+        closed_at=NOW - timedelta(days=91),
+        first_seen_at=NOW - timedelta(days=131),
+    )
+    later = _posting(company_id=company, first_seen_at=NOW, closed_at=None)
 
-    result = assess(target, siblings=[target, other], now=NOW)
+    result = assess(later, siblings=[later, earlier], now=NOW)
 
     reposting = next(s for s in result.signals if s.name == "reposting")
     assert reposting.weight is Weight.POSITIVE
+
+
+def test_another_location_is_not_a_repost() -> None:
+    company = uuid.uuid4()
+    other_loc = _posting(
+        company_id=company, location="New York, US", closed_at=NOW - timedelta(days=10)
+    )
+    target = _posting(company_id=company, location="Remote - US")
+
+    result = assess(target, siblings=[target, other_loc], now=NOW)
+
+    reposting = next(s for s in result.signals if s.name == "reposting")
+    assert reposting.weight is Weight.POSITIVE
+
+
+def test_a_different_company_is_not_a_repost() -> None:
+    earlier = _posting(company_id=uuid.uuid4(), closed_at=NOW - timedelta(days=10))
+    target = _posting(company_id=uuid.uuid4())
+
+    result = assess(target, siblings=[target, earlier], now=NOW)
+
+    reposting = next(s for s in result.signals if s.name == "reposting")
+    assert reposting.weight is Weight.POSITIVE
+
+
+def test_the_days_are_counted_from_the_latest_listing_that_closed() -> None:
+    company = uuid.uuid4()
+    closed = [
+        _posting(company_id=company, closed_at=NOW - timedelta(days=days)) for days in (60, 12, 30)
+    ]
+    target = _posting(company_id=company, first_seen_at=NOW)
+
+    result = assess(target, siblings=closed, now=NOW)
+
+    reposting = next(s for s in result.signals if s.name == "reposting")
+    assert reposting.finding == "listed again 12 days after an earlier one closed"
+
+
+def test_siblings_and_sibling_ids_agree() -> None:
+    from packages.matching.legitimacy import sibling_index
+
+    company = uuid.uuid4()
+    earlier = _posting(
+        company_id=company,
+        closed_at=NOW - timedelta(days=10),
+        first_seen_at=NOW - timedelta(days=40),
+    )
+    later = _posting(company_id=company, first_seen_at=NOW)
+
+    target = _posting(company_id=company)  # a different one to test with no siblings
+
+    index = sibling_index([later, earlier])
+
+    # Test with siblings
+    res1 = assess(later, siblings=[later, earlier], now=NOW)
+    res2 = assess(later, sibling_ids=index, now=NOW)
+
+    assert res1.signals == res2.signals
+
+    # Test with no siblings
+    res3 = assess(target, siblings=[], now=NOW)
+    res4 = assess(target, sibling_ids={}, now=NOW)
+    assert res3.signals == res4.signals
+
+
+def test_a_job_not_read_yet_is_unread_and_not_doubted() -> None:
+    result = assess(_posting(description=None), now=NOW)
+    assert result.tier is Tier.UNREAD
+
+
+def test_a_job_not_read_yet_and_open_for_200_days_is_caution() -> None:
+    result = assess(_posting(description=None, days_old=200), now=NOW)
+    assert result.tier is Tier.CAUTION
 
 
 def test_specificity_separates_a_real_posting_from_filler() -> None:

@@ -1004,3 +1004,20 @@ What a later change could undo:
   Linux `libm`.
 - **Cached helpers must return immutable values**, copying to `list`/`set` at the public boundary
   so callers that mutate a return value cannot poison the cache.
+
+## The job-health warning says only what was seen (2026-12-23)
+
+It showed on 50,345 of 71,484 open matches. 43,020 were jobs whose
+description had never been read, called "0 words; too short", and two open
+jobs with one title were called reposted. It now shows on 1,441.
+
+- **A description not read is `unread`**, a tier of its own: not a doubt, and
+  not a pass. The Matches page and the shared copy show nothing for it.
+- **Listed again** means the same company, title and place, with an earlier
+  listing that closed within 90 days before (`REPOST_WINDOW`). The scorer
+  asks for the closed ones by itself (`score.closed_listings`): its batch is
+  the open postings, so it could never see them.
+- **A warning with nothing to list is not shown** (`fit._live_doubts` and
+  `LegitimacyPanel`, which say the same).
+- **`make refresh-job-health`** reads the stored matches again and changes
+  that one key. It counts, and writes only with `write=1`.
