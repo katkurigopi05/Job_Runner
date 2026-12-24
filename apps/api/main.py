@@ -23,6 +23,7 @@ from apps.api.routers import (
     detect,
     events,
     followups,
+    hidden,
     inbox,
     interview,
     interview_coach,
@@ -99,6 +100,7 @@ app.include_router(kaggle.router)
 app.include_router(crawl.router)
 app.include_router(companies.router)
 app.include_router(matches.router)
+app.include_router(hidden.router)
 app.include_router(labels.router)
 app.include_router(judgments.router)
 app.include_router(analytics.router)
