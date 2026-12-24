@@ -267,3 +267,18 @@ failed first:
   tests here that pinned that wording are gone — `main`'s
   `test_a_request_made_while_the_form_is_open_does_not_move_the_grade` covers
   the race under both protocols.
+
+## Crawling waits while the machine is offline (2026-12-23)
+
+On 2026-12-22 the Mac slept for half an hour with a hundred workers running,
+and 679 board checks were recorded as failed: each site's robots.txt "could
+not be read". They were queued again by hand.
+
+- **A worker leaves the crawling kinds unclaimed while there is no route
+  out** (`network.has_network`, `WorkerControlsState.active_kinds`), as it
+  does while the crawler is paused. Nothing is written, so nothing has to be
+  undone. A board already being read when the network goes still fails and is
+  retried in its turn.
+- **The check sends nothing.** Connecting a datagram socket only looks up a
+  route. A network that is up but leads nowhere (a hotel's sign-in page)
+  still counts as one.

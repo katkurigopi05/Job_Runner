@@ -50,8 +50,14 @@ class WorkerControlsState:
     enabled_kinds: list[str] = field(default_factory=lambda: list(ALL_WORKER_KINDS))
     max_workers: int = 1
 
-    def active_kinds(self, available: list[str] | tuple[str, ...]) -> list[str]:
-        """Filter `available` handler kinds by `enabled_kinds` and `crawler_paused`."""
+    def active_kinds(
+        self, available: list[str] | tuple[str, ...], *, has_network: bool = True
+    ) -> list[str]:
+        """Filter `available` handler kinds by `enabled_kinds` and `crawler_paused`.
+
+        Without a network crawling waits as it does when paused: every board
+        read then would be recorded as failed.
+        """
         disabled = set(ALL_WORKER_KINDS) - set(self.enabled_kinds)
         out: list[str] = []
         for kind in available:
@@ -61,7 +67,7 @@ class WorkerControlsState:
             )
             if control_kind in disabled:
                 continue
-            if self.crawler_paused and control_kind in CRAWLER_TASK_KINDS:
+            if (self.crawler_paused or not has_network) and control_kind in CRAWLER_TASK_KINDS:
                 continue
             out.append(kind)
         return out
