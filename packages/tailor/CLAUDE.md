@@ -1225,3 +1225,19 @@ the same checks as the first, and one extra call is the most a line may cost.
 With the guard off a kept line's marks are sent back too, except those about a
 posting term: the owner asked for those, so they are never taken out again.
 Targeted mode has had its own repair since 2026-10-13.
+
+### True words tied together untruly (`links.py`, 2026-12-24)
+
+200 edits nobody had tuned against (written blind, kept off the repository)
+showed what the fixed set could not: the guard kept 11 of 100 false ones, 9 of
+them two true facts joined. `links.py` reads how the sentence is built and
+refuses a pair whose halves were traded, a word taken from another line of the
+entry in place of this line's own, a figure moved to another thing, and an
+"about" or "up to" that was dropped or added. With the guard off each is a mark.
+
+- **It was written against 120 separate practice cases**, 20 of 60 false ones
+  kept before and none after. On the unseen set it is 11 to 10. Quote that one.
+- **Seven of those ten are the rule, not a miss.** They put a known tool of
+  the same entry on another line of it, which §2.1 allows.
+- **Do not read the unseen cases to fix the rest.** Its counts were looked at
+  while this was written, so the next final score needs a new set.

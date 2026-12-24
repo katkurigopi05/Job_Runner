@@ -22,6 +22,7 @@ from packages.matching.skill_vocab import find_skills
 from packages.tailor.actions import is_action, same_action
 from packages.tailor.aliases import equivalents
 from packages.tailor.guard import CorpusItem, GuardReport, SourceCorpus, stem
+from packages.tailor.links import broken
 from packages.tailor.scope import content_words, enlarges, same_word
 
 #: How much of the line's own subject the other line has to name.
@@ -151,11 +152,15 @@ def entry_lines(corpus: SourceCorpus, scope: CorpusItem | None) -> tuple[str, ..
 def claims_more(
     original: str, candidate: str, corpus: SourceCorpus, scope: CorpusItem | None
 ) -> tuple[str, ...]:
-    """`scope.enlarges`, once the owner's own lines have had their say."""
+    """`scope.enlarges`, once the owner's own lines have had their say, and `links.broken`."""
     short_line, _ = shortened(original, candidate)
     linked = scope.usable_evidence_text if scope else ""
-    names = backed_names(original, candidate, entry_lines(corpus, scope))
-    return enlarges(short_line, candidate, " ".join([linked, *sorted(names)]).strip())
+    lines = entry_lines(corpus, scope)
+    names = backed_names(original, candidate, lines)
+    return (
+        *enlarges(short_line, candidate, " ".join([linked, *sorted(names)]).strip()),
+        *broken(short_line, candidate, lines, names),
+    )
 
 
 def without(report: GuardReport, names: frozenset[str]) -> GuardReport:

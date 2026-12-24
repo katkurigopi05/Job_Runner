@@ -48,6 +48,26 @@ _INSTRUCTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"takes (.+) from the posting;", "Leave out {0}: the résumé does not support it."),
         (r"names (.+); this entry does not", "Leave out {0}: the original does not name it."),
         (r"adds (.+), which your line does not say", "Leave out {0}, and add nothing instead."),
+        (
+            r"ties (.+) to something your line",
+            "Say {0} only of the thing the original bullet says it of.",
+        ),
+        (
+            r"says (.+) where your line says (.+): another line",
+            "Write {1}, not {0}: that is from another bullet.",
+        ),
+        (
+            r"puts (.+) on something your line does not count",
+            "Keep {0} with the thing it counts in the original bullet.",
+        ),
+        (
+            r"adds ('[^']+') to ('[^']+'), which changes the figure",
+            "Write {1} without {0}, as the original bullet does.",
+        ),
+        (
+            r"drops ('[^']+') before ('[^']+'), which",
+            "Write {0} before {1}, as the original bullet does.",
+        ),
         (r"adds (.+) as a second thing you did", "Leave out {0}: keep to the original's action."),
         (
             r"says (.+), which (?:is more than your line says|your line does not say you did)",
