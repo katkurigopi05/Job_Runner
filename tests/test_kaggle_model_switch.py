@@ -61,7 +61,7 @@ def test_without_a_saved_choice_the_default_is_qwen4():
     """Owner, 2026-12-08, after the 500-question benchmark; 27B is still a choice."""
     assert kaggle.DEFAULT_MODEL == QWEN4
     assert kaggle_choice.read_choice() == QWEN4
-    assert provider()._preferred_model == QWEN4
+    assert provider().model == QWEN4
 
 
 def test_a_saved_choice_is_read_back_and_kept_private(tmp_path):

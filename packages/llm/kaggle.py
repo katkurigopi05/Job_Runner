@@ -284,7 +284,7 @@ class KaggleProvider:
     """Explicit remote provider; no prompt is sent until readiness is verified."""
 
     name = "kaggle"
-    model: str | None = None
+    model: str
     REQUEST_TIMEOUT_S = 300.0
     REWRITE_CONCURRENCY = 3
     POLL_INTERVAL_S = 0.5
@@ -305,7 +305,8 @@ class KaggleProvider:
             raise LLMError("Unsupported Kaggle model.")
         self.connection = connection or read_connection(connection_file or connection_path())
         self.connection.socket_url()
-        self._preferred_model = model
+        #: Named before the first call: a stored résumé's key asks (`tailor/cache.py`).
+        self.model = model
         self._audit_task = audit_task
         self._helper: str | None = None
         self._usage: ContextVar[dict[str, int] | None] = ContextVar("kaggle_usage", default=None)
@@ -388,9 +389,8 @@ class KaggleProvider:
         if not isinstance(reports, list) or not all(isinstance(row, dict) for row in reports):
             reports = [{"state": "helper_outdated"}]
         ready = {row["model"]: row for row in reports if _is_ready(row)}
-        chosen = self.model if self.model is not None else self._preferred_model
-        if chosen is not None and chosen in ready:
-            self.model = chosen
+        chosen = self.model
+        if chosen in ready:
             self._helper = HELPERS[chosen]
             revision = ready[chosen].get("helper_revision")
             return KaggleStatus(
@@ -420,7 +420,7 @@ class KaggleProvider:
 
     async def metrics(self) -> KaggleMetrics | None:
         """Sample the saved kernel without sending a prompt or starting work."""
-        model = self._preferred_model
+        model = self.model
         if model not in LOADABLE:
             return None
         try:
@@ -476,11 +476,11 @@ class KaggleProvider:
         task = self._audit_task or (prompt.task if prompt else None)
         job = admission.TASK_JOBS.get(task) if task is not None else None
         if job is not None:
-            admission.require(self.model or self._preferred_model, job)
+            admission.require(self.model, job)
         health = await self.health()
         if health.state != "ready":
             raise LLMError(health.detail) from None
-        assert self.model is not None and self._helper in HELPERS.values()
+        assert self._helper in HELPERS.values()
         if max_tokens > MAX_ANSWER_TOKENS[self.model]:
             raise LLMError(out_of_range)
         if (

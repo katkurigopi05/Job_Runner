@@ -136,7 +136,7 @@ def test_coach_provider_pins_strictly_to_qwen4_35b(
     prov = coach.coach_provider()
     # Unwrap privacy wrapper to inspect the inner KaggleProvider's pinned model.
     inner = getattr(prov, "_inner", prov)
-    assert getattr(inner, "_preferred_model", None) == QWEN4_MODEL
+    assert getattr(inner, "model", None) == QWEN4_MODEL
 
 
 def test_thresholds_and_negative_tone_classification() -> None:
