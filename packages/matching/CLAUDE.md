@@ -1049,7 +1049,7 @@ Owner: "make it has a rule california anymode and us remote only". Until then th
 kept what it could not place (`UNKNOWN`, `UNPLACED`, a bare "United States"), as the
 sections above say; those reasons still explain the lists, not the rule. On 13,522 open IT
 postings the loose reading kept 12,174 and the rule keeps 10,041. Of the 2,133 it leaves out,
-665 name only the country, 279 a US place without a word on remote, 109 nothing, and the
+672 name only the country, 281 a US place without a word on remote, 158 nothing, and the
 rest a place no rule reads, mostly abroad. No posting the loose reading left out came in.
 
 What must hold:
