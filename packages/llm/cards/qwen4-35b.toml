@@ -1,0 +1,38 @@
+#: Served by llama-server b13024 in the kernel (`scripts/kaggle_qwen4_runtime.py`).
+#: Two files from Hugging Face revision 252c8a4e: the model, and the per-layer
+#: n-gram table ("engram") that `-ot per_layer_token_embd=CPU` keeps in RAM.
+id = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+label = "Qwen4 35B-A3B UD-IQ4_XS"
+helper = "jobrunner_qwen4_complete"
+#: What the dashboard can load. Kaggle calls answer with the one the owner
+#: loaded last (`kaggle_choice`, owner's decision 2026-12-07), never another.
+loadable = true
+#: Asked for when the owner has saved no choice, and what `make kaggle-setup`
+#: loads then (owner, 2026-12-08). On the 500-question benchmark the two answered
+#: alike (399 against 397 of 500) and Qwen4 was faster (median 5.3 s against
+#: 7.0 s) with more of each GPU left (4.5 / 5.1 GiB against 5.7 / 2.6);
+#: `docs/evaluations/assistant-benchmark-500-results-2026-12-08.md`. 27B stays
+#: one choice away in the dashboard.
+order = 1
+#: What each helper loads its model with; prompt and answer share it.
+#: Qwen4 was measured on
+#: 2026-12-07: 16,384 took 150 MiB a GPU more than 4,096, left 4.6 and 5.2 GiB
+#: free, and answered a 15,554-token prompt in 26 s. It was 32,768 on
+#: 2026-12-08 (4.4 and 4.9 GiB free, a 32,589-token prompt in 30 s), and is
+#: 131,072 since that evening (owner): a 130,880-token prompt returned the code
+#: on its first line in 176.4 s, leaving 3,171 and 3,775 MiB free. A helper
+#: reporting another size is not ready.
+context_tokens = 131072
+#: The longest answer each helper accepts. Qwen4's was 1,024 until 2026-12-22,
+#: which cut off every Coach report. Must equal the helper's own limit.
+max_answer_tokens = 4096
+#: The fewest queue slots with which a helper's submit and poll are used.
+min_slots = 1
+
+#: What a helper must report about its model, beyond name and context, before
+#: a prompt is sent. Compared by type too, so `True` is not a GPU count.
+[identity]
+gpu_count = 2
+thinking = false
+model_sha256 = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
+engram_sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"

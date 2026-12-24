@@ -97,6 +97,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["packages*", "apps*"]
 
+[tool.setuptools.package-data]
+"packages.llm" = ["cards/*.toml"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
