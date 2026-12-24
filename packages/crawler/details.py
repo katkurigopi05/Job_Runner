@@ -6,7 +6,9 @@ and give each posting's text only on its own page. One request per posting at
 spends a fixed budget of detail requests (`DETAIL_REQUESTS_PER_CRAWL`) and
 caches what it read against the listed title, location and URL.
 
-Missing or visibly changed postings take priority, with one rotating slot kept
+Missing or visibly changed postings take priority, IT roles that can be in the
+owner's area before the rest (a board's first five by number were as often
+cashiers), with one rotating slot kept
 for revalidating cached text, since a listing has no revision stamp to say a
 description was edited. Once nothing is pending, every slot revalidates. The
 two cursors live on `CompanyCrawlState` (`workday_detail_cursor`,
@@ -32,6 +34,8 @@ import structlog
 
 from packages.crawler.extract import ExtractedPosting, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher
+from packages.matching.it_titles import is_it_role
+from packages.matching.locality import california_or_us_remote
 
 log = structlog.get_logger(__name__)
 
@@ -71,6 +75,13 @@ class DetailError(RuntimeError):
 
 DetailUrl = Callable[[ExtractedPosting], str]
 ReadDetail = Callable[[str, ExtractedPosting], ExtractedPosting]
+
+
+def _wanted(item: ExtractedPosting) -> bool:
+    """An IT role the list does not place outside the owner's area: read first, not alone."""
+    return is_it_role(item.title) and california_or_us_remote(
+        title=item.title, location=item.location, description=None
+    )
 
 
 async def hydrate(
@@ -133,7 +144,13 @@ async def hydrate(
 
     # Rotate even the unheld jobs: a detail that proves a job too old is
     # filtered by _store, so it appears pending again on the next crawl.
-    pending.sort(key=lambda item: (item.external_id <= (pending_cursor or ""), item.external_id))
+    pending.sort(
+        key=lambda item: (
+            not _wanted(item),
+            item.external_id <= (pending_cursor or ""),
+            item.external_id,
+        )
+    )
     cached.sort(key=lambda item: (item.external_id <= (cursor or ""), item.external_id))
     # Preserve a validation slot while draining the pending descriptions.
     reserved = 1 if cached else 0
