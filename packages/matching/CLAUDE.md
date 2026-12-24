@@ -1021,3 +1021,13 @@ jobs with one title were called reposted. It now shows on 1,441.
   `LegitimacyPanel`, which say the same).
 - **`make refresh-job-health`** reads the stored matches again and changes
   that one key. It counts, and writes only with `write=1`.
+
+## A closing date only when the posting states one (2026-12-23)
+
+`closing.closing_date` reads "apply by", "applications close" and the like,
+with only filler between those words and the date. No year, two different
+dates, "at least until", a start date, or a day over 400 days ahead gives
+none. It is read when the Matches row is built, 16 ms for 50 rows, and shown
+only: it never scores, orders or filters. Of 33,632 open postings with text,
+191 state one and 15 close within a week; 22 read by eye were all right.
+`tests/test_closing_date.py`.
