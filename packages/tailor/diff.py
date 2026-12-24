@@ -14,6 +14,7 @@ import html
 from pydantic import BaseModel, Field
 
 from packages.tailor.parse import ParsedResume
+from packages.tailor.project_order import titles_shown
 from packages.tailor.rewrite import TailorResult
 
 
@@ -238,18 +239,11 @@ def summarize(
         rejected=result.rejected,
         provider_failures=result.provider_failures,
         unverified=sum(1 for change in changes if change.unverified),
-        project_order=_project_order(result, tailored),
+        project_order=(
+            titles_shown(source, result.project_order, tailored) if source and tailored else []
+        ),
         unified=unified([b.original for b in result.bullets], [b.tailored for b in result.bullets]),
     )
-
-
-def _project_order(result: TailorResult, tailored: ParsedResume | None) -> list[str]:
-    """The titles as the tailored résumé shows them, when the posting changed their order."""
-    if tailored is None or not result.project_order:
-        return []
-    from packages.tailor.project_order import PROJECTS_SECTION, blocks
-
-    return blocks(tailored.section(PROJECTS_SECTION)).titles
 
 
 DIFF_CSS = """

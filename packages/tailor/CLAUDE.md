@@ -1176,6 +1176,15 @@ call per posting; `project_order.py`, `tests/test_project_order.py`.
   still asks, and is published. The cache key carries `PROJECT_ORDER_MARKER`.
 - **A refusal is told, not counted**: `rejected` is the guard's count, and the
   guard refused nothing.
+- **Projects whose boundaries are in doubt are not ordered** (`blocks`): a
+  title with nothing under it, or a link tag on a line that is not a title. A
+  wrong cut would move a bullet away from its project. The cuts are the
+  source's, since a rewritten bullet can look like a title.
+- **The review names the order of the file that is sent** (`titles_shown`, in
+  apply): one page can leave a project off, and when no document was made the
+  base résumé goes in the owner's own order.
+- A document the nightly batch prepared before the setting was turned on is
+  still sent as prepared.
 
 Why it was built: on ten live postings that day, free rewriting with the guard
 off changed 131 of 182 lines, and one reader found 66 of them saying something

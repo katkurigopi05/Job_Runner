@@ -18,7 +18,14 @@ from packages.tailor.cache import tailoring_key
 from packages.tailor.diff import render_html, summarize
 from packages.tailor.dispatch import plan_needed_calls, tailor
 from packages.tailor.parse import ParsedResume, parse_text
-from packages.tailor.project_order import blocks, order_projects, read_order, reordered
+from packages.tailor.project_order import (
+    blocks,
+    order_projects,
+    read_order,
+    reordered,
+    titles_shown,
+    wanted,
+)
 from packages.tailor.publish import apply_rewrites
 from packages.tailor.rewrite import BulletRewrite, TailorResult
 
@@ -71,11 +78,11 @@ def order_on(monkeypatch: pytest.MonkeyPatch):
 
 
 def _titles(resume: ParsedResume) -> list[str]:
-    return [title.split(" — ")[0] for title in blocks(resume.section("projects")).titles]
+    return [title.split(" — ")[0] for title in blocks(resume).titles]
 
 
 def test_the_projects_are_read_with_their_own_lines() -> None:
-    found = blocks(RESUME.section("projects"))
+    found = blocks(RESUME)
 
     assert _titles(RESUME) == ["Alpha Agent", "Beta Study", "Gamma Shop"]
     assert [len(project) for project in found.projects] == [4, 3, 3]
@@ -85,7 +92,7 @@ def test_the_projects_are_read_with_their_own_lines() -> None:
 def test_the_lines_move_whole_and_nothing_else_changes() -> None:
     before = RESUME.model_dump()
 
-    after = reordered(RESUME, [1, 0, 2])
+    after = reordered(RESUME, [1, 0, 2], RESUME)
 
     assert _titles(after) == ["Beta Study", "Alpha Agent", "Gamma Shop"]
     assert sorted(after.section("projects")) == sorted(RESUME.section("projects"))
@@ -140,12 +147,12 @@ async def test_the_same_order_is_no_change() -> None:
 
 
 def test_an_order_for_another_resume_loses_no_project() -> None:
-    assert reordered(RESUME, [1, 0]) == RESUME
+    assert reordered(RESUME, [1, 0], RESUME) == RESUME
     assert read_order("[1, 2, 3]", 2) is None
 
 
 def test_a_rewritten_bullet_goes_with_its_own_project() -> None:
-    bullets = [line for project in blocks(RESUME.section("projects")).projects for line in project]
+    bullets = [line for project in blocks(RESUME).projects for line in project]
     prose = [line for line in bullets if line.startswith(("Built", "Kept"))]
     result = TailorResult(
         bullets=[
@@ -155,7 +162,7 @@ def test_a_rewritten_bullet_goes_with_its_own_project() -> None:
         project_order=[2, 1, 0],
     )
 
-    after = blocks(apply_rewrites(RESUME, result).section("projects")).projects
+    after = blocks(apply_rewrites(RESUME, result)).projects
 
     assert [project[0].split(" — ")[0] for project in after] == [
         "Gamma Shop",
@@ -167,6 +174,68 @@ def test_a_rewritten_bullet_goes_with_its_own_project() -> None:
         "Made a crawler that reads 40 job boards a night.",
         "Kept each board to one request every 5 seconds.",
     )
+
+
+def test_a_bullet_rewritten_to_look_like_a_title_stays_with_its_project() -> None:
+    """The cuts are read from the source: "Forecast model" reads as a name."""
+    prose = [
+        line
+        for project in blocks(RESUME).projects
+        for line in project
+        if line.startswith(("Built", "Kept"))
+    ]
+    result = TailorResult(
+        bullets=[
+            BulletRewrite(original=line, tailored="Forecast model", changed=True)
+            if "forecasts" in line
+            else BulletRewrite(original=line, tailored=line)
+            for line in prose
+        ],
+        project_order=[2, 0, 1],
+    )
+
+    after = apply_rewrites(RESUME, result)
+    summary = summarize(result, source=RESUME, tailored=after)
+
+    assert after.section("projects")[-3:] == [
+        "Beta Study — Fire Forecasts   [GitHub]",
+        "Python, Tableau",
+        "Forecast model",
+    ]
+    assert [title.split(" — ")[0] for title in summary.project_order] == [
+        "Gamma Shop",
+        "Alpha Agent",
+        "Beta Study",
+    ]
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        pytest.param("Alpha Agent —", "Selected Work\nAlpha Agent —", id="heading-above"),
+        pytest.param("Beta Study —", "• Beta Study —", id="title-with-a-bullet-mark"),
+    ],
+)
+def test_projects_whose_boundaries_are_in_doubt_are_left_alone(
+    order_on, old: str, new: str
+) -> None:
+    source = "\n".join(["PROJECTS", *RESUME.section("projects")]).replace(old, new)
+    resume = parse_text(source)
+
+    assert blocks(resume).projects == () and not wanted(resume)
+    assert reordered(resume, [1, 0, 2], resume) == resume
+
+
+def test_the_order_told_is_the_one_on_the_page() -> None:
+    """One page can leave a project off, and then it is not named."""
+    after = reordered(RESUME, [1, 0, 2], RESUME)
+    lines = after.section("projects")
+    page = after.model_copy(update={"sections": {**after.sections, "projects": lines[:3]}})
+
+    assert [title.split(" — ")[0] for title in titles_shown(RESUME, [1, 0, 2], page)] == [
+        "Beta Study"
+    ]
+    assert titles_shown(RESUME, [], after) == []
 
 
 def test_the_order_is_off_as_shipped() -> None:

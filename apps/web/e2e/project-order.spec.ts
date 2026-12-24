@@ -10,7 +10,7 @@ test("a résumé whose projects only moved shows their order and does not say no
   await request.post(`${apiOrigin}/__resume-review`, { data: { reordered: true } });
   await page.goto("/review");
 
-  await expect(page.getByText("Projects reordered for this job")).toBeVisible();
+  await expect(page.getByText("Your projects reordered for this job")).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: /Fire Forecasts|Job Search Tool/ })).toHaveText([
     "Fire Forecasts",
     "Job Search Tool",
@@ -24,5 +24,5 @@ test("a résumé in its own order has no such panel", async ({ page, request }) 
   await page.goto("/review");
 
   await expect(page.getByText("Unverified", { exact: false }).or(page.getByText("1 line rewritten")).first()).toBeVisible();
-  await expect(page.getByText("Projects reordered for this job")).toHaveCount(0);
+  await expect(page.getByText("Your projects reordered for this job")).toHaveCount(0);
 });

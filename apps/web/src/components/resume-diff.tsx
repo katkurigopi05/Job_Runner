@@ -210,7 +210,7 @@ function ProjectOrder({ titles }: { titles: string[] }) {
   if (titles.length === 0) return null;
   return (
     <div className="border border-rule bg-paper px-3 py-2">
-      <p className="text-xs text-ink-soft">Projects reordered for this job. No line was reworded for it.</p>
+      <p className="text-xs text-ink-soft">Your projects reordered for this job. No line was reworded for it.</p>
       <ol className="mt-1 list-decimal pl-5 text-sm">
         {titles.map((title) => (
           <li key={title}>{title}</li>
