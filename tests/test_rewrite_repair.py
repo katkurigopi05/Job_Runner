@@ -14,6 +14,7 @@ from packages.llm.prompts import Prompt, identify
 from packages.tailor import repair
 from packages.tailor.cache import tailoring_key
 from packages.tailor.guard import SourceCorpus
+from packages.tailor.keywords import analyze
 from packages.tailor.project_rewrite import rewrite_projects
 from packages.tailor.rewrite import BulletRewrite, tailor_bullet, tailor_bullets
 
@@ -160,6 +161,23 @@ async def test_a_marked_line_stays_when_the_second_is_no_better(
     assert len(model.calls) == row.attempts == 2
     assert row.tailored == INVENTS and row.changed and row.unverified
     assert row.rejected_reason is None and not row.provider_failed
+
+
+async def test_the_job_terms_the_owner_asked_for_are_never_taken_out(guard_off: None) -> None:
+    """With the guard off the posting's terms are offered on purpose (2026-12-01)."""
+    corpus = SourceCorpus.from_texts(LINE)
+    posting = "Backend engineer. Python, Kafka and Terraform."
+    terms = analyze(posting, corpus)
+
+    kept = Scripted(INVENTS, GOOD)
+    row = await tailor_bullet(kept, LINE, posting, corpus, terms)
+    assert (row.tailored, row.attempts, len(kept.calls)) == (INVENTS, 1, 1)
+    assert row.unverified
+
+    raised = INVENTS.replace("Built", "Led and built")
+    model = Scripted(raised, GOOD)
+    row = await tailor_bullet(model, LINE, posting, corpus, terms)
+    assert row.tailored == raised and "'Kafka'" not in model.calls[-1][1].split("WHAT TO")[-1]
 
 
 async def test_what_the_guard_off_still_refuses_is_refused_on_both_tries(guard_off: None) -> None:

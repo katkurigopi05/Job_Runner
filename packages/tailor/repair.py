@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from packages.llm.prompts import TAILOR_REPAIR_SYSTEM, TAILOR_UNGUARDED_REPAIR_SYSTEM
+from packages.tailor.guard import GuardReport
 
 #: Extra calls one line may cost.
 MAX_REPAIRS = 1
@@ -82,6 +84,48 @@ _INSTRUCTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         ),
     )
 )
+
+
+@dataclass(frozen=True)
+class Checked:
+    """One answer from the model, after every check."""
+
+    candidate: str
+    report: GuardReport
+    #: Whether it says anything the source line does not already say.
+    substantive: bool
+    #: Why it may not be used, or None.
+    refused: str | None = None
+    #: Everything a second try would be asked to correct: the refusal's
+    #: reasons, or a kept line's marks (guard off).
+    findings: tuple[str, ...] = ()
+    #: The posting's terms it took while the guard was off. The owner asked
+    #: for those, so a second try is never told to take them out.
+    offered: frozenset[str] = frozenset()
+
+    @property
+    def to_correct(self) -> tuple[str, ...]:
+        """`findings`, without the marks that are only about an offered term."""
+        return tuple(
+            found
+            for found in self.findings
+            if not any(term.lower() in found.lower() for term in self.offered)
+        )
+
+
+def is_better(second: Checked, first: Checked) -> bool:
+    """Whether the second try replaces the first."""
+    if second.refused is not None:
+        return False
+    if first.refused is not None:
+        return True
+    # A marked line the owner can read beats no rewrite, so the source line
+    # handed back does not replace it.
+    return (
+        second.substantive
+        and second.offered >= first.offered
+        and len(second.to_correct) < len(first.to_correct)
+    )
 
 
 def system_prompt(enforced: bool) -> str:

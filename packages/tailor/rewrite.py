@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import structlog
 from pydantic import BaseModel, Field
@@ -581,21 +581,6 @@ def refusal(original: str, candidate: str, corpus: SourceCorpus) -> str | None:
     return judge(original, candidate, corpus)[0]
 
 
-@dataclass(frozen=True)
-class _Checked:
-    """One answer from the model, after every check."""
-
-    candidate: str
-    report: GuardReport
-    #: Whether it says anything the source line does not already say.
-    substantive: bool
-    #: Why it may not be used, or None.
-    refused: str | None = None
-    #: Everything a second try would be asked to correct: the refusal's
-    #: reasons, or a kept line's marks (guard off).
-    findings: tuple[str, ...] = ()
-
-
 def _check_answer(
     raw: str,
     bullet: str,
@@ -604,7 +589,7 @@ def _check_answer(
     *,
     enforced: bool,
     section: str | None,
-) -> _Checked:
+) -> repair.Checked:
     """Every check an answer must pass. The first and the second try both run this."""
     candidate = _clean(raw, bullet)
     accepted, reason, report = vet(
@@ -614,9 +599,11 @@ def _check_answer(
     if not accepted:
         reason = reason or "it could not be used"
         # The line itself handed back: asking again has nothing to correct.
-        return _Checked(candidate, report, substantive, reason, (reason,) if substantive else ())
+        return repair.Checked(
+            candidate, report, substantive, reason, (reason,) if substantive else ()
+        )
     if not substantive:
-        return _Checked(candidate, report, substantive)
+        return repair.Checked(candidate, report, substantive)
 
     # `vet` traces tools, names and figures. "Ensuring system reliability" is
     # none of those, and Qwen4 added a claim like it to 22 of 35 changed lines
@@ -624,22 +611,12 @@ def _check_answer(
     scope = corpus.locate(bullet, section=section)
     wider = enlarges(bullet, candidate, scope.usable_evidence_text if scope else "")
     if wider and enforced:
-        return _Checked(candidate, report, substantive, wider[0], wider)
-    return _Checked(candidate, report, substantive, None, (*report.waived, *wider))
+        return repair.Checked(candidate, report, substantive, wider[0], wider)
+    offered = frozenset(borrowed_terms(bullet, candidate, forbidden))
+    return repair.Checked(candidate, report, substantive, None, (*report.waived, *wider), offered)
 
 
-def _is_better(second: _Checked, first: _Checked) -> bool:
-    """Whether the second try replaces the first."""
-    if second.refused is not None:
-        return False
-    if first.refused is not None:
-        return True
-    # A marked line the owner can read beats no rewrite, so the source line
-    # handed back does not replace it.
-    return second.substantive and len(second.findings) < len(first.findings)
-
-
-def _as_rewrite(bullet: str, checked: _Checked) -> BulletRewrite:
+def _as_rewrite(bullet: str, checked: repair.Checked) -> BulletRewrite:
     """The line this answer leaves in the document: itself, or the source."""
     report = checked.report
     if checked.refused is not None:
@@ -664,7 +641,7 @@ def _as_rewrite(bullet: str, checked: _Checked) -> BulletRewrite:
     )
 
 
-def _log_outcome(rewrite: BulletRewrite, checked: _Checked) -> None:
+def _log_outcome(rewrite: BulletRewrite, checked: repair.Checked) -> None:
     """Counts only: the line, the answer and the reasons are résumé content (§10)."""
     if rewrite.guard_refused:
         log.info(
@@ -736,7 +713,7 @@ async def tailor_bullet(
 
     best, attempts, refused_again = latest, 1, None
     while attempts <= repair.MAX_REPAIRS:
-        request = repair.request(prompt, latest.candidate, latest.findings)
+        request = repair.request(prompt, latest.candidate, latest.to_correct)
         if request is None:
             break
         attempts += 1
@@ -747,7 +724,7 @@ async def tailor_bullet(
             latest = _check_answer(
                 raw, bullet, corpus, forbidden, enforced=enforced, section=section
             )
-        if _is_better(latest, best):
+        if repair.is_better(latest, best):
             best = latest
         elif best.refused is not None:
             refused_again = latest.refused
