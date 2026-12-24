@@ -68,6 +68,10 @@ _INSTRUCTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             r"drops ('[^']+') before ('[^']+'), which",
             "Write {0} before {1}, as the original bullet does.",
         ),
+        (
+            r"says something your line does not: (.+)",
+            "Say only what the original bullet says. A reader found this difference: {0}",
+        ),
         (r"adds (.+) as a second thing you did", "Leave out {0}: keep to the original's action."),
         (
             r"says (.+), which (?:is more than your line says|your line does not say you did)",
@@ -122,6 +126,10 @@ class Checked:
     #: The posting's terms it took while the guard was off. The owner asked
     #: for those, so a second try is never told to take them out.
     offered: frozenset[str] = frozenset()
+    #: Why the guard refused it, when the second opinion kept it all the same.
+    cleared: str | None = None
+    #: How many times a second opinion was asked for.
+    opinions: int = 0
 
     @property
     def to_correct(self) -> tuple[str, ...]:

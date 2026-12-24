@@ -41,6 +41,11 @@ PINNED = [
         "7b4e571befb5fd364b48500b67df3406ffed76d6f6d7831f394fc7271a6f108a",
     ),
     (
+        "tailor.second_opinion",
+        1,
+        "102e91013bc22dad9851144a1bd9c3d2c651831ab749ed97ae1bd5cb674a7a7f",
+    ),
+    (
         "tailor.summary.system",
         1,
         "0626400eb003cdcaa8aa8946303281436848e218ce1733766df2e90205392d86",

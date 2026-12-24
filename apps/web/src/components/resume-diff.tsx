@@ -339,6 +339,11 @@ export function ResumeDiffView({
               </p>
               <p className="px-3 py-2 text-sm">{change.tailored}</p>
               <Unverified reasons={unverifiedIn(insights, change)} />
+              {change.cleared_reason ? (
+                <p className="mt-1 text-xs text-ink-soft">
+                  The guard questioned this wording and Qwen4 read it as the same facts: {change.cleared_reason}.
+                </p>
+              ) : null}
               {explanation ? <ChangeExplanationPopover explanation={explanation} /> : null}
             </li>
           );

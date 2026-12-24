@@ -57,6 +57,7 @@ order = 4
 context_tokens = 8192
 max_answer_tokens = 512
 min_slots = 1
+checks_rewrites = false
 
 [identity]
 gpu_count = 1
@@ -86,6 +87,7 @@ def test_loads_fourth_card(tmp_path):
         context_tokens=8192,
         max_answer_tokens=512,
         min_slots=1,
+        checks_rewrites=False,
         identity={"gpu_count": 1, "thinking": True, "model_sha256": "a" * 64},
     )
     with pytest.raises(FrozenInstanceError):

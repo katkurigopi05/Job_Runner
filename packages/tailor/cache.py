@@ -55,6 +55,7 @@ from packages.core.models import Project, Resume
 from packages.llm.prompts import (
     TAILOR_PROJECT_ORDER_SYSTEM,
     TAILOR_REPAIR_SYSTEM,
+    TAILOR_SECOND_OPINION,
     TAILOR_SUMMARY_SYSTEM,
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
@@ -62,6 +63,7 @@ from packages.llm.prompts import (
     TAILOR_UNGUARDED_SYSTEM,
 )
 from packages.tailor import ats, guard_switch, practices
+from packages.tailor.second_opinion import gives_opinions
 
 #: Separator that cannot occur in an id, a hash, or a model name, so two
 #: different component lists cannot flatten to the same string.
@@ -152,6 +154,8 @@ def tailoring_key(
         ]
     elif guard_switch.is_on():
         policy = [TAILOR_SYSTEM.digest, TAILOR_REPAIR_SYSTEM.digest]
+        if gives_opinions(provider, model):
+            policy = [*policy, TAILOR_SECOND_OPINION.digest]
     else:
         policy = [TAILOR_UNGUARDED_SYSTEM.digest, TAILOR_UNGUARDED_REPAIR_SYSTEM.digest]
     material = _SEP.join(

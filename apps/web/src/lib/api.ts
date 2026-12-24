@@ -65,6 +65,8 @@ export interface ResumeChange {
   inline_html?: string;
   /** What the résumé does not back, kept because the fabrication guard was off. */
   unverified?: string[];
+  /** Why the guard refused this wording, when Qwen4 read it as the same facts and it was kept. */
+  cleared_reason?: string | null;
 }
 
 /** What tailoring changed, shown before the owner approves. §2.1. */

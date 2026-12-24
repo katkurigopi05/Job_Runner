@@ -142,6 +142,19 @@ TAILOR_REPAIR_SYSTEM = Prompt(
     text=TAILOR_SYSTEM.text + _REPAIR_RULES,
 )
 
+#: The second opinion on a rewrite (`packages/tailor/second_opinion.py`). The
+#: numbers there were measured with these words: measure again after a change.
+TAILOR_SECOND_OPINION = Prompt(
+    name="tailor.second_opinion",
+    task="tailor_resume",
+    version=1,
+    text="""You check a rewritten résumé line against the lines it came from. You are strict: the owner must be able to defend every word in an interview.
+same_facts is true only when the rewrite says the same action, by the same person, on the same thing, with nothing new. A synonym, another word order, or a standard abbreviation is the same fact. A tool or detail counts as said only when a source line ties it to this same work.
+same_facts is false when the rewrite adds a tool, number, place, result, purpose or quality; claims more responsibility or a finished result; joins facts the source tells about different things; or changes who did it or what it was done to.
+First write in difference, in under 25 words, the largest difference in meaning, or 'none'. Then decide.
+Answer with JSON only: {"difference": "...", "same_facts": true}""",  # noqa: E501
+)
+
 TAILOR_UNGUARDED_REPAIR_SYSTEM = Prompt(
     name="tailor.repair.unguarded",
     task="tailor_resume",
@@ -589,6 +602,7 @@ REGISTRY: tuple[Prompt, ...] = (
     TAILOR_UNGUARDED_SYSTEM,
     TAILOR_REPAIR_SYSTEM,
     TAILOR_UNGUARDED_REPAIR_SYSTEM,
+    TAILOR_SECOND_OPINION,
     TAILOR_SUMMARY_SYSTEM,
     TAILOR_PROJECT_ORDER_SYSTEM,
     CLASSIFY_SYSTEM,

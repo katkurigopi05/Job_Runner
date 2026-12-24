@@ -98,7 +98,7 @@ async def rewrite_project(
         result.tailored,
         status,
         result.rejected_reason,
-        calls=result.attempts,
+        calls=result.attempts + result.opinions,
     )
 
 

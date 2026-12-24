@@ -8,5 +8,8 @@ context_tokens = 4096
 max_answer_tokens = 1024
 # Zero means the helper protocol has no minimum slot requirement.
 min_slots = 0
+#: Gives a rewrite its second opinion (`packages/tailor/second_opinion.py`).
+#: Not measured doing it.
+checks_rewrites = false
 
 [identity]

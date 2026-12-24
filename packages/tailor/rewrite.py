@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 
 import structlog
 from pydantic import BaseModel, Field
@@ -25,7 +26,7 @@ from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_UNGUARDED_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.router import temperature_for
 from packages.matching.skill_vocab import find_skills
-from packages.tailor import facts, figures, guard_switch, placeholders, repair
+from packages.tailor import facts, figures, guard_switch, placeholders, repair, second_opinion
 from packages.tailor.guard import (
     _COMMON_WORDS,
     GuardReport,
@@ -44,7 +45,7 @@ from packages.tailor.keywords import (
 )
 from packages.tailor.listed import unknown_products
 from packages.tailor.recombination import find as find_recombinations
-from packages.tailor.same_work import claims_more
+from packages.tailor.same_work import claims_more, entry_lines
 from packages.tailor.technologies import dropped as dropped_technologies
 
 log = structlog.get_logger(__name__)
@@ -103,6 +104,11 @@ class BulletRewrite(BaseModel):
     #: Why the second try was refused as well. `rejected_reason` stays the
     #: first refusal's.
     repair_refused_reason: str | None = None
+    #: Why the guard refused this wording, when the second opinion kept it
+    #: (`second_opinion.py`). Shown on the line at review.
+    cleared_reason: str | None = None
+    #: How many second opinions were asked for, each one a call.
+    opinions: int = 0
 
     @property
     def used_fallback(self) -> bool:
@@ -641,6 +647,7 @@ def _as_rewrite(bullet: str, checked: repair.Checked) -> BulletRewrite:
         changed=True,
         entities_checked=report.checked,
         unverified=list(checked.findings),
+        cleared_reason=checked.cleared,
     )
 
 
@@ -711,10 +718,20 @@ async def tailor_bullet(
             rejected_reason=f"provider error: {error}",
             provider_failed=True,
         )
-    with step(Step.CHECKS):
-        latest = _check_answer(raw, bullet, corpus, forbidden, enforced=enforced, section=section)
 
-    best, attempts, refused_again = latest, 1, None
+    async def judged(answer: str) -> repair.Checked:
+        with step(Step.CHECKS):
+            check = partial(_check_answer, answer, bullet, corpus, forbidden, section=section)
+            checked = check(enforced=enforced)
+            marks = check(enforced=False).findings if enforced and checked.refused else ()
+        if not enforced:
+            return checked
+        return await second_opinion.settle(
+            provider, bullet, checked, marks, entry_lines(corpus, scope)
+        )
+
+    latest = await judged(raw)
+    best, attempts, opinions, refused_again = latest, 1, latest.opinions, None
     while attempts <= repair.MAX_REPAIRS:
         request = repair.request(prompt, latest.candidate, latest.to_correct)
         if request is None:
@@ -723,10 +740,8 @@ async def tailor_bullet(
         raw, error = await _ask(provider, repair.system_prompt(enforced), request)
         if error is not None:
             break
-        with step(Step.CHECKS):
-            latest = _check_answer(
-                raw, bullet, corpus, forbidden, enforced=enforced, section=section
-            )
+        latest = await judged(raw)
+        opinions += latest.opinions
         if repair.is_better(latest, best):
             best = latest
         elif best.refused is not None:
@@ -735,6 +750,7 @@ async def tailor_bullet(
     rewrite = _as_rewrite(bullet, best).model_copy(
         update={
             "attempts": attempts,
+            "opinions": opinions,
             "repair_refused_reason": refused_again if best.refused is not None else None,
         }
     )

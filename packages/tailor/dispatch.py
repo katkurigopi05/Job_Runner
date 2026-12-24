@@ -104,6 +104,9 @@ def plan_needed_calls(
     (`repair.MAX_REPAIRS`). A targeted run sends only the bullets its plan
     names, each at most twice (`targeted.MAX_ATTEMPTS`), and working that out
     asks no model.
+
+    Second opinions are not in it: only Kaggle gives them, and it has no
+    daily allowance (`second_opinion.py`).
     """
     beside = int(summary_wanted(parsed)) + int(order_wanted(parsed))
     _, bullets = tailorable_bullets(parsed)
@@ -252,7 +255,7 @@ async def _tailor_bullets(
         corpus or SourceCorpus.from_resume(parsed, linked=linked),
         [section for section, _ in lines],
     )
-    calls = sum(bullet.attempts for bullet in result.bullets)
+    calls = sum(bullet.attempts + bullet.opinions for bullet in result.bullets)
     return Tailored(result=result, mode=chosen, calls=calls)
 
 
