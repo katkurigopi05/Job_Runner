@@ -7,15 +7,26 @@ from packages.tailor.rewrite import vet
 
 
 @pytest.mark.parametrize("term", ["runtime", "runtimes"])
-def test_repository_prose_does_not_make_an_ordinary_noun_a_target(term: str) -> None:
+def test_one_word_of_a_tools_name_is_not_a_target(term: str) -> None:
     resume = parse_text("Projects\nSample Dashboard\n- Built a dashboard for weather reports.")
     plan = targeted.classify(
         resume,
         f"Requirements:\n- Experience with {term} and Docker.",
-        linked={"Sample Dashboard": "Built with Docker for several runtimes."},
+        linked={"Sample Dashboard": "Docker\nONNX Runtime"},
     )
 
     assert {target.term for targets in plan.targets.values() for target in targets} == {"Docker"}
+
+
+def test_a_whole_name_no_table_knows_is_still_a_target() -> None:
+    resume = parse_text("Projects\nSample Dashboard\n- Built a dashboard for weather reports.")
+    plan = targeted.classify(
+        resume,
+        "Requirements:\n- Experience with LlamaIndex.",
+        linked={"Sample Dashboard": "LlamaIndex\nPython"},
+    )
+
+    assert "LlamaIndex" in {t.term for targets in plan.targets.values() for t in targets}
 
 
 @pytest.mark.parametrize(

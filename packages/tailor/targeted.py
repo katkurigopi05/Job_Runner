@@ -76,6 +76,7 @@ from packages.tailor.evidence import project_source_text
 from packages.tailor.guard import (
     _ATTRIBUTED_SECTIONS,
     _TOKEN_RE,
+    CorpusItem,
     SourceCorpus,
     SourceKind,
     _index,
@@ -135,6 +136,12 @@ class Said:
             word = words[0]
             return bool({word, singular(word), stem(word)} & self._words)
         return " " + " ".join(singular(word) for word in words) + " " in self._joined
+
+
+def _is_listed(term: str, item: CorpusItem) -> bool:
+    """Whether a linked repository's evidence, one name a line, has `term` as a whole name."""
+    wanted = _words(term)
+    return any(_words(line) == wanted for line in item.evidence_text.splitlines())
 
 
 def _words(text: str) -> list[str]:
@@ -425,8 +432,8 @@ def classify(
 
         # A repository linked to one of the résumé's projects: the term goes on
         # that project's bullets (§2.1). Nothing in a bullet says it, so the
-        # term is its own evidence. Only recognized skills and aliases can
-        # become rewrite targets based on a word in repository prose.
+        # term is its own evidence, and it has to be a name: "runtime" is one
+        # word of "ONNX Runtime", and a line was given "with runtimes".
         backing = next(
             (item for item, says in repositories if any(says.says(f) for f in sorted(forms))),
             None,
@@ -445,7 +452,7 @@ def classify(
                     via=backing.entry,
                     bullet=(
                         claim(holding, term, practice=False, from_repository=True)
-                        if aliases or normalize_skill(term)
+                        if aliases or normalize_skill(term) or _is_listed(term, backing)
                         else None
                     ),
                 )
