@@ -501,8 +501,8 @@ async def _resume_upload(
 
 
 async def _prepared_resume(
-    session: AsyncSession, application: Application, profile: Profile
-) -> Any | None:
+    session: AsyncSession, application: Application, profile: Profile, cache_key: str | None
+) -> Resume | None:
     """The résumé a batch already tailored for this posting, if there is one.
 
     Returns None rather than raising when the stored file has gone missing —
@@ -511,6 +511,11 @@ async def _prepared_resume(
     None as well for one prepared under the other tailoring mode. `TAILOR_MODE`
     says which kind of document a posting gets, and a row the batch wrote
     before the setting changed is not that kind.
+
+    And None unless it was stored under `cache_key`, the key of what this job
+    would get now: an edited prompt, a switched guard or another base résumé
+    since that night makes it an old document. No key on either side is
+    unknown, which is not a match.
     """
     if application.posting_id is None:
         return None
@@ -534,7 +539,10 @@ async def _prepared_resume(
     if mode_of(resume) is not TailorMode(get_settings().tailor_mode):
         log.info("prepared_resume_other_mode", prepared=mode_of(resume).value)
         return None
-    return resume.id
+    if cache_key is None or resume.tailored_key != cache_key:
+        log.info("prepared_resume_outdated", resume_id=str(resume.id))
+        return None
+    return resume
 
 
 async def _projects_for(
@@ -682,33 +690,6 @@ async def _tailor(
 
     mode = TailorMode(get_settings().tailor_mode)
 
-    # A batch run may already have tailored this posting overnight
-    # (packages/tailor/batch.py). Reusing it is the whole point: it takes the
-    # slowest step out of the critical path, and re-tailoring would spend a
-    # second set of provider calls to produce a *different* document from the
-    # one the owner may already have reviewed.
-    #
-    # A targeted run does not take this door. What a targeted document may
-    # say is set by a table that can change (`practices.PRACTICES`), and the
-    # cache key below is what knows whether a prepared one was written under
-    # today's. One that still qualifies is found there.
-    prepared = (
-        await _prepared_resume(session, application, profile)
-        if mode is TailorMode.REWRITE
-        else None
-    )
-    if prepared is not None:
-        application.tailored_resume_id = prepared
-        # No provider is built on this path, so the model cannot be read live —
-        # it has to come off the row the batch wrote. A reused résumé that
-        # cannot name its model is the case this whole field exists for.
-        prepared_row = await session.get(Resume, prepared)
-        return {
-            "reused": True,
-            "answered_by": prepared_row.tailored_by if prepared_row else None,
-            **(order_told(prepared_row) if prepared_row else {}),
-        }
-
     resume = await session.get(Resume, base_id)
     if resume is None or not resume.parsed_json:
         return None
@@ -793,6 +774,30 @@ async def _tailor(
             mode=mode,
             evidence=evidence_digest(linked),
         )
+
+        # A batch run may already have tailored this posting overnight
+        # (packages/tailor/batch.py). Reusing it is the whole point: it takes
+        # the slowest step out of the critical path. Only while it is what
+        # this job would get now, which its key says.
+        #
+        # A targeted run does not take this door. One prepared under today's
+        # key is found by the lookup below.
+        prepared = (
+            await _prepared_resume(session, application, profile, cache_key)
+            if mode is TailorMode.REWRITE
+            else None
+        )
+        if prepared is not None:
+            application.tailored_resume_id = prepared.id
+            # No model is asked on this path, so its name has to come off the
+            # row the batch wrote. A reused résumé that cannot name its model
+            # is the case this whole field exists for.
+            return {
+                "reused": True,
+                "answered_by": prepared.tailored_by,
+                **order_told(prepared),
+            }
+
         cached = await find_cached(session, candidate_id=resume.candidate_id, key=cache_key)
         if cached is not None:
             # Re-applying to a posting already tailored for sends nothing to a

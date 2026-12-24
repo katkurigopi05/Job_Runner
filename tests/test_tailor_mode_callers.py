@@ -116,8 +116,13 @@ async def _kept(session, profile: Profile, posting: Posting, *, score: float = 0
     return match
 
 
-async def _prepared(session, profile: Profile, match: Match, *, mode: str | None) -> Resume:
-    """A résumé the batch left on the match, with a file behind it."""
+async def _prepared(
+    session, profile: Profile, match: Match, *, mode: str | None, posting: Posting | None = None
+) -> Resume:
+    """A résumé the batch left on the match, with a file behind it.
+
+    Under today's key for `posting` when one is given, else under an old one.
+    """
     key = f"resumes/{profile.candidate_id}/prepared-{uuid.uuid4().hex[:6]}.pdf"
     get_storage().put(key, b"%PDF-1.4 prepared")
     stored = RESUME.model_dump(mode="json")
@@ -128,8 +133,15 @@ async def _prepared(session, profile: Profile, match: Match, *, mode: str | None
         version=2,
         storage_ref=key,
         parsed_json=stored,
-        # Deliberately not the key apply would compute for today's provider.
-        tailored_key="written-by-another-provider",
+        tailored_key="written-by-another-provider"
+        if posting is None
+        else tailoring_key(
+            source_resume_id=profile.base_resume_id,
+            content_hash=posting.content_hash,
+            projects=[],
+            provider="stub",
+            model=None,
+        ),
         tailored_by="ollama:night-model",
     )
     session.add(row)
@@ -262,25 +274,23 @@ async def test_a_row_with_no_stamp_was_a_rewrite() -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_a_prepared_resume_is_reused_before_any_provider_is_built(
+async def test_a_prepared_resume_is_reused_before_any_model_is_asked(
     db_session, monkeypatch, no_projects
 ) -> None:
-    """Whatever provider wrote it overnight. Re-tailoring would spend a second
-    set of calls on a different document from the one already prepared."""
+    """Re-tailoring would spend a second set of calls on the same document. The
+    provider is built, since its name and model are in the key, and not called."""
     profile, _ = await _owner(db_session)
     posting = await _posting(db_session)
     application = await _application(db_session, profile, posting)
     prepared = await _prepared(
-        db_session, profile, await _kept(db_session, profile, posting), mode=None
+        db_session, profile, await _kept(db_session, profile, posting), mode=None, posting=posting
     )
-
-    def no_provider():  # noqa: ANN202
-        raise AssertionError("a provider was built for a résumé that was already prepared")
-
-    monkeypatch.setattr(apply_job.llm_router, "tailor_resume", no_provider)
+    provider = Scripted(LOADER)
+    _routed(monkeypatch, provider)
 
     payload = await apply_job._tailor(db_session, application, profile, posting)
 
+    assert provider.calls == []
     assert application.tailored_resume_id == prepared.id
     assert payload == {"reused": True, "answered_by": "ollama:night-model"}
 
@@ -549,7 +559,8 @@ async def test_a_resume_the_batch_prepared_tells_its_project_order(
     posting = await _posting(db_session)
     application = await _application(db_session, profile, posting)
     match = await _kept(db_session, profile, posting)
-    prepared = await _prepared(db_session, profile, match, mode=None)
+    prepared = await _prepared(db_session, profile, match, mode=None, posting=posting)
+    _routed(monkeypatch, Scripted(LOADER))
     told = {"project_order": ["B", "A"], "project_order_note": None}
     prepared.parsed_json = {**prepared.parsed_json, cache.ORDER_STAMP: told}
     await db_session.flush()

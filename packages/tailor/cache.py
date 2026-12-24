@@ -105,6 +105,7 @@ def tailoring_key(
     model: str | None,
     mode: str = "rewrite",
     evidence: str = "",
+    rewrites_only: bool = False,
 ) -> str | None:
     """The cache key for one tailoring, or None when it must not be cached.
 
@@ -123,6 +124,10 @@ def tailoring_key(
     `evidence` is `evidence.evidence_digest` of the repositories linked to the
     résumé's projects: a link changes what a rewrite may say. Empty leaves the
     key exactly as it was before links existed.
+
+    `rewrites_only` is for a caller that never asks for a summary or a project
+    order, whatever the settings say: its document is the one those settings
+    would give while off, and is keyed as that.
     """
     content_hash = (content_hash or "").strip()
     if not content_hash:
@@ -161,10 +166,14 @@ def tailoring_key(
             *([evidence] if evidence else []),
             *([] if guard_switch.is_on() else [GUARD_OFF_MARKER]),
             *([layout_marker] if layout_marker else []),
-            *([SUMMARY_MARKER, TAILOR_SUMMARY_SYSTEM.digest] if settings.tailor_summary else []),
+            *(
+                [SUMMARY_MARKER, TAILOR_SUMMARY_SYSTEM.digest]
+                if settings.tailor_summary and not rewrites_only
+                else []
+            ),
             *(
                 [PROJECT_ORDER_MARKER, TAILOR_PROJECT_ORDER_SYSTEM.digest]
-                if settings.tailor_project_order
+                if settings.tailor_project_order and not rewrites_only
                 else []
             ),
         ]
