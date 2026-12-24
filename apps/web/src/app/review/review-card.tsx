@@ -553,7 +553,7 @@ function AttachedResume({
       {resume.layout && resume.layout.findings.length > 0 ? (
         <ul className="mt-3 max-w-prose space-y-1 border-l-2 border-attn pl-3 text-sm text-ink-soft">
           {resume.layout.findings.map((finding) => (
-            <li key={`${finding.code}-${finding.page}`}>{finding.detail}</li>
+            <li key={`${finding.code}-${finding.page}-${finding.detail}`}>{finding.detail}</li>
           ))}
         </ul>
       ) : null}
