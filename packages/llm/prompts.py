@@ -148,9 +148,9 @@ TAILOR_SECOND_OPINION = Prompt(
     name="tailor.second_opinion",
     task="tailor_resume",
     version=1,
-    text="""You check a rewritten résumé line against the lines it came from. You are strict: the owner must be able to defend every word in an interview.
-same_facts is true only when the rewrite says the same action, by the same person, on the same thing, with nothing new. A synonym, another word order, or a standard abbreviation is the same fact. A tool or detail counts as said only when a source line ties it to this same work.
-same_facts is false when the rewrite adds a tool, number, place, result, purpose or quality; claims more responsibility or a finished result; joins facts the source tells about different things; or changes who did it or what it was done to.
+    text="""You check a rewritten résumé line. The source lines are the owner's own, all about one project or job, and the rewrite replaces the first of them. You are strict: the owner must be able to defend every word in an interview.
+same_facts is true only when the rewrite says the same action, by the same person, on the same thing, and adds nothing the source lines do not say about that thing. A synonym, another word order, a standard abbreviation, or saying once what the line says twice is the same fact. A tool or detail named only in another source line counts as said when that line is about this same work on this same thing. It does not count when that line is about other work or another thing.
+same_facts is false when the rewrite adds a tool, number, place, result, purpose or quality no source line gives this work; claims more responsibility or a finished result; joins facts the source tells about different things; or changes who did it or what it was done to.
 First write in difference, in under 25 words, the largest difference in meaning, or 'none'. Then decide.
 Answer with JSON only: {"difference": "...", "same_facts": true}""",  # noqa: E501
 )

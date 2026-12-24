@@ -2,8 +2,8 @@
 
 The guard matches words, so with it on it refuses "Proofread the poster" for
 "Checked the poster for typing errors", and passes two true facts put together
-untruly. On 200 edits nobody had tuned against, the guard kept 66 of 100
-honest ones and 11 of 100 false ones; with this beside it, 87 and 1
+untruly. On 200 edits nobody had tuned against, the guard kept 60 of 100
+honest ones and 10 of 100 false ones; with this beside it, 80 and none
 (2026-12-24, owner's decision the same day).
 
 - A line the guard keeps is kept only if this says the same facts.
@@ -36,6 +36,7 @@ from packages.tailor import figures
 from packages.tailor.guard import EntityKind, extract_entities
 from packages.tailor.names import written_as_names
 from packages.tailor.repair import Checked
+from packages.tailor.scope import content_words
 from packages.tailor.short_names import spelled_out
 
 log = structlog.get_logger(__name__)
@@ -50,6 +51,7 @@ _WORDING = re.compile(
     r"\d+ unsupported: (?!.*(?:scope|number|year) ')(?!.*\+\d+ more\))|combines .+ — each appears"
     r"|adds .+, which your line does not say$|says .+, which your line does not say you did$"
 )
+_QUOTED = re.compile(r"'([^']+)'")
 #: What a line refused here is told, and what a second try reads.
 REASON = "says something your line does not: "
 
@@ -82,7 +84,7 @@ async def settle(
     asks = gives_opinions(getattr(provider, "name", None), getattr(provider, "model", None))
     if not checked.substantive or not asks:
         return checked
-    if checked.refused is not None and not _is_wording(line, checked.candidate, unguarded):
+    if checked.refused is not None and not _is_wording(line, checked.candidate, unguarded, entry):
         return checked
     opinion = await _ask(provider, line, checked.candidate, entry)
     heard = replace(checked, opinions=checked.opinions + 1)
@@ -96,12 +98,21 @@ async def settle(
     return replace(heard, refused=reason, findings=(reason,))
 
 
-def _is_wording(line: str, candidate: str, unguarded: Callable[[str], Checked]) -> bool:
-    """Whether every reason is about words, and the rewrite adds no figure, name or rank."""
+def _is_wording(
+    line: str, candidate: str, unguarded: Callable[[str], Checked], entry: Sequence[str]
+) -> bool:
+    """Whether every reason is about words, and the rewrite adds no figure, name or rank.
+
+    Words the guard refused that another line of the entry says are a claim:
+    that this work was done like the other. They are not its call.
+    """
     with step(Step.CHECKS):
         candidate = spelled_out(line, candidate)
         left = unguarded(candidate)
     if left.refused is not None or not all(_WORDING.match(mark) for mark in left.findings):
+        return False
+    refused = {word for mark in left.findings for word in _QUOTED.findall(mark.lower())}
+    if refused & {word.lower() for own in entry if own != line for word in content_words(own)}:
         return False
     if figures.stated(candidate) != figures.stated(line) or _ranks(candidate) - _ranks(line):
         return False
@@ -128,7 +139,7 @@ async def _ask(
             # the call and the entry test's block applies to it.
             answer = await provider.complete(
                 TAILOR_SECOND_OPINION.text,
-                f"Source lines:\n{source}\n\nLine: {line}\nRewrite: {candidate}",
+                f"Source lines:\n{source}\n\nRewrite of the first line: {candidate}",
                 max_tokens=_MAX_ANSWER_TOKENS,
                 temperature=0.0,
             )

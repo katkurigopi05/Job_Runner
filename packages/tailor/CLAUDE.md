@@ -1217,8 +1217,8 @@ Of 100 false ones it kept none before and keeps none now.
   bullets of one project use for two different things is not lent.
 - **Matching initials prove nothing.** A short name the line's own words spell
   out was let through for a day, until the review made "general purpose user
-  dashboards" into "GPU dashboards". It is refused again, unless `aliases.py`
-  knows the name.
+  dashboards" into "GPU dashboards". The guard refuses it again unless
+  `aliases.py` knows the name, and only Qwen4 may keep it (below).
 - **A comma or a semicolon parts two words.** `recombination.py` read "Python,
   tested" as one phrase.
 - **No word list was grown for this.** What is left is 16 paraphrases and 20
@@ -1246,3 +1246,31 @@ entry in place of this line's own, a figure moved to another thing, and an
   the same entry on another line of it, which §2.1 allows.
 - **Do not read the unseen cases to fix the rest.** Its counts were looked at
   while this was written, so the next final score needs a new set.
+
+### Qwen4 reads a rewrite beside the guard (`second_opinion.py`, 2026-12-24)
+
+Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
+
+| edits | honest kept, guard alone | with Qwen4 | false kept, guard alone | with Qwen4 |
+|---|---|---|---|---|
+| 200 unseen | 60 of 100 | 80 | 10 of 100 | 0 |
+| 200 fixed | 61 of 100 | 87 | 0 of 100 | 0 |
+| 120 practice | 42 of 60 | 38 | 0 of 60 | 0 |
+
+- **Quote the unseen row, and make a new set before the next final score.** The
+  question was reworded once on the other two, and the unseen counts were read
+  before and after. The practice row falls because its lines make the project
+  the one who did the work ("JuniperSill deployed schedulers").
+- **The first wording was too strict.** It refused "in Blender" when another
+  line said this same work was done in Blender, which §2.1 allows: 67 honest
+  kept, not 80.
+- **It is asked only when nothing but wording is left** (`_is_wording`). The
+  checks run again as if the guard were off, and a figure, a new name, a known
+  tool, a rank ("led") or a word another line of the entry says ends it there.
+  Without the last one Qwen4 put another job's scanner on this one.
+- **A short name is spelled out before the checks** (`short_names.py`), so
+  initials decide what may be asked and never the answer.
+- **An opinion that never came leaves the line to the guard**, and the résumé
+  without a key, so it is made again and not reused.
+- **Only a full rewrite and a project's description are read.** Targeted mode,
+  the summary, cover letters and the line editor were not measured with it.

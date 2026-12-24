@@ -131,6 +131,20 @@ async def test_a_rank_another_line_holds_is_not_its_call_either() -> None:
     assert row.tailored == LINE and model.asked == []
 
 
+async def test_another_lines_work_is_not_its_call() -> None:
+    # The guard refused the scanner because the owner's other line says it of
+    # the tickets. That is a claim about the posters and not a wording.
+    corpus = SourceCorpus.from_texts(LINE, "Sorted the raffle tickets with a barcode scanner.")
+    candidate = (
+        "Checked the 14 event posters for typing errors with a scanner before print."
+    )
+    model = Qwen([candidate, candidate], [True, True])
+
+    row = await tailor_bullet(model, LINE, "Print shop", corpus)
+
+    assert row.tailored == LINE and model.asked == []
+
+
 @pytest.mark.parametrize("answer", [RuntimeError("down"), "I think so", '{"same_facts": "maybe"}'])
 async def test_with_no_answer_the_guard_decides_alone(answer: object) -> None:
     kept = await _tailor(Qwen([KEPT_BY_GUARD], [answer]))

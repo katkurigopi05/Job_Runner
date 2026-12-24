@@ -43,7 +43,7 @@ PINNED = [
     (
         "tailor.second_opinion",
         1,
-        "102e91013bc22dad9851144a1bd9c3d2c651831ab749ed97ae1bd5cb674a7a7f",
+        "2b5d851c4b6f980e8cbe30d6668bf72e5431eec624eaa357b1127a2e314b6d75",
     ),
     (
         "tailor.summary.system",
