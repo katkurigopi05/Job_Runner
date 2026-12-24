@@ -698,6 +698,12 @@ database-role:
 canonicalize:
 	$(PY)/python -m scripts.canonicalize $(if $(dry),--dry-run,)
 
+# Read the job-health warning of the stored matches again, after its rules change.
+#   make refresh-job-health           # count, write nothing
+#   make refresh-job-health write=1   # store it
+refresh-job-health:
+	$(PY)/python -m scripts.refresh_job_health $(if $(filter 1,$(write)),--write,)
+
 extract-requirements:
 	$(PY)/python -m scripts.extract_requirements $(if $(limit),--limit $(limit),)
 

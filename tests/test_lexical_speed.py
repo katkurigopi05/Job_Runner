@@ -15,6 +15,7 @@ import struct
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -272,12 +273,17 @@ def test_scoring_helpers_preserve_exact_outputs_and_fresh_collections() -> None:
         )
         for idx, entry in enumerate(golden_entries())
     ]
-    # Add twin postings at company_a to exercise reposting detection via pre-indexed siblings.
+    # Two earlier listings of the first job, closed before it was seen, to
+    # exercise reposting detection via pre-indexed siblings.
+    listed = datetime(2026, 9, 14, tzinfo=UTC)
+    postings[0].first_seen_at = listed
     twin_1 = Posting(
         id=uuid.uuid4(),
         company_id=company_a,
         url="https://example.com/jobs/twin-1",
         title=postings[0].title,
+        location=postings[0].location,
+        closed_at=listed - timedelta(days=5),
         description_raw=postings[0].description_raw,
     )
     twin_2 = Posting(
@@ -285,6 +291,8 @@ def test_scoring_helpers_preserve_exact_outputs_and_fresh_collections() -> None:
         company_id=company_a,
         url="https://example.com/jobs/twin-2",
         title=f"  {(postings[0].title or '').upper()}  ",
+        location=postings[0].location,
+        closed_at=listed - timedelta(days=40),
         description_raw=postings[0].description_raw,
     )
     all_postings = [*postings, twin_1, twin_2]
@@ -310,7 +318,7 @@ def test_scoring_helpers_preserve_exact_outputs_and_fresh_collections() -> None:
     assert indexed.as_dict() == pre_indexed.as_dict()
     reposting = next(s for s in indexed.signals if s.name == "reposting")
     assert reposting.weight is Weight.CONCERNING
-    assert "3 postings" in reposting.finding
+    assert reposting.finding == "listed again 5 days after an earlier one closed"
     assert indexed.tier in (Tier.CAUTION, Tier.SUSPICIOUS, Tier.HIGH_CONFIDENCE)
 
 

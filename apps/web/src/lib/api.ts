@@ -911,7 +911,8 @@ export interface Eligibility {
 
 /** Whether the posting looks real and open. Never folded into the score. */
 export interface Legitimacy {
-  tier: "high_confidence" | "caution" | "suspicious";
+  /** "unread": the description has not been read yet, and nothing else is wrong. */
+  tier: "high_confidence" | "caution" | "suspicious" | "unread";
   signals: LegitimacySignal[];
   /** True of real postings too — contract wording, a benefits mismatch. */
   advisories: LegitimacySignal[];

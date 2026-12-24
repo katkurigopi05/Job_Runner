@@ -32,10 +32,11 @@ Block G is the fuller version of this.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Any, Protocol
 
 from packages.core.models import Posting
 from packages.matching.embed import _tokenize_tuple
@@ -43,7 +44,25 @@ from packages.matching.idf import DocumentFrequencies
 from packages.matching.score import _BOILERPLATE, _proper_nouns_cached
 from packages.matching.topics import TopicModel, entropy
 
-SiblingIndex = Mapping[tuple[object, str], tuple[object, ...]]
+
+class Listing(Protocol):
+    """What the repost check reads of another posting: a `Posting`, or a row of these."""
+
+    @property
+    def id(self) -> Any: ...
+    @property
+    def company_id(self) -> Any: ...
+    @property
+    def title(self) -> str | None: ...
+    @property
+    def location(self) -> str | None: ...
+    @property
+    def closed_at(self) -> datetime | None: ...
+
+
+#: One job at one company in one place, by title and location without case.
+ListingKey = tuple[object, str, str]
+SiblingIndex = Mapping[ListingKey, tuple[tuple[object, datetime], ...]]
 
 
 class Weight(StrEnum):
@@ -56,6 +75,9 @@ class Tier(StrEnum):
     HIGH_CONFIDENCE = "high_confidence"
     CAUTION = "caution"
     SUSPICIOUS = "suspicious"
+    #: The description has not been read, and nothing else is wrong. Not a
+    #: doubt about the job, and not a pass either.
+    UNREAD = "unread"
 
 
 @dataclass(frozen=True)
@@ -98,6 +120,9 @@ class Assessment:
 #: Not evidence on its own — executive and government hiring runs long.
 STALE_AFTER = timedelta(days=60)
 VERY_STALE_AFTER = timedelta(days=120)
+
+#: How soon after an earlier listing closed the same job counts as listed again.
+REPOST_WINDOW = timedelta(days=90)
 
 #: Below this share of distinct meaningful words, a description is repeating
 #: itself rather than describing anything — filler padded to look substantial.
@@ -200,6 +225,12 @@ def _description_quality(
     posting: Posting, frequencies: DocumentFrequencies | None = None
 ) -> Signal:
     text = posting.description_raw or ""
+    if not text.strip():
+        return Signal(
+            "description_quality",
+            Weight.NEUTRAL,
+            "no description read yet",
+        )
     words = _tokenize_tuple(text)
 
     if len(words) < MIN_DESCRIPTION_WORDS:
@@ -219,20 +250,32 @@ def _description_quality(
     return Signal("description_quality", Weight.POSITIVE, f"{ratio:.0%} distinctive terms")
 
 
-def sibling_index(siblings: Sequence[Posting]) -> dict[tuple[object, str], tuple[object, ...]]:
-    """Group sibling posting ids by `(company_id, lowered_title)` once per batch.
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _listing_key(listing: Listing) -> ListingKey | None:
+    title = (listing.title or "").strip().lower()
+    if not title:
+        return None
+    return listing.company_id, title, (listing.location or "").strip().lower()
+
+
+def sibling_index(
+    siblings: Iterable[Listing],
+) -> dict[ListingKey, tuple[tuple[object, datetime], ...]]:
+    """Closed listings by company, title and place, with when each closed. Once per batch.
 
     Scanning `siblings` per posting made `_reposting` quadratic: ~5s on a
     2,000-posting batch under the profiler and tens of seconds on a full
     `make rescore` across ~50k open postings.
     """
-    grouped: dict[tuple[object, str], list[object]] = {}
+    grouped: dict[ListingKey, list[tuple[object, datetime]]] = {}
     for item in siblings:
-        title = (item.title or "").strip().lower()
-        if not title:
-            continue
-        grouped.setdefault((item.company_id, title), []).append(item.id)
-    return {key: tuple(ids) for key, ids in grouped.items()}
+        key = _listing_key(item)
+        if key is not None and item.closed_at is not None:
+            grouped.setdefault(key, []).append((item.id, _aware(item.closed_at)))
+    return {key: tuple(closed) for key, closed in grouped.items()}
 
 
 def _reposting(
@@ -241,31 +284,30 @@ def _reposting(
     *,
     indexed: SiblingIndex | None = None,
 ) -> Signal:
-    """The same role reappearing under new ids — the classic ghost tell."""
-    title = (posting.title or "").strip().lower()
-    if not title:
-        return Signal("reposting", Weight.NEUTRAL, "no title to compare")
+    """The same job listed again soon after it closed: the classic ghost tell.
 
-    if indexed is not None:
-        ids = indexed.get((posting.company_id, title), ())
-        twin_count = sum(1 for other_id in ids if other_id != posting.id)
-    else:
-        twin_count = sum(
-            1
-            for other in siblings
-            if other.id != posting.id
-            and other.company_id == posting.company_id
-            and (other.title or "").strip().lower() == title
-        )
-    if twin_count >= 2:
-        return Signal(
-            "reposting",
-            Weight.CONCERNING,
-            f"{twin_count + 1} postings for this title at this company",
-        )
-    if twin_count:
-        return Signal("reposting", Weight.NEUTRAL, "one other posting for this title")
-    return Signal("reposting", Weight.POSITIVE, "no duplicate postings for this title")
+    Two open listings with one title are not that. A company hiring two people
+    for one role, or in two places, looks exactly the same.
+    """
+    key = _listing_key(posting)
+    if key is None or posting.first_seen_at is None:
+        return Signal("reposting", Weight.NEUTRAL, "no title or first-seen date to compare")
+
+    first_seen = _aware(posting.first_seen_at)
+    closed = (sibling_index(siblings) if indexed is None else indexed).get(key, ())
+    earlier = [
+        moment
+        for other_id, moment in closed
+        if other_id != posting.id and timedelta(0) <= first_seen - moment <= REPOST_WINDOW
+    ]
+    if not earlier:
+        return Signal("reposting", Weight.POSITIVE, "no earlier listing that closed")
+    days = (first_seen - max(earlier)).days
+    return Signal(
+        "reposting",
+        Weight.CONCERNING,
+        f"listed again {days} {'day' if days == 1 else 'days'} after an earlier one closed",
+    )
 
 
 def _contractor_wording(posting: Posting) -> Signal | None:
@@ -413,7 +455,11 @@ def assess(
     # being read.
     if concerning >= 2:
         tier = Tier.SUSPICIOUS
-    elif concerning == 1 or any(s.weight is Weight.NEUTRAL for s in signals):
+    elif concerning == 1:
+        tier = Tier.CAUTION
+    elif not (posting.description_raw or "").strip():
+        tier = Tier.UNREAD
+    elif any(s.weight is Weight.NEUTRAL for s in signals):
         tier = Tier.CAUTION
     else:
         tier = Tier.HIGH_CONFIDENCE

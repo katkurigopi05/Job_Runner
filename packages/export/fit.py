@@ -32,6 +32,7 @@ _LIVE_DOUBTS = {
         "Several ghost-job signals — worth checking before you spend time on it"
     ),
 }
+_NO_DOUBT = {Tier.HIGH_CONFIDENCE.value, Tier.UNREAD.value}
 _MIXED_SIGNALS = "Mixed signals on whether this posting is live"
 
 
@@ -111,9 +112,16 @@ def _percent(value: float) -> str:
 
 def _live_doubts(legitimacy: Mapping[str, Any]) -> Iterator[str]:
     tier = legitimacy.get("tier")
-    if not tier or tier == Tier.HIGH_CONFIDENCE.value:
+    # A doubt with nothing seen behind it is no doubt: a job not read yet, or
+    # one open for ten weeks.
+    seen = [*_seen(legitimacy)]
+    if not tier or tier in _NO_DOUBT or not seen:
         return
     yield _LIVE_DOUBTS.get(tier, _MIXED_SIGNALS)
+    yield from seen
+
+
+def _seen(legitimacy: Mapping[str, Any]) -> Iterator[str]:
     for signal in legitimacy.get("signals") or ():
         if signal["weight"] == Weight.CONCERNING.value:
             yield f"{signal['name'].replace('_', ' ')}: {signal['finding']}"
