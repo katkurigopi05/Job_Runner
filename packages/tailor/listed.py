@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from packages.matching.skill_vocab import GENERAL, find_skills, normalize_skill
 from packages.tailor.aliases import equivalents
-from packages.tailor.guard import CorpusItem, SourceCorpus, normalize, singular
+from packages.tailor.guard import CorpusItem, SourceCorpus, _index, normalize, singular
 from packages.tailor.names import written_as_names
 from packages.tailor.scope import content_words
 
@@ -58,8 +58,7 @@ def unknown_products(
         if (found := skill.pattern.search(candidate))
         for word in content_words(found.group(0))
     }
-    said = {normalize(word) for word in content_words(f"{original}\n{entry_text(corpus, scope)}")}
-    said |= {singular(word) for word in said}
+    said = _index(f"{original}\n{entry_text(corpus, scope)}")
     return tuple(
         name
         for name in written_as_names(candidate)

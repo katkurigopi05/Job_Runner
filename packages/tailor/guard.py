@@ -94,7 +94,9 @@ def may_back(kind: SourceKind, section: str) -> bool:
 
 # A number keeps its unit: 40TB, 800ms and 2M are single claims, not a
 # number sitting next to an unrelated acronym.
-_TOKEN_RE = re.compile(r"\d[\d,.]*%?[A-Za-z]*|[A-Za-z][A-Za-z0-9+#./-]*")
+#: Any letter, not only the English ones: read as "r" and "sum", the owner's
+#: own "résumé" was refused, and backed the language R.
+_TOKEN_RE = re.compile(r"\d[\d,.]*%?[A-Za-z]*|[^\W\d_][\w+#./-]*")
 _NUMERIC_RE = re.compile(r"\d")
 _YEAR_RE = re.compile(r"^(19|20)\d{2}$")
 

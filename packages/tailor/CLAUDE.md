@@ -1221,6 +1221,11 @@ Of 100 false ones it kept none before and keeps none now.
   `aliases.py` knows the name, and only Qwen4 may keep it (below).
 - **A comma or a semicolon parts two words.** `recombination.py` read "Python,
   tested" as one phrase.
+- **A line has to back itself.** The guard read only English letters, so
+  "résumé" was "r" and "sum": 25 of the owner's 170 lines (17 in each of ten
+  bases) were refused unchanged, and "résumé" backed the language R. Check
+  every own line against its own corpus after a change to `_TOKEN_RE`
+  (`tests/test_guard_reads_own_words.py`).
 - **No word list was grown for this.** What is left is 16 paraphrases and 20
   abbreviations the résumé never writes out. A table of verbs would let the
   same number of overstatements through.
