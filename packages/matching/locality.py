@@ -1843,6 +1843,8 @@ def _explicit_exclusion(
         )
         reasons = []
         for raw, country, state, remote in offices:
+            if country is None and _COVERS_US_RE.search(raw):
+                return None
             if country is None and locality_of(raw) in {Locality.UNKNOWN, Locality.UNPLACED}:
                 continue
             reason = _explicit_exclusion(
@@ -1896,6 +1898,9 @@ def _explicit_exclusion(
         if where is Locality.UNKNOWN:
             continue
         if where is Locality.UNPLACED:
+            # "Home Based - Americas; Home based - EMEA": the first is open here.
+            if _COVERS_US_RE.search(part):
+                return None
             unplaced = True
             continue
         # A bare "United States" names no region, so it is no more on-site
@@ -1961,7 +1966,7 @@ def names_several_offices(location: str | None) -> bool:
 #: A region a remote job can be worked in from the United States. "Latin
 #: America" and "South America" are neither.
 _COVERS_US_RE = re.compile(
-    r"\bnorth america\b|\bamericas\b|\bn?amer\b"
+    r"\bnorth america\b|\bamericas\b|\bn?amer\b|\banywhere in the world\b"
     r"|\b(?:eastern|central|mountain|pacific|[ecmp][sd]?t)\s*time\s*zone",
     re.I,
 )

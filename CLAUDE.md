@@ -22,7 +22,8 @@ see and what goes on their application are different things, and conflating them
 narrowing a search also changes what gets typed into a form.
 
 **The search area is one rule: California in any working mode, and the rest of the United
-States remote only** (owner, 2026-12-24). A posting has to say one of the two. A location
+States remote only** (owner, 2026-12-24). A remote job open to the US and other countries
+is in, as long as the US is one of them. A posting has to say one of the two. A location
 that says neither ("United States", blank, a town no rule reads) is left out of the
 matches, the scoring, the assistant, the counts and the Qwen vectors alike, through
 `locality.area_exclusion`. The crawler still stores it. A new reader of the area calls

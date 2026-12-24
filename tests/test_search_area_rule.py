@@ -26,6 +26,9 @@ KEPT = [
     ("Remote (North America)", ""),
     ("Remote - Americas", ""),
     ("Remote-NAMER", ""),
+    ("Remote - US; Remote - UK; Remote - India", ""),
+    ("Home Based - Americas; Home based - EMEA", ""),
+    ("Canada; United States", "This role is fully remote."),
     ("Fully Remote", ""),
     ("Remote Position", ""),
     ("Remote (EST timezone)", ""),
@@ -50,6 +53,10 @@ LEFT_OUT = [
     ("Remote - Latin America", ""),
     ("North America", ""),
     ("US-Nationwide-FIELD", ""),
+    ("Canada; United States", ""),
+    ("Remote Canada; US - Houston, TX", ""),
+    ("Remote - UK; Remote - India", ""),
+    ("Remote - International", ""),
     ("Virtual, Germany", ""),
     ("Home Office, London, UK", ""),
     ("Remote, KSA", ""),
@@ -112,6 +119,19 @@ def test_a_title_places_a_job_whose_location_is_only_the_country(title, location
 )
 def test_the_boards_own_fields_are_read(facts, kept):
     assert (_reason("Main Campus", **facts) is None) is kept
+
+
+def test_remote_from_anywhere_in_the_world_can_be_done_from_the_us():
+    assert _reason("Anywhere in the world", is_remote=True) is None
+
+
+def test_a_region_that_covers_the_us_counts_among_the_boards_offices():
+    offices = (
+        ("Home Based - Americas", None, None, True),
+        ("Home based - EMEA", None, None, True),
+    )
+    where = "Home Based - Americas; Home based - EMEA"
+    assert _reason(where, is_remote=True, offices=offices) is None
 
 
 def test_a_board_that_says_not_remote_outranks_the_benefits_blurb():

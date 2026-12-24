@@ -1048,7 +1048,7 @@ needs its line in `kind_of`; `tests/test_hidden_jobs.py` holds it to
 Owner: "make it has a rule california anymode and us remote only". Until then the area
 kept what it could not place (`UNKNOWN`, `UNPLACED`, a bare "United States"), as the
 sections above say; those reasons still explain the lists, not the rule. On 13,522 open IT
-postings the loose reading kept 12,173 and the rule keeps 10,037. Of the 2,136 it leaves out,
+postings the loose reading kept 12,174 and the rule keeps 10,041. Of the 2,133 it leaves out,
 665 name only the country, 279 a US place without a word on remote, 109 nothing, and the
 rest a place no rule reads, mostly abroad. No posting the loose reading left out came in.
 
@@ -1061,6 +1061,8 @@ What must hold:
   description can undo. A reader that skips it drops jobs that are remote only in their text.
 - One American office that is remote is enough. Where some offices say remote, only those
   count: "Remote - Poland; New York, NY" is on-site here. "Remote (North America)" counts.
+  The owner asked for this the same day: a job may list other countries, "but mainly it
+  should be available in US". Of 96 open IT jobs that name both, 71 are in.
 - `postings.is_remote` counts when it is true and the title and location do not say on-site
   or hybrid. False outranks the description, never a location that says remote.
 - "United States" with a Californian city in the title is that city.
