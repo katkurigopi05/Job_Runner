@@ -1,5 +1,10 @@
 import type { ResumeDiff } from "@/lib/api";
-import { explanationFor, type ResumeInsights } from "@/lib/resume-insights";
+import {
+  explanationFor,
+  unverifiedIn,
+  unverifiedLines,
+  type ResumeInsights,
+} from "@/lib/resume-insights";
 import { ChangeExplanationPopover } from "@/components/change-explanation";
 
 /**
@@ -27,6 +32,21 @@ function TailoredBy({ model }: { model?: string | null }) {
         <span className="italic">not recorded</span>
       )}
     </p>
+  );
+}
+
+/** Kept while the fabrication guard was off; the owner checks it before approving. */
+function Unverified({ reasons }: { reasons: string[] }) {
+  if (reasons.length === 0) return null;
+  return (
+    <div className="px-3 pb-2 text-xs text-stop">
+      <p className="font-medium">Unverified: your résumé does not back this</p>
+      <ul className="list-disc pl-4">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -100,8 +120,8 @@ function AtsPanel({ ats }: { ats: NonNullable<ResumeDiff["ats"]> }) {
       {ats.still_missing.length > 0 ? (
         <p className="text-sm text-ink-faint">
           <span className="text-ink-soft">Still unmatched:</span> {ats.still_missing.join(", ")}.
-          These are terms the posting asks for that your résumé does not back. Tailoring cannot
-          add them — if one is genuinely true and simply unwritten, edit your résumé below.
+          These are terms the posting asks for that your résumé does not back. If one
+          is genuinely true and simply unwritten, edit your résumé below.
         </p>
       ) : null}
     </div>
@@ -177,7 +197,8 @@ function RecruiterPanel({ recruiter }: { recruiter: NonNullable<ResumeDiff["recr
  *
  * CLAUDE.md §2.1 says a rewrite may rephrase and re-emphasize but may never
  * introduce a fact the source résumé does not support. The guard enforces
- * that; this screen is where the owner gets to check it. A guard whose
+ * that, or marks the line when the owner has switched it off; this screen is
+ * where the owner gets to check it. A guard whose
  * decisions are never shown is indistinguishable from a guard that never ran.
  *
  * `rejected` is the number the guard refused and replaced with the original
@@ -222,12 +243,19 @@ export function ResumeDiffView({
   }
 
   if (diff.reused) {
+    const lines = unverifiedLines(insights);
     return (
       <div className="space-y-2">
         <p className="text-sm text-ink-soft">
           Reused a résumé tailored for this posting earlier. Nothing was rewritten during this
           run, and no résumé text was sent to a provider.
         </p>
+        {lines.map(({ line, reasons }) => (
+          <div key={line} className="border border-rule bg-paper">
+            <p className="px-3 py-2 text-sm">{line}</p>
+            <Unverified reasons={reasons} />
+          </div>
+        ))}
         <TailoredBy model={diff.answered_by} />
       </div>
     );
@@ -237,6 +265,7 @@ export function ResumeDiffView({
   const changed = diff.changed ?? 0;
   const unchanged = diff.unchanged ?? 0;
   const rejected = diff.rejected ?? 0;
+  const unverified = changes.filter((change) => unverifiedIn(insights, change).length > 0).length;
 
   if (changed === 0) {
     return (
@@ -269,6 +298,7 @@ export function ResumeDiffView({
         <p className="text-xs text-ink-soft">
           {(changed).toLocaleString("en-US")} line{changed === 1 ? "" : "s"} rewritten · {(unchanged).toLocaleString("en-US")} unchanged
           {rejected > 0 ? <span className="text-attn"> · {(rejected).toLocaleString("en-US")} refused by the guard</span> : null}
+          {unverified > 0 ? <span className="text-stop"> · {(unverified).toLocaleString("en-US")} unverified</span> : null}
         </p>
         <TailoredBy model={diff.answered_by} />
       </div>
@@ -285,6 +315,7 @@ export function ResumeDiffView({
                 {change.original}
               </p>
               <p className="px-3 py-2 text-sm">{change.tailored}</p>
+              <Unverified reasons={unverifiedIn(insights, change)} />
               {explanation ? <ChangeExplanationPopover explanation={explanation} /> : null}
             </li>
           );
@@ -292,8 +323,9 @@ export function ResumeDiffView({
       </ul>
 
       <p className="text-xs text-ink-faint">
-        Nothing here may introduce a fact your source résumé does not already support. Anything
-        that tried was rejected and the original kept.
+        {unverified > 0 || insights?.guard === "off"
+          ? "The fabrication guard was off for this résumé, so a line your résumé does not back is kept and marked unverified. Check each one before approving."
+          : "Nothing here may introduce a fact your source résumé does not already support. Anything that tried was rejected and the original kept."}
       </p>
     </div>
   );

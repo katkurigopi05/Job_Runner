@@ -939,6 +939,19 @@ What a later change could quietly undo:
   "OFF-LIMITS TERMS" as before. The guard-off prompt still asks for what
   `vet` still refuses: every tool, number and name kept, the same work,
   the same length. The audit trail names it `tailor.system.unguarded`.
+- **The dashboard's switch decides once it is used** (owner, 2026-12-23;
+  `guard_switch.py`, `tests/test_guard_switch.py`). It is a file under
+  `storage/`, read at every tailoring, because the API that writes it and
+  the workers that tailor are separate processes. The setting in a process's
+  own environment still wins, which is what holds the suite and the writing
+  benchmark to the guard. A file that cannot be read counts as on.
+- **One tailoring keeps the setting it started with** (`keeps_guard`), from
+  the cache key to the stored résumé. Switched off halfway, a résumé keyed
+  as guarded would be finished unguarded and served later as guarded. An
+  overnight batch keeps one setting for the whole run.
+- **The review screen says "unverified" on the line itself.** Until
+  2026-12-23 it was only behind "Why this changed", and the footer said
+  every such line had been refused, guard on or off.
 
 ## A repository's coursework is evidence (2026-12-01)
 

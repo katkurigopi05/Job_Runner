@@ -127,3 +127,27 @@ export function explanationFor(
     ) ?? null
   );
 }
+
+const unbacked = (explanation: ChangeExplanation) =>
+  explanation.terms
+    .filter((term) => term.status === "unverified")
+    .map((term) => term.message ?? term.term);
+
+/** What one line of the diff says that the résumé does not back. */
+export function unverifiedIn(
+  insights: ResumeInsights | null,
+  change: { original: string; tailored: string; unverified?: string[] },
+): string[] {
+  if (change.unverified?.length) return change.unverified;
+  const explanation = explanationFor(insights, change);
+  return explanation ? unbacked(explanation) : [];
+}
+
+/** The same for a reused résumé, whose run recorded no diff of its own. */
+export function unverifiedLines(
+  insights: ResumeInsights | null,
+): { line: string; reasons: string[] }[] {
+  return (insights?.explanations ?? [])
+    .map((explanation) => ({ line: explanation.after, reasons: unbacked(explanation) }))
+    .filter(({ reasons }) => reasons.length > 0);
+}

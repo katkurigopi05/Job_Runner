@@ -63,6 +63,8 @@ export interface ResumeChange {
   original: string;
   tailored: string;
   inline_html?: string;
+  /** What the résumé does not back, kept because the fabrication guard was off. */
+  unverified?: string[];
 }
 
 /** What tailoring changed, shown before the owner approves. §2.1. */
@@ -1312,6 +1314,12 @@ export interface CrawlStop {
   worker_alive: boolean;
 }
 
+export interface FabricationGuardState {
+  on: boolean;
+  /** Set where the API was started, so the switch cannot change it. */
+  fixed: boolean;
+}
+
 export interface WorkerControls {
   crawler_paused: boolean;
   enabled_kinds: string[];
@@ -1407,6 +1415,12 @@ export const api = {
 
   projects: (candidateId: string) =>
     request<Project[]>(`/projects?candidate_id=${encodeURIComponent(candidateId)}`),
+  fabricationGuard: () => request<FabricationGuardState>("/tailoring/guard"),
+  switchFabricationGuard: (on: boolean) =>
+    request<FabricationGuardState>("/tailoring/guard", {
+      method: "PUT",
+      body: JSON.stringify({ on }),
+    }),
   /** Read from GitHub now, and stored nowhere. */
   mergedContributions: (username: string) =>
     request<MergedContributions>(`/projects/contributions?username=${encodeURIComponent(username)}`),

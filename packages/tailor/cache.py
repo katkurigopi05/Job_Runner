@@ -49,7 +49,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ResumeLayout, TailorMode
 from packages.core.models import Project, Resume
 from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_TARGETED_SYSTEM
-from packages.tailor import ats, practices
+from packages.tailor import ats, guard_switch, practices
 
 #: Separator that cannot occur in an id, a hash, or a model name, so two
 #: different component lists cannot flatten to the same string.
@@ -143,7 +143,7 @@ def tailoring_key(
             model or "",
             ",".join(project_ids),
             *([evidence] if evidence else []),
-            *([] if settings.tailor_fabrication_guard else [GUARD_OFF_MARKER]),
+            *([] if guard_switch.is_on() else [GUARD_OFF_MARKER]),
             *([layout_marker] if layout_marker else []),
             *([SUMMARY_MARKER] if settings.tailor_summary else []),
         ]
