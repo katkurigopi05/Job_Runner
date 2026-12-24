@@ -1021,3 +1021,14 @@ jobs with one title were called reposted. It now shows on 1,441.
   `LegitimacyPanel`, which say the same).
 - **`make refresh-job-health`** reads the stored matches again and changes
   that one key. It counts, and writes only with `write=1`.
+
+## The jobs the hard filters hide can be looked at (2026-12-23)
+
+`/hidden` counts and lists `match_checks`, the refusals the matching pass
+keeps, by kind: place, sponsorship, citizenship, clearance, level, experience
+(`hidden.kind_of` reads the filters' own words, and an unknown one is
+`other`). It reads only. IT roles by default, in the counts and the list
+alike: that day 1,071 hidden for place, 678 for clearance, 672 for
+sponsorship, of 15,295, 1,214 and 2,111 in all. A refusal written in new words
+needs its line in `kind_of`; `tests/test_hidden_jobs.py` holds it to
+`apply_filters`' real output.
