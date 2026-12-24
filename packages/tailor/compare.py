@@ -186,6 +186,8 @@ async def tailor_with(
         provider=getattr(provider, "name", provider_name),
         model=getattr(provider, "model", None),
         evidence=evidence_digest(linked),
+        # `tailor_bullets` below asks for neither a summary nor an order.
+        rewrites_only=True,
     )
     cached = await find_cached(session, candidate_id=resume.candidate_id, key=cache_key)
     if cached is not None:
@@ -370,6 +372,7 @@ async def _targeted_side(
         posting_id=posting_id,
         answered_by=answered_by,
         mode=TailorMode.TARGETED,
+        order_note=tailored.order_note,
     )
 
     error = None

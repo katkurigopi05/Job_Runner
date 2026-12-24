@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
+from packages.core.config import get_settings
 from packages.core.models import Candidate, Project, Resume, User
 from packages.tailor.cache import find_cached, tailoring_key
 
@@ -98,6 +101,31 @@ def test_editing_the_prompt_invalidates_every_entry(monkeypatch) -> None:
         ),
     )
     assert _key() != before
+
+
+@pytest.mark.parametrize(
+    "setting, prompt",
+    [
+        ("tailor_summary", "TAILOR_SUMMARY_SYSTEM"),
+        ("tailor_project_order", "TAILOR_PROJECT_ORDER_SYSTEM"),
+    ],
+)
+def test_editing_an_optional_prompt_invalidates_only_what_it_wrote(
+    monkeypatch, setting: str, prompt: str
+) -> None:
+    """The summary's and the project order's prompts, each only while it is on."""
+    from packages.llm.prompts import Prompt
+
+    edited = Prompt(name="edited", version=99, text="different text", task="tailor_resume")
+    off = _key()
+    monkeypatch.setattr(get_settings(), setting, True)
+    on = _key()
+
+    monkeypatch.setattr(f"packages.tailor.cache.{prompt}", edited)
+
+    assert len({off, on, _key()}) == 3
+    monkeypatch.setattr(get_settings(), setting, False)
+    assert _key() == off
 
 
 def test_a_posting_with_no_content_hash_is_not_cacheable() -> None:

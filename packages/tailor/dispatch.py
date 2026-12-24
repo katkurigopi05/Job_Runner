@@ -72,6 +72,8 @@ class Tailored:
     no_gain: bool = False
     gained: tuple[str, ...] = ()
     refusals: tuple[str, ...] = ()
+    #: Why the projects are in the owner's order although another was asked for.
+    order_note: str | None = None
     #: Calls actually made. Zero means no model wrote any of this document,
     #: so nothing may be recorded as having answered it.
     calls: int = 0
@@ -160,7 +162,9 @@ async def tailor(
         )
         tailored = _with_summary(tailored, rewrite)
     if order_wanted(parsed):
-        tailored = _with_order(tailored, await order_projects(provider(), parsed, posting_text))
+        shown = apply_rewrites(parsed, tailored.result)
+        chosen = await order_projects(provider(), parsed, posting_text, shown=shown)
+        tailored = _with_order(tailored, chosen)
     return tailored
 
 
@@ -179,7 +183,10 @@ def _with_order(tailored: Tailored, chosen: ProjectOrder) -> Tailored:
     refusals = tailored.refusals
     if chosen.refused and not chosen.provider_failed:
         refusals = (*refusals, f"projects kept in your order: {chosen.refused}")
-    return replace(tailored, result=result, refusals=refusals, calls=tailored.calls + 1)
+    note = "the model did not answer" if chosen.provider_failed else chosen.refused
+    return replace(
+        tailored, result=result, refusals=refusals, order_note=note, calls=tailored.calls + 1
+    )
 
 
 def _with_summary(tailored: Tailored, rewrite: BulletRewrite | None) -> Tailored:

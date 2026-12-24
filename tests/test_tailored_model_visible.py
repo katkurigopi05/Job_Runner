@@ -31,6 +31,7 @@ from packages.core.models import (
     User,
 )
 from packages.core.storage import get_storage, resume_key
+from packages.tailor.cache import tailoring_key
 from packages.tailor.parse import Contact, ParsedResume
 from packages.tailor.rewrite import BulletRewrite, TailorResult
 from packages.tailor.style import Rendered, ResumeStyle
@@ -280,7 +281,7 @@ async def test_the_model_is_read_after_the_call_not_before(db_session, monkeypat
 async def test_a_batch_prepared_resume_still_names_its_model(db_session, monkeypatch) -> None:
     """The reuse path that serves an overnight batch run.
 
-    No provider is built during this apply, so the only possible source is the
+    No model is asked during this apply, so the only possible source is the
     row written when the batch tailored it.
     """
     from apps.worker import apply_job
@@ -291,7 +292,9 @@ async def test_a_batch_prepared_resume_still_names_its_model(db_session, monkeyp
     db_session.add(profile)
     await db_session.flush()
 
-    posting = Posting(url=f"https://x.test/p/{uuid.uuid4().hex[:8]}", description_raw=JOB)
+    posting = Posting(
+        url=f"https://x.test/p/{uuid.uuid4().hex[:8]}", description_raw=JOB, content_hash="job-1"
+    )
     db_session.add(posting)
     await db_session.flush()
 
@@ -303,7 +306,16 @@ async def test_a_batch_prepared_resume_still_names_its_model(db_session, monkeyp
         version=2,
         storage_ref=key,
         parsed_json={},
-        tailored_by="gemini",
+        # Written under today's key by the fallback, so the name cannot have
+        # come from the provider this run builds.
+        tailored_key=tailoring_key(
+            source_resume_id=resume.id,
+            content_hash="job-1",
+            projects=[],
+            provider=_Provider.name,
+            model=_Provider.model,
+        ),
+        tailored_by="ollama:llama3.1",
     )
     db_session.add(tailored)
     await db_session.flush()
@@ -319,9 +331,12 @@ async def test_a_batch_prepared_resume_still_names_its_model(db_session, monkeyp
         )
     )
     await db_session.flush()
+    monkeypatch.setattr(apply_job.llm_router, "tailor_resume", _Provider)
 
     diff = await apply_job._tailor(db_session, application, profile, posting)
 
     assert diff is not None
     assert diff["reused"] is True
-    assert diff["answered_by"] == "gemini", "a reused résumé cannot say which model wrote it"
+    assert diff["answered_by"] == "ollama:llama3.1", (
+        "a reused résumé cannot say which model wrote it"
+    )

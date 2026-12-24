@@ -11,7 +11,11 @@ postings, Qwen4): a count rewards a project that lists many tools over one
 that did the work the job describes. All 20 answers listed every project once.
 
 An answer that is not every number once is not used, and the résumé keeps the
-owner's order. Work history is never reordered: its order is its dates.
+owner's order. Nor is one whose first two projects show fewer of the skills
+the posting asks for than the owner's first two do: the count does not pick
+the order, it only stops one that would read as a worse fit.
+
+Work history is never reordered: its order is its dates.
 """
 
 from __future__ import annotations
@@ -27,7 +31,8 @@ from pydantic import BaseModel, Field
 from packages.core.config import Settings, get_settings
 from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
 from packages.llm.structured import extract_json
-from packages.tailor.ats import requirements_text
+from packages.matching.skill_vocab import find_skills
+from packages.tailor.ats import posting_skills, requirements_text
 from packages.tailor.bullets import _LINK_MARKER_RE
 from packages.tailor.guard import _opens_a_project
 from packages.tailor.parse import ParsedResume
@@ -46,6 +51,8 @@ _PROJECT_CHARS = 700
 _POSTING_CHARS = 3500
 #: A list of numbers is short. A model that explains itself is cut off here.
 _MAX_TOKENS = 120
+#: The projects a reader sees first, where an order must not lose a skill.
+_FIRST_PROJECTS = 2
 
 
 @dataclass(frozen=True)
@@ -148,6 +155,36 @@ def reordered(resume: ParsedResume, order: Sequence[int], source: ParsedResume) 
     )
 
 
+def _asked_shown_first(
+    resume: ParsedResume, order: Sequence[int], source: ParsedResume, asked: frozenset[str]
+) -> int:
+    """How many of the `asked` skills the first projects show, in `order`.
+
+    Counted as the one-page layout weighs a project (`one_page.py`): by
+    vocabulary key, each once.
+    """
+    lines = reordered(resume, order, source).section(PROJECTS_SECTION)
+    found = blocks(source)
+    first = sum(len(found.projects[index]) for index in order[:_FIRST_PROJECTS])
+    text = "\n".join(lines[len(found.lead) : len(found.lead) + first])
+    return sum(1 for skill in find_skills(text) if skill.key in asked)
+
+
+def _why_worse(
+    resume: ParsedResume, order: Sequence[int], source: ParsedResume, posting_text: str
+) -> str | None:
+    """Why `order` fits the posting worse than the owner's own, or None if it does not."""
+    asked = frozenset(ask.key for ask in posting_skills(posting_text))
+    new = _asked_shown_first(resume, order, source, asked)
+    owners = _asked_shown_first(resume, range(len(order)), source, asked)
+    if new >= owners:
+        return None
+    return (
+        f"the model's order shows {new} of the skills this job asks for "
+        f"in the first two projects, and yours shows {owners}"
+    )
+
+
 def titles_shown(source: ParsedResume, order: Sequence[int], shown: ParsedResume) -> list[str]:
     """The projects of `source` that `shown` has, in the order it shows them.
 
@@ -170,9 +207,17 @@ def _user_prompt(projects: Sequence[Sequence[str]], posting_text: str) -> str:
 
 
 async def order_projects(
-    provider: LLMProvider, parsed: ParsedResume, posting_text: str
+    provider: LLMProvider,
+    parsed: ParsedResume,
+    posting_text: str,
+    *,
+    shown: ParsedResume | None = None,
 ) -> ProjectOrder:
-    """Ask which projects fit the posting best. The owner's order when that fails."""
+    """Ask which projects fit the posting best. The owner's order when that fails.
+
+    `shown` is `parsed` with its rewritten bullets, still in the owner's order:
+    the lines the reader will see, so the ones an order is held to.
+    """
     projects = blocks(parsed).projects
     try:
         answer = await provider.complete(
@@ -192,6 +237,10 @@ async def order_projects(
         return ProjectOrder(refused="the model did not list every project once")
     if order == sorted(order):
         return ProjectOrder()
+    worse = _why_worse(shown or parsed, order, parsed, posting_text)
+    if worse is not None:
+        log.info("project_order_worse", projects=len(projects))
+        return ProjectOrder(refused=worse)
     return ProjectOrder(order=order)
 
 

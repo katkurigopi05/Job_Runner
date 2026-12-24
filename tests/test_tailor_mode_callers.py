@@ -116,8 +116,13 @@ async def _kept(session, profile: Profile, posting: Posting, *, score: float = 0
     return match
 
 
-async def _prepared(session, profile: Profile, match: Match, *, mode: str | None) -> Resume:
-    """A résumé the batch left on the match, with a file behind it."""
+async def _prepared(
+    session, profile: Profile, match: Match, *, mode: str | None, posting: Posting | None = None
+) -> Resume:
+    """A résumé the batch left on the match, with a file behind it.
+
+    Under today's key for `posting` when one is given, else under an old one.
+    """
     key = f"resumes/{profile.candidate_id}/prepared-{uuid.uuid4().hex[:6]}.pdf"
     get_storage().put(key, b"%PDF-1.4 prepared")
     stored = RESUME.model_dump(mode="json")
@@ -128,8 +133,15 @@ async def _prepared(session, profile: Profile, match: Match, *, mode: str | None
         version=2,
         storage_ref=key,
         parsed_json=stored,
-        # Deliberately not the key apply would compute for today's provider.
-        tailored_key="written-by-another-provider",
+        tailored_key="written-by-another-provider"
+        if posting is None
+        else tailoring_key(
+            source_resume_id=profile.base_resume_id,
+            content_hash=posting.content_hash,
+            projects=[],
+            provider="stub",
+            model=None,
+        ),
         tailored_by="ollama:night-model",
     )
     session.add(row)
@@ -262,25 +274,23 @@ async def test_a_row_with_no_stamp_was_a_rewrite() -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_a_prepared_resume_is_reused_before_any_provider_is_built(
+async def test_a_prepared_resume_is_reused_before_any_model_is_asked(
     db_session, monkeypatch, no_projects
 ) -> None:
-    """Whatever provider wrote it overnight. Re-tailoring would spend a second
-    set of calls on a different document from the one already prepared."""
+    """Re-tailoring would spend a second set of calls on the same document. The
+    provider is built, since its name and model are in the key, and not called."""
     profile, _ = await _owner(db_session)
     posting = await _posting(db_session)
     application = await _application(db_session, profile, posting)
     prepared = await _prepared(
-        db_session, profile, await _kept(db_session, profile, posting), mode=None
+        db_session, profile, await _kept(db_session, profile, posting), mode=None, posting=posting
     )
-
-    def no_provider():  # noqa: ANN202
-        raise AssertionError("a provider was built for a résumé that was already prepared")
-
-    monkeypatch.setattr(apply_job.llm_router, "tailor_resume", no_provider)
+    provider = Scripted(LOADER)
+    _routed(monkeypatch, provider)
 
     payload = await apply_job._tailor(db_session, application, profile, posting)
 
+    assert provider.calls == []
     assert application.tailored_resume_id == prepared.id
     assert payload == {"reused": True, "answered_by": "ollama:night-model"}
 
@@ -497,6 +507,85 @@ async def test_the_review_names_the_projects_order_only_when_that_file_is_sent(
     (row,) = rows
     assert application.tailored_resume_id == row.id
     assert row.parsed_json["sections"]["projects"] == [*TWO_PROJECTS[3:], *TWO_PROJECTS[:3]]
+
+
+ASKS_FOR_TABLEAU = "Requirements:\nExperience with Python, pandas and Tableau is required.\n"
+THREE_PROJECTS = [
+    *TWO_PROJECTS[:4],
+    "Python, Tableau",
+    TWO_PROJECTS[5],
+    "Order Site [GitHub]",
+    "Python, pandas",
+    "Built an order page with a card reader.",
+]
+
+
+@pytest.mark.parametrize(
+    "answer, titles, note",
+    [
+        ("[2, 1, 3]", ["Fire Forecasts", "Ledger Checker", "Order Site"], None),
+        ("[1, 3, 2]", [], "yours shows 3"),
+    ],
+    ids=["reordered", "kept"],
+)
+async def test_a_reused_resume_tells_its_project_order_as_the_fresh_one_did(
+    db_session, monkeypatch, targeted, no_projects, answer: str, titles: list[str], note: str | None
+) -> None:
+    """The second run finds the first's document and asks no model."""
+    monkeypatch.setattr(get_settings(), "tailor_project_order", True)
+    parsed = RESUME.model_copy(update={"sections": {**RESUME.sections, "projects": THREE_PROJECTS}})
+    profile, _ = await _owner(db_session, parsed)
+    posting = await _posting(db_session, ASKS_FOR_TABLEAU)
+    application = await _application(db_session, profile, posting)
+    provider = Scripted(answer)
+    _routed(monkeypatch, provider)
+
+    fresh = await apply_job._tailor(db_session, application, profile, posting)
+    asked = len(provider.calls)
+    reused = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert fresh is not None and reused is not None
+    assert reused["reused"] is True and len(provider.calls) == asked
+    for payload in (fresh, reused):
+        assert [title.split(" [")[0] for title in payload["project_order"]] == titles
+        assert (note or "") in (payload["project_order_note"] or "")
+        assert (payload["project_order_note"] is None) is (note is None)
+
+
+async def test_a_resume_the_batch_prepared_tells_its_project_order(
+    db_session, monkeypatch, no_projects
+) -> None:
+    profile, _ = await _owner(db_session)
+    posting = await _posting(db_session)
+    application = await _application(db_session, profile, posting)
+    match = await _kept(db_session, profile, posting)
+    prepared = await _prepared(db_session, profile, match, mode=None, posting=posting)
+    _routed(monkeypatch, Scripted(LOADER))
+    told = {"project_order": ["B", "A"], "project_order_note": None}
+    prepared.parsed_json = {**prepared.parsed_json, cache.ORDER_STAMP: told}
+    await db_session.flush()
+
+    payload = await apply_job._tailor(db_session, application, profile, posting)
+
+    assert payload is not None and payload["reused"] is True
+    assert payload["project_order"] == ["B", "A"]
+
+
+async def test_the_batch_writes_down_the_project_order_it_chose(
+    db_session, monkeypatch, targeted
+) -> None:
+    """Apply reads it off the row, since the run that knew it is over."""
+    monkeypatch.setattr(get_settings(), "tailor_project_order", True)
+    parsed = RESUME.model_copy(update={"sections": {**RESUME.sections, "projects": THREE_PROJECTS}})
+    profile, _ = await _owner(db_session, parsed)
+    posting = await _posting(db_session, ASKS_FOR_TABLEAU)
+    match = await _kept(db_session, profile, posting)
+
+    await batch.run(db_session, Scripted("[1, 3, 2]"), profile_id=str(profile.id))
+
+    row = await db_session.get(Resume, match.tailored_resume_id)
+    assert row is not None
+    assert "yours shows 3" in cache.order_told(row)["project_order_note"]
 
 
 async def test_a_document_no_model_wrote_is_signed_by_none(

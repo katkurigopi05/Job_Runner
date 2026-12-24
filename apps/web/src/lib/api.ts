@@ -170,6 +170,8 @@ export interface ResumeDiff {
   gained?: string[];
   /** Project titles in the order this résumé shows them. Empty when it is the source's own. */
   project_order?: string[];
+  /** Why the projects are in the source's own order although another was asked for. */
+  project_order_note?: string | null;
   /** Refusal reasons encountered during targeted revision. */
   refusals?: string[];
   /** PDF extraction check results. */

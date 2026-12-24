@@ -26,7 +26,8 @@ the output —
   different key;
 - **the prompts**, by digest: the first request's and the second try's, in the
   versions the guard switch selects — editing one invalidates every entry
-  written under it without anyone remembering to;
+  written under it without anyone remembering to. The summary's and the
+  project order's are there only while their setting is on;
 - **the projects attached**, by ordered id — `project_selection.py` chooses
   these per posting, and a GitHub sync that adds a repository changes the
   document;
@@ -42,6 +43,8 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,7 +53,9 @@ from packages.core.config import get_settings
 from packages.core.enums import ResumeLayout, TailorMode
 from packages.core.models import Project, Resume
 from packages.llm.prompts import (
+    TAILOR_PROJECT_ORDER_SYSTEM,
     TAILOR_REPAIR_SYSTEM,
+    TAILOR_SUMMARY_SYSTEM,
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
     TAILOR_UNGUARDED_REPAIR_SYSTEM,
@@ -84,7 +89,8 @@ _LAYOUT_MARKERS = {
     ResumeLayout.ATS: ATS_LAYOUT_MARKER,
 }
 #: In the key of a tailoring whose summary was rewritten for the posting
-#: (`TAILOR_SUMMARY`). Absent while it is off, which keeps every older key.
+#: (`TAILOR_SUMMARY`), with its prompt's digest. Absent while it is off, which
+#: keeps every older key.
 SUMMARY_MARKER = "summary-tailored"
 #: The same for a résumé whose projects were ordered (`TAILOR_PROJECT_ORDER`).
 PROJECT_ORDER_MARKER = "projects-ordered"
@@ -99,6 +105,7 @@ def tailoring_key(
     model: str | None,
     mode: str = "rewrite",
     evidence: str = "",
+    rewrites_only: bool = False,
 ) -> str | None:
     """The cache key for one tailoring, or None when it must not be cached.
 
@@ -117,6 +124,10 @@ def tailoring_key(
     `evidence` is `evidence.evidence_digest` of the repositories linked to the
     résumé's projects: a link changes what a rewrite may say. Empty leaves the
     key exactly as it was before links existed.
+
+    `rewrites_only` is for a caller that never asks for a summary or a project
+    order, whatever the settings say: its document is the one those settings
+    would give while off, and is keyed as that.
     """
     content_hash = (content_hash or "").strip()
     if not content_hash:
@@ -155,8 +166,16 @@ def tailoring_key(
             *([evidence] if evidence else []),
             *([] if guard_switch.is_on() else [GUARD_OFF_MARKER]),
             *([layout_marker] if layout_marker else []),
-            *([SUMMARY_MARKER] if settings.tailor_summary else []),
-            *([PROJECT_ORDER_MARKER] if settings.tailor_project_order else []),
+            *(
+                [SUMMARY_MARKER, TAILOR_SUMMARY_SYSTEM.digest]
+                if settings.tailor_summary and not rewrites_only
+                else []
+            ),
+            *(
+                [PROJECT_ORDER_MARKER, TAILOR_PROJECT_ORDER_SYSTEM.digest]
+                if settings.tailor_project_order and not rewrites_only
+                else []
+            ),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -165,6 +184,21 @@ def tailoring_key(
 #: The key a published résumé's stored JSON carries its tailoring mode under.
 MODE_STAMP = "tailor_mode"
 UNVERIFIED_STAMP = "tailor_unverified"
+#: What the project order did (`project_order.py`). Beside the mode, so that a
+#: run which reuses the document can tell what the run that wrote it did.
+ORDER_STAMP = "tailor_project_order"
+
+
+def order_stamp(titles: Sequence[str], note: str | None) -> dict[str, Any]:
+    """The entry to store for a résumé's project order. Nothing when none was made or refused."""
+    if not titles and note is None:
+        return {}
+    return {ORDER_STAMP: {"project_order": list(titles), "project_order_note": note}}
+
+
+def order_told(resume: Resume) -> dict[str, Any]:
+    """The review payload's project-order fields, off a stored résumé. Empty when it has none."""
+    return dict((resume.parsed_json or {}).get(ORDER_STAMP) or {})
 
 
 def mode_of(resume: Resume) -> TailorMode:
