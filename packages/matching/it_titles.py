@@ -116,7 +116,7 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"security (engineer|analyst|"
             r"architect\w*|operations|consultant|specialist|researcher|administrator)|"
             r"penetration test\w*|pen ?test\w*|red team|blue team|soc analyst|"
-            r"identity and access|\biam\b|vulnerability|incident response|it risk|"
+            r"identity (and|&) access|\bisso\b|\biam\b|vulnerability|incident response|it risk|"
             r"threat (intelligence|hunt\w*|detection)|devsecops|grc|insider threat|"
             r"(detection|privacy) engineer\w*|trust (and|&) safety engineer\w*|"
             r"technology (risk|compliance))\b",
@@ -167,10 +167,11 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"platform)|\baws\b|azure|\bgcp\b|google cloud|kubernetes|terraform|"
             r"network (engineer|administrator|admin|analyst|architect|technician|"
             r"specialist|operations|support)|systems? (engineer|administrator|admin|"
-            r"architect|programmer|integrator)|sysadmin|linux|unix|windows (engineer|"
+            r"architect|programmer|integrator)|systems? administration|"
+            r"sysadmin|linux|unix|windows (engineer|"
             r"administrator)|storage (engineer|administrator)|data cent(er|re) "
             r"(technician|operator|engineer|operations)|vmware|citrix|"
-            r"active directory|middleware|mainframe|release engineer|build engineer|"
+            r"active directory|middleware|mainframe|cobol|release engineer|build engineer|"
             r"observability|(platform|technology|enterprise|cloud|infrastructure) "
             r"architect\w*|engineer\w*[,\s–-]+(cloud|devops|platform|infrastructure))\b",
             re.I,

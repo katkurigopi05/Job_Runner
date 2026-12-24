@@ -108,6 +108,10 @@ MISSED_IT_TITLES = (
     "Business Technology Analyst",
     "Applications Development Technology Analyst",
     "Analyst, Application Development and Maintenance",
+    # Found on 2026-12-24 by checking a list of IT jobs against the open postings.
+    "Director, Identity & Access Management",
+    "COBOL/Legacy Analysts - Senior",
+    "Lead Systems Administration",
 )
 
 #: Software at one company and something else at another. The owner's call,
@@ -332,6 +336,7 @@ def test_a_technical_program_manager_in_an_it_field_is_it(title):
         ("Senior Information Systems Security Officer", "security"),
         ("Business Information Security Officer", "security"),
         ("Chief Information Security Officer", "it_leadership"),
+        ("Geospatial ISSO", "security"),
     ],
 )
 def test_an_information_security_officer_is_not_a_guard(title, group):
