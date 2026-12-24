@@ -17,7 +17,11 @@ This only says a title is in the IT sector, so it may be broad.
 
 Some groups are IT-adjacent rather than IT (hardware design, product and
 program management, UX design, tech consulting and pre-sales). They have
-labels so a caller can see and count them, and are not IT unless named.
+labels so a caller can see and count them, and are not IT unless named, with
+two exceptions the owner made on 2026-12-24: a solutions engineer whose title
+names no sales and no field outside IT, and a technical program or project
+manager whose title names an IT field. Both keep their group, which chooses
+their base résumé (`nearest_role.GROUP_ROLES`).
 
 **Anything related to software is read** (owner, 2026-12-03). Read against the
 47,730 open postings that day, the lists above missed titles employers post
@@ -41,7 +45,8 @@ from collections.abc import Collection, Iterable
 #: A store's "front end" is its checkout lanes and a can plant's is the start of the
 #: line: 149 open postings on 2026-12-03 were read as software for those two words.
 _NOT_IT = re.compile(
-    r"\b(security (officer|guard|agent)|loss prevention|data entry|provider network|"
+    r"\b((?<!information )(?<!system )(?<!systems )(?<!cyber )(?<!it )security officer|"
+    r"security (guard|agent)|loss prevention|data entry|provider network|"
     r"network (development|management) (manager|director|consultant)|"
     r"front[- ]?end (coach|associate|cashier|clerk|supervisor|service|entry|mechanic|operator|"
     r"overhaul|coordinator|manager|team lead\w*|customer|retail)|"
@@ -105,8 +110,10 @@ IT: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "security",
         re.compile(
-            r"\b(cyber\w*|information security|infosec|(application|cloud|network|product|"
-            r"data|it|endpoint|offensive|threat|identity) security|security (engineer|analyst|"
+            r"\b(cyber\w*|information (systems? )?security|infosec|"
+            r"(application|cloud|network|product|data|it|endpoint|offensive|threat|"
+            r"identity) security|"
+            r"security (engineer|analyst|"
             r"architect\w*|operations|consultant|specialist|researcher|administrator)|"
             r"penetration test\w*|pen ?test\w*|red team|blue team|soc analyst|"
             r"identity and access|\biam\b|vulnerability|incident response|it risk|"
@@ -235,6 +242,26 @@ _NOT_IT_FIELD = re.compile(
     re.I,
 )
 
+_SOLUTIONS_ENGINEER = re.compile(r"\bsolutions? engineer\b", re.I)
+_PRE_SALES = re.compile(r"\bpre-?sales\b", re.I)
+_TECHNICAL_PROGRAM = re.compile(r"\btechnical (program|project) manage(r|ment)\b", re.I)
+#: The fields the owner named for a technical program manager: software, data,
+#: cloud, security and AI, with the words titles write them in.
+_IT_FIELD = re.compile(
+    r"\b(software|sw|data|cloud|\w*security|cyber|privacy|ai|ml|llms?|"
+    r"machine learning|inference|platforms?|infrastructure|devops|saas|identity|"
+    r"applications?|apis?|databases?|kubernetes|web|mobile|sap|erp|crm|bi|salesforce|"
+    r"networking|network engineering)\b",
+    re.I,
+)
+#: What a program manager builds that `HARDWARE` and `_NOT_IT_FIELD` do not
+#: name. A data center is a building.
+_HARDWARE_PROGRAM = re.compile(
+    r"\b(battery|wireless|thermal|electronic|mining|data ?cent(er|re)s?|aidc)\b", re.I
+)
+#: Safety of a model, not of a plant.
+_MODEL_SAFETY = re.compile(r"\b(ai|ml|llm|model|trust (and|&)) safety\b", re.I)
+
 IT_GROUPS: tuple[str, ...] = (*(name for name, _ in IT), ENGINEERING)
 ADJACENT_GROUPS: tuple[str, ...] = (*(name for name, _ in ADJACENT), HARDWARE[0])
 
@@ -270,8 +297,22 @@ def check_adjacent(include: Iterable[str]) -> frozenset[str]:
     return groups
 
 
+def _owner_reads_as_it(title: str) -> bool:
+    """An IT-adjacent title the owner counts as IT (2026-12-24)."""
+    named = _MODEL_SAFETY.sub(" ai ", title)
+    if HARDWARE[1].search(named) or _NOT_IT_FIELD.search(named) or _PRE_SALES.search(named):
+        return False
+    if _SOLUTIONS_ENGINEER.search(named):
+        return True
+    if not _TECHNICAL_PROGRAM.search(named) or _HARDWARE_PROGRAM.search(named):
+        return False
+    return bool(_IT_FIELD.search(named) or _IT_WORD.search(named))
+
+
 def is_it_role(title: str | None, *, include: Collection[str] = ()) -> bool:
     """Whether a title is an IT role; `include` adds IT-adjacent groups by name."""
     groups = check_adjacent(include)
     group = it_group(title)
-    return group is not None and (group in IT_GROUPS or group in groups)
+    if title is None or group is None:
+        return False
+    return group in IT_GROUPS or group in groups or _owner_reads_as_it(title)

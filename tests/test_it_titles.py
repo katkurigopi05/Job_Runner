@@ -251,6 +251,19 @@ def test_a_title_outside_it_is_not_an_it_role(title):
         ("Senior Director, Technical Program Management", "product_program"),
         ("Lead UX Designer", "ux_design"),
         ("Solutions Consultant 2", "tech_sales_consulting"),
+        ("Pre-Sales Solutions Engineer", "tech_sales_consulting"),
+        ("Presales Solutions Engineer - Data Management", "tech_sales_consulting"),
+        ("Solution Engineer, Commercial Sales", "tech_sales_consulting"),
+        ("Solutions Engineer (Optical)", "tech_sales_consulting"),
+        ("Sales Engineer, Zero Trust", "tech_sales_consulting"),
+        ("Technical Program Manager, Hardware Engineering", "product_program"),
+        ("Technical Program Manager, AI for Chip Design", "product_program"),
+        ("Technical Program Manager, Data Center Construction", "product_program"),
+        ("Staff Technical Program Manager, Battery & HV Systems", "product_program"),
+        # The owner's yes named the fields. A title that names none is not in.
+        ("Technical Program Manager", "product_program"),
+        ("Director, Technical Program Management - Global Payment Network", "product_program"),
+        ("Product Manager, AI Infrastructure", "product_program"),
         ("Technical Account Manager", "tech_sales_consulting"),
         ("ASIC DFT Engineer", "hardware"),
         ("IC Verification Engineer", "hardware"),
@@ -277,3 +290,58 @@ def test_an_unknown_adjacent_group_is_refused():
 def test_it_is_a_word_only_in_capitals():
     assert it_group("Make It Happen Associate") is None
     assert it_group("IT Business Lead Analyst, Vice President") in IT_GROUPS
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Solutions Engineer",
+        "Senior Solutions Engineer, Consumer",
+        "AI Solutions Engineer (5899)",
+    ],
+)
+def test_a_solutions_engineer_is_it_and_keeps_its_group(title):
+    """Owner, 2026-12-24. The group still chooses the base résumé (`nearest_role`)."""
+    assert is_it_role(title)
+    assert it_group(title) == "tech_sales_consulting"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Technical Program Manager, Data Platform",
+        "Staff Technical Program Manager - Security",
+        "Senior Technical Program Manager - LLM Safety",
+        "Staff Technical Program Manager, IT & Employee Experience",
+        "Senior Director, Technical Program Management, Cloud",
+        "Senior Technical Project Manager, Software",
+        "Technical Program Manager, Network Engineering",
+        "SAP Technical Project Manager",
+    ],
+)
+def test_a_technical_program_manager_in_an_it_field_is_it(title):
+    """Owner, 2026-12-24: in software, data, cloud, security or AI."""
+    assert is_it_role(title)
+    assert it_group(title) == "product_program"
+
+
+@pytest.mark.parametrize(
+    ("title", "group"),
+    [
+        ("Information System Security Officer (ISSO)", "security"),
+        ("Senior Information Systems Security Officer", "security"),
+        ("Business Information Security Officer", "security"),
+        ("Chief Information Security Officer", "it_leadership"),
+    ],
+)
+def test_an_information_security_officer_is_not_a_guard(title, group):
+    assert it_group(title) == group
+    assert is_it_role(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Retail Security Officer", "Building Security Officer", "Contractor Special Security Officer"],
+)
+def test_a_guard_is_still_not_it(title):
+    assert not is_it_role(title)
