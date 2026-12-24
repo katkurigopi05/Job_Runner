@@ -117,6 +117,9 @@ class DiffSummary(BaseModel):
     provider_failures: int = 0
     #: Changed lines kept with claims the guard would have refused.
     unverified: int = 0
+    #: Project titles in the order this résumé shows them. Empty when that is
+    #: the source's own order.
+    project_order: list[str] = Field(default_factory=list)
     unified: str = ""
 
     @property
@@ -125,7 +128,7 @@ class DiffSummary(BaseModel):
 
     @property
     def is_empty(self) -> bool:
-        return not self.changes
+        return not self.changes and not self.project_order
 
 
 def unified(original: list[str], tailored: list[str], *, context: int = 1) -> str:
@@ -235,8 +238,18 @@ def summarize(
         rejected=result.rejected,
         provider_failures=result.provider_failures,
         unverified=sum(1 for change in changes if change.unverified),
+        project_order=_project_order(result, tailored),
         unified=unified([b.original for b in result.bullets], [b.tailored for b in result.bullets]),
     )
+
+
+def _project_order(result: TailorResult, tailored: ParsedResume | None) -> list[str]:
+    """The titles as the tailored résumé shows them, when the posting changed their order."""
+    if tailored is None or not result.project_order:
+        return []
+    from packages.tailor.project_order import PROJECTS_SECTION, blocks
+
+    return blocks(tailored.section(PROJECTS_SECTION)).titles
 
 
 DIFF_CSS = """
@@ -251,4 +264,7 @@ def render_html(summary: DiffSummary) -> str:
     if summary.is_empty:
         return ""
     items = "\n".join(f"<li>{c.inline_html}</li>" for c in summary.changes)
+    if summary.project_order:
+        titles = ", ".join(html.escape(title) for title in summary.project_order)
+        items += f"<li>Projects reordered: {titles}</li>"
     return f'<section class="diff"><h2>Proposed changes</h2><ul>{items}</ul></section>'

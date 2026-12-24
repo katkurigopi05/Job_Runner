@@ -120,6 +120,9 @@ class TailorResult(BaseModel):
     #: The summary, rewritten for the posting (`summary.py`). None when it was
     #: not asked for; its counts are in the three above.
     summary: BulletRewrite | None = None
+    #: The résumé's projects in the order this posting should see them
+    #: (`project_order.py`), as positions in the source. Empty when unchanged.
+    project_order: list[int] = Field(default_factory=list)
 
     @property
     def tailored_lines(self) -> list[str]:

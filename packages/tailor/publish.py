@@ -98,9 +98,7 @@ def apply_rewrites(
 
     sections = tailorable_sections(parsed)
     if not sections:
-        return _with_summary(
-            _with_ordered_skills(parsed.model_copy(deep=True), posting_text), result
-        )
+        return _finished(parsed.model_copy(deep=True), result, posting_text)
 
     # Walk every populated tailorable section in the same deterministic order
     # as `tailorable_bullets`. Each rewrite matches its original position so
@@ -127,10 +125,17 @@ def apply_rewrites(
         wrote = True
 
     if not wrote:
-        return _with_summary(
-            _with_ordered_skills(parsed.model_copy(deep=True), posting_text), result
-        )
-    return _with_summary(_with_ordered_skills(tailored, posting_text), result)
+        return _finished(parsed.model_copy(deep=True), result, posting_text)
+    return _finished(tailored, result, posting_text)
+
+
+def _finished(resume: ParsedResume, result: TailorResult, posting_text: str) -> ParsedResume:
+    """The skills, the summary and the projects' order, on an already-copied résumé."""
+    from packages.tailor.project_order import reordered
+
+    resume = _with_summary(_with_ordered_skills(resume, posting_text), result)
+    # Last: every bullet above was written back by its place in the source.
+    return reordered(resume, result.project_order) if result.project_order else resume
 
 
 def _with_summary(resume: ParsedResume, result: TailorResult) -> ParsedResume:

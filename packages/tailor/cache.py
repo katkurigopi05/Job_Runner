@@ -79,6 +79,8 @@ _LAYOUT_MARKERS = {
 #: In the key of a tailoring whose summary was rewritten for the posting
 #: (`TAILOR_SUMMARY`). Absent while it is off, which keeps every older key.
 SUMMARY_MARKER = "summary-tailored"
+#: The same for a résumé whose projects were ordered (`TAILOR_PROJECT_ORDER`).
+PROJECT_ORDER_MARKER = "projects-ordered"
 
 
 def tailoring_key(
@@ -146,6 +148,7 @@ def tailoring_key(
             *([] if guard_switch.is_on() else [GUARD_OFF_MARKER]),
             *([layout_marker] if layout_marker else []),
             *([SUMMARY_MARKER] if settings.tailor_summary else []),
+            *([PROJECT_ORDER_MARKER] if settings.tailor_project_order else []),
         ]
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
