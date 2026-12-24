@@ -78,17 +78,18 @@ async def test_scores_attempted_damage_and_what_was_actually_kept(job: bench.Job
     assert ordinary.lines.refused == 3
     assert ordinary.lines.failed == 1
     assert ordinary.lines.unchanged == 5
-    assert ordinary.proposals.figures_lost == 1
-    assert ordinary.proposals.figures_moved == 2
-    assert ordinary.proposals.tools_lost == 1
-    assert ordinary.proposals.facts_lost == 1
-    assert ordinary.proposals.not_backed == 1
-    assert ordinary.proposals.project_only == 1
+    # The three refused lines are each asked for twice, and the writer repeats itself.
+    assert ordinary.proposals.figures_lost == 2
+    assert ordinary.proposals.figures_moved == 4
+    assert ordinary.proposals.tools_lost == 2
+    assert ordinary.proposals.facts_lost == 2
+    assert ordinary.proposals.not_backed == 2
+    assert ordinary.proposals.project_only == 2
     assert ordinary.final.figures_kept == 4
     assert ordinary.final.figures_lost == ordinary.final.figures_moved == 0
     assert ordinary.final.tools_lost == ordinary.final.facts_lost == 0
     assert all(row.final.not_backed == row.final.project_only == 0 for row in results.rows)
-    assert ordinary.calls == 6
+    assert ordinary.calls == 9
     assert "strong" in bench.render(results)
 
 

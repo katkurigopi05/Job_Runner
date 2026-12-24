@@ -24,8 +24,9 @@ the output —
 - **the posting**, by `content_hash`, which `posting_hash` computes over
   external id, title, location and description, so an edited description is a
   different key;
-- **the prompt**, by `TAILOR_SYSTEM.digest` — editing the prompt invalidates
-  every entry without anyone remembering to;
+- **the prompts**, by digest: the first request's and the second try's, in the
+  versions the guard switch selects — editing one invalidates every entry
+  written under it without anyone remembering to;
 - **the projects attached**, by ordered id — `project_selection.py` chooses
   these per posting, and a GitHub sync that adds a repository changes the
   document;
@@ -48,7 +49,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.config import get_settings
 from packages.core.enums import ResumeLayout, TailorMode
 from packages.core.models import Project, Resume
-from packages.llm.prompts import TAILOR_SYSTEM, TAILOR_TARGETED_SYSTEM
+from packages.llm.prompts import (
+    TAILOR_REPAIR_SYSTEM,
+    TAILOR_SYSTEM,
+    TAILOR_TARGETED_SYSTEM,
+    TAILOR_UNGUARDED_REPAIR_SYSTEM,
+    TAILOR_UNGUARDED_SYSTEM,
+)
 from packages.tailor import ats, guard_switch, practices
 
 #: Separator that cannot occur in an id, a hash, or a model name, so two
@@ -122,8 +129,7 @@ def tailoring_key(
     # reverse, so the two modes are written under different prompts and the
     # targeted key carries the mode and the practices table: a row there
     # decides what may be written, and a document written without it has to
-    # miss. The ordinary key is built exactly as it was before there was a
-    # second mode, so every row cached before then is still a hit.
+    # miss.
     if TailorMode(mode) is TailorMode.TARGETED:
         policy = [
             TAILOR_TARGETED_SYSTEM.digest,
@@ -133,8 +139,10 @@ def tailoring_key(
             # list is a different plan for the same posting and résumé.
             ats.TERMS_REVISION,
         ]
+    elif guard_switch.is_on():
+        policy = [TAILOR_SYSTEM.digest, TAILOR_REPAIR_SYSTEM.digest]
     else:
-        policy = [TAILOR_SYSTEM.digest]
+        policy = [TAILOR_UNGUARDED_SYSTEM.digest, TAILOR_UNGUARDED_REPAIR_SYSTEM.digest]
     material = _SEP.join(
         [
             str(source_resume_id),
