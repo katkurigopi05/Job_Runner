@@ -122,17 +122,17 @@ def test_a_link_naming_an_employer_does_nothing(parsed) -> None:
     assert not accepted
 
 
-def test_linking_never_withdraws_a_skills_word_from_other_entries(parsed) -> None:
-    # Docker is in Skills and claimed by no entry, so §2.1 lets any entry use
-    # it. The repository declaring it must not change that for StreamBreaker.
-    candidate = "Built the Streamlit interface for a music marketing tool with Docker."
-    before = _vet(SourceCorpus.from_resume(parsed), STREAMBREAKER, candidate)
-    after = _vet(
-        SourceCorpus.from_resume(parsed, linked={"Attorney.AI": "Docker"}),
-        STREAMBREAKER,
-        candidate,
-    )
-    assert before[0] and after[0]
+def test_linking_one_project_changes_nothing_for_another(parsed) -> None:
+    # Docker is in Skills and StreamBreaker never names it, so it may not go on
+    # that line (owner, 2026-12-24). Another project's repository declaring it
+    # must not change that, nor what the line could already say.
+    linked = SourceCorpus.from_resume(parsed, linked={"Attorney.AI": "Docker"})
+    for candidate, allowed in (
+        ("Built the Streamlit interface for a music marketing tool with Docker.", False),
+        ("Built the Streamlit interface for a music marketing tool.", True),
+    ):
+        for corpus in (SourceCorpus.from_resume(parsed), linked):
+            assert _vet(corpus, STREAMBREAKER, candidate)[0] is allowed
 
 
 def test_no_links_builds_the_corpus_it_always_did(parsed) -> None:

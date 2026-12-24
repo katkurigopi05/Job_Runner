@@ -21,6 +21,7 @@ from packages.matching.skill_vocab import find_skills
 from packages.tailor.actions import is_action, same_action
 from packages.tailor.guard import CorpusItem, SourceCorpus, stem
 from packages.tailor.links import broken
+from packages.tailor.names import written_as_names
 from packages.tailor.scope import content_words, enlarges, same_word
 
 #: How much of the line's own subject the other line has to name.
@@ -29,7 +30,6 @@ _MIN_SHARED_SHARE = 0.5
 #: A root is not cut below this many letters.
 _MIN_ROOT = 3
 
-_NAME = re.compile(r"[A-Za-z][A-Za-z0-9+#]*(?:[.-][A-Za-z0-9]+)*")
 _SPELLED = re.compile(r"[A-Za-z]+")
 
 
@@ -54,13 +54,12 @@ def backed_names(original: str, candidate: str, entry_lines: Iterable[str]) -> f
 
 def _written_as_names(text: str) -> frozenset[str]:
     """Lower-case words `text` writes as a name: a capital past its first word, or a known skill."""
-    words = list(_NAME.finditer(text))
-    capital = {w.group(0).lower() for w in words[1:] if any(c.isupper() for c in w.group(0))}
+    capital = {word.lower() for word in written_as_names(text)}
     known = {
         word.lower()
         for skill in find_skills(text)
         if (found := skill.pattern.search(text))
-        for word in _NAME.findall(found.group(0))
+        for word in content_words(found.group(0))
     }
     return frozenset(capital | known)
 

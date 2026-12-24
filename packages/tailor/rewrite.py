@@ -42,6 +42,7 @@ from packages.tailor.keywords import (
     scoped_terms,
     split_terms,
 )
+from packages.tailor.listed import unknown_products
 from packages.tailor.recombination import find as find_recombinations
 from packages.tailor.same_work import claims_more
 from packages.tailor.technologies import dropped as dropped_technologies
@@ -407,7 +408,8 @@ def _unbacked_skills(
     etl = _ETL.search(candidate)
     changes = _NOT_CHANGED.sub(" ", entry)
     copied = [etl.group(0)] if etl and not _TRANSFORMS.search(changes) else []
-    return tuple(dict.fromkeys((*unbacked, *copied)))
+    listed = unknown_products(original, candidate, corpus, scope)
+    return tuple(dict.fromkeys((*unbacked, *listed, *copied)))
 
 
 def vet(

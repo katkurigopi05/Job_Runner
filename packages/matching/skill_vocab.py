@@ -158,6 +158,13 @@ SKILLS: tuple[Skill, ...] = (
     _skill("figma", "Figma"),
 )
 
+#: The entries that name a field or a way of working and not a product. Listed
+#: only in Skills, these may still go on any line (owner, 2026-12-24;
+#: `packages/tailor/listed.py`).
+GENERAL = frozenset(
+    {"cicd", "computer_vision", "deep_learning", "llm", "machine_learning", "nlp", "rest"}
+)
+
 BY_KEY: dict[str, Skill] = {skill.key: skill for skill in SKILLS}
 
 
@@ -226,4 +233,12 @@ def normalize_skill(term: str) -> str | None:
     return None
 
 
-__all__ = ["BY_KEY", "CODE_SKILLS", "SKILLS", "Skill", "find_skills", "normalize_skill"]
+__all__ = [
+    "BY_KEY",
+    "CODE_SKILLS",
+    "GENERAL",
+    "SKILLS",
+    "Skill",
+    "find_skills",
+    "normalize_skill",
+]
