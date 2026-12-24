@@ -40,6 +40,12 @@ MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
 HF_REVISION = "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c"
 LLAMA_RELEASE = "b13024"
 LLAMA_DIR = f"llama-{LLAMA_RELEASE}"
+LLAMA_BUILD = f"{LLAMA_DIR}-bin-ubuntu-cuda-12.8-x64"
+#: The CUDA libraries that build links to, from the same release. Kaggle's image
+#: moved to CUDA 13 and dropped them; without them the server says nothing and
+#: runs on the processor (2026-12-23).
+CUDA_DIR = f"cudart-{LLAMA_BUILD}"
+CUDA_LIBRARIES = ("libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12")
 ROOT = Path("/kaggle/tmp/jobrunner-qwen4")
 INPUT_ROOT = Path("/kaggle/input")
 #: Bound the walk under /kaggle/input so a huge attached dataset cannot stall setup.
@@ -79,6 +85,10 @@ MEMORY_NOT_RELEASED = (
 STILL_LOADED_27B = "Qwen 27B is still loaded in this kernel, so Qwen4 was not started."
 SERVER_EXITED = "llama-server stopped while loading Qwen4. Check the GPUs and retry."
 SERVER_SLOW = "Qwen4 did not finish loading within 15 minutes."
+NOT_ON_GPUS = (
+    "Qwen4 loaded on the processor instead of the GPUs, so it was stopped. "
+    "Restart the Kaggle kernel and retry."
+)
 WRONG_ANSWER = "Qwen4 answered the check questions wrongly, so it was not made available."
 KNOWN_FAILURES = (
     NEEDS_TWO_GPUS,
@@ -92,6 +102,7 @@ KNOWN_FAILURES = (
     STILL_LOADED_27B,
     SERVER_EXITED,
     SERVER_SLOW,
+    NOT_ON_GPUS,
     WRONG_ANSWER,
 )
 
@@ -117,14 +128,20 @@ ENGRAM_FILE = Artifact(
     11_520_258_240,
     "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
 )
+_LLAMA = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE}/"
 LLAMA_ARCHIVE = Artifact(
-    f"{LLAMA_DIR}-bin-ubuntu-cuda-12.8-x64.tar.gz",
-    f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE}/"
-    f"{LLAMA_DIR}-bin-ubuntu-cuda-12.8-x64.tar.gz",
+    f"{LLAMA_BUILD}.tar.gz",
+    f"{_LLAMA}{LLAMA_BUILD}.tar.gz",
     229_950_281,
     "f8af3ef71741a4f5c74abcc53753a9ff5e83ed108f8a0e170bbee3a729e7d236",
 )
-ARTIFACTS = (MODEL_FILE, ENGRAM_FILE, LLAMA_ARCHIVE)
+CUDA_ARCHIVE = Artifact(
+    f"{CUDA_DIR}.tar.gz",
+    f"{_LLAMA}{CUDA_DIR}.tar.gz",
+    594_379_547,
+    "3c9026a42f4ee1b9fd800f715481aa24f8fe4aa0d69540067bb3b7a25e9a75e2",
+)
+ARTIFACTS = (MODEL_FILE, ENGRAM_FILE, LLAMA_ARCHIVE, CUDA_ARCHIVE)
 
 Say = Callable[[str], None]
 
@@ -165,7 +182,10 @@ class Machine:
 
     def launch(self, args: list[str], log: Path) -> subprocess.Popen[bytes]:
         env = dict(os.environ)
-        env["LD_LIBRARY_PATH"] = f"{Path(args[0]).parent}:{env.get('LD_LIBRARY_PATH', '')}"
+        binary = Path(args[0])
+        env["LD_LIBRARY_PATH"] = (
+            f"{binary.parent}:{libraries_path(binary)}:{env.get('LD_LIBRARY_PATH', '')}"
+        )
         with log.open("ab") as stream:
             return subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, env=env)
 
@@ -324,8 +344,21 @@ def binary_path(directory: Path) -> Path:
     return directory / "llama-verified" / LLAMA_DIR / "llama-server"
 
 
+def libraries_path(binary: Path) -> Path:
+    return binary.parent.parent / CUDA_DIR
+
+
 def unpack_llama(directory: Path) -> Path:
     binary = binary_path(directory)
+    libraries = libraries_path(binary)
+    if not all((libraries / name).is_file() for name in CUDA_LIBRARIES):
+        # Moved into place whole: a stopped unpacking must not leave a cut library.
+        unpacking = directory / "unpacking"
+        with tarfile.open(directory / CUDA_ARCHIVE.name) as archive:
+            archive.extractall(unpacking, filter="data")
+        shutil.rmtree(libraries, ignore_errors=True)
+        libraries.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(unpacking / CUDA_DIR, libraries)
     if binary.is_file():
         return binary
     with tarfile.open(directory / LLAMA_ARCHIVE.name) as archive:
@@ -507,6 +540,11 @@ def _wait_healthy(machine: Machine, process: Any) -> float:
     raise RuntimeError(SERVER_SLOW)
 
 
+def _on_gpus(machine: Machine) -> bool:
+    """llama-server answers from the processor, without an error, when CUDA will not load."""
+    return all(used > RELEASED_MIB for used, _ in machine.gpus())
+
+
 def _ask(machine: Machine, question: str, timeout: float) -> tuple[str, float]:
     started = machine.clock()
     reply = machine.post(
@@ -541,9 +579,13 @@ def start(
         raise RuntimeError(NOT_FETCHED)
     args = server_args(unpack_llama(directory), directory / MODEL_FILE.name, context)
     loading = 0.0
-    if [argv for _, argv in running_servers(machine.proc)] != [args] or not _healthy(machine):
+    serving = [argv for _, argv in running_servers(machine.proc)] == [args]
+    if not serving or not _healthy(machine) or not _on_gpus(machine):
         release_qwen4(namespace, machine=machine, say=lambda line: None)
         loading = _wait_healthy(machine, machine.launch(args, directory / "server.log"))
+        if not _on_gpus(machine):
+            stop_servers(machine=machine)
+            raise RuntimeError(NOT_ON_GPUS)
     (first, first_s), (second, second_s) = (
         _ask(machine, CHECKS[0][0], FIRST_ANSWER_TIMEOUT_S),
         _ask(machine, CHECKS[1][0], ANSWER_TIMEOUT_S),

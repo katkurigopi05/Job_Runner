@@ -21,9 +21,15 @@ choice it is `kaggle.DEFAULT_MODEL`, Qwen4 since 2026-12-08 (below). What must h
 - **One model on the GPUs.** Setup stops the other one first, and only once
   its helper's queue is empty (`model_busy`); Qwen4's files are staged and
   checked before 27B is touched, so a failed download leaves 27B answering.
+- **The server brings its own CUDA libraries** (2026-12-23). Kaggle's image moved
+  to CUDA 13 and dropped the version 12 libraries the llama.cpp build links to.
+  The server then ran on the processor without an error, answered the check
+  questions correctly at 3.7 tokens a second, and was called ready. The matching
+  libraries now come from the same llama.cpp release, pinned by SHA-256, and
+  `start` stops a server that leaves either GPU empty (`_on_gpus`).
 - **Pinned identity.** 27B: the saved bundle's checksum. Qwen4: both files'
   SHA-256 at Hugging Face revision 252c8a4e (the second is the n-gram
-  "engram" table), llama.cpp b13024's CUDA 12.8 archive, 131,072 tokens
+  "engram" table), llama.cpp b13024's CUDA 12.8 archive and its CUDA libraries, 131,072 tokens
   (16,384, then 32,768, until 2026-12-08), four slots sharing that one
   cache (`--parallel 4 --kv-unified`; one until 2026-12-13), thinking off,
   checked by the helper against llama-server's `/props`. Four slots are the
@@ -73,7 +79,7 @@ attach it to the notebook as an input (under `/kaggle/input`). Setup searches
 `/kaggle/input` by exact filename and size, verifies each file's pinned SHA-256
 once per session (writing the marker in `/kaggle/tmp/jobrunner-qwen4`),
 symlinks it into `/kaggle/tmp/jobrunner-qwen4`, and skips the scratch-space
-check for those files; `llama.cpp` b13024 is still downloaded as usual, and any
+check for those files; `llama.cpp` b13024 and its CUDA libraries are still downloaded as usual, and any
 input file with a mismatched checksum falls back to downloading.
 
 Qwen4's context, measured on the owner's two T4s on 2026-12-07 with the
