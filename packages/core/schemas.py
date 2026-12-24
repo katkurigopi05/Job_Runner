@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -1091,6 +1091,9 @@ class MatchOut(BaseModel):
     #: Hours between the source publishing and the crawler seeing it. None when
     #: the board reports no date — an unmeasurable lag, not a lag of zero.
     lag_hours: float | None = None
+    #: The day the posting's own text says applications end. None when it does
+    #: not say so plainly. Shown only: it never scores, orders or filters.
+    closes_on: date | None = None
     closed: bool
     #: The posting's board failed its last fetch and has not answered since.
     #: A failed fetch closes nothing, so the posting stays open for as long

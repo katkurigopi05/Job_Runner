@@ -12,6 +12,7 @@ import { QueueApplicationButton } from "@/components/queue-application-button";
 import { RefreshButton } from "@/components/refresh-button";
 import { FilterBar } from "./filter-bar";
 import { matchFeedQuery } from "./filter-query";
+import { closesText } from "./closes";
 import { leadAge } from "./lead-age";
 import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
@@ -215,6 +216,9 @@ export default async function MatchesPage({
                       ) : (
                         " · no posting date"
                       )}
+                      {match.closes_on && !match.closed
+                        ? ` · ${closesText(match.closes_on, new Date())}`
+                        : ""}
                     </p>
                     {match.is_lead ? (
                       <p className="mt-1.5 text-xs text-ink">

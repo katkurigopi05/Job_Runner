@@ -611,6 +611,8 @@ export interface Match {
   published_at: string | null;
   /** Hours from publication to us noticing. Null means unmeasurable, not zero. */
   lag_hours: number | null;
+  /** The day (YYYY-MM-DD) the posting's own text says applications end. */
+  closes_on: string | null;
   closed: boolean;
   /** Known only from the career-ops Map; the API refuses to apply to it. */
   is_lead?: boolean;
