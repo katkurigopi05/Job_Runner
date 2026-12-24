@@ -45,7 +45,7 @@ test("owner browses hidden jobs by reason and can include non-IT jobs", async ({
     const results = page.getByRole("region", { name: "Outside your search area" });
     const posting = results.getByRole("link", { name: engineer.title });
     await expect(posting).toHaveAttribute("href", engineer.url);
-    await expect(posting).toHaveAttribute("target", "_blank");
+    await expect(posting).toHaveAttribute("target", "jobrunner-form");
     await expect(results.getByText("Acme").first()).toBeVisible();
     await expect(results.getByText("Toronto, Canada").first()).toBeVisible();
     await expect(results.getByText("Needs a security clearance", { exact: true })).toBeVisible();

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ApiError, api, type HiddenKind } from "@/lib/api";
+import { POSTING_LINK } from "@/lib/external";
 
 export const dynamic = "force-dynamic";
 
@@ -93,7 +94,7 @@ export default async function HiddenPage({
               <ul className="divide-y">
                 {jobs.slice(0, PAGE_SIZE).map((job, index) => (
                   <li key={`${job.url}-${index}`} className="space-y-1 px-2 py-2">
-                    <a href={job.url} target="_blank" rel="noopener noreferrer" className="underline">
+                    <a href={job.url} {...POSTING_LINK} className="underline">
                       {job.title ?? "View posting"}
                     </a>
                     {job.company && <p className="text-sm text-ink-soft">{job.company}</p>}
