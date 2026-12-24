@@ -108,6 +108,20 @@ async def test_rewrite_mode_returns_one_entry_per_bullet() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_second_try_is_counted_as_the_call_it_is() -> None:
+    """The batch charges `calls` to a day's allowance, so every one has to be in it."""
+    parsed = _resume([CLASSIFIER, LOADER, HANDBOOK])
+    invented = f"{LOADER.rstrip('.')} with Kafka and Terraform."
+    provider = StubProvider(
+        {"classification": CLASSIFIER, "billing": invented, "handbook": HANDBOOK}
+    )
+
+    tailored = await tailor(lambda: provider, parsed, POSTING_MATCH, mode="rewrite")
+
+    assert tailored.calls == len(provider.calls) == 4
+
+
+@pytest.mark.asyncio
 async def test_genuinely_supported_keyword_survives() -> None:
     """A keyword genuinely supported by practices (e.g. automated testing backed by pytest)
     is accepted when rewritten truthfully.
@@ -224,15 +238,15 @@ async def test_successful_repair_is_accepted() -> None:
 
 def test_plan_needed_calls_budgets_worst_case_correctly() -> None:
     """Worst-case call budgeting:
-    - rewrite: len(bullets)
+    - rewrite: 2 calls a bullet (initial + 1 second try)
     - targeted with no targets: 0 calls
     - targeted with 1 target: 2 calls (initial + 1 repair)
     """
     parsed = _resume([CLASSIFIER, LOADER, HANDBOOK], skills=[SKILLS])
 
-    # In rewrite mode: 3 calls
+    # In rewrite mode: 3 bullets, each asked for once more at most
     calls_rewrite = plan_needed_calls(parsed, POSTING_MATCH, mode="rewrite")
-    assert calls_rewrite == 3
+    assert calls_rewrite == 6
 
     # In targeted mode with 1 target ("automated testing"): 2 calls (1 target * 2)
     calls_targeted = plan_needed_calls(parsed, POSTING_MATCH, mode="targeted")

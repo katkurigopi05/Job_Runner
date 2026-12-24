@@ -34,6 +34,7 @@ from packages.tailor.parse import ParsedResume
 from packages.tailor.project_order import ProjectOrder, order_projects
 from packages.tailor.project_order import wanted as order_wanted
 from packages.tailor.publish import apply_rewrites
+from packages.tailor.repair import MAX_REPAIRS
 from packages.tailor.rewrite import BulletRewrite, TailorResult, tailor_bullets
 from packages.tailor.summary import tailor_summary
 from packages.tailor.summary import wanted as summary_wanted
@@ -99,9 +100,10 @@ def plan_needed_calls(
 ) -> int:
     """The most calls tailoring this posting can make, for a quota check.
 
-    Rewriting sends every tailorable bullet once. A targeted run sends only
-    the bullets its plan names, each at most twice (`targeted.MAX_ATTEMPTS`),
-    and working that out asks no model.
+    Rewriting sends every tailorable bullet, and a refused one once more
+    (`repair.MAX_REPAIRS`). A targeted run sends only the bullets its plan
+    names, each at most twice (`targeted.MAX_ATTEMPTS`), and working that out
+    asks no model.
     """
     beside = int(summary_wanted(parsed)) + int(order_wanted(parsed))
     _, bullets = tailorable_bullets(parsed)
@@ -110,7 +112,7 @@ def plan_needed_calls(
     if active_mode(mode) is TailorMode.TARGETED:
         plan = classify(parsed, posting_text, projects=projects, linked=linked)
         return plan.calls_needed + beside
-    return len(bullets) + beside
+    return len(bullets) * (1 + MAX_REPAIRS) + beside
 
 
 async def tailor(
@@ -250,7 +252,8 @@ async def _tailor_bullets(
         corpus or SourceCorpus.from_resume(parsed, linked=linked),
         [section for section, _ in lines],
     )
-    return Tailored(result=result, mode=chosen, calls=len(lines))
+    calls = sum(bullet.attempts for bullet in result.bullets)
+    return Tailored(result=result, mode=chosen, calls=calls)
 
 
 @dataclass(frozen=True)
