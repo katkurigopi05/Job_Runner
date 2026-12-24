@@ -1258,7 +1258,7 @@ Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
 
 | edits | honest kept, guard alone | with Qwen4 | false kept, guard alone | with Qwen4 |
 |---|---|---|---|---|
-| 200 unseen | 60 of 100 | 80 | 10 of 100 | 0 |
+| 200 unseen | 60 of 100 | 79 | 10 of 100 | 0 |
 | 200 fixed | 61 of 100 | 87 | 0 of 100 | 0 |
 | 120 practice | 42 of 60 | 38 | 0 of 60 | 0 |
 
@@ -1268,7 +1268,7 @@ Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
   the one who did the work ("JuniperSill deployed schedulers").
 - **The first wording was too strict.** It refused "in Blender" when another
   line said this same work was done in Blender, which §2.1 allows: 67 honest
-  kept, not 80.
+  kept, not 79.
 - **It is asked only when nothing but wording is left** (`_is_wording`). The
   checks run again as if the guard were off, and a figure, a new name, a known
   tool, a rank ("led") or a word another line of the entry says ends it there.
@@ -1277,5 +1277,7 @@ Owner's decision the same day (§2.1). Through the code the app runs, on Qwen4:
   initials decide what may be asked and never the answer.
 - **An opinion that never came leaves the line to the guard**, and the résumé
   without a key, so it is made again and not reused.
+- **It still lets "dashboard" become "platform" or "system".** Two of the 30
+  lines ten real jobs changed did that; none added a tool or a figure.
 - **Only a full rewrite and a project's description are read.** Targeted mode,
   the summary, cover letters and the line editor were not measured with it.

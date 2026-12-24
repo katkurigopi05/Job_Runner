@@ -3,7 +3,7 @@
 The guard matches words, so with it on it refuses "Proofread the poster" for
 "Checked the poster for typing errors", and passes two true facts put together
 untruly. On 200 edits nobody had tuned against, the guard kept 60 of 100
-honest ones and 10 of 100 false ones; with this beside it, 80 and none
+honest ones and 10 of 100 false ones; with this beside it, 79 and none
 (2026-12-24, owner's decision the same day).
 
 - A line the guard keeps is kept only if this says the same facts.
