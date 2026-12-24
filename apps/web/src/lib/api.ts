@@ -1135,6 +1135,29 @@ export interface CompanyList {
   next_offset: number | null;
 }
 
+export type HiddenKind =
+  | "place"
+  | "sponsorship"
+  | "citizenship"
+  | "clearance"
+  | "level"
+  | "experience"
+  | "other";
+
+export interface HiddenCount {
+  kind: HiddenKind;
+  total: number;
+  only: number;
+}
+
+export interface HiddenPosting {
+  title: string | null;
+  company: string | null;
+  place: string | null;
+  url: string;
+  reason_kinds: HiddenKind[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -1358,6 +1381,13 @@ export const api = {
   rescoreStatus: () => request<RescoreStatus>("/matches/rescore"),
   health: () => request<Health>("/health"),
   crawlStatus: () => request<CrawlStatus>("/crawl/status"),
+  hiddenCounts: (itOnly: boolean) => request<HiddenCount[]>(`/hidden?it_only=${itOnly}`),
+  hiddenPostings: (kind: HiddenKind, itOnly: boolean, limit: number, offset: number) =>
+    request<HiddenPosting[]>(`/hidden/${kind}?${new URLSearchParams({
+      it_only: String(itOnly),
+      limit: String(limit),
+      offset: String(offset),
+    })}`),
   companies: (q: string, offset: number, signal?: AbortSignal) =>
     request<CompanyList>(`/companies?${new URLSearchParams({ q, offset: String(offset) })}`, { signal }),
   companyCareers: async (id: string, signal?: AbortSignal) =>

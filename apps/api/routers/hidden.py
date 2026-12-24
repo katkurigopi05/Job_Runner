@@ -19,15 +19,17 @@ router = APIRouter(prefix="/hidden", tags=["hidden"])
 
 
 @router.get("")
-async def counts(session: SessionDep, profile_id: UUID) -> list[HiddenCount]:
-    return await hidden_counts(session, profile_id)
+async def counts(
+    session: SessionDep, profile_id: UUID | None = None, it_only: bool = True
+) -> list[HiddenCount]:
+    return await hidden_counts(session, profile_id, it_only=it_only)
 
 
 @router.get("/{kind}")
 async def postings(
     kind: HiddenBy,
     session: SessionDep,
-    profile_id: UUID,
+    profile_id: UUID | None = None,
     it_only: bool = True,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),

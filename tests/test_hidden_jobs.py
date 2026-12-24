@@ -124,13 +124,16 @@ async def hidden_data():
 
 async def test_hidden_counts(hidden_data):
     session, profile_id, _ = hidden_data
-    counts = await hidden_counts(session, profile_id)
+    counts = await hidden_counts(session, profile_id, it_only=False)
     assert [(count.kind, count.total, count.only) for count in counts[:2]] == [
         (HiddenBy.PLACE, 3, 2),
         (HiddenBy.CLEARANCE, 1, 0),
     ]
     assert len(counts) == len(HiddenBy)
     assert all(count.total == count.only == 0 for count in counts[2:])
+
+    it_roles = await hidden_counts(session, profile_id, it_only=True)
+    assert (it_roles[0].kind, it_roles[0].total) == (HiddenBy.PLACE, 2)
 
 
 async def test_hidden_postings_filters_before_pagination(hidden_data):
@@ -154,6 +157,7 @@ async def test_hidden_postings_filters_before_pagination(hidden_data):
         "place": "Toronto, Canada",
         "url": "https://example.com/jobs/2",
         "reasons": reasons,
+        "reason_kinds": ["place", "clearance"],
     }
 
     second = await hidden_postings(
@@ -167,7 +171,7 @@ async def test_hidden_routes(hidden_data, monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, db_session, lambda: session)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
         params = {"profile_id": str(profile_id)}
-        counts = await client.get("/hidden", params=params)
+        counts = await client.get("/hidden", params={**params, "it_only": False})
         assert counts.status_code == 200
         assert counts.json()[0] == {"kind": "place", "total": 3, "only": 2}
 
@@ -181,4 +185,18 @@ async def test_hidden_routes(hidden_data, monkeypatch):
         page = await client.get("/hidden/place", params={**params, "limit": 1, "offset": 1})
         assert page.status_code == 200
         assert [job["title"] for job in page.json()] == ["Backend Software Engineer"]
+        all_counts = await client.get("/hidden")
+        assert all_counts.status_code == 200
+        assert all_counts.json()[:2] == [
+            {"kind": "place", "total": 3, "only": 2},
+            {"kind": "clearance", "total": 1, "only": 0},
+        ]
+
+        all_postings = await client.get("/hidden/place")
+        assert all_postings.status_code == 200
+        assert [job["title"] for job in all_postings.json()] == [
+            "Other Profile Software Engineer",
+            "Frontend Software Engineer",
+            "Backend Software Engineer",
+        ]
         assert (await client.get("/hidden/unknown", params=params)).status_code == 400

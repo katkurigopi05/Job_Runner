@@ -36,6 +36,7 @@ class HiddenPosting(BaseModel, frozen=True):
     place: str | None
     url: str
     reasons: tuple[str, ...]
+    reason_kinds: tuple[HiddenBy, ...]
 
 
 def kind_of(reason: str) -> HiddenBy:
@@ -58,19 +59,27 @@ def kind_of(reason: str) -> HiddenBy:
     return HiddenBy.OTHER
 
 
-def _open_checks(profile_id: UUID) -> Select[Any]:
-    return (
+def _open_checks(profile_id: UUID | None) -> Select[Any]:
+    query = (
         select(MatchCheck.reasons_json)
         .select_from(MatchCheck)
         .join(Posting, Posting.id == MatchCheck.posting_id)
-        .where(MatchCheck.profile_id == profile_id, Posting.closed_at.is_(None))
+        .where(Posting.closed_at.is_(None))
     )
+    if profile_id is not None:
+        query = query.where(MatchCheck.profile_id == profile_id)
+    return query
 
 
-async def hidden_counts(session: AsyncSession, profile_id: UUID) -> list[HiddenCount]:
+async def hidden_counts(
+    session: AsyncSession, profile_id: UUID | None, *, it_only: bool
+) -> list[HiddenCount]:
     totals = dict.fromkeys(HiddenBy, 0)
     sole = dict.fromkeys(HiddenBy, 0)
-    for reasons in (await session.execute(_open_checks(profile_id))).scalars():
+    checks = await session.execute(_open_checks(profile_id).add_columns(Posting.title))
+    for reasons, title in checks:
+        if it_only and not is_it_role(title):
+            continue
         kinds = {kind_of(reason) for reason in reasons}
         for kind in kinds:
             totals[kind] += 1
@@ -86,7 +95,7 @@ async def hidden_counts(session: AsyncSession, profile_id: UUID) -> list[HiddenC
 
 async def hidden_postings(
     session: AsyncSession,
-    profile_id: UUID,
+    profile_id: UUID | None,
     kind: HiddenBy,
     *,
     it_only: bool,
@@ -97,19 +106,31 @@ async def hidden_postings(
         _open_checks(profile_id)
         .add_columns(Posting.title, Company.name, Posting.location, Posting.url)
         .outerjoin(Company, Company.id == Posting.company_id)
-        .order_by(func.coalesce(Posting.published_at, Posting.first_seen_at).desc(), Posting.id)
+        .order_by(
+            func.coalesce(Posting.published_at, Posting.first_seen_at).desc(),
+            Posting.id,
+            MatchCheck.profile_id,
+        )
     )
     page: list[HiddenPosting] = []
     for reasons, title, company, place, url in await session.execute(query):
         if it_only and not is_it_role(title):
             continue
-        if not any(kind_of(reason) == kind for reason in reasons):
+        reason_kinds = tuple(dict.fromkeys(kind_of(reason) for reason in reasons))
+        if kind not in reason_kinds:
             continue
         if offset:
             offset -= 1
             continue
         page.append(
-            HiddenPosting(title=title, company=company, place=place, url=url, reasons=reasons)
+            HiddenPosting(
+                title=title,
+                company=company,
+                place=place,
+                url=url,
+                reasons=reasons,
+                reason_kinds=reason_kinds,
+            )
         )
         if len(page) == limit:
             break

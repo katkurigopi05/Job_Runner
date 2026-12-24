@@ -108,9 +108,14 @@ export default async function MatchesPage({
     <div className="space-y-10">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-display leading-[1.05] tracking-tight">
-            Matches
-          </h1>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+            <h1 className="text-display leading-[1.05] tracking-tight">
+              Matches
+            </h1>
+            <Link href="/hidden" className="text-sm underline">
+              See hidden jobs
+            </Link>
+          </div>
           <p className="mt-3 max-w-prose text-ink-soft">
             What the crawler found, scored against your profile. Every score shows
             its working, so you can disagree with it.
