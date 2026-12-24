@@ -1160,3 +1160,25 @@ no score showed.
   names as facts from different lines, so targeted mode had 8 of its 10
   revisions refused. The source is now read under `aliases.py`'s other names,
   in the place each word stands, so a tool still cannot move to another job.
+
+## The projects a posting should see first (2026-12-23)
+
+Harness step 5, approved by the owner. `TAILOR_PROJECT_ORDER=true`, one more
+call per posting; `project_order.py`, `tests/test_project_order.py`.
+
+- **The model writes nothing.** It is shown the projects under numbers and
+  answers with the numbers. An answer that is not every number once is not
+  used, and the owner's order stands. So the guard's switch does not reach it.
+- **A project moves whole**: title, stack and bullets, after every bullet has
+  been written back by its place in the source (`publish._finished`). Work
+  history is never reordered: its order is its dates.
+- **It is work**, like the summary: a targeted run with no bullet to revise
+  still asks, and is published. The cache key carries `PROJECT_ORDER_MARKER`.
+- **A refusal is told, not counted**: `rejected` is the guard's count, and the
+  guard refused nothing.
+
+Why it was built: on ten live postings that day, free rewriting with the guard
+off changed 131 of 182 lines, and one reader found 66 of them saying something
+the résumé does not. With it on, 21 changed and 3 overstated. Neither covered
+one more skill any posting asked for. Ordering took Qwen4 about 14 seconds a
+résumé at four at once, against about 121 for rewriting every line.

@@ -1,0 +1,234 @@
+"""A posting's projects first: the model picks numbers and the lines move whole.
+
+- Every line of the résumé is still there, word for word, after any answer.
+- An answer that is not every number once keeps the owner's order.
+- Off unless `TAILOR_PROJECT_ORDER` is on, and then one call per posting.
+- The review shows the new order, and the cache keeps the two résumés apart.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from packages.core.config import get_settings
+from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
+from packages.tailor.cache import tailoring_key
+from packages.tailor.diff import render_html, summarize
+from packages.tailor.dispatch import plan_needed_calls, tailor
+from packages.tailor.parse import ParsedResume, parse_text
+from packages.tailor.project_order import blocks, order_projects, read_order, reordered
+from packages.tailor.publish import apply_rewrites
+from packages.tailor.rewrite import BulletRewrite, TailorResult
+
+RESUME = parse_text(
+    """\
+Jane Doe
+jane@example.com
+SKILLS
+Python, Docker, Tableau
+PROJECTS
+Alpha Agent — Job Search Tool   [GitHub]
+Python, Docker
+Built a crawler that reads 40 job boards a night.
+Kept each board to one request every 5 seconds.
+Beta Study — Fire Forecasts   [GitHub]
+Python, Tableau
+Built a model that forecasts fire size from 12 years of records.
+Gamma Shop — Order Site   [GitHub]
+Python, Docker
+Built an order page with a card reader.
+"""
+)
+POSTING = "Requirements: forecasting and statistics. You will study fire records."
+FORECASTS_FIRST = "[2, 1, 3]"
+
+
+class Scripted:
+    """Answers the project question with `answer`, and any bullet with itself."""
+
+    name = "stub"
+
+    def __init__(self, answer: str | Exception) -> None:
+        self.answer = answer
+        self.calls: list[tuple[str, str]] = []
+
+    async def complete(self, system: str, user: str, **_: Any) -> str:
+        self.calls.append((system, user))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture
+def order_on(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("TAILOR_PROJECT_ORDER", "true")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+def _titles(resume: ParsedResume) -> list[str]:
+    return [title.split(" — ")[0] for title in blocks(resume.section("projects")).titles]
+
+
+def test_the_projects_are_read_with_their_own_lines() -> None:
+    found = blocks(RESUME.section("projects"))
+
+    assert _titles(RESUME) == ["Alpha Agent", "Beta Study", "Gamma Shop"]
+    assert [len(project) for project in found.projects] == [4, 3, 3]
+    assert found.lead == ()
+
+
+def test_the_lines_move_whole_and_nothing_else_changes() -> None:
+    before = RESUME.model_dump()
+
+    after = reordered(RESUME, [1, 0, 2])
+
+    assert _titles(after) == ["Beta Study", "Alpha Agent", "Gamma Shop"]
+    assert sorted(after.section("projects")) == sorted(RESUME.section("projects"))
+    assert after.section("projects")[3:7] == RESUME.section("projects")[:4]
+    assert after.section("skills") == RESUME.section("skills")
+    assert after.raw_lines == RESUME.raw_lines
+    assert RESUME.model_dump() == before
+
+
+async def test_the_model_is_shown_the_projects_and_asked_only_for_numbers() -> None:
+    provider = Scripted(FORECASTS_FIRST)
+
+    chosen = await order_projects(provider, RESUME, POSTING)
+
+    assert chosen.order == [1, 0, 2] and chosen.refused is None
+    ((system, user),) = provider.calls
+    assert system == TAILOR_PROJECT_ORDER_SYSTEM.text
+    assert "2. Beta Study" in user and "forecasting and statistics" in user
+    assert "jane@example.com" not in user
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Beta Study is the best fit.",
+        "[2, 1]",
+        "[2, 1, 3, 4]",
+        "[2, 2, 3]",
+        '["Beta Study", "Alpha Agent", "Gamma Shop"]',
+        "",
+    ],
+)
+async def test_an_answer_that_is_not_every_project_once_keeps_the_owners_order(
+    answer: str,
+) -> None:
+    chosen = await order_projects(Scripted(answer), RESUME, POSTING)
+
+    assert chosen.order == [] and not chosen.provider_failed
+    assert chosen.refused == "the model did not list every project once"
+
+
+async def test_a_model_that_does_not_answer_keeps_the_owners_order() -> None:
+    chosen = await order_projects(Scripted(TimeoutError("late")), RESUME, POSTING)
+
+    assert chosen.order == [] and chosen.provider_failed
+
+
+async def test_the_same_order_is_no_change() -> None:
+    chosen = await order_projects(Scripted("[1, 2, 3]"), RESUME, POSTING)
+
+    assert chosen.order == [] and chosen.refused is None
+
+
+def test_an_order_for_another_resume_loses_no_project() -> None:
+    assert reordered(RESUME, [1, 0]) == RESUME
+    assert read_order("[1, 2, 3]", 2) is None
+
+
+def test_a_rewritten_bullet_goes_with_its_own_project() -> None:
+    bullets = [line for project in blocks(RESUME.section("projects")).projects for line in project]
+    prose = [line for line in bullets if line.startswith(("Built", "Kept"))]
+    result = TailorResult(
+        bullets=[
+            BulletRewrite(original=line, tailored=line.replace("Built", "Made"), changed=True)
+            for line in prose
+        ],
+        project_order=[2, 1, 0],
+    )
+
+    after = blocks(apply_rewrites(RESUME, result).section("projects")).projects
+
+    assert [project[0].split(" — ")[0] for project in after] == [
+        "Gamma Shop",
+        "Beta Study",
+        "Alpha Agent",
+    ]
+    assert after[0][2] == "Made an order page with a card reader."
+    assert after[2][2:] == (
+        "Made a crawler that reads 40 job boards a night.",
+        "Kept each board to one request every 5 seconds.",
+    )
+
+
+def test_the_order_is_off_as_shipped() -> None:
+    assert get_settings().tailor_project_order is False
+
+
+async def test_with_it_off_no_order_is_asked_for() -> None:
+    provider = Scripted(FORECASTS_FIRST)
+
+    tailored = await tailor(lambda: provider, RESUME, POSTING, mode="targeted")
+
+    assert tailored.result.project_order == []
+    assert all(system != TAILOR_PROJECT_ORDER_SYSTEM.text for system, _ in provider.calls)
+
+
+@pytest.mark.parametrize("guard", ["true", "false"])
+async def test_a_targeted_run_with_no_bullet_to_change_still_orders_the_projects(
+    order_on, monkeypatch, guard: str
+) -> None:
+    """The guard's switch does not matter: no word is written either way."""
+    monkeypatch.setenv("TAILOR_FABRICATION_GUARD", guard)
+    get_settings.cache_clear()
+    provider = Scripted(FORECASTS_FIRST)
+
+    tailored = await tailor(lambda: provider, RESUME, POSTING, mode="targeted")
+
+    assert tailored.result.project_order == [1, 0, 2]
+    assert tailored.result.changed_count == 0
+    assert tailored.calls == len(provider.calls) == 1
+    assert "posting's order" in tailored.message
+    assert plan_needed_calls(RESUME, POSTING, mode="targeted") == 1
+
+
+async def test_a_refused_order_is_told_and_is_not_a_refused_rewrite(order_on) -> None:
+    tailored = await tailor(lambda: Scripted("no idea"), RESUME, POSTING, mode="targeted")
+
+    assert any("projects kept in your order" in reason for reason in tailored.refusals)
+    assert tailored.result.rejected == 0
+
+
+def test_the_review_names_the_projects_in_their_new_order() -> None:
+    result = TailorResult(project_order=[1, 0, 2])
+    after = apply_rewrites(RESUME, result)
+
+    summary = summarize(result, source=RESUME, tailored=after, job_description=POSTING)
+
+    assert [title.split(" — ")[0] for title in summary.project_order] == _titles(after)
+    assert not summary.is_empty and "Projects reordered" in render_html(summary)
+    assert summarize(TailorResult(), source=RESUME, tailored=RESUME).project_order == []
+
+
+def test_an_ordered_resume_is_not_served_for_an_unordered_one(order_on) -> None:
+    def key() -> str | None:
+        return tailoring_key(
+            source_resume_id="00000000-0000-0000-0000-000000000001",
+            content_hash="abc",
+            projects=[],
+            provider="stub",
+            model=None,
+        )
+
+    ordered = key()
+    get_settings().tailor_project_order = False
+
+    assert ordered is not None and key() != ordered

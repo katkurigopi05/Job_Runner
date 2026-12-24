@@ -36,6 +36,11 @@ PINNED = [
         "0626400eb003cdcaa8aa8946303281436848e218ce1733766df2e90205392d86",
     ),
     (
+        "tailor.project_order.system",
+        1,
+        "9c985b33bb5bd90343ee3a8340c416250913cb1ffe36f9fd9ea901b8eb1ddce3",
+    ),
+    (
         "inbox.classify.system",
         1,
         "2fdebc22e4494764980b48065467286f1386ec34650a2ef6a10aa493d0be1ab0",
