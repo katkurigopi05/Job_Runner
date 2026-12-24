@@ -10,6 +10,7 @@ import {
   type ResumeParsed,
 } from "@/lib/api";
 import { ErrorPanel } from "@/components/error-panel";
+import { FabricationGuard } from "@/components/fabrication-guard";
 import { MergedContributionsPanel } from "@/components/merged-contributions";
 import { ProjectLinks } from "@/components/project-links";
 import { RefreshButton } from "@/components/refresh-button";
@@ -105,6 +106,8 @@ export default async function ResumesPage() {
       {candidateId ? (
         <ResumeUpload candidateId={candidateId} profileId={profiles[0]?.id} />
       ) : null}
+
+      <FabricationGuard />
 
       {candidateId && linkTarget ? (
         <ProjectLinks

@@ -192,7 +192,7 @@ Select `LLM_PROVIDER=ollama` (and pull the local model) before real tailoring; `
 | `DATABASE_URL` | PostgreSQL with pgvector; Compose uses a public local-development credential |
 | `AUTO_SUBMIT=false` | Keep the approval gate; profiles also have their own opt-in |
 | `LLM_PROVIDER`, `LLM_TASK_*` | Model routing; `stub` for tests and the demo, `ollama` for local inference |
-| `TAILOR_FABRICATION_GUARD` | On by default. Off, a rewrite the guard would refuse is kept and marked unverified in the review diff |
+| `TAILOR_FABRICATION_GUARD` | On by default. Off, a rewrite the guard would refuse is kept and marked unverified in the review diff. The switch on the Résumés page replaces this once used |
 | `OLLAMA_*`, provider API keys | Configure only providers you choose; remote calls can carry résumé text |
 | `GITHUB_USERNAME`, `GITHUB_TOKEN` | Project import, and the code evidence Resume Studio can cite |
 | `VAULT_KEY`, `VAULT_ROOT` | Encrypt ATS credentials; generate a key with `make vault-key` |

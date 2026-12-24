@@ -18,6 +18,7 @@ const finding = (id, kind, message, refs) => ({
 export function createResumeReviewHandler({ now, candidateId, profileId, resumeId, url, parsed }) {
   let application = null;
   let contradictions = [];
+  let isGuardOff = false;
 
   const error = (json, status, code, message) => {
     json({ error: { code, message } }, status);
@@ -28,7 +29,7 @@ export function createResumeReviewHandler({ now, candidateId, profileId, resumeI
     return true;
   };
   const insights = () => ({
-    tailored_version_id: tailoredId, insight_version: 1, guard: "on",
+    tailored_version_id: tailoredId, insight_version: 1, guard: isGuardOff ? "off" : "on",
     explanations: [{
       line_id: "experience:1", section: "experience", before: original, after: tailored,
       kinds: ["rephrase", "keyword"], guard: "on",
@@ -55,7 +56,8 @@ export function createResumeReviewHandler({ now, candidateId, profileId, resumeI
       application = null;
       contradictions = [];
     },
-    park({ mismatch = false } = {}) {
+    park({ mismatch = false, guardOff = false } = {}) {
+      isGuardOff = guardOff;
       contradictions = [
         finding(droppedId, "fact_dropped", "A figure in the source is missing from the rewrite.", ["experience:1"]),
         ...(mismatch
@@ -70,7 +72,7 @@ export function createResumeReviewHandler({ now, candidateId, profileId, resumeI
           fill_rate: 1,
           resume_diff: {
             changed: 1, unchanged: 3, rejected: 0, answered_by: "synthetic",
-            changes: [{ original, tailored }],
+            changes: [{ original, tailored, unverified: guardOff ? ["names a tool no source has: Kafka"] : [] }],
           },
         },
       };

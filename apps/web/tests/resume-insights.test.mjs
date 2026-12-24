@@ -9,6 +9,8 @@ import {
   explanationFor,
   isHolding,
   sourceLabel,
+  unverifiedIn,
+  unverifiedLines,
 } from "../src/lib/resume-insights.ts";
 
 const finding = (overrides = {}) => ({
@@ -76,4 +78,26 @@ test("sourceLabel names the kind of source and where it is", () => {
     sourceLabel({ kind: "repo_evidence", ref: "tools/go.mod:3", excerpt: "x" }),
     "Repository file: tools/go.mod:3",
   );
+});
+
+describe("unverified lines", () => {
+  const change = { original: "Built services.", tailored: "Built Kafka services." };
+  const explained = (...terms) => insights([], [{ before: change.original, after: change.tailored, terms }]);
+  const kafka = { term: "Kafka", status: "unverified", message: "names Kafka" };
+  const python = { term: "Python", status: "backed", message: null };
+
+  test("a line's own record is used first, then its explanation", () => {
+    assert.deepEqual(unverifiedIn(null, { ...change, unverified: ["recorded"] }), ["recorded"]);
+    assert.deepEqual(unverifiedIn(explained(python, kafka), { ...change, unverified: [] }), ["names Kafka"]);
+    assert.deepEqual(unverifiedIn(explained(python), change), []);
+    assert.deepEqual(unverifiedIn(null, change), []);
+  });
+
+  test("a reused résumé lists only the lines with something unbacked", () => {
+    assert.deepEqual(unverifiedLines(explained(python, kafka)), [
+      { line: change.tailored, reasons: ["names Kafka"] },
+    ]);
+    assert.deepEqual(unverifiedLines(explained(python)), []);
+    assert.deepEqual(unverifiedLines(null), []);
+  });
 });
