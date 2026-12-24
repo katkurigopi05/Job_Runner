@@ -21,6 +21,14 @@ in `packages/crawler/CLAUDE.md`.
 see and what goes on their application are different things, and conflating them means
 narrowing a search also changes what gets typed into a form.
 
+**The search area is one rule: California in any working mode, and the rest of the United
+States remote only** (owner, 2026-12-24). A posting has to say one of the two. A location
+that says neither ("United States", blank, a town no rule reads) is left out of the
+matches, the scoring, the assistant, the counts and the Qwen vectors alike, through
+`locality.area_exclusion`. The crawler still stores it. A new reader of the area calls
+that function with `Settings.search_unstated_location`, never a copy of it;
+`tests/test_search_area_everywhere.py` holds the readers together.
+
 Reference teardown of the commercial product this is modeled on: `docs/TSENTA_ARCHITECTURE.md`.
 
 **Runs entirely on localhost. Zero recurring cost. One user: the repo owner.**

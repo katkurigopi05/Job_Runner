@@ -550,6 +550,11 @@ SHIPPED_DEFAULTS = {
     "CHAT_CRAG": "false",
 }
 
+#: Not what ships. Most test postings give no location, which the shipped rule
+#: leaves out (owner, 2026-12-24: California in any mode, US remote only).
+#: `tests/test_search_area_everywhere.py` runs each reader on the shipped one.
+LOOSE_AREA = {"SEARCH_UNSTATED_LOCATION": "true"}
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _shipped_defaults():
@@ -562,8 +567,9 @@ def _shipped_defaults():
 
     from packages.core.config import get_settings
 
-    previous = {name: os.environ.get(name) for name in SHIPPED_DEFAULTS}
-    os.environ.update(SHIPPED_DEFAULTS)
+    pinned = SHIPPED_DEFAULTS | LOOSE_AREA
+    previous = {name: os.environ.get(name) for name in pinned}
+    os.environ.update(pinned)
     get_settings.cache_clear()
     yield
     for name, value in previous.items():

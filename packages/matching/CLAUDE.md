@@ -1043,16 +1043,27 @@ sponsorship, of 15,295, 1,214 and 2,111 in all. A refusal written in new words
 needs its line in `kind_of`; `tests/test_hidden_jobs.py` holds it to
 `apply_filters`' real output.
 
-## A US-remote job listed beside another country (2026-12-24)
+## The rule is strict: California, or US-remote (2026-12-24)
 
-Owner: outside California, "US only but remote". `california_or_us_remote`
-needed every office to be American, so "Remote (United States); Remote
-(Canada)" got no Qwen vectors, and it never read the employer's own remote
-field. 97 IT postings with text were left out that way. What must hold:
+Owner: "make it has a rule california anymode and us remote only". Until then the area
+kept what it could not place (`UNKNOWN`, `UNPLACED`, a bare "United States"), as the
+sections above say; those reasons still explain the lists, not the rule. On 13,522 open IT
+postings the loose reading kept 12,173 and the rule keeps 10,037. Of the 2,136 it leaves out,
+665 name only the country, 279 a US place without a word on remote, 109 nothing, and the
+rest a place no rule reads, mostly abroad. No posting the loose reading left out came in.
 
-- One American office that is remote is enough. Where some offices say remote,
-  only those count: "Remote - Poland; New York, NY" is an on-site job here.
-- `postings.is_remote` counts when it is true and the title and location do
-  not say on-site or hybrid. False never outranks a location that says remote.
-- A bare "United States" with no word on remote still waits. 639 IT postings
-  said only that.
+What must hold:
+
+- `area_exclusion(allow_unknown_location=False)` is the rule, and every reader passes
+  `Settings.search_unstated_location` (shipped false). Only the crawler's store decision
+  passes True, so a job appears once its page says it is remote.
+- **The first pass reads no description.** `prose_can_keep(reason)` names the reasons a
+  description can undo. A reader that skips it drops jobs that are remote only in their text.
+- One American office that is remote is enough. Where some offices say remote, only those
+  count: "Remote - Poland; New York, NY" is on-site here. "Remote (North America)" counts.
+- `postings.is_remote` counts when it is true and the title and location do not say on-site
+  or hybrid. False outranks the description, never a location that says remote.
+- "United States" with a Californian city in the title is that city.
+- A Californian city missing from the lists in `locality.py` is now a job not shown. Add it.
+- The test suite runs on the loose reading (`conftest.LOOSE_AREA`), because most of its
+  postings give no location. `tests/test_search_area_everywhere.py` runs each reader strict.

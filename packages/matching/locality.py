@@ -90,7 +90,8 @@ US_LOCALITIES = frozenset({Locality.BAY_AREA, Locality.CALIFORNIA, Locality.UNIT
 #: probably-foreign, and "Remote" is the commonest way a *domestic* board
 #: writes a job the owner most wants to see.
 _WORKING_MODE_RE = re.compile(
-    r"\b(?:(?:100\s*%\s*)?remote|hybrid|on[- ]?site|onsite|in[- ]?office|in[- ]?person|"
+    r"\b(?:(?:(?:100\s*%|fully)\s*)?remote(?:\s+(?:role|position))?|"
+    r"hybrid|on[- ]?site|onsite|in[- ]?office|in[- ]?person|"
     r"work from home|home[- ]?based|wfh|telecommute|virtual|distributed|"
     r"flexible|anywhere|any location|multiple locations|various|"
     # Not a working mode, but no more a place: a placeholder the board left
@@ -1712,6 +1713,16 @@ def _canada_by_its_parts(parts: list[str]) -> bool:
     return "ca" in codes and bool(codes & _CANADIAN_REGION_CODES)
 
 
+#: How the two reasons a description can undo end: it may say "fully remote".
+_ONSITE_ELSEWHERE = " is on-site outside California"
+_SAYS_NEITHER = " names no California office and does not say remote"
+
+
+def prose_can_keep(reason: str) -> bool:
+    """Whether the posting's description, read next, could still admit it."""
+    return reason.endswith((_ONSITE_ELSEWHERE, _SAYS_NEITHER))
+
+
 def area_exclusion(
     location: str | None,
     *,
@@ -1727,8 +1738,92 @@ def area_exclusion(
     """Why the owner's search area leaves a posting out, or None to keep it.
 
     The one statement of the area, used by the scoring gate
-    (`filters.location_matches`), the feed (`search.matches`) and the chat
-    search (`retrieve`). There were two, and they disagreed on 107 postings.
+    (`filters.location_matches`), the feed (`search.matches`), the chat
+    search (`retrieve`), the counts and the skill graph.
+
+    Owner, 2026-12-24: California in any working mode, and the rest of the
+    United States remote only. `allow_unknown_location=False` is that rule,
+    and what every caller passes (`Settings.search_unstated_location`): a
+    posting has to say one of the two. True also keeps the maybes, "United
+    States" with no word on remote and a place no rule recognizes, which is
+    how the crawler decides what to store.
+    """
+    strict = remote_outside_california and not allow_unknown_location
+    reason = _explicit_exclusion(
+        location,
+        title=title,
+        description=description,
+        remote_outside_california=remote_outside_california,
+        allow_unknown_location=allow_unknown_location or strict,
+        country_code=country_code,
+        state_code=state_code,
+        is_remote=is_remote,
+        offices=offices,
+    )
+    if reason is not None or not strict:
+        return reason
+    if _states_the_area(
+        location,
+        title=title,
+        description=description,
+        country_code=country_code,
+        state_code=state_code,
+        is_remote=is_remote,
+        offices=offices,
+    ):
+        return None
+    return f"location {location!r}{_SAYS_NEITHER}"
+
+
+def _states_the_area(
+    location: str | None,
+    *,
+    title: str | None,
+    description: str | None,
+    country_code: str | None,
+    state_code: str | None,
+    is_remote: bool | None,
+    offices: tuple[tuple[str, str | None, str | None, bool | None], ...],
+) -> bool:
+    """Whether the posting says California, or says remote in the United States.
+
+    Workday's "2 Locations" counts, by the owner's word (2026-11-05): a job
+    listed at several offices will take any of them. The board's own remote
+    field counts when it says yes and the title and location do not say
+    on-site or hybrid; when it says no, only the location can say otherwise.
+    """
+    if names_california_office(location, title=title) or names_several_offices(location):
+        return True
+    states = [(country_code, state_code), *((office[1], office[2]) for office in offices)]
+    if ("US", "CA") in states:
+        return True
+    parts = locations_in(location)
+    # "United States" with the office in the title: "Data Scientist | San Diego, CA".
+    only_the_country = bool(parts) and all(_US_COUNTRY_SUFFIX_RE.fullmatch(part) for part in parts)
+    if only_the_country and locality_of(title) in ONSITE_LOCALITIES:
+        return True
+    declared = is_remote is True and remote_by_metadata(title=title, location=location) is not False
+    prose = None if is_remote is False else description
+    if country_code == "US" and (
+        declared or reads_as_remote(title=title, location=location, description=prose)
+    ):
+        return True
+    return _remote_in_us(parts, title=title, description=prose, declared=declared)
+
+
+def _explicit_exclusion(
+    location: str | None,
+    *,
+    title: str | None,
+    description: str | None,
+    remote_outside_california: bool,
+    allow_unknown_location: bool,
+    country_code: str | None = None,
+    state_code: str | None = None,
+    is_remote: bool | None = None,
+    offices: tuple[tuple[str, str | None, str | None, bool | None], ...] = (),
+) -> str | None:
+    """Why a posting's own words put it outside the area, or None.
 
     Each listed office is judged with `reachable`, and the posting is kept
     when any office is in the area:
@@ -1750,7 +1845,7 @@ def area_exclusion(
         for raw, country, state, remote in offices:
             if country is None and locality_of(raw) in {Locality.UNKNOWN, Locality.UNPLACED}:
                 continue
-            reason = area_exclusion(
+            reason = _explicit_exclusion(
                 raw,
                 title=title,
                 description=description,
@@ -1765,7 +1860,7 @@ def area_exclusion(
             reasons.append(reason)
         if reasons:
             return next(
-                (reason for reason in reasons if reason.endswith(" is on-site outside California")),
+                (reason for reason in reasons if reason.endswith(_ONSITE_ELSEWHERE)),
                 reasons[0],
             )
     if country_code is not None:
@@ -1778,7 +1873,7 @@ def area_exclusion(
                 else reads_as_remote(title=title, location=location, description=description)
             )
             if state_code != "CA" and remote_outside_california and not remote:
-                return f"location {location!r} is on-site outside California"
+                return f"location {location!r}{_ONSITE_ELSEWHERE}"
             return None
         # The source names the country but does not settle its region. Use
         # recognizable US geography for the region; do not let an ambiguous
@@ -1822,7 +1917,7 @@ def area_exclusion(
         else:
             onsite_elsewhere = True
     if onsite_elsewhere:
-        return f"location {location!r} is on-site outside California"
+        return f"location {location!r}{_ONSITE_ELSEWHERE}"
     if abroad:
         return f"location {location!r} is outside the United States"
     # The field named no place at all, and some boards write "Hybrid" or
@@ -1863,6 +1958,21 @@ def names_several_offices(location: str | None) -> bool:
     return bool(parts) and all(_OFFICE_COUNT_RE.fullmatch(part.strip()) for part in parts)
 
 
+#: A region a remote job can be worked in from the United States. "Latin
+#: America" and "South America" are neither.
+_COVERS_US_RE = re.compile(
+    r"\bnorth america\b|\bamericas\b|\bn?amer\b"
+    r"|\b(?:eastern|central|mountain|pacific|[ecmp][sd]?t)\s*time\s*zone",
+    re.I,
+)
+
+#: Remote work as a location field also writes it. Not read in a title, where
+#: "virtual" is a kind of product.
+_FROM_HOME_RE = re.compile(
+    r"\bvirtual\b|\bwork (?:at|from) home\b|\bhome (?:office|worker|based)\b", re.I
+)
+
+
 def _remote_in_us(
     parts: list[str], *, title: str | None, description: str | None, declared: bool
 ) -> bool:
@@ -1877,8 +1987,14 @@ def _remote_in_us(
         return declared or reads_as_remote(
             title=title, location="; ".join(parts), description=description
         )
-    american = [part for part in parts if is_domestic(locality_of(part))]
-    remote = [part for part in parts if reads_as_remote(title=None, location=part)]
+    american = [
+        part for part in parts if is_domestic(locality_of(part)) or _COVERS_US_RE.search(part)
+    ]
+    remote = [
+        part
+        for part in parts
+        if reads_as_remote(title=None, location=part) or _FROM_HOME_RE.search(part)
+    ]
     if remote:
         bare = any(names_no_place(part) for part in remote)
         return bool(american) and (bare or any(part in remote for part in american))
@@ -1896,37 +2012,21 @@ def california_or_us_remote(
     description: str | None,
     is_remote: bool | None = None,
 ) -> bool:
-    """The owner's area read strictly: a California office, else remote in the United States.
+    """The search-area rule (`area_exclusion`) as a yes or no, whatever the settings say.
 
-    The owner, 2026-11-05: on-site, hybrid or remote in California, and only
-    remote outside it. `area_exclusion` already says no to abroad and on-site
-    in another state; this also says no to a location it cannot read (nothing
-    at all, "PH, Taguig", a bare "United States" that is not remote), which
-    the search area keeps as a maybe. It decides what gets Qwen vectors, the
-    expensive part (`chunk_vectors.OWNER_AREA`), so a maybe waits until its
-    job page says where it is.
-
-    Workday's "2 Locations" is the exception, by the owner's word the same
-    day: a job listed at several offices will take any of them.
-
-    `is_remote` is the employer's own field (`postings.is_remote`). It counts
-    when it says yes and the title and location do not say on-site or hybrid;
-    a no never outranks a location that says remote.
+    It decides what gets Qwen vectors, the expensive part
+    (`chunk_vectors.OWNER_AREA`), and which job pages are read first. A no
+    from the employer's own field never outranks a location that says remote.
     """
-    declared = is_remote is True and remote_by_metadata(title=title, location=location) is not False
-    if (
+    says_onsite = remote_by_metadata(title=title, location=location) is False
+    return (
         area_exclusion(
             location,
             title=title,
-            description=description,
+            description=None if is_remote is False else description,
             remote_outside_california=True,
-            is_remote=True if declared else None,
+            allow_unknown_location=False,
+            is_remote=True if is_remote is True and not says_onsite else None,
         )
-        is not None
-    ):
-        return False
-    if names_california_office(location, title=title) or names_several_offices(location):
-        return True
-    return _remote_in_us(
-        locations_in(location), title=title, description=description, declared=declared
+        is None
     )

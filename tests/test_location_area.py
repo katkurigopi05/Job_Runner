@@ -189,7 +189,11 @@ def test_a_list_is_split_on_its_separators_and_not_on_oregon() -> None:
 
 
 def test_strict_drops_what_it_cannot_place() -> None:
-    """`allow_unknown_location=False` is the feed's "located postings only"."""
+    """`allow_unknown_location=False` is the owner's rule of 2026-12-24.
+
+    California in any mode, else remote in the United States, and a posting
+    has to say so. "Remote" alone does; a place no rule reads does not.
+    """
 
     def strict(location: str) -> str | None:
         return area_exclusion(
@@ -200,8 +204,8 @@ def test_strict_drops_what_it_cannot_place() -> None:
             allow_unknown_location=False,
         )
 
-    assert strict("Remote (North America)") == "location not recognized"
-    assert strict("Remote") == "no location given"
+    assert (strict("Zamudio") or "").endswith("does not say remote")
+    assert strict("Remote") is None
     assert strict("San Francisco, CA") is None
 
 
