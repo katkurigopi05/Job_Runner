@@ -26,7 +26,7 @@ import asyncio
 import uuid
 from collections import deque
 from collections.abc import Callable, Collection, Iterable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -42,7 +42,7 @@ from packages.crawler.crawl import _store
 from packages.crawler.details import ReadDetail
 from packages.crawler.extract import ExtractedPosting
 from packages.crawler.fetch import Blocked, PoliteFetcher
-from packages.crawler.ratelimit import HostRateLimiter, RateLimitTooLow
+from packages.crawler.ratelimit import HostRateLimiter, RateLimitTooLow, zone_of
 from packages.matching.it_titles import check_adjacent, is_it_role
 from packages.matching.locality import california_or_us_remote
 
@@ -63,6 +63,13 @@ READERS: dict[str, tuple[DetailUrlFor, ReadDetail]] = {
 #: Hosts read at once. Each waits a minute between its own requests, so this
 #: bounds open sessions, not the request rate to any one host.
 MAX_HOSTS = 48
+
+#: Hosts of one shared zone (`ratelimit.SHARED_ZONES`, all of Workday) read at
+#: once. A run used to open 48 Workday companies in one second, and 62 to 95
+#: percent of its first 60 pages was refused, so all six paced runs in
+#: December stopped within 10 minutes. Asked slowly on 2026-12-23: one company at a time,
+#: none of 32 pages refused; four at a time, 4 of 36, at 2,600 pages an hour.
+ZONE_HOSTS = 4
 
 #: Answers that mean the site does not want the request, not that one job is gone.
 REFUSALS = frozenset({401, 403, 429})
@@ -459,6 +466,15 @@ async def _fill_one(
     return "filled"
 
 
+def longest_wait(pages: dict[str, int], delay_s: float) -> float:
+    """Seconds a run needs at least: its largest host, or a zone's pages in `ZONE_HOSTS` rows."""
+    zones: dict[str, int] = {}
+    for host, n in pages.items():
+        if zone := zone_of(host):
+            zones[zone] = zones.get(zone, 0) + n
+    return delay_s * max([*pages.values(), *(n / ZONE_HOSTS for n in zones.values())], default=0)
+
+
 async def backfill(
     fetcher: PoliteFetcher,
     sessions: Sessions,
@@ -477,10 +493,12 @@ async def backfill(
 ) -> BackfillReport:
     """Fill every missing description on the given boards, hosts side by side.
 
-    The longest hosts start first: at one request a minute each, they decide
-    when the run ends. Within a host, pages a previous run was refused or
-    could not read (`tried_before`, by external id) come after the rest: a
-    restart used to open every host with them, three refusals in a row.
+    The longest hosts start first: each waits its own delay, so they decide
+    when the run ends. Workday's are read `ZONE_HOSTS` at a time.
+
+    Within a host, pages a previous run was refused or could not read
+    (`tried_before`, by external id) come after the rest: a restart used to
+    open every host with them, three refusals in a row.
     With `retry_tried` off they are not read at all and stay without text:
     nothing is written in their place, since an unknown stays NULL.
     """
@@ -489,13 +507,16 @@ async def backfill(
             session, ats=ats, scope=scope, locations=locations, in_feed=in_feed
         )
     semaphore = asyncio.Semaphore(max_hosts)
+    zones = {zone: asyncio.Semaphore(ZONE_HOSTS) for host in pending if (zone := zone_of(host))}
 
     async def one(host: str, items: list[Pending]) -> HostReport:
         if retry_tried:
             queue = sorted(items, key=lambda item: item.listing.external_id in tried_before)
         else:
             queue = [item for item in items if item.listing.external_id not in tried_before]
-        async with semaphore, sessions() as session:
+        # The zone's turn first: a Workday host waiting for one holds no place
+        # that another site could be read in.
+        async with zones.get(zone_of(host) or "", nullcontext()), semaphore, sessions() as session:
             return await fill_host(
                 fetcher,
                 session,

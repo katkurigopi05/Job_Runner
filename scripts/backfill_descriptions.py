@@ -32,6 +32,7 @@ from packages.crawler.backfill import (
     find_pending,
     in_owner_area,
     it_roles,
+    longest_wait,
 )
 from packages.crawler.fetch import PoliteFetcher, build_fetcher
 from packages.matching.it_titles import ADJACENT_GROUPS, check_adjacent
@@ -165,8 +166,9 @@ async def dry_run(
     for n, host in sizes[:15]:
         print(f"  {n:6d}  {host}")
     if sizes:
-        hours = sizes[0][0] * get_settings().crawler_min_delay_s / 3600
-        print(f"one request a minute per host: the largest decides, at least {hours:.1f} hours")
+        delay = get_settings().crawler_min_delay_s
+        hours = longest_wait({host: n for n, host in sizes}, delay) / 3600
+        print(f"one request every {delay:g} s per host: at least {hours:.1f} hours")
     return 0
 
 
