@@ -39,6 +39,7 @@ from packages.tailor.layout import measure, section_headings
 from packages.tailor.parse import ParsedResume, ParseError, parse_resume
 from packages.tailor.projects import LinkStyle, ProjectEntry, link_text
 from packages.tailor.publish import layout_of, studio_options
+from packages.tailor.readback import readback_findings
 from packages.tailor.studio import STUDIO_STAMP
 from packages.tailor.studio_load import candidate_projects
 
@@ -145,12 +146,14 @@ async def get_parsed(resume_id: uuid.UUID, session: SessionDep) -> ResumeParsedO
         line_count=len(parsed.get("raw_lines") or []),
         parsed=parsed,
         # Off the event loop: it reads the file and walks every page of it.
-        layout=await asyncio.to_thread(_layout_of, resume.storage_ref, list(sections)),
+        layout=await asyncio.to_thread(
+            _layout_of, resume.storage_ref, ParsedResume.model_validate(parsed)
+        ),
     )
 
 
-def _layout_of(storage_ref: str, sections: list[str]) -> ResumeLayoutOut | None:
-    """How the stored file sits on its pages, when it is a PDF that can be read.
+def _layout_of(storage_ref: str, parsed: ParsedResume) -> ResumeLayoutOut | None:
+    """How the stored file sits on its pages and reads back, when it is a PDF that can be read.
 
     Measured from the file on every read and not kept on the row: the review
     screen shows the document that will be sent, and an edit there writes a
@@ -163,8 +166,13 @@ def _layout_of(storage_ref: str, sections: list[str]) -> ResumeLayoutOut | None:
     except OSError:
         # A missing file is the download route's to report.
         return None
-    report = measure(data, headings=section_headings(sections))
-    return ResumeLayoutOut.model_validate(report.model_dump()) if report else None
+    report = measure(data, headings=section_headings(parsed.sections))
+    if report is None:
+        return None
+    findings = [*report.findings, *readback_findings(data, parsed)]
+    return ResumeLayoutOut.model_validate(
+        {**report.model_dump(), "findings": [f.model_dump() for f in findings]}
+    )
 
 
 @router.post("/{resume_id}/edit", response_model=ResumeOut, status_code=status.HTTP_201_CREATED)

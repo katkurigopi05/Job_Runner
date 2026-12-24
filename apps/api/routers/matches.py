@@ -43,6 +43,7 @@ from packages.core.schemas import (
 from packages.core.schemas_search import MatchFeedFilterQuery
 from packages.crawler.leads import is_lead, is_unread
 from packages.matching import project_coverage
+from packages.matching.closing import closing_date
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.keywords import find as find_keyword
 from packages.matching.keywords import parse as parse_keyword
@@ -314,6 +315,7 @@ async def list_matches(
                 eligibility_of(posting).as_dict(),
                 experience_of(posting),
                 _keyword_hits(posting, filters.keywords),
+                closing_date(posting.description_raw, seen_on=posting.first_seen_at.date()),
             )
             for _, posting in page
         ]
@@ -323,7 +325,8 @@ async def list_matches(
     coverage = await project_coverage.for_page(session, page)
 
     feed: list[MatchOut] = []
-    for (match, posting), (authorization, demanded, hits) in zip(page, readings, strict=True):
+    for (match, posting), reading in zip(page, readings, strict=True):
+        authorization, demanded, hits, closes_on = reading
         reasons = match.reasons_json or {}
         feed.append(
             MatchOut(
@@ -340,6 +343,7 @@ async def list_matches(
                 first_seen_at=posting.first_seen_at,
                 published_at=posting.published_at,
                 lag_hours=_lag_hours(posting),
+                closes_on=closes_on,
                 closed=posting.closed_at is not None,
                 is_lead=leads,
                 board_unanswered=posting.company_id in unanswered,

@@ -723,7 +723,8 @@ export function InterviewCoachWorkspace({
               This sends the question, answer transcript, and up to 6,000 characters of the selected
               or submitted résumé or profile text. It also sends the role, job description excerpt, word timings,
               and current and prior attempt metrics when available. Audio, video, and recruiter mail
-              are never sent.
+              are never sent. The filter that holds back pay and job-history questions can miss
+              indirect wording, so leave those out of what you send.
             </p>
           </div>
 

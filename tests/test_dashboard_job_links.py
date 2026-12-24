@@ -42,6 +42,7 @@ POSTING_LINKS = [
     "components/judgment-deck.tsx",
     "components/label-deck.tsx",
     "app/matches/page.tsx",
+    "app/hidden/page.tsx",
     "app/review/review-card.tsx",
     "app/postings/[id]/page.tsx",
 ]

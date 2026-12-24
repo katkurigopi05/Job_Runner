@@ -122,6 +122,8 @@ let studioProjects = [];
 let designSessionSeq = 0;
 
 const failures = [];
+const emptyHiddenJobs = { counts: [], jobs: [] };
+let hiddenJobs = emptyHiddenJobs;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -156,7 +158,12 @@ const server = createServer(async (req, res) => {
     studioProjects = [];
     calls = [];
     failures.length = 0;
+    hiddenJobs = emptyHiddenJobs;
     savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false };
+    return json({ ok: true });
+  }
+  if (key === "POST /__hidden-jobs") {
+    hiddenJobs = body;
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
@@ -231,6 +238,16 @@ const server = createServer(async (req, res) => {
   if (key === "GET /analytics/digest") return json({ window_days: 7, postings_seen: 1, applications_created: 0, applications_submitted: 0, replies_received: 0, awaiting_review: 0, follow_ups_due: 0, quiet_week: true, actions: weekActions });
   if (["GET /inbox", "GET /inbox/unrouted", "GET /tasks"].includes(key)) return json([]);
   if (key === "GET /companies/status") return json({ companies_total: 0 });
+  if (key === "GET /hidden") return json(hiddenJobs.counts);
+  if (req.method === "GET" && url.pathname.startsWith("/hidden/")) {
+    const kind = url.pathname.slice("/hidden/".length);
+    const itOnly = url.searchParams.get("it_only") !== "false";
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    return json(hiddenJobs.jobs
+      .filter((job) => job.reason_kinds.includes(kind) && (!itOnly || job.it))
+      .slice(offset, offset + limit));
+  }
   if (key === "GET /companies") return json({ items: [], next_offset: null });
   if (["GET /labels/next", "GET /ranking/preferences", "GET /ranking/suggestions"].includes(key)) return json([]);
   if (key === "GET /labels/summary") {
