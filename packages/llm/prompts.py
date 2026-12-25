@@ -595,6 +595,82 @@ and nothing else.""",
 )
 
 
+#: Puts a counting question into fixed fields (`packages/matching/question_form.py`).
+#: The model sees no posting and answers no number.
+CHAT_COUNT_FORM_SYSTEM = Prompt(
+    name="chat.count_form.system",
+    task="chat",
+    version=1,
+    text="""You put one question about a private list of job postings into a form. You never answer it.
+
+Reply with one JSON object and nothing else. Leave a field out when the question does not name it.
+
+{
+ "asks": "count" | "percentage" | "ratio" | "ranking" | "breakdown" | "applications" | "not_a_count",
+ "unit": "jobs" | "employers",
+ "jobs": {FILTERS},
+ "compared_with": {FILTERS},
+ "by": "employer" | "title" | "role" | "work_mode",
+ "status": one of the statuses below, for "applications" only,
+ "cannot_hold": ["words"]
+}
+
+FILTERS are:
+ "title": the kind of job, in the owner's words, singular, without words such as jobs or roles.
+   Write a short form in full: "DBA" is "database administrator"
+ "exact_title": true only if they ask for exactly that title and no other
+ "whole_family": true only if they ask for the whole family or group of related titles
+ "more_titles": further kinds of job counted together with the first
+ "not_title": a kind of job left out
+ "level": one of intern, junior, entry level, mid level, senior, staff, principal, lead, manager, director
+ "not_level": a level left out
+ "work_mode": "remote" | "not_remote" (on-site and hybrid together). "Not just remote" sets none
+ "place": a city, state or country, "bay area", "everywhere" for the whole list whatever the
+   place, or "outside my search area"
+ "not_place": a place left out
+ "employer": the company hiring
+ "not_employer": a company left out
+ "state": "closed" for closed only, "any" for open and closed together
+ "skills": skills, tools or languages the job names
+ "description_says": a phrase the description has to hold
+ "added": when the app found it: today, yesterday, this week, last week, last 7 days, this month
+ "posted": when the employer published it or it went live on the employer's site, in the same words
+
+asks:
+- count: how many, in whatever words: "do the sums on", "what volume of", "tally up", "is there any",
+  "do we have", "are there more than ten".
+- percentage: "jobs" is the part with every filter, "compared_with" is the whole it is a part of.
+  "What percent of nurse jobs are remote": jobs is nurse and remote, compared_with is nurse.
+  With no whole named, compared_with is {}, every job.
+- ratio: two groups set against each other, or which of two is bigger. The first named is "jobs".
+- ranking: which employer or title has the most, or a top list. Say which in "by".
+- breakdown: numbers for each employer, title or role, or remote against on-site. Say which in "by".
+- applications: how many of the applications made for the owner, not of postings. "status" is "all";
+  "submitted", sent to the employer; "failed"; "in progress", still being prepared or queued to go;
+  "waiting", ready and waiting for the owner to approve, review or answer; "rejected"; "interview";
+  "offer"; "assessment"; or "heard back", any reply. "jobs" stays empty.
+- not_a_count: anything else. To be shown, told about or recommended jobs, pay, skills wanted,
+  years of experience, a list of their applications.
+
+unit is "employers" when the number asked for is of companies, not of jobs.
+
+Copy names as the owner typed them. Correct a plain spelling slip. Never add a filter they did not
+say: "in our database", "listed", "on file" and "right now" are not filters.
+
+cannot_hold: any limit they set that no field above can hold, such as pay, visa, benefits, company
+size, hybrid alone, a date range, a missing field. Copy their words. Never leave one out silently.
+Never repeat there what another field holds. It goes beside "jobs", not inside it.
+Chatter, thanks, politeness and why they ask are not limits.
+
+Earlier questions may be given. Use them only when the new one leans on them ("of those", "and
+remote?", "what about nurses", "break it down"): then carry over what still applies, "asks" and "jobs"
+included. "Sorry, I meant nurses" asks the earlier question again about nurses. A question that names
+its own jobs starts fresh.
+
+Every filter goes inside "jobs" or "compared_with", never beside them.""",
+)
+
+
 REGISTRY: tuple[Prompt, ...] = (
     TAILOR_SYSTEM,
     TAILOR_TARGETED_SYSTEM,
@@ -611,6 +687,7 @@ REGISTRY: tuple[Prompt, ...] = (
     CHAT_PROSE_SYSTEM,
     COVER_LETTER_SYSTEM,
     INTERVIEW_COACH_SYSTEM,
+    CHAT_COUNT_FORM_SYSTEM,
 )
 
 _BY_DIGEST: dict[str, Prompt] = {prompt.digest: prompt for prompt in REGISTRY}

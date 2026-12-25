@@ -50,7 +50,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api import chat_history, chat_stats, chat_web
-from apps.api.chat_applications import own_count_answer, read_own_count
+from apps.api.chat_applications import OwnCount, own_count_answer, read_own_count
 from apps.api.chat_budget import BudgetReport, PromptBudget, pack
 from apps.api.chat_facts import (
     ApplicationFact,
@@ -79,6 +79,7 @@ from apps.api.chat_selection import (
     parse_selection,
     render_selection,
 )
+from apps.api.count_reading import needs_reading, read_with_model, sounds_like_a_count
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.protected_questions import (  # noqa: F401
@@ -1148,6 +1149,16 @@ async def prepare(
             shared_mail=False,
         )
 
+    if (
+        body.application_id is None
+        and asks_about_own_applications(question)
+        and not asks_for_application_rates(question)
+        and sounds_like_a_count(question)
+    ):
+        read_by_model = await _count_read_by_model(session, body, question, selected, is_own=True)
+        if read_by_model is not None:
+            return read_by_model
+
     retrieval_question = question
     if body.application_id is not None:
         # An application is open beside the chat. A question that names its own
@@ -1156,13 +1167,26 @@ async def prepare(
         if plan and plan.kind not in (QuestionKind.UNCLEAR, QuestionKind.UNREAD):
             return await chat_stats.stat_reply(session, plan)
     if about_jobs:
-        plan = parse_stat_question(question, [turn.question for turn in body.history])
+        asked_before = [turn.question for turn in body.history]
+        plan = parse_stat_question(question, asked_before)
         # "Of those" after a question the reader cannot count: the postings that
         # answer cited are still there, and they are what "those" means.
-        if plan and plan.kind is QuestionKind.UNCLEAR and body.history and body.history[-1].cited:
+        about_cited = bool(
+            plan and plan.kind is QuestionKind.UNCLEAR and body.history and body.history[-1].cited
+        )
+        if about_cited:
             plan = None
+        by_rules = about_cited or not posting_question or search_count(question, is_plain=True)
+        if not by_rules and (
+            needs_reading(question, plan, asked_before)
+            or await chat_stats.names_nothing_here(session, question, plan, asked_before)
+        ):
+            read_by_model = await _count_read_by_model(session, body, question, selected)
+            if read_by_model is not None:
+                return read_by_model
         # "top skills for data engineers" is about the jobs, not the owner's gaps.
         if plan and (posting_question or plan.kind is QuestionKind.SKILLS):
+            plan = await chat_stats.respell(session, question, plan, asked_before)
             return await chat_stats.stat_reply(session, plan)
         # A skill or a benefit is counted by the search, in whatever words it was asked.
         retrieval_question = search_count(question) or question
@@ -1262,7 +1286,7 @@ async def prepare(
     #
     # "Local" is where the call goes, not the provider's name: an Ollama at a
     # non-loopback address is another computer and gets the remote rule.
-    include_mail = (selected == LOCAL_PROVIDER and stays_on_machine(selected)) or body.share_mail
+    include_mail = _mail_may_go(body, selected)
 
     try:
         # Only Kaggle's search is asked for more; every other provider's call
@@ -1519,6 +1543,60 @@ async def corrective(
     if outcome.trace is None:
         return found, None, None
     return outcome.found, provider, model
+
+
+def _mail_may_go(body: ChatRequest, selected: str) -> bool:
+    """Whether this provider may see recruiter mail: the local one, or by the owner's word."""
+    return (selected == LOCAL_PROVIDER and stays_on_machine(selected)) or body.share_mail
+
+
+async def _count_read_by_model(
+    session: AsyncSession,
+    body: ChatRequest,
+    question: str,
+    selected: str,
+    *,
+    is_own: bool = False,
+) -> ChatReply | None:
+    """A count whose wording the chat's own model put into a form, or None.
+
+    `is_own` takes only a count of the owner's applications: anything else about them is
+    answered from the fuller list of them.
+
+    The provider is the one the chat is set to, never another (CLAUDE.md §14), and
+    it is sent the questions alone, without any the history rule holds back. With it
+    unavailable the rules' reply stands.
+    """
+    mail_may_go = _mail_may_go(body, selected)
+    kept = chat_history.remember(body.history, question=question, mail_may_go=mail_may_go)
+    earlier = [turn.question for turn in kept.turns]
+    try:
+        provider, model = provider_for(selected)
+    except (*PROVIDER_FAILURES, ApiError) as exc:
+        log.warning("chat.count_form_unavailable", error=type(exc).__name__)
+        return None
+    plan = await read_with_model(provider, question, earlier, session)
+    if isinstance(plan, OwnCount):
+        counted = ChatReply(
+            reply=await own_count_answer(session, plan),
+            provider="facts",
+            grounded=True,
+            shared_mail=False,
+        )
+    elif plan is None or is_own or (plan.kind is QuestionKind.UNREAD and search_count(question)):
+        return None
+    else:
+        counted = await chat_stats.stat_reply(session, plan)
+    model = getattr(provider, "model", model)
+    note = "The model only read the question. The numbers are counted in your database."
+    return counted.model_copy(
+        update={
+            "reply": f"{counted.reply}\n{note}",
+            "provider": selected,
+            "model": model,
+            "local": is_local(selected, model),
+        }
+    )
 
 
 def provider_for(selected: str) -> tuple[Any, str | None]:

@@ -1,0 +1,184 @@
+"""What a filled question form missed, told back to the model that filled it.
+
+A form can be valid and still leave out a word: "acorn driver postings" with only
+the employer kept is a confident wrong number. Every word of the question that the
+database knows, and every word that changes a count, has to be in the form somewhere.
+"""
+
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.core.models import Company, Posting
+from packages.matching.question_form import CountForm, Jobs, values_of
+from packages.matching.question_vocab import (
+    ANY_MODE,
+    COMPANIES,
+    EVERYWHERE,
+    EXCEPT,
+    FILLER,
+    HIRING,
+    JOINING,
+    NOT_REMOTE,
+    OUTSIDE,
+    PERIOD,
+    POSTINGS,
+    REMOTE,
+    STRUCTURE,
+    TOGETHER,
+    words,
+)
+from packages.matching.question_words import plain, singular
+from packages.matching.slips import one_edit_apart
+from packages.matching.stat_question import StatPlan
+from packages.matching.stats_schema import ListingState, Place, WorkMode
+from packages.matching.title_spelling import title_corrections, unknown_names
+
+#: Ways of asking for a number. The form's `asks` holds them.
+_ASKING = words(
+    """
+    percent percentage share ratio proportion fraction portion majority half average most
+    fewest least more less than leading biggest largest top common frequent breakdown versus
+    vs gig gigs distinct unique different every only not no non minus excluding except
+    excludes without other new
+    """
+)
+_PLAIN = FILLER | JOINING | TOGETHER | HIRING | STRUCTURE | _ASKING
+_CLOSED = r"\b(?:closed|expired|archived)\b"
+_LEFT_OUT = rf"\b(?:{EXCEPT}|not|non|except|excluding|minus)\b"
+_WORD = r"[a-z0-9+#.]+"
+#: Where a posting is published, which "posted" already says.
+_EMPLOYERS_PAGE = (
+    r"(?:on|to|at) (?:the |their |its |an? )?(?:employer|company|firm)\W?s?\W? "
+    r"(?:own )?(?:web ?|careers? )?(?:site|page)|careers? (?:site|page)"
+)
+_IN_THE_TEXT = (
+    r"\b(?:descri\w*|mention\w*|text|sa(?:y|ys|id)|words?|contain\w*|includ\w*|refer\w*|talk\w*"
+    r"|ask\w*|need\w*|requir\w*|want\w*|with|about|offer\w*|list\w*|stat\w*|come up|comes up)\b"
+)
+
+
+def _sides(form: CountForm) -> tuple[Jobs, ...]:
+    return (form.jobs, form.compared_with) if form.compared_with else (form.jobs,)
+
+
+def _used(form: CountForm) -> set[str]:
+    said = [value for side in _sides(form) for value in values_of(side)]
+    found = {
+        word
+        for value in (*said, *form.cannot_hold, *form.chatter)
+        for word in re.findall(_WORD, plain(value))
+    }
+    return found | {singular(word) for word in found}
+
+
+def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
+    """The question's words no field holds, without those that never limit a count."""
+    text = re.sub(
+        rf"\b(?:{REMOTE}|{NOT_REMOTE}|{PERIOD}|{_EMPLOYERS_PAGE}|closed|open|expired)\b",
+        " ",
+        plain(question),
+    )
+    used = _used(form)
+    return tuple(
+        dict.fromkeys(
+            word
+            for word in re.findall(_WORD, text)
+            if len(word) > 1
+            and not word.isdigit()
+            and word not in _PLAIN
+            and not re.fullmatch(rf"{POSTINGS}|{COMPANIES}", word)
+            and singular(word) not in used
+            and word not in used
+            and not any(len(known) > 3 and one_edit_apart(word, known) for known in used)
+        )
+    )
+
+
+def _limits_missed(form: CountForm, plan: StatPlan, question: str) -> list[str]:
+    """Words that always change a count, and that no request of the plan applies."""
+    text, used, asked = re.sub(ANY_MODE, " ", plain(question)), _used(form), plan.requests
+    held = {
+        rf"\b(?:{REMOTE}|{NOT_REMOTE})\b": any(r.work_mode is not WorkMode.ANY for r in asked),
+        _CLOSED: any(r.state is not ListingState.OPEN for r in asked),
+        rf"\b(?:{PERIOD})\b": any(r.first_seen or r.published for r in asked),
+        rf"\b(?:{'|'.join(EVERYWHERE)}|{OUTSIDE})\b": any(
+            r.place is not Place.SEARCH_AREA for r in asked
+        ),
+        _LEFT_OUT: any(
+            r.without_titles
+            or r.without_ranks
+            or r.without_place
+            or r.without_company
+            or r.work_mode is WorkMode.NOT_REMOTE
+            for r in asked
+        ),
+    }
+    missed = []
+    for pattern, is_held in held.items():
+        found = re.search(pattern, text)
+        if found and not is_held and not set(found[0].split()) <= used:
+            missed.append(found[0])
+    return missed
+
+
+async def _is_known(session: AsyncSession, word: str) -> bool:
+    """Whether a job title, a place or an employer here holds the word."""
+    pattern = rf"\m{re.escape(word)}\M"
+    held = (
+        select(Posting.id)
+        .outerjoin(Company, Company.id == Posting.company_id)
+        .where(
+            or_(
+                Posting.title.op("~*")(pattern),
+                Posting.location.op("~*")(pattern),
+                Company.name.op("~*")(pattern),
+            )
+        )
+        .limit(1)
+    )
+    return await session.scalar(held) is not None
+
+
+async def names_left_out(session: AsyncSession, form: CountForm, question: str) -> tuple[str, ...]:
+    """Words of the question that a title, a place or an employer here holds, and no field does."""
+    return tuple([word for word in unused_words(form, question) if await _is_known(session, word)])
+
+
+async def problems_with(
+    session: AsyncSession,
+    form: CountForm,
+    plan: StatPlan | None,
+    question: str,
+    *,
+    is_last: bool = False,
+) -> tuple[str, ...]:
+    """What to put right, in words the model that filled the form can act on.
+
+    A title nothing here holds may be a short form or simply not here, so it is
+    asked about once and then believed.
+    """
+    if plan is None:
+        return ()
+    left = _limits_missed(form, plan, question)
+    if form.compared_with and values_of(form.compared_with) and len(plan.requests) < 2:
+        left.append("the second group of jobs")
+    left += await names_left_out(session, form, question)
+    problems = [f'You left out "{word}".' for word in dict.fromkeys(left)]
+    if not re.search(_IN_THE_TEXT, plain(question)):
+        problems += [
+            f'The owner did not say a description holds "{side.description_says}".'
+            for side in _sides(form)
+            if side.description_says
+        ]
+    for typed, meant in (await title_corrections(session, plan.requests)).items():
+        problems.append(f'No job title holds "{typed}". "{meant}" is one letter away.')
+    if not problems and not is_last:
+        problems += [
+            f'Nothing here is called "{name}". Written short or misspelt, write it in full.'
+            for name in await unknown_names(session, plan.requests)
+        ]
+    return tuple(problems)

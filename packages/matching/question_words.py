@@ -12,11 +12,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import lru_cache
 from typing import cast
 
 from packages.matching.level import asked_level
 from packages.matching.locality import bay_area_city_names, explicit_place_name
 from packages.matching.question_vocab import (
+    ANY_MODE,
     ANY_STATE,
     BACK,
     CLOSED,
@@ -25,6 +27,7 @@ from packages.matching.question_vocab import (
     CONTROL,
     CORRECTABLE,
     COUNT_OP,
+    EVERY_KIND,
     EVERYWHERE,
     EXCEPT,
     FIELDS,
@@ -39,13 +42,16 @@ from packages.matching.question_vocab import (
     NOT_A_JOB,
     NOT_REMOTE,
     OPEN,
+    OPINION,
     OTHER_UNITS,
     OUTSIDE,
     PERIOD,
+    POSTED_VERB,
     POSTINGS,
     RANK,
     RANKS,
     REMOTE,
+    SEEN_VERB,
     SHORT_ROLES,
     SHORTHAND,
     SPELLINGS,
@@ -58,6 +64,7 @@ from packages.matching.question_vocab import (
 )
 from packages.matching.roles import exact_role
 from packages.matching.skill_vocab import normalize_skill
+from packages.matching.slips import one_edit_apart
 from packages.matching.stats_schema import GroupBy, Level, ListingState, Place, WorkMode
 
 
@@ -145,38 +152,55 @@ def plain(question: str) -> str:
     text = text.casefold().replace("’", "'").replace("‘", "'")
     text = re.sub(r"(?<!\w)no\.? of\b", "number of", text)
     text = re.sub(r"[“”\"`]", " ", text)
+    # "B.I." is BI, and "TPM (technical program manager)" says one thing twice.
+    text = re.sub(r"\b([a-z])\.([a-z])\b\.?", r"\1\2", text)
+    text = re.sub(r"(\S+) \(([^()]+)\)", _one_spelling, text)
     text = re.sub(r"[()\[\]{}?!;:—–,…]|\.(?!\w)|\s-+\s", " | ", text)
     text = re.sub(r"(?<=\w)[-/](?=\w)|\s/\s", " ", text)
     for typed, meant in SHORTHAND:
         text = re.sub(rf"(?<![\w'])(?:{typed})(?![\w'])", meant, text)
     text = " ".join(text.split())
     how = re.match(r"(.*?)(?<!\S)(?:how|hw|hwo|ho|hoe) (\S+)(.*)", text)
-    if how and (how[2] == "many" or _one_edit_apart(how[2], "many")):
+    if how and (how[2] == "many" or one_edit_apart(how[2], "many")):
         text = f"{how[1]}how many{how[3]}"
     return re.sub(r"^(?:\| ?)+|(?: ?\|)+$", "", text)
 
 
-def _one_edit_apart(left: str, right: str) -> bool:
-    """One letter added, dropped, changed, or two neighbours swapped."""
-    if left == right or abs(len(left) - len(right)) > 1:
-        return False
-    start = 0
-    while start < min(len(left), len(right)) and left[start] == right[start]:
-        start += 1
-    a, b = left[start:], right[start:]
-    return a[1:] == b[1:] or a[1:] == b or a == b[1:] or (a[:2] == b[:2][::-1] and a[2:] == b[2:])
+def _one_spelling(match: re.Match[str]) -> str:
+    """The words, when the other half is only their first letters."""
+    for short, long in ((match[1], match[2]), (match[2], match[1])):
+        first = "".join(word[0] for word in long.split())
+        if len(first) > 1 and short.rstrip("s") == first:
+            return long
+    return match[0]
+
+
+@lru_cache(maxsize=1)
+def _slips() -> dict[str, str]:
+    """Everyday words with one letter dropped or two swapped: "hav", "waht"."""
+    slips: dict[str, str] = {}
+    for word in FILLER:
+        if len(word) < 4 or not word.isalpha():
+            continue
+        dropped = {word[:i] + word[i + 1 :] for i in range(1, len(word))}
+        swapped = {word[:i] + word[i + 1] + word[i] + word[i + 2 :] for i in range(len(word) - 1)}
+        for typed in (dropped | swapped) - FILLER - CONTROL - STRUCTURE:
+            if normalize_skill(typed) is None and exact_role(typed) is None:
+                slips[typed] = word
+    return slips
 
 
 def _corrected(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     changes: dict[str, str] = {}
+    text = " ".join(_slips().get(word, word) for word in text.split())
     for word in text.split():
         singular = word.removesuffix("s")
         forms = {word, singular, f"{word}s", f"{singular}ies"}
         if len(word) < 5 or forms & CORRECTABLE or word in FILLER | CONTROL | STRUCTURE:
             continue
-        meant = {known for known in CORRECTABLE if _one_edit_apart(word, known)}
+        meant = {known for known in CORRECTABLE if one_edit_apart(word, known)}
         if not meant and word != singular:
-            meant = {f"{known}s" for known in CORRECTABLE if _one_edit_apart(singular, known)}
+            meant = {f"{known}s" for known in CORRECTABLE if one_edit_apart(singular, known)}
         if len(meant) == 1:
             changes[word] = meant.pop()
     return " ".join(changes.get(word, word) for word in text.split()), tuple(changes.items())
@@ -284,9 +308,9 @@ def period(words: str) -> str:
 def _place(words: str) -> tuple[Place | None, tuple[str, ...], str | None] | None:
     """A whole named place: the area rule's own, a Bay Area city, or one to find by name."""
     words = words.removeprefix("the ")
-    if len(words) == 2 and words not in CODES | {"ca", "la", "sf"}:
+    if len(words) == 2 and words not in CODES | {"ca", "la", "sf", "uk"}:
         return None
-    words = "los angeles" if words == "la" else words
+    words = {"la": "los angeles", "uk": "united kingdom"}.get(words, words)
     if words in {"california", "ca", "calif"}:
         return Place.CALIFORNIA, (), None
     if words in {"bay area", "sf bay area", "san francisco bay area", "silicon valley"}:
@@ -314,7 +338,7 @@ def _read_place(found: Reading, text: str) -> tuple[Reading, str]:
 def _read_title(found: Reading, text: str) -> tuple[Reading, str]:
     match, left = _take(
         r"(?:with |whose |having |have |has )?(?:the |an? )?"
-        r"(?:exact|exactly(?: the)?|literal|precise)(?: same)?(?: job)? titles?"
+        r"(?:exact|exactly(?: the)?|literal|precise|verbatim)(?: same)?(?: job)? titles?"
         r"(?: (?:is|of|being|equals|equal to|match(?:es|ing)?))?"
         r"|(?:job )?titles? (?:is |are )?exactly"
         r"|(?:titled|called|named) (?:exactly|precisely)|exactly (?:titled|called|named)",
@@ -334,7 +358,9 @@ def _read_title(found: Reading, text: str) -> tuple[Reading, str]:
         r"(?:s|ing)? (?:the words? )?([^|]+)",
         text,
     )
-    if match is not None and (run := _bare(match[1])) and run not in RANKS:
+    if match is not None and (run := _bare(match[1])):
+        if run in RANKS:
+            return replace(found, ranks=(run,), postings=True), left
         return replace(found, title=singular(run), postings=True), left
     match, left = _take(
         rf"(?:with|having|have|has|containing|contain|say|saying|whose) (?:the words? )?"
@@ -383,6 +409,12 @@ def _read_mention(found: Reading, text: str) -> tuple[Reading, str]:
 
 
 def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
+    match, left = _take(
+        rf"(?:{EXCEPT}|not|non|no) (?:the |any )?{RANK}(?: (?:titles?|{POSTINGS}))?", text
+    )
+    if match is not None:
+        rank = "senior" if match[1] == "sr" else match[1]
+        return replace(found, without_ranks=(rank,)), left
     match, left = _take(rf"(?:{EXCEPT}|not) (?:the )?remote(?: {POSTINGS}| ones)?", text)
     if match is not None:
         return replace(found, work_mode=WorkMode.NOT_REMOTE), left
@@ -392,7 +424,7 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
             return replace(found, without_ranks=(word,)), left
         return replace(found, without_titles=(singular(word),)), left
     match, left = _take(
-        rf"(?:{EXCEPT}|not) (?:the ones |ones |{POSTINGS} )?(?:at|from|by) ([^|]+)", text
+        rf"(?:{EXCEPT}|not) (?:the ones |ones |{POSTINGS} )?(?:at|from|by|with) ([^|]+)", text
     )
     if match is not None and (name := _bare(match[1])):
         return replace(found, without_company=name), left
@@ -417,28 +449,25 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
 
 
 def _read_window(found: Reading, text: str) -> tuple[Reading, str]:
-    seen = (
-        r"(?:first |newly )?(?:added|seen|found|discovered|crawled|scraped|imported|collected"
-        r"|fetched|picked up|came in|come in|showed up|arrived|appeared|new)"
+    gap = r"(?: (?:by the app|by us|here|in|within|over|during))*"
+    text = re.sub(
+        rf"(?:did )?{COMPANIES} (?:post|publish|advertise|list|put up)(?:ed)?\b", "posted", text
     )
-    posted = (
-        r"(?:newly )?(?:posted|published|advertised|listed|went up|put up|released"
-        r"|went live|gone live)"
-    )
-    gap = r"(?: (?:by the app|by us|in|within|over|during))?"
-    for verb in (posted, seen):
+    for verb in (POSTED_VERB, SEEN_VERB):
         match, left = _take(
             rf"(?:that )?(?:were |was |are |have been )?{verb}{gap} ({PERIOD})", text
         )
         if match is None:
-            verbs, without = _take(rf"(?:were |was |are |did we )?(?:{verb}|post|add|find)", text)
+            verbs, without = _take(
+                rf"(?:were |was |are |did we )?(?:{verb}|post|publish|add|find)", text
+            )
             if verbs is None or not re.match(verb, verbs[0].split()[-1]):
                 continue
             match, left = _take(rf"({PERIOD})", without)
         if match is None:
             continue
         window = period(match[1])
-        if verb == posted:
+        if verb == POSTED_VERB:
             return replace(found, published=window), left
         return replace(found, first_seen=window), left
     match, left = _take(rf"({PERIOD})", text)
@@ -450,8 +479,8 @@ def _read_window(found: Reading, text: str) -> tuple[Reading, str]:
 def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
     match, left = _first(
         (
-            r"(?:does|is|has|did) ([^|]+?) (?:have|has|got|hiring|hire|posted|post|offer|list)"
-            r"(?: for)?",
+            r"(?:does|is|has|did) ([^|]+?) (?:have|has|got|hiring|hire|posted|post|offer|list"
+            r"|advertising|recruiting)(?: for)?",
             r"(?:posted |listed |offered |advertised |run )?(?:at|from|by|@) "
             r"(?:the company )?([^|]+)",
             rf"([^| ]+(?: [^| ]+)?)'s?(?= (?:\| )?{POSTINGS})",
@@ -462,14 +491,19 @@ def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
         return found, text
     words = re.split(r" (?:in|that|are|is|which|do|need|use) ", f"{match[1]} ")[0].strip()
     name = _bare(re.sub(rf" {POSTINGS}$", "", words))
-    if not name or name in {"we", "you", "it"} or re.fullmatch(COMPANIES, name):
+    if not name or name in {"we", "you", "it", "employers", "companies"}:
+        return found, text
+    if re.search(rf"(?:^| ){COMPANIES}$", name):
+        # "At publicly traded companies" describes employers and names none.
         return found, text
     return replace(found, company=name), f"{left} {match[1][len(words) :]}"
 
 
 def _read_ranks(found: Reading, text: str) -> tuple[Reading, str]:
     """Senior, staff, lead: the words a title has to say, or must not."""
-    match, text = _take(rf"(?:are |is )?(?:not|non|excluding|except|without) (?:the )?{RANK}", text)
+    match, text = _take(
+        rf"(?:are |is )?(?:not|non|no|excluding|except|without) (?:the )?{RANK}", text
+    )
     if match is not None:
         found = replace(found, without_ranks=("senior" if match[1] == "sr" else match[1],))
     while (match := _take(rf"(?:or |and )?{RANK}(?: {POSTINGS}(?= \||$))?", text)[0]) is not None:
@@ -488,6 +522,7 @@ def _jobs_in(words: str) -> tuple[tuple[str | None, str], ...]:
     pieces = re.split(
         r" (?:and|or|plus|vs|versus|as well as|and also|compared (?:to|with)) ", words
     )
+    pieces = [_bare(piece, TOGETHER) for piece in pieces]
     named = [singular(_bare(re.sub(rf"(?: {POSTINGS})+$", "", piece))) for piece in pieces]
     if len(named) < 2 or not all(exact_role(name) or _is_free_title(name) for name in named):
         return ()
@@ -507,7 +542,8 @@ def _read_runs(found: Reading, text: str) -> Reading:
                 found, roles=(), title=None, either=(*found.either, *named_first, *jobs)
             )
             continue
-        for part in re.split(rf"(?<!\S){POSTINGS}(?!\S)", run):
+        parts = re.split(rf"(?<!\S){POSTINGS}(?!\S)", run)
+        for place_in_run, part in enumerate(parts):
             if part != run:
                 found = replace(found, postings=True)
             words = _bare(part, extra)
@@ -535,7 +571,11 @@ def _read_runs(found: Reading, text: str) -> Reading:
                 found = replace(found, roles=(role,), title=None if whole else named)
             elif named in SHORT_ROLES and not (found.title or found.roles):
                 found = replace(found, roles=(SHORT_ROLES[named],), title=named)
-            elif (found.title or found.roles) and (exact_role(named) or _is_free_title(named)):
+            elif (
+                (found.title or found.roles)
+                and not re.match(r"(?:have|has|having|with|under|for|need|needs)\b", part.strip())
+                and (exact_role(named) or _is_free_title(named))
+            ):
                 first = (found.roles[0] if found.roles else None, found.title or "")
                 if not found.title:
                     rest.append(words)
@@ -548,9 +588,32 @@ def _read_runs(found: Reading, text: str) -> Reading:
                     found = replace(found, roles=(held[1],), title=held[2])
                 else:
                     found = replace(found, title=named)
+            elif place_in_run + 1 < len(parts) and _names_these_jobs(found, named):
+                found = replace(found, title=named)
             else:
                 rest.append(words)
     return _read_rest(found, rest)
+
+
+def _points_within(text: str) -> bool:
+    """ "Titanium welders: how many of those?" points at its own jobs, not at a question before."""
+    starts = [at.start() for part in BACK if (at := re.search(rf"\b(?:{part})\b", text))]
+    before = text[: min(starts)] if starts else ""
+    if not before.strip(" |") or re.match(r"(?:and |but )?(?:what|how) about\b", text):
+        return False
+    named = read(before)
+    return named.names_postings and not (named.refers_back or named.companies)
+
+
+def _names_these_jobs(found: Reading, phrase: str) -> bool:
+    """ "Security guard jobs": words right before "jobs" name them, whatever they are."""
+    said = set(phrase.split())
+    return (
+        not (found.title or found.roles or found.either)
+        and len(said) <= 4
+        and not said & (CONTROL | STRUCTURE | OPINION)
+        and all(normalize_skill(word) is None for word in (phrase, *said))
+    )
 
 
 def _read_rest(found: Reading, rest: list[str]) -> Reading:
@@ -560,6 +623,9 @@ def _read_rest(found: Reading, rest: list[str]) -> Reading:
     """
     if found.either:
         rest = [left for words in rest if (left := _bare(words, TOGETHER))]
+    if found.narrows:
+        # "Remote only": the filter has been read, and "only" adds nothing to it.
+        rest = [words for words in rest if words != "only"]
     if not rest or not (found.narrows or found.refers_back):
         return replace(found, rest=tuple(rest))
     unread: list[str] = []
@@ -600,12 +666,16 @@ def read(question: str) -> Reading:
     if OTHER_UNITS.search(text):
         return replace(found, rest=(text,))
 
+    text = re.sub(ANY_MODE, " | ", re.sub(EVERY_KIND, "", text))
     text = re.sub(r"(\bmention\w* [^|]+?) anywhere\b", r"\1", text)
     match, text = _first(EVERYWHERE, text)
     if match is not None:
         found = replace(found, place=Place.EVERYWHERE)
         _, text = _first(EVERYWHERE, text)
-    _, text = _first(STORED, text)
+    match, text = _first(STORED, text)
+    if match is not None:
+        # The whole list was named, so nothing asked before narrows it.
+        found = replace(found, postings=True)
     match, text = _take(OUTSIDE, text)
     if match is not None:
         found = replace(found, place=Place.OUTSIDE)
@@ -672,6 +742,7 @@ def read(question: str) -> Reading:
     )
     if match is not None:
         found = replace(found, asks=Asks.SHARE, refers_back=True)
+    _, text = _take(r"(?:have |has |with )?at least (?:one|1|a|an)", text)
     match, text = _take(
         rf"(?:how many|(?:the )?(?:total )?number of|count(?: the| of)?) "
         rf"(?:(?:different|distinct|unique|separate) )?{COMPANIES}",
@@ -683,16 +754,34 @@ def read(question: str) -> Reading:
     if hiring := re.match(employer_asked, text):
         found = replace(found, asks=Asks.COUNT, company=_bare(hiring[1]), postings=True)
         text = hiring[2]
+    if advertised := re.match(
+        r"(?:count )?what (?:([^|]+?) (?:is|are|has)|(?:has|does) ([^|]+?) (?:got|have))\b([^|]*)",
+        text,
+    ):
+        employer, verbs = advertised[1] or advertised[2], set(advertised[3].split()) - FILLER
+        is_hiring = verbs <= HIRING | {"open", "for", "on", "now", "up", "out"}
+        if is_hiring and (verbs or advertised[2]):
+            found = replace(found, asks=Asks.COUNT, company=_bare(employer), postings=True)
+            text = "|"
     match, text = _take(COUNT_OP, text)
     if match is not None:
+        _, text = _take(r"(?:if so )?how many", text)
         found = replace(found, asks=found.asks or Asks.COUNT)
         if employer := re.fullmatch(r"does (.+) have any", match[0]):
             found = replace(found, company=found.company or employer[1])
     found = replace(found, said=" ".join(text.replace("|", " ").split()))
 
-    match, text = _first((r"(?:and |but )?(?:what|how) about|^(?:and|only|just)", *BACK), text)
+    match, text = _first(
+        (
+            r"(?:and |but )?(?:what|how) about"
+            r"|^(?:and|only|just)(?! (?:(?:the|a) )?(?:number|count|total|tell|give|how|show))",
+            r"(?:like|similar to) (?:that|this)(?: one)?",
+            *BACK,
+        ),
+        text,
+    )
     if match is not None:
-        found = replace(found, refers_back=True)
+        found = replace(found, refers_back=not _points_within(plain(question)))
         _, text = _first(BACK, text)
 
     for pattern, mode in ((NOT_REMOTE, WorkMode.NOT_REMOTE), (REMOTE, WorkMode.REMOTE)):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,7 +23,7 @@ from packages.matching.gaps import skill_label
 from packages.matching.posting_stats import Counted, counted_postings, window_bounds
 from packages.matching.question_words import spellings
 from packages.matching.roles import alias_label, display_name
-from packages.matching.stat_question import QuestionKind, StatPlan
+from packages.matching.stat_question import QuestionKind, StatPlan, parse_stat_question
 from packages.matching.stats_schema import (
     GroupBy,
     ListingState,
@@ -32,6 +32,7 @@ from packages.matching.stats_schema import (
     StatsRequest,
     WorkMode,
 )
+from packages.matching.title_spelling import title_corrections, unknown_names
 
 #: Postings listed under a count, taken from the rows that were counted.
 LISTED = 15
@@ -104,7 +105,7 @@ def describe(request: StatsRequest, *, number: int | None = None, where: bool = 
         left_out = " or ".join(_quoted(title) for title in request.without_titles)
         words.append(f"without {left_out} in the title")
     if request.skills:
-        words.append(f"that name {' and '.join(map(skill_label, request.skills))}")
+        words.append(f"that mention {' and '.join(map(skill_label, request.skills))}")
     if request.mentions:
         words.append(f"whose description mentions {_quoted(request.mentions)}")
     if request.company:
@@ -202,7 +203,7 @@ def _evidence_lines(stats: PostingStats, request: StatsRequest) -> list[str]:
     """What a skill or a phrase in a description does and does not show."""
     lines = []
     if request.skills:
-        lines.append(f"{stats.required or 0:,} of them require it; the rest only name it.")
+        lines.append(f"{stats.required or 0:,} of them list it as required.")
     if stats.undescribed:
         verb = "has" if stats.undescribed == 1 else "have"
         lines.append(f"{stats.undescribed:,} more {verb} no description yet to check.")
@@ -272,6 +273,8 @@ async def _count(session: AsyncSession, plan: StatPlan) -> Answer:
                 else _wider(stats, wide, name)
             )
             facts.append(_fact("wider_role", wide.total, pair.request))
+        if not stats.total and (names := await unknown_names(session, (pair.lead,))):
+            lines.append(f"No job title in the database says “{names[0]}”.")
         lines.extend(_evidence_lines(stats, pair.lead))
         if stats.undated:
             verb = "says" if stats.undated == 1 else "say"
@@ -298,6 +301,33 @@ def _percent(part: PostingStats, whole: PostingStats) -> str:
     return f"{100 * part.total / whole.total:.3g}%"
 
 
+def _adjectives(request: StatsRequest) -> str:
+    """What one word can say of a posting: "remote", "senior", "not lead"."""
+    ranks = " or ".join(request.ranks)
+    without = f"not {' or '.join(request.without_ranks)}" if request.without_ranks else ""
+    return " ".join(filter(None, (_MODES[request.work_mode], request.level, ranks, without)))
+
+
+def _apart_from(whole: StatsRequest, part: StatsRequest) -> str:
+    """What makes the part a part, without repeating what both are."""
+    plain = StatsRequest()
+    same = {
+        name: getattr(plain, name)
+        for name in StatsRequest.model_fields
+        if getattr(part, name) == getattr(whole, name)
+    }
+    only = part.model_copy(update=same)
+    adjectives = _adjectives(only)
+    if adjectives and only == plain.model_copy(
+        update={
+            name: getattr(only, name) for name in ("work_mode", "level", "ranks", "without_ranks")
+        }
+    ):
+        return adjectives
+    placed = only.place is not plain.place or only.located is not None
+    return describe(only, where=placed).removeprefix("open ")
+
+
 async def _share(session: AsyncSession, plan: StatPlan) -> Answer:
     part, whole = (
         _Pair(request, title) for request, title in zip(plan.requests, plan.titles, strict=True)
@@ -307,19 +337,10 @@ async def _share(session: AsyncSession, plan: StatPlan) -> Answer:
     subject = describe(whole.lead, number=of.total)
     if not of.total:
         return Answer(f"There are no {subject}, so there is no share to give.")
-    lines = [f"{_percent(lead, of)}: {lead.total:,} of the {of.total:,} {subject}."]
-    if part.lead.title != whole.lead.title or not part.lead.title:
-        named = describe(part.lead, number=lead.total, where=False)
-        lines = [
-            f"{_percent(lead, of)} of the {of.total:,} {subject} are {named} "
-            f"({lead.total:,} of {of.total:,})."
-        ]
-    elif part.lead.work_mode is not WorkMode.ANY or part.lead.level:
-        kind = " ".join(filter(None, (_MODES[part.lead.work_mode], part.lead.level)))
-        lines = [
-            f"{_percent(lead, of)} of the {of.total:,} {subject} are {kind} "
-            f"({lead.total:,} of {of.total:,})."
-        ]
+    lines = [
+        f"{_percent(lead, of)} of the {of.total:,} {subject} are "
+        f"{_apart_from(whole.lead, part.lead)} ({lead.total:,} of {of.total:,})."
+    ]
     if part.title and wide_of.total:
         lines.append(
             f"For the wider {_role_name(part.request)} group it is {_percent(wide, wide_of)} "
@@ -331,14 +352,27 @@ async def _share(session: AsyncSession, plan: StatPlan) -> Answer:
     return Answer("\n".join(lines), facts)
 
 
-def _to_one(first: int, second: int, names: tuple[str, str]) -> str:
+def _to_one(first: int, second: int) -> str:
+    """ "1.5 to 1", with the smaller side as the one."""
     if not first or not second:
-        return f"{first:,} {names[0]} to {second:,} {names[1]}"
-    ordered = sorted(zip((first, second), names, strict=True), reverse=True)
-    (large, more), (small, fewer) = ordered
-    if large == small:
-        return f"the same number of each, {large:,}"
-    return f"about {large / small:.1f} {more} for every {fewer} ({large:,} to {small:,})"
+        return ""
+    if first == second:
+        return ", the same number of each"
+    large = f"{max(first, second) / min(first, second):.1f}".removesuffix(".0")
+    return f", about {f'{large} to 1' if first > second else f'1 to {large}'}"
+
+
+def _jobs(number: int, name: str) -> str:
+    return f"{number:,} {name} {'job' if number == 1 else 'jobs'}"
+
+
+def _short_name(pair: _Pair) -> str:
+    """What to call one side of a ratio, before the word "jobs"."""
+    if title := pair.title or pair.request.title:
+        return alias_label(title)
+    if pair.request.company:
+        return pair.request.company.title()
+    return _adjectives(pair.request) or _role_name(pair.request) or "open"
 
 
 async def _ratio(session: AsyncSession, plan: StatPlan) -> Answer:
@@ -349,23 +383,15 @@ async def _ratio(session: AsyncSession, plan: StatPlan) -> Answer:
     first, second, wide_first, wide_second = (
         item.stats.total for item in await counted_postings(session, asked)
     )
-    short = tuple(
-        alias_label(pair.title)
-        if pair.title
-        else describe(pair.request, where=False).removeprefix("open ")
-        for pair in pairs
-    )
-    names = (short[0], short[1])
-    if not any(pair.title for pair in pairs):
-        lines = [f"There are {_to_one(first, second, names)}."]
-    else:
-        wider = tuple(
-            _role_name(pair.request) or name for pair, name in zip(pairs, names, strict=True)
-        )
-        groups = _to_one(wide_first, wide_second, (wider[0], wider[1]))
+    names = [_short_name(pair) for pair in pairs]
+    sides = f"{_jobs(first, names[0])} and {_jobs(second, names[1])}{_to_one(first, second)}."
+    lines = [sides]
+    if any(pair.title for pair in pairs):
+        wider = [_role_name(pair.request) or name for pair, name in zip(pairs, names, strict=True)]
         lines = [
-            f"By the words in the title there are {_to_one(first, second, names)}.",
-            f"By the wider groups there are {groups}.",
+            f"{sides} That is by the words in the title.",
+            f"By the wider groups: {_jobs(wide_first, wider[0])} and "
+            f"{_jobs(wide_second, wider[1])}{_to_one(wide_first, wide_second)}.",
         ]
         if (first - second) * (wide_first - wide_second) < 0:
             lines.append("The two disagree: which job has more depends on which titles you count.")
@@ -415,6 +441,10 @@ async def _comparison(session: AsyncSession, plan: StatPlan) -> Answer:
     return Answer("\n".join(lines))
 
 
+def _group_name(request: StatsRequest, label: str) -> str:
+    return _one_line(alias_label(label) if request.group_by is GroupBy.TITLE else label)
+
+
 def _group_lines(request: StatsRequest, stats: PostingStats, *, most: bool) -> list[str]:
     groups = stats.groups
     subject = describe(request, number=stats.total)
@@ -422,11 +452,11 @@ def _group_lines(request: StatsRequest, stats: PostingStats, *, most: bool) -> l
     if groups and most:
         leader, *runners_up = groups
         lines = [
-            f"{_one_line(leader.label)} has the most: {leader.count:,} of the "
+            f"{_group_name(request, leader.label)} has the most: {leader.count:,} of the "
             f"{stats.total:,} {subject}."
         ]
         groups = tuple(runners_up)
-    lines.extend(f"- {_one_line(group.label)}: {group.count:,}" for group in groups)
+    lines.extend(f"- {_group_name(request, group.label)}: {group.count:,}" for group in groups)
     if stats.other and request.group_by is not None:
         label = {
             GroupBy.COMPANY: "at other companies",
@@ -434,6 +464,8 @@ def _group_lines(request: StatsRequest, stats: PostingStats, *, most: bool) -> l
             GroupBy.TITLE: "with other titles",
         }
         lines.append(f"{stats.other:,} more {label[request.group_by]}.")
+    if request.group_by is GroupBy.TITLE:
+        lines.append("Titles are compared without words for level, such as senior.")
     if request.group_by is GroupBy.ROLE:
         verb = "has" if stats.unclassified == 1 else "have"
         lines.append(f"{stats.unclassified:,} {verb} a title outside the role table.")
@@ -568,6 +600,35 @@ async def _listed(session: AsyncSession, ids: Sequence[object]) -> list[ChatSour
         for place, ident in enumerate(ids, 1)
         if ident in found
     ]
+
+
+async def respell(
+    session: AsyncSession, question: str, plan: StatPlan, earlier: Sequence[str]
+) -> StatPlan:
+    """The plan again, with a title word no posting holds read as the one meant."""
+    fixes = await title_corrections(session, (*plan.requests, *(n.request for n in plan.either)))
+    if not fixes:
+        return plan
+
+    def spelled(text: str) -> str:
+        for typed, meant in fixes.items():
+            text = re.sub(rf"\b{re.escape(typed)}", meant, text, flags=re.IGNORECASE)
+        return text
+
+    again = parse_stat_question(spelled(question), [spelled(asked) for asked in earlier])
+    if again is None:
+        return plan
+    return replace(again, corrected=(*again.corrected, *fixes.items()))
+
+
+async def names_nothing_here(
+    session: AsyncSession, question: str, plan: StatPlan | None, earlier: Sequence[str]
+) -> bool:
+    """A title or an employer no posting has: a word the rules may have misread."""
+    if plan is None or plan.settled or not plan.requests:
+        return False
+    plan = await respell(session, question, plan, earlier)
+    return bool(await unknown_names(session, plan.requests))
 
 
 async def stat_reply(session: AsyncSession, plan: StatPlan) -> ChatReply:
