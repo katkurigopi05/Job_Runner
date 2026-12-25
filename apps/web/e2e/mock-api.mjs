@@ -2,6 +2,7 @@
 // Unexpected calls fail loudly; this server never forwards to a real service.
 import { createServer } from "node:http";
 import { createCodingHandler } from "./mock-api-coding.mjs";
+import { createCompanionHandler } from "./mock-api-companion.mjs";
 import { createCareerInsightsHandler } from "./mock-api-career-insights.mjs";
 import { createFollowupsHandler } from "./mock-api-followups.mjs";
 import { createCareerHandler } from "./mock-api-career.mjs";
@@ -91,6 +92,7 @@ const interviewInsights = createInterviewInsightsHandler(liveInterview);
 liveInterview.setLiveDeliveryProvider(interviewInsights.getLiveDelivery);
 
 const coding = createCodingHandler(now);
+const companion = createCompanionHandler(now);
 const system = createSystemHandler(now);
 const careerInsights = createCareerInsightsHandler();
 const followups = createFollowupsHandler();
@@ -147,6 +149,7 @@ const server = createServer(async (req, res) => {
     rescorePending = false; crawlPending = false; crawlPaused = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
     liveInterview.reset();
+    companion.reset();
     interviewInsights.reset();
     resumeReview.reset();
     coding.reset();
@@ -385,6 +388,7 @@ const server = createServer(async (req, res) => {
   }
   if (resumeReview.handle(req, url, body, json)) return;
   if (interviewInsights.handle(req, url, body, json)) return;
+  if (await companion.handle(req, url, body, json)) return;
   if (await liveInterview.handle(req, res, url, rawBuf, body, json)) return;
   console.error(`Unexpected mock API request: ${key}`);
   json({ error: { code: "not_found", message: `No synthetic fixture for ${key}` } }, 404);
