@@ -18,7 +18,9 @@ from httpx import AsyncClient
 from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
+from apps.api.errors import ApiError
 from apps.api.routers import interview_companion
+from packages.core.enums import ErrorCode
 from packages.core.models import Application, Profile
 from packages.interview.companion import registry as registry_module
 from packages.interview.companion.registry import MAX_UNSAVED, Registry
@@ -365,6 +367,24 @@ async def test_a_paused_or_stopped_session_takes_no_question(desk: Desk, action:
     session_id = (await start(desk, me.application))["id"]
     await act(desk, session_id, action)
     assert code(await ask(desk, session_id, 1, KAFKA)) == "invalid_state"
+
+
+async def test_the_guard_for_an_audio_route_admits_only_an_active_session(desk: Desk) -> None:
+    """What codex's audio route depends on (`require_active`)."""
+    registry = registry_module.get_registry()
+    me = await owner(desk)
+    session_id = (await start(desk, me.application))["id"]
+    held = await interview_companion.require_active(uuid.UUID(session_id), registry)
+    assert str(held.id) == session_id
+
+    await act(desk, session_id, "pause")
+    with pytest.raises(ApiError) as paused:
+        await interview_companion.require_active(uuid.UUID(session_id), registry)
+    with pytest.raises(ApiError) as unknown:
+        await interview_companion.require_active(uuid.uuid4(), registry)
+
+    assert paused.value.code == ErrorCode.INVALID_STATE
+    assert unknown.value.code == ErrorCode.NOT_FOUND
 
 
 async def test_pause_stop_and_delete_release_the_sessions_audio(desk: Desk) -> None:
