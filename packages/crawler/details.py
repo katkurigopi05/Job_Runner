@@ -35,7 +35,7 @@ import structlog
 from packages.crawler.extract import ExtractedPosting, posting_hash
 from packages.crawler.fetch import Blocked, PoliteFetcher
 from packages.matching.it_titles import is_it_role
-from packages.matching.locality import california_or_us_remote
+from packages.matching.locality import may_be_in_area
 
 log = structlog.get_logger(__name__)
 
@@ -79,9 +79,7 @@ ReadDetail = Callable[[str, ExtractedPosting], ExtractedPosting]
 
 def _wanted(item: ExtractedPosting) -> bool:
     """An IT role the list does not place outside the owner's area: read first, not alone."""
-    return is_it_role(item.title) and california_or_us_remote(
-        title=item.title, location=item.location, description=None
-    )
+    return is_it_role(item.title) and may_be_in_area(item.title, item.location)
 
 
 async def hydrate(

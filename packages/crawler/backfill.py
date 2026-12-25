@@ -44,7 +44,7 @@ from packages.crawler.extract import ExtractedPosting
 from packages.crawler.fetch import Blocked, PoliteFetcher
 from packages.crawler.ratelimit import HostRateLimiter, RateLimitTooLow, zone_of
 from packages.matching.it_titles import check_adjacent, is_it_role
-from packages.matching.locality import california_or_us_remote
+from packages.matching.locality import may_be_in_area
 
 log = structlog.get_logger(__name__)
 
@@ -219,12 +219,14 @@ ListingScope = Callable[[str | None, str | None], bool]
 def in_owner_area(title: str | None, location: str | None) -> bool:
     """A California office, Workday's "2 Locations", or remote in the title or location.
 
+    A place that is only "Remote" is read too: the page says whether the US counts.
+
     The owner's choice of 2026-11-05: read the pages of the postings that can
     be in the area from the list alone, rather than all 50,000 Workday ones.
     An on-site job in another state whose page might say it is remote is
     left without text, as before.
     """
-    return california_or_us_remote(title=title, location=location, description=None)
+    return may_be_in_area(title, location)
 
 
 def it_roles(include: Collection[str] = ()) -> ListingScope:

@@ -47,6 +47,7 @@ FILTER_MODULES = (
     "location_fields",
     "loosen",
     "pattern_set",
+    "us_mentions",
 )
 
 _MATCHING = Path(__file__).parent

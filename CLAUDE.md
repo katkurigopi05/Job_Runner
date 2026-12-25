@@ -23,7 +23,9 @@ narrowing a search also changes what gets typed into a form.
 
 **The search area is one rule: California in any working mode, and the rest of the United
 States remote only** (owner, 2026-12-24). A remote job open to the US and other countries
-is in, as long as the US is one of them. A posting has to say one of the two. A location
+is in, as long as the US is one of them. A posting has to say one of the two. A job whose
+place is only "Remote" or "Worldwide" is in when its title, description or board fields
+name the US (`packages/matching/us_mentions.py`), and is hidden until then. A location
 that says neither ("United States", blank, a town no rule reads) is left out of the
 matches, the scoring, the assistant, the counts and the Qwen vectors alike, through
 `locality.area_exclusion`. The crawler still stores it. A new reader of the area calls
