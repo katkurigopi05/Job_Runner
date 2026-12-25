@@ -1106,7 +1106,8 @@ through the Ollama daemon the local chat model uses, with the 4-bit build
   `QueryEmbeddingError` naming the fix (`ollama serve`, `ollama pull …`).
 - **`keep_alive` per call.** Five minutes by default (about 2.5 GB held);
   "0" unloads at once, for when the local chat model needs the memory.
-**New postings get Qwen vectors in batches** (`make export-chunk-vectors-pending`).
+**New postings get Qwen vectors in batches** (`make export-chunk-vectors-pending`; `it=1`
+for IT titles only, after `make check-titles`: root CLAUDE.md §1).
 Every crawl adds postings after the whole-index run; until they have Qwen vectors
 the search ranks them with bge-small. The export writes exactly the open postings
 whose current chunks are missing one, whole, so the vectors file lines up with

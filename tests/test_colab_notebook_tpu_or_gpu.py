@@ -43,6 +43,17 @@ def test_it_takes_a_tpu_first_and_a_gpu_only_without_one():
     assert "raise RuntimeError" in check[gpu:], "neither accelerator stops the notebook"
 
 
+def test_every_colab_notebook_runs_on_a_tpu_or_a_gpu():
+    """Owner, 2026-12-24: a Colab file is always for both."""
+    notebooks = sorted(NOTEBOOK.parent.glob("*.ipynb"))
+    assert NOTEBOOK in notebooks
+    for notebook in notebooks:
+        cells = json.loads(notebook.read_text())["cells"]
+        code = "\n".join("".join(cell["source"]) for cell in cells if cell["cell_type"] == "code")
+        for accelerator in ("tpu", "gpu"):
+            assert f'ACCEL = "{accelerator}"' in code, f"{notebook.name} has no {accelerator} path"
+
+
 def test_colab_asks_for_a_tpu_when_the_notebook_opens():
     assert json.loads(NOTEBOOK.read_text())["metadata"]["accelerator"] == "TPU"
 
