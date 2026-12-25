@@ -23,6 +23,7 @@ from packages.core.submission_identity import submission_key_v1
 #: `released` row of a failed application is one: it allows a try that
 #: will never run, and as another application's row it still blocks the job.
 UNSETTLED = ("attempting", "uncertain", "released")
+AUTOMATIC_SOURCE = "worker_auto"
 
 
 async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None:
@@ -111,7 +112,7 @@ async def sent_through(session: AsyncSession, row: AppliedPosting) -> uuid.UUID:
     job's row belongs to another, `record_manual` confirms that row, and
     `mark_submitted` names it on the event it writes for the one marked.
     """
-    if row.source == "owner":
+    if row.source in ("owner", AUTOMATIC_SOURCE):
         marked = await session.scalar(
             select(ApplicationEvent.application_id)
             .where(
@@ -169,7 +170,8 @@ async def record_manual(session: AsyncSession, application: Application) -> Appl
     if row is None:
         return await record(session, application, state="submitted", source="owner")
     row.state = "submitted"
-    row.source = "owner"
+    if row.source != AUTOMATIC_SOURCE:
+        row.source = "owner"
     row.confirmed_at = datetime.now(UTC)
     return row
 
