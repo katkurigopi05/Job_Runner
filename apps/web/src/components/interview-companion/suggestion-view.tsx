@@ -1,4 +1,5 @@
 import type { OutlinePoint, RecordSource, StarPartName, Suggestion } from "@/lib/companion";
+import { CITATION_LINK } from "@/lib/external";
 
 const PART_LABELS: Record<StarPartName, string> = {
   situation: "Situation",
@@ -19,7 +20,7 @@ const TITLES: Record<Suggestion["kind"], string> = {
 function SourceLink({ source }: { source: { reference: string; url: string | null } }) {
   if (!source.url) return <span>{source.reference}</span>;
   return (
-    <a href={source.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-ink">
+    <a href={source.url} {...CITATION_LINK} className="underline underline-offset-2 hover:text-ink">
       {source.reference}<span className="sr-only"> (opens in a new tab)</span>
     </a>
   );
