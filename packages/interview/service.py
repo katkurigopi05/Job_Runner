@@ -157,6 +157,33 @@ async def _snapshot(
     ), parsed
 
 
+async def project_stacks(
+    session: AsyncSession, candidate_id: UUID
+) -> list[tuple[Project, list[str]]]:
+    """The candidate's public, non-fork projects, each with what its own files declare."""
+    projects = [
+        project for project in await candidate_projects(session, candidate_id) if eligible(project)
+    ]
+    links = list(
+        await session.scalars(
+            select(ProjectSkill).where(ProjectSkill.project_id.in_([p.id for p in projects]))
+        )
+    )
+    found: list[tuple[Project, list[str]]] = []
+    for project in projects:
+        stack = [project.language or ""]
+        current = project_keys(project)
+        if project.dependencies_pushed_at == project.pushed_at:
+            stack.extend(project.dependency_technologies or [])
+            stack.extend(
+                link.declared_as
+                for link in links
+                if link.project_id == project.id and link.skill in current
+            )
+        found.append((project, list(dict.fromkeys(stack))))
+    return found
+
+
 async def collect_local(
     session: AsyncSession,
     app: Application,
@@ -200,27 +227,7 @@ async def collect_local(
             sources.append(
                 evidence("internship", f"{job.role} at {job.company} ({job.id})", bullet)
             )
-    projects = [
-        project
-        for project in await candidate_projects(session, app.candidate_id)
-        if eligible(project)
-    ]
-    links = list(
-        await session.scalars(
-            select(ProjectSkill).where(ProjectSkill.project_id.in_([p.id for p in projects]))
-        )
-    )
-    for project in projects:
-        stack = [project.language or ""]
-        current = project_keys(project)
-        if project.dependencies_pushed_at == project.pushed_at:
-            stack.extend(project.dependency_technologies or [])
-            stack.extend(
-                link.declared_as
-                for link in links
-                if link.project_id == project.id and link.skill in current
-            )
-        stack = list(dict.fromkeys(stack))
+    for project, stack in await project_stacks(session, app.candidate_id):
         for item in [project.description or "", *stack]:
             if item:
                 sources.append(

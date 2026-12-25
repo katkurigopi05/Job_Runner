@@ -78,11 +78,11 @@ its reply. Suggesting never happens on its own: the owner presses Suggest.
 
 | `kind` | When | Gives |
 |---|---|---|
-| `evidence` | most questions | up to 3 quoted record lines |
+| `evidence` | most questions; "tell me about a project" gives the ones nearest the posting | up to 3 quoted record lines |
 | `star` | behavioral questions | situation, task, action, result; a part no record states says so |
 | `fit` | "why this role", "tell me about yourself" | what the posting asks for beside the record that meets it |
 | `ask` | "any questions for us?" | the prep plan's questions |
-| `protected` | §2.2: `protected.protected_reason` finds a topic | the profile's saved value word for word, or that none is saved; never an outline |
+| `protected` | §2.2: `protected.protected_reason` finds a topic | the profile's saved value word for word, or that none is saved; never an outline. It says how the question was read: the filter takes "PR" for permanent residency |
 | `unknown` | nothing backs it | what is not in the records |
 
 English only. No rating of the owner's delivery. No screen-share hiding.
@@ -104,4 +104,4 @@ never overwritten. The interviewer's source is never silently replaced by the mi
 On the server, an audio route of codex's own (`interview_companion_audio.py`, same prefix)
 depends on `interview_companion.require_active`, which refuses a session that is unknown,
 paused or stopped. It registers `registry.on_release(callback)`: an async callback given the
-session id after pause, stop, save and delete, to drop any audio held.
+session id after pause, stop and delete, to drop any audio held.
