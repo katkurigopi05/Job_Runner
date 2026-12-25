@@ -82,7 +82,7 @@ from packages.tailor.parse import ParsedResume, _match_section
 #: document from that list, so the targeted cache key carries this
 #: (`cache.tailoring_key`): change the list, change the string. v2: R joined
 #: the skill vocabulary (2026-12-01); v3: qualification headings.
-TERMS_REVISION = "qualification-headings-v3"
+TERMS_REVISION = "repository-targets-v4"
 
 #: A bullet this long is one an ATS keeps and a human skips. Not a parse
 #: failure, so it costs little — but the owner's own résumé has one of 431
