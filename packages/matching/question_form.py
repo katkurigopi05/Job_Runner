@@ -414,8 +414,10 @@ def _pointers(text: str) -> list[int]:
 
 
 def points_back(question: str) -> bool:
-    """ "How many of those", whatever else it names."""
-    return bool(_pointers(plain(question)))
+    """ "How many of those", "jobs like that one": any word that may stand for something said."""
+    return bool(
+        re.search(r"\b(?:that|this|those|these|them|they|it|its|one|ones|same)\b", plain(question))
+    )
 
 
 def leans_back(question: str) -> bool:

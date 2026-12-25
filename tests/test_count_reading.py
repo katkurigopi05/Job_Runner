@@ -610,5 +610,5 @@ def test_a_question_that_names_the_ads_is_its_own(question, leans):
 def test_an_unclear_question_that_points_at_nothing_is_read_by_the_model():
     question = "Just the number of companies with something open, please"
     assert needs_reading(question, parse_stat_question(question), [])
-    question = "How many of them?"
-    assert not needs_reading(question, parse_stat_question(question), [])
+    for question in ("How many of them?", "How many jobs like that one?"):
+        assert not needs_reading(question, parse_stat_question(question), [])
