@@ -695,6 +695,29 @@ week, pay, best paid, required skills, and a follow-up on any of them.
 - Pay reads only a yearly USD range the posting lists, and says how many do.
   §2.2 still refuses the owner's own salary.
 
+### The chat's own model reads a count the rules cannot (2026-12-24)
+
+Owner: paraphrased questions are read by Qwen4 inside the harness. Rules alone
+had 23 of 91 sealed questions right. The rules still go first, and an ordinary
+count calls no model. For the rest, `count_reading.py` asks the model the chat is
+set to, never another, to fill a form (`packages/matching/question_form.py`).
+
+- **The model reads and never counts.** `form_check.py` holds the form to the
+  owner's words and to the names in the database: a value they did not say, or a
+  known title, place or employer the form left out, is told back once and then not
+  counted. The reply says a model read the question.
+- **Only questions are sent**, none that `chat_history.remember` holds back, and
+  no posting, count or application.
+- **With no model the rules' reply stands**, which names what was not read.
+- **A question that names its own jobs is read alone** (`leans_back`), so an
+  earlier filter cannot narrow it.
+- **The owner's applications are a status the model picks** from a fixed list
+  (`own_count_of`). One that also names a job or an employer goes to the fuller
+  path, which has the list.
+
+`tests/test_count_reading.py`. Score a change on questions it was not written
+for: rules tuned on 91 questions had all of those right.
+
 ### Posting answers select evidence before display
 
 When no deterministic answer applies, a posting question can ask the selected
