@@ -307,6 +307,15 @@ def alias_label(alias: str) -> str:
     return " ".join(_INITIALS.get(word, word) for word in alias.split())
 
 
+#: One job title written two ways, so a count of one is a count of both.
+_SHORT_TITLES = {"ML engineer": "machine learning engineer", "SWE": "software engineer"}
+
+
+def full_title(label: str) -> str:
+    """The title an abbreviation stands for: "ML engineer" is a machine learning engineer."""
+    return _SHORT_TITLES.get(label, label)
+
+
 def kind_of(title: str) -> str | None:
     """The kind of role a title names, by the alias it was recognised by.
 

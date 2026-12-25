@@ -1,0 +1,188 @@
+"""How many of the owner's own applications, answered from the database in code.
+
+Every word of the question has to be accounted for. One that names an employer, a
+reason or anything else this does not read is left to the fuller path.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.core.enums import ApplicationStatus, Outcome
+from packages.core.models import Application, ApplicationEvent
+from packages.core.notify import needs_owner
+from packages.matching.posting_stats import window_bounds
+from packages.matching.question_vocab import PERIOD, words
+from packages.matching.question_words import period, plain
+
+
+class Counted(StrEnum):
+    ALL = "all"
+    SUBMITTED = "submitted"
+    FAILED = "failed"
+    IN_PROGRESS = "in progress"
+    WAITING = "waiting on you"
+    REJECTED = "rejected"
+    INTERVIEW = "interview"
+    OFFER = "offer"
+    ASSESSMENT = "assessment"
+    HEARD_BACK = "heard back"
+
+
+@dataclass(frozen=True)
+class OwnCount:
+    counted: Counted
+    window: str | None = None
+
+
+#: The first that matches decides, so "waiting to be submitted" is not "submitted".
+_KINDS: tuple[tuple[str, Counted], ...] = (
+    (
+        r"(?:waiting|pending|parked|blocked)(?: (?:on|for))?(?: (?:me|my (?:review|approval)))?"
+        r"|needs?(?: (?:me|my))?(?: (?:review|approval|attention))?|to review|in review",
+        Counted.WAITING,
+    ),
+    (r"rejected|rejections?|turned (?:me )?down|declined", Counted.REJECTED),
+    (r"interviews?|interviewing", Counted.INTERVIEW),
+    (r"offers?", Counted.OFFER),
+    (r"assessments?|coding (?:tests?|challenges?)", Counted.ASSESSMENT),
+    (r"heard back|repl(?:y|ies|ied)|responded|responses?|answered", Counted.HEARD_BACK),
+    (r"failed|failing|errored", Counted.FAILED),
+    (r"in progress|running|queued|in the queue|under ?way", Counted.IN_PROGRESS),
+    (r"appl(?:y|ied)|submit(?:ted)?|sent(?: (?:out|off|in))?|send", Counted.SUBMITTED),
+)
+_REST = words(
+    """
+    how many what what's is are the a an number total count of jobs job roles role
+    positions position postings openings applications application have has had did do
+    does i my me i've we our applying make made put for to from in on so far now all any
+    there been be were was altogether overall already currently file ever get got gotten
+    that which with by tell give show it at
+    """
+)
+_ASKS = re.compile(r"\b(?:how many|number|total|count)\b")
+#: The owner speaking of their own: without it, "how many offers" is about postings.
+_OWN = re.compile(r"\b(?:my|have i|did i|do i|i have|i've|i did|i|applications?)\b")
+
+
+def read_own_count(question: str) -> OwnCount | None:
+    """ "How many have I applied to?", "how many of my applications were rejected?"."""
+    text = plain(question)
+    if not _ASKS.search(text) or not _OWN.search(text):
+        return None
+    if not re.search(r"\b(?:applications?|appl(?:y|ied)|submitted|sent)\b", text):
+        return None
+    window = None
+    if match := re.search(rf"\b(?:{PERIOD})\b", text):
+        window = period(match[0])
+        text = f"{text[: match.start()]} {text[match.end() :]}"
+    counted = Counted.ALL
+    for pattern, kind in _KINDS:
+        whole = rf"\b(?:{pattern})\b"
+        if re.search(whole, text):
+            text, counted = re.sub(whole, " ", text), kind
+            break
+    # "Submitted applications that failed" says two things; the first one decided.
+    text = re.sub(rf"\b(?:{_KINDS[-1][0]})\b", " ", text)
+    if set(re.findall(r"[a-z0-9']+", text)) - _REST:
+        return None
+    return OwnCount(counted, window)
+
+
+_OUTCOMES = {
+    Counted.REJECTED: Outcome.REJECTED,
+    Counted.INTERVIEW: Outcome.INTERVIEW,
+    Counted.OFFER: Outcome.OFFER,
+    Counted.ASSESSMENT: Outcome.ASSESSMENT,
+}
+_SAID = {
+    Counted.ALL: "",
+    Counted.SUBMITTED: " submitted",
+    Counted.FAILED: " failed",
+    Counted.IN_PROGRESS: " in progress",
+    Counted.WAITING: " waiting on you",
+    Counted.REJECTED: " rejected by the employer",
+    Counted.INTERVIEW: " with an interview invitation",
+    Counted.OFFER: " with an offer",
+    Counted.ASSESSMENT: " with an assessment",
+    Counted.HEARD_BACK: " with a reply from the employer",
+}
+
+
+def _is_counted(kind: Counted, status: str, reason: str | None, outcome: str | None) -> bool:
+    if kind is Counted.ALL:
+        return True
+    if kind is Counted.WAITING:
+        return needs_owner(status, reason) is not None
+    if kind is Counted.IN_PROGRESS:
+        return status in {ApplicationStatus.QUEUED, ApplicationStatus.RUNNING}
+    if kind in {Counted.SUBMITTED, Counted.FAILED}:
+        return status == kind.value
+    if kind is Counted.HEARD_BACK:
+        return outcome not in {None, Outcome.AWAITING.value}
+    return outcome == _OUTCOMES[kind].value
+
+
+async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
+    """The number asked for first, then every status it stands among."""
+    rows = (
+        await session.execute(
+            select(
+                Application.id,
+                Application.status,
+                Application.failure_reason,
+                Application.outcome,
+                Application.outcome_at,
+                Application.created_at,
+            )
+        )
+    ).all()
+    sent_at: dict[object, datetime] = {}
+    if asked.window and asked.counted is Counted.SUBMITTED:
+        events = await session.execute(
+            select(ApplicationEvent.application_id, ApplicationEvent.at).where(
+                ApplicationEvent.payload_json["to"].astext == ApplicationStatus.SUBMITTED.value
+            )
+        )
+        sent_at = {application: at for application, at in events}
+    start, end = window_bounds(asked.window, datetime.now(UTC)) if asked.window else (None, None)
+
+    def when(row: tuple[object, ...]) -> datetime | None:
+        application, _, _, _, outcome_at, created_at = row
+        if asked.counted is Counted.SUBMITTED:
+            return sent_at.get(application)
+        if asked.counted in _OUTCOMES or asked.counted is Counted.HEARD_BACK:
+            return outcome_at if isinstance(outcome_at, datetime) else None
+        return created_at if isinstance(created_at, datetime) else None
+
+    fitting = [row for row in rows if _is_counted(asked.counted, row[1], row[2], row[3])]
+    undated = 0
+    if start is not None and end is not None:
+        dated = [(row, when(tuple(row))) for row in fitting]
+        undated = sum(1 for _, at in dated if at is None)
+        fitting = [row for row, at in dated if at is not None and start <= at < end]
+    number = len(fitting)
+    noun = "application" if number == 1 else "applications"
+    span = f" {asked.window}" if asked.window else ""
+    if asked.window and asked.window[0].isdigit():
+        span = f" in the last {asked.window}"
+    started = " started" if asked.window and asked.counted is Counted.ALL else ""
+    lines = [f"{number:,} {noun}{_SAID[asked.counted]}{started}{span}."]
+    if undated:
+        lines.append(f"{undated:,} more have no date to place them by.")
+    statuses: dict[str, int] = {}
+    for row in rows:
+        statuses[row[1]] = statuses.get(row[1], 0) + 1
+    tally = ", ".join(
+        f"{name.replace('_', ' ')} {many:,}" for name, many in sorted(statuses.items())
+    )
+    lines.append(
+        f"All {len(rows):,} by status: {tally}." if rows else "No application has been started yet."
+    )
+    return "\n".join(lines)

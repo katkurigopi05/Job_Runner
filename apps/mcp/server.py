@@ -193,7 +193,7 @@ async def search_postings(
 
 #: The fixed choices of `posting_stats`, as `packages/matching/stats_schema.py`
 #: names them; `tests/test_posting_stats_api.py` holds the two together.
-StatsPlace = Literal["search_area", "everywhere", "california", "bay_area"]
+StatsPlace = Literal["search_area", "everywhere", "california", "bay_area", "outside", "unstated"]
 StatsWorkMode = Literal["any", "remote", "not_remote"]
 StatsGrouping = Literal["role", "title", "company"]
 

@@ -8,19 +8,24 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from apps.api.chat_applications import read_own_count
 from packages.core.notify import ParkReason, asks
 from packages.core.schemas import ChatCountFact
+from packages.matching.question_words import counts_other_things
 from packages.matching.retrieve import OpenTotals, Retrieval
+from packages.matching.roles import full_title
 
 _COUNT_QUESTION = re.compile(
     r"\b(?:how\s+many|what\s+(?:percent(?:age)?|share|fraction)|"
     r"(?:percent(?:age)?|share|fraction)\s+of|"
     r"count\s+(?:the\s+)?(?:jobs|postings|roles)|"
-    r"total\s+(?:number|jobs|postings|roles))\b",
+    r"total\s+(?:number|jobs|postings|roles)|number\s+of|"
+    r"(?:jobs?|postings?|roles?|positions?|openings?)\s+count)\b",
     re.I,
 )
 
@@ -30,7 +35,7 @@ def one_line(value: object) -> str:
 
 
 def asks_for_counts(question: str) -> bool:
-    return bool(_COUNT_QUESTION.search(question))
+    return bool(_COUNT_QUESTION.search(question)) and not counts_other_things(question)
 
 
 _POSTING_SUBJECT = re.compile(r"\b(?:jobs?|postings?|roles?|positions?|openings?|listings?)\b")
@@ -71,12 +76,14 @@ def _asked_kind(question: str, found: Retrieval) -> tuple[str, int] | None:
         maxsplit=1,
     )[0]
     normalized = re.sub(r"[^\w]+", " ", title).strip()
-    matches = []
+    asked = None
+    totals: Counter[str] = Counter()
     for kind, number in found.kinds:
         name = re.sub(r"[^\w]+", " ", kind.casefold()).strip()
+        totals[full_title(kind)] += number
         if normalized in {name, name + "s"}:
-            matches.append((kind, number))
-    return matches[0] if len(matches) == 1 else None
+            asked = full_title(kind)
+    return (asked, totals[asked]) if asked is not None else None
 
 
 def render_count(question: str, found: Retrieval) -> str:
@@ -95,7 +102,7 @@ def asks_for_application_snapshot(question: str) -> bool:
     """
     words = one_line(question).casefold().rstrip("?.!")
     return words == "what needs me" or bool(
-        re.fullmatch(r"how many applications do i have", words)
+        read_own_count(question)
         or (
             re.search(r"\bstatus(?:es)?\b", words)
             and not re.search(r"\b(?:why|questions?|reply|replied|mail|reason)\b", words)
@@ -158,7 +165,8 @@ class OwnerFacts:
         if self.application is not None:
             return self.application.line()
         lines = [
-            f"{sum(count for _, count in self.statuses)} applications across all companies.",
+            f"{_plural(sum(count for _, count in self.statuses), 'application', 'applications')} "
+            "across all companies.",
             "Statuses: "
             + (
                 ", ".join(f"{one_line(status)}: {count}" for status, count in self.statuses)

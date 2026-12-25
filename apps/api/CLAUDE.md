@@ -674,6 +674,27 @@ The exact title's own count leads, the related titles follow, and coverage
 comes last. The dashboard folds "Source text" blocks under one control; the
 reply and what is copied are unchanged.
 
+### Ratios, comparisons and rankings are counted too (2026-12-24)
+
+Owner: the chat should answer "mostly all questions" the way it answers a
+count. `packages/matching/stat_question.py` reads a question into a typed plan
+of `StatsRequest`s, `posting_stats` counts it, `chat_stats.py` words it: ratios,
+shares, "compare", "which companies have the most", breakdowns, first seen this
+week, pay, best paid, required skills, and a follow-up on any of them.
+
+- **A question is read whole or not at all.** A word the parser does not know
+  means no plan and today's path, never a near match.
+- **A follow-up reads the owner's previous question, never an earlier answer.**
+- **The counter and the chat use the same facts.** `posting_stats` had dropped
+  the board's country, state and remote fields and counted 263 where the chat
+  counted 264.
+- "ML engineer" and "machine learning engineer" are one title
+  (`roles.full_title`).
+- "How many jobs did I apply to" is about the owner's applications. It had been
+  answered with every open posting.
+- Pay reads only a yearly USD range the posting lists, and says how many do.
+  §2.2 still refuses the owner's own salary.
+
 ### Posting answers select evidence before display
 
 When no deterministic answer applies, a posting question can ask the selected
