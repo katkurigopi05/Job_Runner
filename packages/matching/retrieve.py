@@ -617,8 +617,17 @@ def _remote_work_spans(question: str) -> tuple[tuple[int, int], ...]:
     return tuple(spans)
 
 
+#: "How many jobs did I apply to?" has neither of the nouns above, and was
+#: answered with every open posting in the database (2026-12-24).
+_COUNTS_OWN_APPLICATIONS = re.compile(
+    r"\bhow many\b[^?.!]{0,60}\b(?:did|have) i\b[^?.!]{0,30}\bappl(?:y|ied)\b"
+)
+
+
 def asks_about_own_applications(question: str) -> bool:
     """The shared first-person application-status routing rule (§27)."""
+    if _COUNTS_OWN_APPLICATIONS.search(question.lower()):
+        return True
     words = {word.rstrip(".") for word in _RAW_WORD.findall(question.lower())}
     return bool(
         words & _APPLICATION_NOUNS
@@ -1234,8 +1243,18 @@ async def _named_companies(
     and "N Robotics" tokenizes to `robotics`: "robotics jobs" was read as
     "postings at N Robotics" and found nothing over 103 that say robotics.
     """
+    employer_question = re.sub(
+        r"^\s*(?:please\s+)?(?:(?:show|tell|give)\s+me\s+)?"
+        r"(?:(?:what\s+(?:is\s+the\s+)?)?(?:percent(?:age)?|share|fraction|ratio)\s+of\s+)?",
+        "",
+        question,
+        flags=re.IGNORECASE,
+    )
+    said = tokenize(employer_question)
+    if employer_question != question:
+        question = employer_question
+        words = words.intersection(said)
     rows = (await session.execute(select(Company.id, Company.name))).all()
-    said = tokenize(question)
     matched: list[tuple[uuid.UUID, str, list[tuple[str, ...]]]] = []
     # Named exactly as written (`_written_names`), and by a shortened name used
     # as an employer's (`_framed_alias`), which also needs postings open.

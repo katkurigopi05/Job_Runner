@@ -49,7 +49,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api import chat_history, chat_web
+from apps.api import chat_history, chat_stats, chat_web
 from apps.api.chat_budget import BudgetReport, PromptBudget, pack
 from apps.api.chat_facts import (
     ApplicationFact,
@@ -133,6 +133,12 @@ from packages.matching.retrieve import (
 )
 from packages.matching.roles import display_name
 from packages.matching.sponsored import SponsorshipCount
+from packages.matching.stat_question import (
+    QuestionKind,
+    card_count_query,
+    is_plain_count,
+    parse_stat_question,
+)
 from packages.matching.tiers import RELATED_PREFIX
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -1125,13 +1131,33 @@ async def prepare(
     if web_postings:
         return await chat_web.posting_reply(session, question, selected, body.web_search)
 
-    direct_count = (
-        is_self_contained_count(question)
-        and body.application_id is None
+    about_jobs = (
+        body.application_id is None
         and not asks_about_own_applications(question)
         and not asks_for_application_rates(question)
-        and not asks_about_gaps(question)
     )
+    posting_question = about_jobs and not asks_about_gaps(question)
+
+    card_plan = None
+    retrieval_question = question
+    if about_jobs:
+        previous = body.history[-1].question if body.history else None
+        plan = parse_stat_question(question, previous)
+        # "top skills for data engineers" is about the jobs, not the owner's gaps.
+        if plan and (posting_question or plan.kind is QuestionKind.SKILLS):
+            count_query = card_count_query(question)
+            # A plain count of a role, or of everything, lists its jobs under the answer.
+            if is_plain_count(plan) and (count_query or is_self_contained_count(question)):
+                card_plan = plan if count_query else None
+                retrieval_question = count_query or question
+            else:
+                return ChatReply(
+                    reply=await chat_stats.answer_stat_question(session, plan),
+                    provider="facts",
+                    grounded=True,
+                    shared_mail=False,
+                )
+    direct_count = posting_question and is_self_contained_count(question)
 
     # Explicit personal relationship questions traverse current source facts.
     # The model selects only existing paths; local rendering restores project
@@ -1238,7 +1264,7 @@ async def prepare(
             search = partial(search, lexical_only=True)
         elif chunk_search.qwen_enabled(settings):
             search = partial(search, free_embedder=selected == LOCAL_PROVIDER)
-        found = await search(session, question)
+        found = await search(session, retrieval_question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
     if direct_count:
@@ -1247,7 +1273,10 @@ async def prepare(
             include_mail=False,
             prompt="",
             found=found,
-            factual_answer=render_count(question, found),
+            factual_answer=(
+                (chat_stats.card_count_reply(card_plan, found) if card_plan else None)
+                or render_count(question, found)
+            ),
             question=question,
         )
 

@@ -9,7 +9,7 @@ refused with the reason, never read as something close.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -37,6 +37,9 @@ Name = Annotated[
 ]
 
 
+type Level = Literal["intern", "junior", "mid", "senior", "principal"]
+
+
 class Place(StrEnum):
     #: The owner's standing area, as the feed and the assistant apply it.
     SEARCH_AREA = "search_area"
@@ -52,6 +55,11 @@ class WorkMode(StrEnum):
     REMOTE = "remote"
     #: On-site or hybrid: everything `reads_as_remote` does not call remote.
     NOT_REMOTE = "not_remote"
+
+
+class StatMetric(StrEnum):
+    SALARY = "salary"
+    SKILLS = "skills"
 
 
 class GroupBy(StrEnum):
@@ -94,11 +102,19 @@ class StatsRequest(BaseModel):
     place: Place = Place.SEARCH_AREA
     cities: tuple[Name, ...] = Field((), max_length=MAX_CITIES)
     work_mode: WorkMode = WorkMode.ANY
+    level: Level | None = None
+    share_level: Level | None = None
     share_roles: tuple[Name, ...] = Field((), max_length=MAX_ROLE_NAMES)
     share_title: Name | None = None
     share_work_mode: WorkMode = WorkMode.ANY
     group_by: GroupBy | None = None
     top: int = Field(DEFAULT_TOP, ge=1, le=MAX_TOP)
+    first_seen: (
+        Annotated[str, StringConstraints(pattern=r"^(today|this week|[1-9][0-9]{0,3} days?)$")]
+        | None
+    ) = None
+    metric: StatMetric | None = None
+    title_kind: Name | None = None
 
     @field_validator("roles", "share_roles")
     @classmethod
@@ -137,7 +153,10 @@ class StatsRequest(BaseModel):
     @property
     def asks_share(self) -> bool:
         return bool(
-            self.share_roles or self.share_title or self.share_work_mode is not WorkMode.ANY
+            self.share_roles
+            or self.share_title
+            or self.share_level
+            or self.share_work_mode is not WorkMode.ANY
         )
 
 
@@ -166,3 +185,11 @@ class PostingStats(BaseModel):
     unclassified: int = 0
     #: How the counts were read, for whoever words the answer.
     notes: tuple[str, ...] = ()
+    title_kind_count: int | None = None
+    related_title: str | None = None
+    salary_count: int = 0
+    median_low: float | None = None
+    median_high: float | None = None
+    #: The five highest listed yearly maximums in USD, as "Title at Company".
+    top_paid: tuple[tuple[str, float], ...] = ()
+    skills_read: int = 0

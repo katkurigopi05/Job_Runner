@@ -359,3 +359,35 @@ def test_role_names_resolve_to_the_role_table():
 def test_a_request_the_function_cannot_answer_is_refused(fields):
     with pytest.raises(ValidationError):
         StatsRequest(**fields)
+
+
+async def test_structured_metadata_keeps_the_same_postings_as_chat(db_session):
+    remote = await posting(db_session, "AI Engineer", "Denver, CO")
+    remote.is_remote = True
+    onsite = await posting(db_session, "AI Engineer", "Austin, TX", body=REMOTE_BODY)
+    onsite.is_remote = False
+    california = await posting(db_session, "AI Engineer", None)
+    california.country_code = "US"
+    california.state_code = "CA"
+    multiple = await posting(db_session, "AI Engineer", "Austin, TX")
+    multiple.locations_json = [{"raw": "San Jose", "country_code": "US", "state_code": "CA"}]
+    await db_session.flush()
+
+    stats = await posting_stats(
+        db_session, StatsRequest(roles=("AI engineer",), share_work_mode=WorkMode.REMOTE)
+    )
+
+    assert stats.total == await _open_area_total(db_session, area=True) == 3
+    assert stats.matching == 1
+
+
+async def test_levels_filter_and_measure_a_share_of_open_postings(db_session):
+    await posting(db_session, "Senior Data Engineer", "Oakland, CA")
+    await posting(db_session, "Junior Data Engineer", "Oakland, CA")
+    await posting(db_session, "Data Engineer", "Oakland, CA")
+
+    stats = await posting_stats(db_session, StatsRequest(share_level="senior"))
+    assert (stats.total, stats.matching, stats.percentage) == (3, 1, 33.33)
+
+    stats = await posting_stats(db_session, StatsRequest(level="junior"))
+    assert stats.total == 1
