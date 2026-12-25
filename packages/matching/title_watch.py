@@ -48,7 +48,6 @@ _PATTERNS: tuple[tuple[str, Group, str], ...] = (
     ("AI Evaluation Engineer", "watch", r"\bevals?\b|evaluation engineer|model evaluation"),
     ("LLM Engineer", "watch", r"\bllm\b.*engineer|large language model"),
     ("Prompt / Context Engineer", "watch", r"(prompt|context) engineer"),
-    ("AI Product Manager", "watch", r"\bai\b.*product manager|product manager.*\bai\b"),
     (
         "Robotics / Autonomy Software Engineer",
         "watch",
@@ -159,13 +158,15 @@ _PATTERNS: tuple[tuple[str, Group, str], ...] = (
 )
 LISTED = {name: (group, re.compile(pattern, re.I)) for name, group, pattern in _PATTERNS}
 
-_REVIEW_WORDS = re.compile(
-    r"\b(?:sales|marketing|counsel|recruit\w*|product[\s-]+manag(?:er\w*|ement))\b", re.I
-)
+_REVIEW_WORDS = re.compile(r"\b(?:sales|marketing|counsel|recruit\w*)\b", re.I)
+#: Never for the owner (2026-12-24), whatever else the title says, so never read.
+_PRODUCT_MANAGER = re.compile(r"\bproduct[\s-]+manag(?:er\w*|ement)\b", re.I)
 
 
 def reason_to_read(title: str | None, description: str | None) -> str | None:
     named = title or ""
+    if _PRODUCT_MANAGER.search(named):
+        return None
     for group, pattern in LISTED.values():
         if pattern.search(named):
             if group in ("established", "older"):

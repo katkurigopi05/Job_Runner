@@ -35,8 +35,9 @@ a crawl: `make check-titles`, read each description it lists, save the verdicts 
 `decide=<file>`, then `make export-chunk-vectors-pending it=1`, which refuses while any is
 unread. Read: a title in the list's new kinds (agentic, forward deployed, AI and the like),
 and an IT title that is not on the list. Established and older titles on the list are not
-read and stay in. "Not for us" is a job without hands-on software, data, AI, cloud,
-security or IT work. The list and the rule are `packages/matching/title_watch.py`.
+read and stay in. "For us" is a job that mostly needs skills on the owner's résumés; one
+shared tool in a job about something else is not. A product manager is never for us and
+is not listed. The list and the rule are `packages/matching/title_watch.py`.
 
 **A Colab notebook always runs on a TPU or a GPU** (owner, 2026-12-09 and 2026-12-24),
 whichever the runtime has, TPU first. Never one that needs only one of them
