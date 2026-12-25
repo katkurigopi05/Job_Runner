@@ -23,9 +23,10 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.worker.browser import browser_page
@@ -43,6 +44,7 @@ from packages.ats.base import (
 from packages.ats.navigate import open_application, over_https, verify_application_destination
 from packages.ats.registry import adapter_for
 from packages.ats.screen import ScreenReport, screen
+from packages.career.contracts import CALENDAR_TZ
 from packages.core import submissions
 from packages.core.application_review import file_fingerprint, fingerprint
 from packages.core.config import get_settings
@@ -50,6 +52,7 @@ from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.models import (
     Application,
     ApplicationEvent,
+    AppliedPosting,
     Candidate,
     Company,
     Match,
@@ -1375,7 +1378,8 @@ async def _submit(
        - If fence belongs to another application: park at needs_review with conflict keys.
        - If fence belongs to this application and is attempting/uncertain: park at needs_review
          with submission_uncertain=True and warning message.
-    3. Make fence durable as 'attempting' (or re-arm 'released') and COMMIT
+    3. For automatic submits, lock the profile and enforce the daily limit.
+       Make the fence durable as 'attempting' (or re-arm 'released') and COMMIT
        before the browser clicks.
     4. Call adapter.submit(page):
        - Pre-click refusals (ManualCompletionRequired, SiteError): restore fence
@@ -1502,15 +1506,59 @@ async def _submit(
     # 3. Otherwise record this application's fence as 'attempting' and COMMIT,
     # before adapter.submit is called. If the application has a 'released' fence,
     # set that fence back to 'attempting' with a new attempted_at rather than adding a row.
-    prior_fence_state = (
-        fence.state if fence is not None and fence.application_id == application.id else None
-    )
-    if prior_fence_state == "released":
-        assert fence is not None
-        fence.state = "attempting"
-        fence.attempted_at = datetime.now(UTC)
+    review = application.review_json or {}
+    source = "worker_approved"
+    if not review.get("owner_approved"):
+        source = submissions.AUTOMATIC_SOURCE
+        # FOR NO KEY UPDATE serializes automatic attempts without blocking profile FKs.
+        await session.execute(
+            select(Profile.id)
+            .where(Profile.id == application.profile_id)
+            .with_for_update(key_share=True)
+        )
+        attempted_at = datetime.now(UTC)
+        midnight = attempted_at.astimezone(ZoneInfo(CALENDAR_TZ)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        limit = get_settings().auto_submit_daily_limit
+        count = await session.scalar(
+            select(func.count())
+            .select_from(AppliedPosting)
+            .join(Application, Application.id == AppliedPosting.application_id)
+            .where(
+                AppliedPosting.candidate_id == application.candidate_id,
+                Application.profile_id == application.profile_id,
+                AppliedPosting.attempted_at >= midnight,
+                AppliedPosting.state.in_(("attempting", "uncertain", "submitted")),
+                or_(
+                    AppliedPosting.source == submissions.AUTOMATIC_SOURCE,
+                    # Older worker fences kept approval only in the application review.
+                    and_(
+                        AppliedPosting.source == "worker",
+                        Application.review_json["owner_approved"].as_boolean().is_not(True),
+                    ),
+                ),
+            )
+        )
+        if count is not None and count >= limit:
+            reason = f"today's limit of {limit} automatic submissions is reached"
+            application.review_json = {**review, "reason": reason}
+            await transition(
+                session, application, ApplicationStatus.NEEDS_REVIEW, payload={"reason": reason}
+            )
+            await session.commit()
+            return
     else:
-        fence = await submissions.record(session, application, state="attempting", source="worker")
+        attempted_at = datetime.now(UTC)
+
+    released_attempt = None
+    if fence is not None and fence.state == "released":
+        released_attempt = (fence.source, fence.attempted_at)
+        fence.state = "attempting"
+        fence.source = source
+    else:
+        fence = await submissions.record(session, application, state="attempting", source=source)
+    fence.attempted_at = attempted_at
     await session.commit()
 
     # 4. Call adapter.submit(page)
@@ -1520,9 +1568,9 @@ async def _submit(
         # A refusal before the click means nothing was sent.
         # Put fence back to state before this attempt and re-raise so handle_apply
         # marks application as failed without submission_uncertain.
-        if prior_fence_state == "released":
-            assert fence is not None
+        if released_attempt is not None:
             fence.state = "released"
+            fence.source, fence.attempted_at = released_attempt
         else:
             await session.delete(fence)
         await session.commit()
