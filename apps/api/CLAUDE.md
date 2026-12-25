@@ -662,6 +662,18 @@ before quote truncation; a direct requirement can supersede an alternative.
 count scopes and facts renderer repeat it, including mode-only searches that
 name no company. Plain and streaming count answers use the same renderer.
 
+### A count is answered in code, later in a chat too (2026-12-24)
+
+"how many posting on AI Engineer" was answered in code as a first question and
+sent to the model as a second one, which came back as eight raw source blocks:
+the direct path was closed to any chat with an earlier turn.
+`chat_facts.is_self_contained_count` reads the question's own words. One that
+names its jobs is counted in code with no model call, history or not; one that
+points back ("how many of those", "how many are in Texas?") keeps its path.
+The exact title's own count leads, the related titles follow, and coverage
+comes last. The dashboard folds "Source text" blocks under one control; the
+reply and what is copied are unchanged.
+
 ### Posting answers select evidence before display
 
 When no deterministic answer applies, a posting question can ask the selected

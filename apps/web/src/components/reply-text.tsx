@@ -12,7 +12,7 @@
  */
 
 import type { ReactNode } from "react";
-import { blocksOf } from "@/lib/reply-blocks";
+import { blocksOf, splitSourceText } from "@/lib/reply-blocks";
 
 /** `**bold**` as <strong>; everything else as the text it is. */
 function inline(text: string): ReactNode[] {
@@ -28,9 +28,10 @@ function inline(text: string): ReactNode[] {
 }
 
 export function ReplyText({ text }: { text: string }) {
+  const { body, sources } = splitSourceText(text);
   return (
     <div className="space-y-2">
-      {blocksOf(text).map((block, i) => {
+      {blocksOf(body).map((block, i) => {
         if (block.kind === "paragraph") {
           return (
             <p key={i} className="whitespace-pre-wrap">
@@ -84,6 +85,19 @@ export function ReplyText({ text }: { text: string }) {
           </div>
         );
       })}
+      {sources.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">Show source text ({sources.length})</summary>
+          <div className="mt-2 space-y-2">
+            {sources.map((source, index) => (
+              <div key={index}>
+                <p>{source.heading}</p>
+                <pre className="whitespace-pre-wrap break-words">{source.text}</pre>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
