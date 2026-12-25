@@ -414,15 +414,44 @@ async def test_nothing_is_saved_until_save_and_then_all_of_it_is(desk: Desk) -> 
     assert code(await act(desk, session_id, "resume")) == "invalid_state"
 
 
-async def test_two_saves_at_once_write_one_session(desk: Desk) -> None:
+class HeldSave:
+    """`store.save`, stopped at the door until the test lets it write."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+        self._save = interview_companion.store.save
+        monkeypatch.setattr(interview_companion.store, "save", self)
+
+    async def __call__(self, *args: Any) -> None:
+        self.calls += 1
+        self.entered.set()
+        await asyncio.wait_for(self.release.wait(), 10)
+        await self._save(*args)
+
+
+#: Long enough for a request that is not waiting on the lock to finish.
+_WITHOUT_A_LOCK_S = 0.3
+
+
+async def test_two_saves_at_once_write_one_session(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
     me = await owner(desk)
     session_id = (await start(desk, me.application))["id"]
     await ask(desk, session_id, 1, KAFKA)
     await act(desk, session_id, "stop")
+    held = HeldSave(monkeypatch)
 
-    both = await asyncio.gather(act(desk, session_id, "save"), act(desk, session_id, "save"))
+    first = asyncio.create_task(act(desk, session_id, "save"))
+    await asyncio.wait_for(held.entered.wait(), 10)
+    second = asyncio.create_task(act(desk, session_id, "save"))
+    await asyncio.sleep(_WITHOUT_A_LOCK_S)
+    held.release.set()
 
-    assert [response.status_code for response in both] == [200, 200]
+    assert [(await done).status_code for done in (first, second)] == [200, 200]
+    assert held.calls == 1
     assert await rows(desk) == (1, 1)
 
 
@@ -455,16 +484,23 @@ async def test_delete_removes_every_saved_row_and_can_be_repeated(desk: Desk) ->
     assert (await desk.client.get(f"{BASE}/sessions/{kept}")).status_code == 200
 
 
-async def test_a_delete_during_a_save_leaves_nothing(desk: Desk) -> None:
+async def test_a_delete_during_a_save_leaves_nothing(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
     me = await owner(desk)
     session_id = (await start(desk, me.application))["id"]
     await ask(desk, session_id, 1, KAFKA)
     await act(desk, session_id, "stop")
+    held = HeldSave(monkeypatch)
 
-    await asyncio.gather(
-        act(desk, session_id, "save"), desk.client.delete(f"{BASE}/sessions/{session_id}")
-    )
+    saving = asyncio.create_task(act(desk, session_id, "save"))
+    await asyncio.wait_for(held.entered.wait(), 10)
+    deleting = asyncio.create_task(desk.client.delete(f"{BASE}/sessions/{session_id}"))
+    await asyncio.sleep(_WITHOUT_A_LOCK_S)
+    held.release.set()
+    await saving
 
+    assert (await deleting).status_code == 204
     assert await rows(desk) == (0, 0)
     assert code(await desk.client.get(f"{BASE}/sessions/{session_id}")) == "not_found"
 
