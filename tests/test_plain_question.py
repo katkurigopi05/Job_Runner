@@ -18,8 +18,13 @@ from packages.core.models import Candidate, Profile
 STATED = "Authorized to work in the United States"
 
 PLAIN = (
+    "Are you authorized to work in the United States?",
+    "Do you have the legal right to work in the country in which you are applying?",
+    "Are you authorized to work at this location?",
+    "If hired, will you now or in the future require sponsorship (H-1B, TN, OPT, etc.)?",
+    "Do you require sponsorship at this time or in the future?",
     "Are you currently legally authorized to work in the US for any employer?",
-    "Can you legally work in the country where this job is located?",
+    "Can you legally work in the country in which this job is located?",
     "Are you legally authorized to work in the United States? (Yes/No)",
     "Are you legally authorized to work in the U.S.?*",
     "Work authorization status",
@@ -34,6 +39,18 @@ PLAIN = (
     "Visa sponsorship (required)",
 )
 ASKED_ANOTHER_WAY = (
+    "Do you require a work permit to work in the United States?",
+    "Do you need work authorization to work in the US?",
+    "Do you currently require immigration support to work legally in the US?",
+    "Will you need an extension of your work authorization in the future?",
+    "Will you require employer support to remain legally employed?",
+    "Are you legally barred from working at this location?",
+    "Will you NOT require sponsorship to work in this city?",
+    "Yes, no sponsorship required",
+    "Work permit: 不要",
+    "Do you require sponsorship at this time?",
+    "When can you legally start work?",
+    "Is your work authorization related to your current employer?",
     "Will you NOT require sponsorship?",
     "Can you work without sponsorship?",
     "Will you need no sponsorship?",
@@ -101,14 +118,16 @@ def test_a_question_asked_another_way_is_left_for_the_owner(label: str) -> None:
     assert _stops(label)
 
 
-def test_a_bare_yes_to_authorization_never_answers_sponsorship() -> None:
-    assert _filled("Are you legally authorized to work?", work_auth="Yes") == "Yes"
-    assert _filled("Will you require sponsorship?", work_auth="Yes") is None
+@pytest.mark.parametrize("stored", ["Yes", "Yes.", "Y", "Yes, I am authorized"])
+def test_a_yes_to_authorization_never_answers_sponsorship(stored: str) -> None:
+    assert _filled("Are you legally authorized to work?", work_auth=stored) == stored
+    assert _filled("Will you require sponsorship?", work_auth=stored) is None
 
 
 def test_help_text_that_turns_the_answer_round_stops_it() -> None:
     label = "Will you require sponsorship?"
     assert _filled(label, help_text="Answer Yes if you do NOT require it") is None
+    assert _filled("Work authorization", help_text="Do you need a permit?") is None
     assert _filled(label, help_text="We sponsor some roles") == STATED
 
 

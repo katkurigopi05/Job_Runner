@@ -33,11 +33,15 @@ LABEL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bwebsite\b"), "portfolio"),
     (re.compile(r"\bresume\b|\bcv\b"), "resume"),
     (re.compile(r"\bcover\s*letter\b"), "cover_letter"),
-    (re.compile(r"\blocation\b|\bcity\b|\bwhere are you\b"), "location"),
+    # Above location: "authorized to work at this location?" is not asking where you live.
     (
-        re.compile(r"\bsponsor|\bvisa\b|\bwork\s*(authoriz|permit)|\blegally\b"),
+        re.compile(
+            r"\bsponsor|\bvisa\b|\bwork\s*(authori[sz]|permit)|\blegally\b"
+            r"|\b(?:authori[sz]\w*|eligible|eligibility|right)\s+to\s+work\b"
+        ),
         "work_auth",
     ),
+    (re.compile(r"\blocation\b|\bcity\b|\bwhere are you\b"), "location"),
     (re.compile(r"\bsalary\b|\bcompensation\b|\bpay\s*expect"), "salary_expectation"),
 )
 
