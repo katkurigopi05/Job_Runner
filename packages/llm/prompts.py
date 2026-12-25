@@ -599,7 +599,7 @@ and nothing else.""",
 #: The model sees no posting and answers no number.
 CHAT_COUNT_FORM_SYSTEM = Prompt(
     name="chat.count_form.system",
-    task="chat",
+    task="assistant",
     version=1,
     text="""You put one question about a private list of job postings into a form. You never answer it.
 

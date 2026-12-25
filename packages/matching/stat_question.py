@@ -640,9 +640,11 @@ def parse_stat_question(
     return None if plan is None or plan.kind is QuestionKind.LISTED else plan
 
 
-#: "How many jobs with …", "how many job postings on …": what is counted follows at once.
+#: "How many jobs with …", "how many jobs build …": one thing, said straight after the noun.
+#: What the owner would like or could do is not in a posting's words.
 _COUNTS_WHAT_FOLLOWS = re.compile(
-    rf"how many (?:open )?(?:job )?{POSTINGS} (?:on |about |{USES.removeprefix('^')})"
+    rf"how many (?:open )?(?:job )?{POSTINGS} "
+    r"(?!.*\b(?:would|could|should|might|may|can|i|i'd|me|my|we|us|our)\b)\w"
 )
 
 

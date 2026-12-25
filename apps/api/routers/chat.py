@@ -1176,7 +1176,11 @@ async def prepare(
         )
         if about_cited:
             plan = None
-        by_rules = about_cited or not posting_question or search_count(question, is_plain=True)
+        by_rules = (
+            about_cited
+            or not posting_question
+            or (plan is None and search_count(question, is_plain=True))
+        )
         if not by_rules and (
             needs_reading(question, plan, asked_before)
             or await chat_stats.names_nothing_here(session, question, plan, asked_before)

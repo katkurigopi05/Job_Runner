@@ -422,6 +422,7 @@ async def test_a_skill_counts_before_the_skill_table_is_filled(jobs, committing_
     [
         ("how many jobs have a pension", True),
         ("How many postings require Python?", True),
+        ("How many jobs build LLM orchestration tools?", True),
         ("how many job postings on ai or ai ml engineer roles and whats the percentage", True),
         ("I might move to Denver. How many jobs would be there for me?", False),
         ("Kubernetes comes up in how many job descriptions?", False),
