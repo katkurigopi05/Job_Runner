@@ -30,6 +30,14 @@ matches, the scoring, the assistant, the counts and the Qwen vectors alike, thro
 that function with `Settings.search_unstated_location`, never a copy of it;
 `tests/test_search_area_everywhere.py` holds the readers together.
 
+**New kinds of job title are read before a Colab file is made** (owner, 2026-12-24). After
+a crawl: `make check-titles`, read each description it lists, save the verdicts with
+`decide=<file>`, then `make export-chunk-vectors-pending it=1`, which refuses while any is
+unread. Read: a title in the list's new kinds (agentic, forward deployed, AI and the like),
+and an IT title that is not on the list. Established and older titles on the list are not
+read and stay in. "Not for us" is a job without hands-on software, data, AI, cloud,
+security or IT work. The list and the rule are `packages/matching/title_watch.py`.
+
 Reference teardown of the commercial product this is modeled on: `docs/TSENTA_ARCHITECTURE.md`.
 
 **Runs entirely on localhost. Zero recurring cost. One user: the repo owner.**

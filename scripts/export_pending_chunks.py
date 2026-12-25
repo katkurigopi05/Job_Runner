@@ -19,6 +19,8 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from packages.core import db as core_db
 from packages.matching.chunk_vectors import (
     ALL_SCOPE,
@@ -28,6 +30,7 @@ from packages.matching.chunk_vectors import (
     pending,
     write_export,
 )
+from scripts.check_titles import title_filter
 
 #: `.nosync` keeps a batch out of iCloud, which syncs the owner's Desktop.
 BATCHES = Path("storage/qwen_batches.nosync")
@@ -72,6 +75,9 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="count only; write nothing")
     parser.add_argument(
+        "--it", action="store_true", help="review and export IT in the owner's area"
+    )
+    parser.add_argument(
         "--all", action="store_true", help="every posting, not only California or US-remote"
     )
     parser.add_argument(
@@ -88,11 +94,22 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
 
 async def main(argv: list[str] | None = None) -> None:
     args = _args(argv)
+    all_areas = args.all and not args.it
+    try:
+        gate = title_filter() if args.it else None
+    except (OSError, ValidationError) as error:
+        raise SystemExit(f"Cannot load title verdicts: {error}") from error
     async with core_db.get_sessionmaker()() as session:
         exported, report = await pending(
-            session, scope=None if args.all else OWNER_AREA, calibrate=args.calibrate
+            session,
+            scope=None if all_areas else OWNER_AREA,
+            calibrate=args.calibrate,
+            title_filter=gate,
         )
         await session.rollback()
+    if report.needs_review:
+        print(f"{len(report.needs_review):,} postings need reading. Run `make check-titles`.")
+        raise SystemExit(1)
     print(
         f"{report.covered:,} open postings have Qwen vectors; {report.postings:,} do not "
         f"({report.chunks:,} chunks); {report.not_chunked:,} wait for chunking first "
@@ -104,7 +121,9 @@ async def main(argv: list[str] | None = None) -> None:
             f"{report.repeats:,} repeat text this batch sends: left out, and the import "
             "copies their vectors (or `make copy-chunk-vectors`)"
         )
-    if report.out_of_scope:
+    if report.out_of_scope and args.it:
+        print(f"{report.out_of_scope:,} more are outside the area or excluded by the IT filter")
+    elif report.out_of_scope:
         print(
             f"{report.out_of_scope:,} more are outside California and US-remote and are left "
             "out (all=1 exports them)"
@@ -115,7 +134,7 @@ async def main(argv: list[str] | None = None) -> None:
         return
     made = datetime.now(UTC).replace(microsecond=0)
     folder, path, vectors = batch_paths(made, args.out)
-    write_export(path, exported, scope=ALL_SCOPE if args.all else OWNER_AREA_SCOPE, made=made)
+    write_export(path, exported, scope=ALL_SCOPE if all_areas else OWNER_AREA_SCOPE, made=made)
     minutes = report.chunks / TPU_CHUNKS_PER_S / 60
     print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB); about {minutes:.0f} min on the TPU")
     print("next:")

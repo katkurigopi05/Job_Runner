@@ -1,6 +1,6 @@
 .PHONY: regression worktree install rust lock up down migrate revision test lint fmt typecheck check kaggle-bridge \
         check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
-        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write wer vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
+        bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings check-titles export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write wer vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
 PY := .venv/bin
@@ -606,8 +606,13 @@ chunk-postings:
 # scripts/colab/qwen_embed_batch.ipynb (a TPU, else a GPU). Prints the next two steps. dry=1 counts
 # only; out= picks the folder (default storage/qwen_batches.nosync/<date>).
 # Only California (any mode) and US-remote postings unless all=1.
+# it=1 applies title verdicts in the owner's area.
 export-chunk-vectors-pending:
-	$(PY)/python -m scripts.export_pending_chunks $(if $(dry),--dry-run) $(if $(all),--all) $(if $(out),--out $(out))
+	$(PY)/python -m scripts.export_pending_chunks $(if $(dry),--dry-run) $(if $(all),--all) $(if $(filter 1,$(it)),--it) $(if $(out),--out $(out))
+
+# make check-titles — queue pending titles or merge a completed review.
+check-titles:
+	$(PY)/python -m scripts.check_titles $(if $(decide),--decide "$(decide)")
 
 # make import-chunk-vectors — attach Qwen3-Embedding-4B vectors made on a Colab
 # TPU to the chunks they were made from. Each posting is checked against today's
