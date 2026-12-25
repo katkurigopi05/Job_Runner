@@ -317,3 +317,133 @@ def test_a_title_on_the_list_is_never_said_to_be_missing(title: str) -> None:
 
     assert "has the title" not in reply.reply
     assert not any(source.cited for source in reply.sources)
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("how many jobs are in our data base", True),
+        ("How many postings are there?", True),
+        ("how many posting on AI Engineer", True),
+        ("How many open Senior Data Engineer jobs?", True),
+        ("How many AI engineers?", True),
+        ("How many postings have 'platform' in the title?", True),
+        ("How many jobs at Example Labs?", True),
+        ("How many jobs are in Texas?", True),
+        ("How many in Texas?", False),
+        ("How many are there in Texas?", False),
+        ("How many postings require Python?", True),
+        ("What percentage of jobs mention Python?", True),
+        ("How many of those are remote?", False),
+        ("How many of the postings you just listed are remote?", False),
+        ("How many of these AI Engineer jobs are there?", False),
+        ("How many more?", False),
+        ("How many jobs in that list are remote?", False),
+        ("And in Texas?", False),
+        ("How many at Example Labs?", False),
+        ("How many years of experience do I have?", False),
+        ("Which jobs require Python?", False),
+    ],
+)
+def test_self_contained_count(question, expected):
+    from apps.api.chat_facts import is_self_contained_count
+
+    assert is_self_contained_count(question) is expected
+
+
+@pytest.mark.parametrize("history", [False, True])
+async def test_standalone_count_matches_both_routes(monkeypatch, history):
+    from dataclasses import replace
+
+    passage = replace(_ready().found.passages[0], title="AI Engineer")
+    found = Retrieval(
+        attempted=True,
+        searched=400,
+        area="Bay Area",
+        outside_area=7,
+        roles=("AI / ML engineer",),
+        role_total=264,
+        kinds=(("AI engineer", 116), ("ML engineer", 148)),
+        passages=(passage,),
+    )
+    from packages.core.schemas import ChatReply
+
+    retrieve = AsyncMock(return_value=found)
+    monkeypatch.setattr(chat, "retrieve", retrieve)
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("A standalone count must only use the current lexical retrieval")
+
+    monkeypatch.setattr(chat.llm_router, "build_provider", unexpected_call)
+    monkeypatch.setattr(chat, "graph_intent", unexpected_call)
+    monkeypatch.setattr(chat, "_read_context", unexpected_call)
+    monkeypatch.setattr(chat.chat_history, "earlier_postings", unexpected_call)
+
+    async def prepared(body):
+        return await chat.prepare(body, None)
+
+    monkeypatch.setattr(chat_stream, "_prepared", prepared)
+    payload = {"message": "how many posting on AI Engineer", "provider": "kaggle"}
+    if history:
+        payload["history"] = [
+            {
+                "question": "How many jobs are in our database?",
+                "answer": "400 open postings. [P1]",
+                "mail_in_context": False,
+                "cited": [str(passage.posting_id)],
+            }
+        ]
+    body = ChatRequest.model_validate(payload)
+    plain = await chat.chat(body, None)
+    stream = await chat_stream.chat_stream(body)
+    frames = [json.loads(line) async for line in stream.body_iterator]
+    assert [frame["type"] for frame in frames] == ["done"]
+    assert plain == ChatReply.model_validate(frames[0]["reply"])
+    assert retrieve.await_count == 2
+    assert all(call.kwargs["lexical_only"] for call in retrieve.await_args_list)
+    result = plain.model_dump()
+    assert result["provider"] == "facts"
+    assert not result["shared_mail"]
+    assert not result["mail_in_context"]
+    assert result["sources"]
+    assert not any(source["cited"] for source in result["sources"])
+    answer = result["reply"]
+    assert answer.startswith(
+        "116 open postings are titled AI engineer in your search area. "
+        "With the related AI / ML engineer titles: 264."
+    )
+    assert answer.index("Kinds:") < answer.index("Searched 400")
+    assert answer.endswith("7 matching postings outside your search area were left out.")
+    assert "Source text" not in answer
+    assert "[P1]" not in answer
+
+
+async def test_referential_count_keeps_selection_with_earlier_postings(monkeypatch):
+    from types import SimpleNamespace
+
+    earlier = _ready().found.passages
+    monkeypatch.setattr(chat, "graph_intent", AsyncMock(return_value=None))
+    monkeypatch.setattr(chat, "_read_context", AsyncMock(return_value=SimpleNamespace(context="")))
+    monkeypatch.setattr(chat, "retrieve", AsyncMock(return_value=Retrieval(attempted=True)))
+    earlier_postings = AsyncMock(return_value=earlier)
+    monkeypatch.setattr(chat.chat_history, "earlier_postings", earlier_postings)
+    body = ChatRequest(
+        message="How many of those are remote?",
+        provider="kaggle",
+        history=[
+            {
+                "question": "What engineer jobs are open?",
+                "answer": "See [P1].",
+                "mail_in_context": False,
+                "cited": [earlier[0].posting_id],
+            }
+        ],
+    )
+
+    ready = await chat.prepare(body, None)
+
+    assert isinstance(ready, chat.Ready)
+    assert ready.factual_answer is None
+    assert ready.earlier == earlier
+    assert ready.selection_evidence == _ready().selection_evidence
+    earlier_postings.assert_awaited_once()
