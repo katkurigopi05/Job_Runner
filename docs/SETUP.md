@@ -186,6 +186,45 @@ jobrunner doctor
 
 `jobrunner settings --check` finds a setting that was renamed or removed.
 
+## Stop
+
+1. Press Ctrl+C in the terminal running the worker, then in the dashboard
+   terminal, then in the API terminal. Wait for each shell prompt to return.
+2. Run `make down` from the project folder. This stops the Compose services
+   and keeps the database volume.
+
+## Restart
+
+Follow **Stop** first. Run each command from the project folder in this order:
+
+1. `make up` starts the database.
+2. `make api` starts the API. Leave it running in its own terminal.
+3. `make worker` starts the worker in another terminal.
+4. `make web` starts the dashboard in a third terminal.
+
+## Uninstall
+
+Run these steps from the project folder.
+
+1. While the database is running, run `make backup vault=1`. If you already
+   stopped it, run `make up` first. Wait for the backup to succeed. Keep the
+   backup outside the folders you will delete, and save the original vault key
+   in your password manager so you can restore the saved passwords.
+2. Follow **Stop**.
+3. **The following steps permanently delete local data.** Run
+   `docker compose --profile grafana --profile redis down -v` to remove the
+   Compose containers and volumes, including the PostgreSQL database volume
+   and the Grafana volume if you used it.
+4. Run `rm -rf -- .venv apps/web/node_modules storage .secrets`. This removes
+   the Python environment, dashboard dependencies, local files such as résumés
+   and receipts, and the encrypted vault files. First run installs the first
+   two folders. Using the app or restoring a backup can create the other two.
+   If you configured separate storage or vault folders, use those paths for
+   `storage` or `.secrets`.
+5. If you stored the vault key in your OS keychain, open the keychain manager
+   and delete the entry where you saved it. Run `rm -f -- .env` to remove the
+   local settings file, including `VAULT_KEY` if you stored it there.
+
 ## When something goes wrong
 
 | What you see | What to do |

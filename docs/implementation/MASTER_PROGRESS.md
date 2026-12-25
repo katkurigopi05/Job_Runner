@@ -13,7 +13,7 @@ VERIFIED, INTEGRATED, BLOCKED.
 
 ## How to resume
 
-1. `git -C /Users/gopikrishnareddykatkuri/Desktop/Job_Runner worktree list`
+1. From the repository, run `git worktree list`.
 2. Read this file, then `LIVE_INTERVIEW_CONTRACT.md`.
 3. `herdr agent list` shows the agents still running. Their briefs and reports are under
    `/private/tmp/jr-interview-work/`.
