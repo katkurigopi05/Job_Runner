@@ -1185,7 +1185,15 @@ async def prepare(
             needs_reading(question, plan, asked_before)
             or await chat_stats.names_nothing_here(session, question, plan, asked_before)
         ):
-            read_by_model = await _count_read_by_model(session, body, question, selected)
+            in_code = search_count(question)
+            read_by_model = await _count_read_by_model(
+                session,
+                body,
+                question,
+                selected,
+                has_answer=bool(plan and plan.requests)
+                or bool(in_code and is_self_contained_count(in_code)),
+            )
             if read_by_model is not None:
                 return read_by_model
         # "top skills for data engineers" is about the jobs, not the owner's gaps.
@@ -1561,11 +1569,13 @@ async def _count_read_by_model(
     selected: str,
     *,
     is_own: bool = False,
+    has_answer: bool = False,
 ) -> ChatReply | None:
     """A count whose wording the chat's own model put into a form, or None.
 
     `is_own` takes only a count of the owner's applications: anything else about them is
-    answered from the fuller list of them.
+    answered from the fuller list of them. With `has_answer` code can count it already, so
+    a model that could not read it changes nothing.
 
     The provider is the one the chat is set to, never another (CLAUDE.md §14), and
     it is sent the questions alone, without any the history rule holds back. With it
@@ -1587,7 +1597,7 @@ async def _count_read_by_model(
             grounded=True,
             shared_mail=False,
         )
-    elif plan is None or is_own or (plan.kind is QuestionKind.UNREAD and search_count(question)):
+    elif plan is None or is_own or (plan.kind is QuestionKind.UNREAD and has_answer):
         return None
     else:
         counted = await chat_stats.stat_reply(session, plan)

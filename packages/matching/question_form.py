@@ -135,6 +135,9 @@ class CountForm(_Form):
             kept[side] = {k: v for k, v in inside.items() if k not in cls.model_fields}
         if loose:
             kept["jobs"] = {**loose, **(kept.get("jobs") or {})}
+        if kept.get("status") and kept.get("asks") == "count":
+            # Only an application has one: a posting is open or closed, which is "state".
+            kept["asks"] = "applications"
         return kept
 
 
@@ -406,14 +409,23 @@ def _cannot_hold(form: CountForm, heard: set[str]) -> tuple[tuple[str, ...], dic
 _GOES_ON = re.compile(r"(?:and|or|but|also|same|sorry|only|just|(?:what|how) about|i meant)\b")
 
 
+def _pointers(text: str) -> list[int]:
+    return [at.start() for part in BACK if (at := re.search(rf"\b(?:{part})\b", text))]
+
+
+def points_back(question: str) -> bool:
+    """ "How many of those", whatever else it names."""
+    return bool(_pointers(plain(question)))
+
+
 def leans_back(question: str) -> bool:
     """It means nothing without the question before it: "only the remote ones?"."""
     text = plain(question)
-    pointers = [at.start() for part in BACK if (at := re.search(rf"\b(?:{part})\b", text))]
     if not _GOES_ON.match(text):
         # "Security guard, and how many of those": a job named before any pointer is its own.
-        said = text[: min(pointers, default=len(text))].split()
-        if any(singular(word) in TITLE_NOUNS for word in said):
+        # So are the postings themselves: "search the ad text for Tableau".
+        said = text[: min(_pointers(text), default=len(text))].split()
+        if any(singular(word) in TITLE_NOUNS or word in ("ad", "ads") for word in said):
             return False
     reading = read(question)
     return reading.refers_back or not reading.names_postings
@@ -430,15 +442,18 @@ def without_idle_whole(form: CountForm, question: str) -> CountForm:
 
     The whole it is a part of adds no limit to the count, so it is left out.
     """
-    if form.asks != "count" or form.compared_with is None:
+    text = plain(question)
+    if form.asks not in ("count", "percentage") or form.compared_with is None:
         return form
-    if re.search(r"\b(?:percent\w*|share|fraction|proportion|portion|ratio)\b", plain(question)):
+    if not re.search(r"\bhow many\b", text) or re.search(
+        r"\b(?:percent\w*|share|fraction|proportion|portion|ratio)\b", text
+    ):
         return form
     whole = form.compared_with.model_dump(exclude_defaults=True)
     part = form.jobs.model_dump(exclude_defaults=True)
     if any(part.get(name) != value for name, value in whole.items()):
         return form
-    return form.model_copy(update={"compared_with": None})
+    return form.model_copy(update={"asks": "count", "compared_with": None})
 
 
 def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | None:

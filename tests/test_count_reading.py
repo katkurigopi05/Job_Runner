@@ -12,7 +12,9 @@ import json
 import pytest
 
 from apps.api.count_reading import needs_reading, read_with_model, sounds_like_a_count
+from packages.core.models import Posting
 from packages.llm.provider import LLMError
+from packages.matching.question_form import leans_back
 from packages.matching.stat_question import QuestionKind, parse_stat_question
 from packages.matching.stats_schema import GroupBy, ListingState, Place, WorkMode
 from tests.test_chat_company_applications import _setup as own_applications
@@ -549,3 +551,64 @@ async def test_how_many_of_a_whole_is_a_number_and_not_a_share():
     assert (read.requests[0].company, read.requests[0].work_mode) == ("acorn", WorkMode.REMOTE)
     share = await plan("What share of everything at Acorn is work-from-home?", form)
     assert len(share.requests) == 2
+
+
+async def test_a_status_can_only_be_an_applications():
+    form = {"asks": "count", "status": "submitted"}
+    read = await plan("My applications so far: how many actually went out?", form)
+    assert read.counted == "submitted"
+
+
+async def test_the_owners_applications_are_never_counted_as_postings():
+    question = "My applications so far: how many actually went out?"
+    model = Answers([{"asks": "count"}, {"asks": "applications", "status": "submitted"}])
+    assert (await read_with_model(model, question, [])).counted == "submitted"
+    assert "own applications" in model.sent[1]
+    assert await plan(question, {"asks": "count"}) is None
+
+
+async def test_in_the_database_is_not_a_job_with_databases(client, worker_session, monkeypatch):
+    from apps.api.routers import chat
+
+    await own_applications(worker_session)
+    worker_session.add(Posting(title="Database Administrator", url="https://example.com/dba"))
+    await worker_session.commit()
+    question = "How many dental hygienist jobs are in the database?"
+    for answer in ({"asks": "count", "jobs": {"title": "dental hygienist"}}, "no form at all"):
+        model = Answers(answer)
+        monkeypatch.setattr(chat, "provider_for", lambda selected, model=model: (model, "stub"))
+        body = {"message": question, "provider": "kaggle"}
+        assert (await client.post("/chat", json=body)).json()["reply"].startswith("0 open")
+
+
+async def test_how_many_with_no_percent_word_is_never_a_share():
+    form = {
+        "asks": "percentage",
+        "jobs": {"employer": "Acorn", "work_mode": "remote"},
+        "compared_with": {"employer": "Acorn"},
+    }
+    read = await plan("Of everything at Acorn, how many are work-from-home?", form)
+    assert (read.kind, len(read.requests)) == (QuestionKind.COUNTS, 1)
+    share = await plan("Of everything at Acorn, what percent is work-from-home?", form)
+    assert len(share.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("question", "leans"),
+    [
+        ("Search the ad text for Tableau and tell me how many hits", False),
+        ("What number of ads went live last week?", False),
+        ("and how many ads mention Tableau", True),
+        ("how many of those ads are remote", True),
+        ("only the remote ones?", True),
+    ],
+)
+def test_a_question_that_names_the_ads_is_its_own(question, leans):
+    assert leans_back(question) is leans
+
+
+def test_an_unclear_question_that_points_at_nothing_is_read_by_the_model():
+    question = "Just the number of companies with something open, please"
+    assert needs_reading(question, parse_stat_question(question), [])
+    question = "How many of them?"
+    assert not needs_reading(question, parse_stat_question(question), [])

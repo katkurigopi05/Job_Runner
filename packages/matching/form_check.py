@@ -27,6 +27,7 @@ from packages.matching.question_vocab import (
     PERIOD,
     POSTINGS,
     REMOTE,
+    STORED,
     STRUCTURE,
     TOGETHER,
     words,
@@ -78,7 +79,8 @@ def _used(form: CountForm) -> set[str]:
 def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
     """The question's words no field holds, without those that never limit a count."""
     text = re.sub(
-        rf"\b(?:{REMOTE}|{NOT_REMOTE}|{PERIOD}|{_EMPLOYERS_PAGE}|closed|open|expired)\b",
+        rf"\b(?:{REMOTE}|{NOT_REMOTE}|{PERIOD}|{_EMPLOYERS_PAGE}|{'|'.join(STORED)}"
+        r"|closed|open|expired)\b",
         " ",
         plain(question),
     )

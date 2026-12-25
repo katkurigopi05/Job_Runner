@@ -24,9 +24,11 @@ from packages.matching.form_check import names_left_out, problems_with
 from packages.matching.question_form import (
     CountForm,
     Invented,
+    Jobs,
     NotRead,
     leans_back,
     plan_of,
+    points_back,
     without_idle_whole,
 )
 from packages.matching.question_vocab import COMPANIES, FIELDS, POSTINGS, TITLE_NOUNS
@@ -54,6 +56,7 @@ _NUMBER_ASKED = re.compile(
 )
 
 
+_ABOUT_THEIRS = re.compile(r"\b(?:my|mine|i|i've)\b.*\bapplications?\b", re.I)
 _HAS_TEXT = re.compile(
     r"\b(?:have|has|with|without|lack|lacks|missing|no|need|needs)"
     r"(?: (?:a|an|any|no|the|their|its|full|job|saved|stored))* descriptions?\b"
@@ -106,6 +109,8 @@ async def _attempt(
         if form.asks == "applications":
             is_wider = session is not None and await names_left_out(session, form, question)
             return None if is_wider else own_count_of(form, question), ()
+        if form.asks != "not_a_count" and form.jobs == Jobs() and _ABOUT_THEIRS.search(question):
+            return None, ('It asks about the owner\'s own applications: "asks" is "applications".',)
         plan = plan_of(form, question, earlier)
     except Invented as made_up:
         return None, tuple(f'The owner never said "{value}".' for value in made_up.values)
@@ -170,5 +175,6 @@ def needs_reading(question: str, plan: StatPlan | None, earlier: list[str]) -> b
     if plan is not None and plan.kind is QuestionKind.UNREAD:
         return True
     if _is_about_postings(question) and sounds_like_a_count(question):
-        return plan is None or bool(earlier)
+        # Unclear with nothing pointed at: the wording was not read, not the jobs missing.
+        return plan is None or bool(earlier) or not points_back(question)
     return bool(earlier) and sounds_like_a_count(earlier[-1]) and leans_back(question)
