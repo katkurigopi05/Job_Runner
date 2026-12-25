@@ -192,7 +192,8 @@ def test_strict_drops_what_it_cannot_place() -> None:
     """`allow_unknown_location=False` is the owner's rule of 2026-12-24.
 
     California in any mode, else remote in the United States, and a posting
-    has to say so. "Remote" alone does; a place no rule reads does not.
+    has to say so. A place no rule reads does not, and "Remote" alone needs
+    the US named somewhere in the posting.
     """
 
     def strict(location: str) -> str | None:
@@ -205,7 +206,8 @@ def test_strict_drops_what_it_cannot_place() -> None:
         )
 
     assert (strict("Zamudio") or "").endswith("does not say remote")
-    assert strict("Remote") is None
+    assert (strict("Remote") or "").endswith("names the US")
+    assert strict("Remote - US") is None
     assert strict("San Francisco, CA") is None
 
 

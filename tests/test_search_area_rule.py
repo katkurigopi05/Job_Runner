@@ -18,8 +18,8 @@ KEPT = [
     ("Los Angeles, CA (On-site)", ""),
     ("Austin, TX; San Diego, CA", ""),
     ("2 Locations", ""),
-    ("Remote", ""),
-    ("100% Remote", ""),
+    ("Remote", "Open to anyone in the United States."),
+    ("100% Remote", "Benefits include a 401(k)."),
     ("Remote - US", ""),
     ("Austin, TX (Remote)", ""),
     ("Remote (United States); Remote (Canada)", ""),
@@ -29,16 +29,22 @@ KEPT = [
     ("Remote - US; Remote - UK; Remote - India", ""),
     ("Home Based - Americas; Home based - EMEA", ""),
     ("Canada; United States", "This role is fully remote."),
-    ("Fully Remote", ""),
-    ("Remote Position", ""),
+    ("Fully Remote", "Our team is in Ohio."),
+    ("Remote Position", "Hours are 9 to 5 EST."),
     ("Remote (EST timezone)", ""),
     ("Virtual United States", ""),
     ("United States Work at Home", ""),
     ("Home Office, USA", ""),
     ("United States", "This role is fully remote."),
-    ("", "This role is fully remote."),
+    ("", "This role is fully remote, anywhere in the US."),
 ]
 LEFT_OUT = [
+    # Owner, 2026-12-24: a remote job that never mentions the US is hidden.
+    ("Remote", ""),
+    ("Remote", "Join a distributed team."),
+    ("100% Remote", "ABOUT US: we build tools."),
+    ("Remote", "Open to candidates outside the US."),
+    ("", "This role is fully remote."),
     ("United States", ""),
     ("US", ""),
     ("", ""),
@@ -144,7 +150,7 @@ def test_one_of_several_offices_in_the_area_is_enough():
     assert _reason("Pune; HQ West", offices=offices) is None
 
 
-@pytest.mark.parametrize("location", ["United States", "", "Austin, TX", "Hybrid"])
+@pytest.mark.parametrize("location", ["United States", "", "Austin, TX", "Hybrid", "Remote"])
 def test_a_reason_the_description_can_undo_says_so(location):
     # The assistant and the counts read a description only for these.
     assert prose_can_keep(_reason(location) or "")

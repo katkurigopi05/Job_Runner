@@ -48,6 +48,7 @@ import structlog
 
 from packages.matching.loosen import Unloosenable, loosened
 from packages.matching.pattern_set import PatternSet
+from packages.matching.us_mentions import names_us
 
 log = structlog.get_logger(__name__)
 
@@ -1713,14 +1714,15 @@ def _canada_by_its_parts(parts: list[str]) -> bool:
     return "ca" in codes and bool(codes & _CANADIAN_REGION_CODES)
 
 
-#: How the two reasons a description can undo end: it may say "fully remote".
+#: How the reasons a description can undo end: it may say "fully remote", or name the US.
 _ONSITE_ELSEWHERE = " is on-site outside California"
 _SAYS_NEITHER = " names no California office and does not say remote"
+_NAMES_NO_COUNTRY = " says remote and nothing in the posting names the US"
 
 
 def prose_can_keep(reason: str) -> bool:
     """Whether the posting's description, read next, could still admit it."""
-    return reason.endswith((_ONSITE_ELSEWHERE, _SAYS_NEITHER))
+    return reason.endswith((_ONSITE_ELSEWHERE, _SAYS_NEITHER, _NAMES_NO_COUNTRY))
 
 
 def area_exclusion(
@@ -1772,7 +1774,8 @@ def area_exclusion(
         offices=offices,
     ):
         return None
-    return f"location {location!r}{_SAYS_NEITHER}"
+    bare = remote_without_a_place(title, location, is_remote)
+    return f"location {location!r}{_NAMES_NO_COUNTRY if bare else _SAYS_NEITHER}"
 
 
 def _states_the_area(
@@ -1791,6 +1794,7 @@ def _states_the_area(
     listed at several offices will take any of them. The board's own remote
     field counts when it says yes and the title and location do not say
     on-site or hybrid; when it says no, only the location can say otherwise.
+    A place that is only "Remote" needs the US named somewhere in the posting.
     """
     if names_california_office(location, title=title) or names_several_offices(location):
         return True
@@ -1808,6 +1812,13 @@ def _states_the_area(
         declared or reads_as_remote(title=title, location=location, description=prose)
     ):
         return True
+    if all(names_no_place(part) for part in parts):
+        remote = declared or reads_as_remote(title=title, location=location, description=prose)
+        return remote and (
+            any(country == "US" for country, _ in states)
+            or names_us(title)
+            or names_us(description)
+        )
     return _remote_in_us(parts, title=title, description=prose, declared=declared)
 
 
@@ -1981,17 +1992,13 @@ _FROM_HOME_RE = re.compile(
 def _remote_in_us(
     parts: list[str], *, title: str | None, description: str | None, declared: bool
 ) -> bool:
-    """Whether the job can be worked remotely from the United States.
+    """Whether a job that names a place can be worked remotely from the United States.
 
     "Remote (United States); Remote (Canada)" can. "Remote - Poland; New York,
     NY" cannot: where some offices say remote, only those count, and a bare
     "Remote" goes with the American office listed beside it. Otherwise the
     whole posting's word, or the employer's own field, covers every office.
     """
-    if all(names_no_place(part) for part in parts):
-        return declared or reads_as_remote(
-            title=title, location="; ".join(parts), description=description
-        )
     american = [
         part for part in parts if is_domestic(locality_of(part)) or _COVERS_US_RE.search(part)
     ]
@@ -2008,6 +2015,26 @@ def _remote_in_us(
     return declared or reads_as_remote(
         title=title, location="; ".join(parts), description=description
     )
+
+
+def remote_without_a_place(
+    title: str | None, location: str | None, is_remote: bool | None = None
+) -> bool:
+    """Whether the list says remote and names no place ("Remote", "100% Remote").
+
+    Only the job page can say whether such a job is open to the US, so its
+    description is read before it is counted or left out.
+    """
+    says = remote_by_metadata(title=title, location=location)
+    remote = says is True or (is_remote is True and says is not False)
+    return remote and all(names_no_place(part) for part in locations_in(location))
+
+
+def may_be_in_area(title: str | None, location: str | None) -> bool:
+    """Whether the job page is worth reading for the area: in it, or not yet known."""
+    return california_or_us_remote(
+        title=title, location=location, description=None
+    ) or remote_without_a_place(title, location)
 
 
 def california_or_us_remote(

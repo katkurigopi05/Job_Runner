@@ -122,6 +122,7 @@ from packages.matching.locality import (
     names_city_office,
     prose_can_keep,
     reads_as_remote,
+    remote_without_a_place,
 )
 from packages.matching.location_fields import OfficeFacts, office_facts
 from packages.matching.required_skills import (
@@ -1931,8 +1932,10 @@ async def _matching_totals(
             title, location, company_id, at_level = recheck[ident]
             # Without remote-work prose, this metadata exclusion cannot
             # change. Avoid re-parsing its geography in that common case.
-            if structured[ident][2] is False or not reads_as_remote(
-                title=None, location=None, description=description
+            # A place that is only "Remote" waits on the US being named instead.
+            if not remote_without_a_place(title, location, structured[ident][2]) and (
+                structured[ident][2] is False
+                or not reads_as_remote(title=None, location=None, description=description)
             ):
                 outside += 1
                 continue
@@ -2081,7 +2084,9 @@ async def _open_area_counts(session: AsyncSession, *, descriptions: bool) -> tup
         if reason is None:
             total += count
             without += count if missing else 0
-        elif prose_can_keep(reason) and remote is not False:
+        elif prose_can_keep(reason) and (
+            remote is not False or remote_without_a_place(title, location, remote)
+        ):
             pending.add((title, location, *facts))
     if not pending:
         return total, without
@@ -2096,7 +2101,9 @@ async def _open_area_counts(session: AsyncSession, *, descriptions: bool) -> tup
         office_data = office_facts(offices)
         if (title, location, country, state, remote, office_data) not in pending:
             continue
-        if not reads_as_remote(title=None, location=None, description=description):
+        if not remote_without_a_place(title, location, remote) and not reads_as_remote(
+            title=None, location=None, description=description
+        ):
             continue
         if (
             area_exclusion(

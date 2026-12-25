@@ -1069,3 +1069,25 @@ What must hold:
 - A Californian city missing from the lists in `locality.py` is now a job not shown. Add it.
 - The test suite runs on the loose reading (`conftest.LOOSE_AREA`), because most of its
   postings give no location. `tests/test_search_area_everywhere.py` runs each reader strict.
+
+## A job whose place is only "Remote" has to name the US (2026-12-24)
+
+Owner: "for 1730 remote check if they mention US again then hide them". The
+strict rule read a bare "Remote", "Worldwide" or "Global (Remote)" as US remote.
+Of 1,730 such open jobs that never said "United States" or "USA", 1,088 name it
+another way ("US", a state, a large city, a US time zone, or what only a US
+employer offers, such as a 401(k)) and stay. 642 (202 IT) do not and are
+hidden, 319 of them with no description yet.
+
+- **`us_mentions.names_us` reads the title and the description**, and the
+  board's country field counts too. Case decides most of it: "ABOUT US" is a
+  heading, "PT" is physical therapy, and "outside the US" is not a mention.
+- **It never admits a job placed abroad or on site.** It is asked only where
+  the place names nowhere (`remote_without_a_place`).
+- **The first pass reads no description, so its reason has to be one
+  `prose_can_keep` accepts.** The two totals in `retrieve.py` skipped any body
+  with no word of remote work in it; for these the place already said remote,
+  so that shortcut does not apply to them.
+- **The job page is still read** (`may_be_in_area`). Asked the area rule
+  alone, a job with no text would be left unread and stay hidden for good.
+- The crawler stores these as before.
