@@ -173,3 +173,17 @@ class CompanionList(_Model):
     #: Held in memory only: they end with the API process.
     unsaved: tuple[CompanionSummary, ...]
     saved: tuple[CompanionSummary, ...]
+
+
+class SpeechStatus(_Model):
+    """The speech model this page listens with, and whether this Mac has its files."""
+
+    model: str
+    installed: bool
+
+
+class HeardWords(_Model):
+    """What one utterance says so far, up to the chunk numbered `seq`."""
+
+    seq: int
+    text: str

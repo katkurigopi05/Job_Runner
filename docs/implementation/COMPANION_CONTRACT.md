@@ -1,7 +1,7 @@
 # Interview Companion: contract (2026-12-24, brief 312)
 
 A page the owner keeps beside a real interview, at `/interview/companion`. They type,
-paste or (later) hear a question, and press **Suggest**. The answer is built in code from
+paste or hear a question, and press **Suggest**. The answer is built in code from
 their own records. No model is called, and nothing leaves this machine.
 
 It is not Mock Interview (`/interview/live`): no shared routes, tables, state or page.
@@ -59,7 +59,8 @@ Every action is idempotent. A bad edge is `invalid_state`. Nothing starts by its
 **A newer question cancels an older answer.** The page numbers its questions. A `seq`
 above the last is a new question, equal to it is a correction of that question, and below
 it is refused with `invalid_state`. The page also aborts the older request and ignores
-its reply. Suggesting never happens on its own: the owner presses Suggest.
+its reply. Suggesting never happens on its own: the owner presses Suggest, or has turned
+on automatic hints for that session (off by default, and only for questions that were heard).
 
 ## What a suggestion is built from
 
@@ -91,21 +92,44 @@ its reply. Suggesting never happens on its own: the owner presses Suggest.
 
 English only. No rating of the owner's delivery. No screen-share hiding.
 
-## Audio: what codex plugs into
+## Audio: hearing the call's tab
 
-The page imports one module, `apps/web/src/lib/companion-audio.ts`, once it exists. It
-exports `createCompanionAudio(sessionId: string): CompanionSource`. The types are in
-`apps/web/src/lib/companion-source.ts`:
+Off until the owner presses **Listen to a tab** in a session they have consented to. The
+browser's own picker chooses the tab. Typing never depends on any of this.
 
-- `start(events)`: opens the source the owner picked. It rejects with a plain sentence.
-- `pause()`, `resume()`, `stop()`: `stop` releases every track, buffer and timer.
-- `events.onState("listening" | "paused" | "lost", detail)`, `events.onLevel(0..1)`,
-  `events.onQuestion(text)` at the end of a question.
+`companion-audio.ts` captures, `companion-listening.ts` sends and finds questions, and
+`companion-source.ts` is the interface the page uses. `use-listening.ts` holds the one open
+source, and `listening-panel.tsx` shows it.
 
-`onQuestion` only fills the question box, marked `audio`; text the owner is editing is
-never overwritten. The interviewer's source is never silently replaced by the microphone.
+| Rule | How |
+|---|---|
+| Never the microphone, a whole screen or a service | `getDisplayMedia` only; another source is refused, not replaced |
+| Sound is sent only while somebody talks | from the half second before the first word to the end of the utterance |
+| One upload at a time | what arrives meanwhile goes in the next one; ten seconds waiting holds the capture back, and then it stops and says so |
+| A question is handed over once | at its end (`companion-question.ts`), into the box, marked `audio` |
+| Text the owner typed or changed is never overwritten | the heard question waits beside the box |
+| Talk that is no question | shown as "Last words", with a button that puts it in the box |
 
-On the server, an audio route of codex's own (`interview_companion_audio.py`, same prefix)
-depends on `interview_companion.require_active`, which refuses a session that is unknown,
-paused or stopped. It registers `registry.on_release(callback)`: an async callback given the
-session id after pause, stop and delete, to drop any audio held.
+Chrome gives a page an internal id for a tab, not its title. The panel then says "A browser
+tab" instead of showing the id.
+
+### Routes (prefix `/interview/companion/sessions/{id}/audio`, active sessions only)
+
+| Method and path | Body → response | Notes |
+|---|---|---|
+| `GET` | → `{model, installed}` | looks for the files; loads nothing |
+| `POST /load` | → 204 | loads the model while the owner picks a tab |
+| `PUT /{utterance}?seq=` | 16 kHz s16le PCM → `{seq, text}` | the live interview's limits: `seq` from 0, a repeat is ignored, 2 MiB a chunk |
+| `DELETE /{utterance}` | → 204 | drops its sound; a late chunk is refused |
+
+The model is `base`, from this Mac's cached files. When they are missing the routes say so;
+nothing is downloaded. The mock interview keeps `base.en`.
+
+### What becomes of the sound
+
+It is in memory only: never a file, a row or a log line. The API drops it when the question
+is found, when the page stops or is left, when the session pauses, stops or is deleted
+(`registry.on_release`), and 20 seconds after an utterance stops arriving, which is what a
+lost connection looks like. The page releases its tracks, buffers and the upload under way at
+the same moments, and starts no timers. Pausing keeps the tab, muted, so that resuming does
+not ask again.

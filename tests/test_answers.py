@@ -204,3 +204,35 @@ def test_empty_owner_answer_does_not_shadow_a_real_one(candidate, profile) -> No
         questions, candidate, profile, extra={"resume": None}, resume_path="/tmp/cv.pdf"
     )
     assert answers["resume"] == "/tmp/cv.pdf"
+
+
+def test_a_stored_fact_is_not_reused_for_a_question_it_does_not_settle(candidate, profile) -> None:
+    profile.answers_kv_json = {"current_company": "Example Labs", "years_experience": "8"}
+    cases = [
+        (q("org", "Current employer"), "Example Labs"),
+        (q("org", "Are you no longer employed by your current employer?"), None),
+        (q("org", "Have you worked for your current employer for at least 5 years?"), None),
+        (q("org", "How many months have you worked for your current employer?"), None),
+        (q("years_experience", "How many years of Python experience do you have?"), None),
+        (q("years_experience", "Do you have no experience with Python?"), None),
+    ]
+    for question, expected in cases:
+        answers = build_answers([question], candidate, profile, ats="lever")
+        assert answers.get(question.key) == expected, question.label
+
+
+def test_owner_can_answer_a_negated_checkbox(candidate, profile) -> None:
+    question = q("sponsor", "I do not require sponsorship", QuestionKind.CHECKBOX)
+    assert build_answers([question], candidate, profile, extra={"sponsor": False}) == {
+        "sponsor": False
+    }
+
+
+@pytest.mark.parametrize(
+    ("label", "key"),
+    [("Phone no.", "phone"), ("Email (not your work address)", "email")],
+)
+def test_a_contact_field_is_filled_whatever_its_label_adds(candidate, profile, label, key) -> None:
+    contact = {"phone": "+1-555-0100", "email": candidate.email}
+    question = q("field", label)
+    assert build_answers([question], candidate, profile)["field"] == contact[key]

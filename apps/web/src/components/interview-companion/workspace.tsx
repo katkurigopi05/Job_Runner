@@ -14,9 +14,9 @@ import {
   startCompanion,
   type CompanionAction,
   type CompanionQuestion,
-  type CompanionView,
 } from "@/lib/companion";
-import type { CompanionSource, CreateCompanionSource } from "@/lib/companion-source";
+import { createCompanionListening } from "@/lib/companion-listening";
+import type { CreateCompanionSource } from "@/lib/companion-source";
 import {
   companionReducer,
   initialCompanionState,
@@ -25,10 +25,12 @@ import {
   type ShownState,
 } from "@/lib/companion-state";
 import { DeleteButton } from "./delete-button";
+import { ListeningPanel } from "./listening-panel";
 import { QuestionForm } from "./question-form";
 import { CompanionSessions } from "./session-list";
 import { CompanionSetup } from "./setup";
 import { SuggestionView } from "./suggestion-view";
+import { useListening } from "./use-listening";
 
 const PATH = "/interview/companion";
 const GONE =
@@ -36,8 +38,8 @@ const GONE =
 
 const SHOWN: Record<ShownState, { label: string; detail: string; variant: "default" | "go" | "attn" | "wait" }> = {
   not_started: { label: "Not started", detail: "Nothing is being heard or kept.", variant: "default" },
-  listening_off: { label: "Listening off", detail: "Type or paste each question.", variant: "wait" },
-  listening: { label: "Listening", detail: "Questions you hear are put in the box. You press Suggest.", variant: "attn" },
+  listening_off: { label: "Listening off", detail: "Type or paste each question, or listen to the call's tab.", variant: "wait" },
+  listening: { label: "Listening", detail: "Questions it hears go in the box. You press Suggest.", variant: "attn" },
   paused: { label: "Paused", detail: "Nothing is heard or suggested until you resume.", variant: "wait" },
   stopped: { label: "Stopped", detail: "", variant: "default" },
 };
@@ -91,8 +93,8 @@ function EarlierQuestions({ questions }: { questions: CompanionQuestion[] }) {
   );
 }
 
-/** `createSource` is the audio path (companion-source.ts). Without it, questions are typed. */
-export function CompanionWorkspace({ createSource }: { createSource?: CreateCompanionSource }) {
+/** `createSource` is the audio path (companion-source.ts). Typing never waits for it. */
+export function CompanionWorkspace({ createSource = createCompanionListening }: { createSource?: CreateCompanionSource }) {
   const router = useRouter();
   const params = useSearchParams();
   const urlSession = params.get("session")?.trim() ?? "";
@@ -100,7 +102,6 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
-  const source = useRef<CompanionSource | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   /** The session just closed. Its id stays in the URL until the router catches up. */
   const closed = useRef<string | null>(null);
@@ -108,23 +109,25 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
   const { session } = state;
   const shown = shownState(state);
   const latest = latestQuestion(state);
+  const listening = useListening(createSource, dispatch);
+  const { stop: stopListening } = listening;
+  /** Whether resuming the session should also resume listening. */
+  const wasListening = useRef(false);
 
-  const release = useCallback(async () => {
+  const release = useCallback(() => {
     request.current?.abort();
-    const open = source.current;
-    source.current = null;
-    await open?.stop();
-  }, []);
+    stopListening();
+  }, [stopListening]);
 
   const leave = useCallback((message: string | null) => {
     closed.current = urlSession;
-    void release();
+    release();
     dispatch({ type: "closed" });
     setNotice(message);
     router.replace(PATH, { scroll: false });
   }, [release, router, urlSession]);
 
-  useEffect(() => () => void release(), [release]);
+  useEffect(() => release, [release]);
 
   // A refresh, or a session opened from the list: the id is in the URL, the text is not.
   useEffect(() => {
@@ -163,30 +166,22 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
     }
   }
 
-  async function listen(opened: CompanionView) {
-    if (!createSource) return;
-    const created = createSource(opened.id);
-    source.current = created;
-    await created.start({
-      onState: (next, detail) => dispatch({ type: "source", state: next, detail }),
-      onLevel: () => {},
-      onQuestion: (text) => dispatch({ type: "heard", text }),
-    });
-  }
-
   const start = (body: Parameters<typeof startCompanion>[0]) => change(async () => {
     const opened = await startCompanion(body);
     dispatch({ type: "opened", session: opened });
     router.replace(`${PATH}?session=${encodeURIComponent(opened.id)}`, { scroll: false });
-    await listen(opened);
   });
 
   /** The source stops hearing before the server is told, whatever the server answers. */
   const act = (id: string, action: CompanionAction) => change(async () => {
-    if (action === "pause") source.current?.pause();
-    if (action === "stop") await release();
+    if (action === "pause") {
+      wasListening.current = state.source.state === "listening";
+      if (state.source.state === "choosing") stopListening();
+      else listening.pause();
+    }
+    if (action === "stop") release();
     dispatch({ type: "opened", session: await actOnCompanion(id, action) });
-    if (action === "resume") await source.current?.resume();
+    if (action === "resume" && wasListening.current) listening.resume();
   });
 
   const save = (id: string) => change(async () => {
@@ -194,7 +189,7 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
   });
 
   const remove = (id: string) => change(async () => {
-    await release();
+    release();
     await deleteCompanion(id);
     leave("Deleted. Nothing of that session is left.");
   });
@@ -216,6 +211,15 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
     }
   }
 
+  // An automatic hint, once the heard question is in the box. Asking clears `due`.
+  const askNow = useRef(ask);
+  useEffect(() => {
+    askNow.current = ask;
+  });
+  useEffect(() => {
+    if (state.due) void askNow.current();
+  }, [state.due]);
+
   if (!session) {
     return (
       <div className="space-y-6">
@@ -236,7 +240,8 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
   const title = [session.context.role, session.context.company].filter(Boolean).join(" at ");
   return (
     <div className="space-y-6">
-      <StatusBar shown={shown} saved={session.saved} detail={active ? state.source.detail : ""}>
+      <StatusBar shown={shown} saved={session.saved}
+        detail={shown === "listening" && state.autoHints ? "Questions it hears are put in the box and looked up at once." : ""}>
         {active ? <Button disabled={busy} onClick={() => void act(session.id, "pause")}>Pause</Button> : null}
         {session.state === "paused" ? <Button disabled={busy} onClick={() => void act(session.id, "resume")}>Resume</Button> : null}
         {session.state === "stopped" ? null : <Button disabled={busy} onClick={() => void act(session.id, "stop")}>Stop</Button>}
@@ -251,6 +256,12 @@ export function CompanionWorkspace({ createSource }: { createSource?: CreateComp
       {state.error ? <p role="alert" className="text-sm text-stop">{state.error}</p> : null}
       <p className="text-sm text-ink-soft">{[title, session.context.resume].filter(Boolean).join(". ")}</p>
 
+      {active ? (
+        <ListeningPanel sessionId={session.id} source={state.source} sound={listening.sound} autoHints={state.autoHints}
+          onStart={() => listening.start(session.id)} onPause={listening.pause} onResume={listening.resume}
+          onStop={stopListening} onUseWords={(text) => dispatch({ type: "useWords", text })}
+          onAutoHints={(on) => dispatch({ type: "autoHints", on })} />
+      ) : null}
       {active ? (
         <QuestionForm boxRef={box} text={state.draft.text} correcting={state.correcting !== null}
           waiting={state.pending !== null} heard={state.heard}

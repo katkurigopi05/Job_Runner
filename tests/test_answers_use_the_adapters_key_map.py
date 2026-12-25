@@ -46,7 +46,7 @@ def _q(key: str, label: str, kind: QuestionKind = QuestionKind.TEXT) -> Question
 def test_a_terse_label_still_finds_the_name() -> None:
     """Ashby labels its name field `name`, and that used to match nothing.
 
-    `_match_attribute` searched `"{label} {key}"` as one string, so the `^name$`
+    `match_attribute` searched `"{label} {key}"` as one string, so the `^name$`
     rule could never fire: the haystack was always longer than the label.
     """
     questions = [_q("_systemfield_name", "name")]

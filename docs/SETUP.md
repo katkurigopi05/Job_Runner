@@ -38,7 +38,13 @@ sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0
 
 ## First run
 
-From the project folder:
+Get the project:
+
+```bash
+git clone https://github.com/katkurigopi05/Job_Runner.git
+```
+
+It makes a folder named `Job_Runner`. Run everything below from inside it:
 
 ```bash
 cp .env.example .env
@@ -50,6 +56,9 @@ make up
 make migrate
 make vault-key
 ```
+
+If port 5432, 8000 or 3001 is already in use on this computer, see the table at
+the end before `make up`.
 
 Put what `make vault-key` prints after `VAULT_KEY=` in `.env`, on that one line.
 Keep a copy in a password manager: backups never hold it, and the saved job-site
@@ -84,12 +93,25 @@ curl -sS -X POST http://127.0.0.1:8000/profiles \
 
 ### Your résumé
 
+With the API still running, in another terminal:
+
 ```bash
 make web
 ```
 
-Open `http://localhost:3001/resumes` and upload a PDF, DOCX, TXT or Markdown file
-with real text in it, not a scan.
+Open `http://localhost:3001/resumes` and upload a PDF, DOCX or TXT file with real
+text in it, not a scan. A Markdown file is accepted too, but its `#` marks are
+kept as text and appear in the résumé.
+
+### A local model, if you want one
+
+Everything above works without a model, and so does asking the assistant how many
+jobs there are. Tailoring a résumé and the assistant's other answers need one.
+Install [Ollama](https://ollama.com), start it with `ollama serve`, and in another
+terminal run `ollama pull hf.co/unsloth/Qwen3-8B-GGUF:Q3_K_M` once.
+
+For tailoring, also set `LLM_PROVIDER=ollama` in `.env` and restart the API and the
+worker. The copied `.env` says `stub`, which returns sample text.
 
 ### Your first search
 
@@ -102,9 +124,12 @@ make worker
 
 ```bash
 make crawl
-jobrunner status
-jobrunner shortlist
+.venv/bin/jobrunner status
+.venv/bin/jobrunner shortlist
 ```
+
+Both `jobrunner` commands ask the API, so it has to be running. The search reads
+real company job boards.
 
 ## Backing up
 
@@ -167,7 +192,7 @@ Do this on a new computer. It refuses to start if there is anything to overwrite
 It stops at the first error. If the database could not be loaded, it is left as
 empty as it was, and no file has been copied.
 
-4. Run `jobrunner setup`.
+4. Run `.venv/bin/jobrunner setup`.
 
 ## Updating
 
@@ -180,11 +205,57 @@ make install
 make web-install
 make up
 make migrate
-jobrunner settings --check
-jobrunner doctor
+.venv/bin/jobrunner settings --check
+.venv/bin/jobrunner doctor
 ```
 
 `jobrunner settings --check` finds a setting that was renamed or removed.
+
+## Stop
+
+1. Press Ctrl+C in the terminal running the worker, then in the dashboard
+   terminal, then in the API terminal. Wait for each shell prompt to return.
+2. Run `make down` from the project folder. This stops the Compose services
+   and keeps the database volume.
+
+## Restart
+
+Follow **Stop** first. Run each command from the project folder in this order:
+
+1. `make up` starts the database.
+2. `make api` starts the API. Leave it running in its own terminal.
+3. `make worker` starts the worker in another terminal.
+4. `make web` starts the dashboard in a third terminal.
+
+## Uninstall
+
+Run these steps from the project folder.
+
+1. While the database is running, run `make backup vault=1`. If you already
+   stopped it, run `make up` first. Wait for the backup to succeed. Keep the
+   backup outside the folders you will delete, and save the original vault key
+   in your password manager so you can restore the saved passwords.
+2. Follow **Stop**.
+3. **The following steps permanently delete local data.** Run
+   `docker compose --profile grafana --profile redis down -v` to remove the
+   Compose containers and volumes, including the PostgreSQL database volume
+   and the Grafana volume if you used it.
+4. Run `rm -rf -- .venv apps/web/node_modules apps/web/.next-dev storage .secrets`.
+   This removes the Python environment, dashboard dependencies, the dashboard's
+   compiled pages, local files such as résumés and receipts, and the encrypted
+   vault files. First run installs the first two folders. Using the app or
+   restoring a backup can create the others.
+   If you configured separate storage or vault folders, use those paths for
+   `storage` or `.secrets`.
+5. If you stored the vault key in your OS keychain, open the keychain manager
+   and delete the entry where you saved it. Run `rm -f -- .env` to remove the
+   local settings file, including `VAULT_KEY` if you stored it there.
+6. Delete the project folder.
+
+These stay on the computer, because other programs may use them: the browser
+(about 480 MB, in `~/Library/Caches/ms-playwright` on macOS or
+`~/.cache/ms-playwright` on Linux), the language data in `~/nltk_data`, any Ollama
+model you pulled, the Docker images, and your backups in `~/jobrunner-backups`.
 
 ## When something goes wrong
 
@@ -193,6 +264,8 @@ jobrunner doctor
 | `jobrunner: command not found` | Run `make install`, then use `.venv/bin/jobrunner`. |
 | The database does not answer | Run `make up`. If Docker is running, check the `DATABASE_URL` syntax, credentials and published port. The port defaults to 5432 unless `docker-compose.override.yml` changes it. |
 | Docker says port 5432 is already in use | Another database has it. Publish another port in `docker-compose.override.yml`, keep `127.0.0.1:` in front of it, and put the same port in `DATABASE_URL`. |
+| Port 3001 is already in use | Stop the other program, or use the web port line near the end of `.env.example`. Type it in front of `make web`: in `.env` it does nothing. |
+| Port 8000 is already in use | Stop the other program. `make api`, `jobrunner status` and `jobrunner shortlist` use only port 8000. |
 | The migrations are behind | Run `make migrate`. |
 | `These settings are not valid` | Run `jobrunner settings --check`. It says what each one allows. |
 | A setting has no effect | Run `jobrunner settings --check`: the name may be misspelled, or set twice. A value set in the shell wins over `.env`. |

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     #: Nothing submits without approval unless this is flipped AND the profile
     #: opts in above its match threshold. CLAUDE.md §2.3.
     auto_submit: bool = False
+    auto_submit_daily_limit: int = Field(default=10, ge=1, le=100)
     min_match_score: float = 0.75
 
     llm_provider: str = "stub"

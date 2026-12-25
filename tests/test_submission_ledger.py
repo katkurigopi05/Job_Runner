@@ -1009,17 +1009,18 @@ async def test_worker_whose_own_fence_is_submitted_parks_at_needs_review(
         assert str(app_id) in reason or "owner" in reason
 
 
-async def test_record_manual_on_second_app_fences_job_and_updates_source_owner(
-    client: AsyncClient, committing_sessionmaker
+@pytest.mark.parametrize(("sent_by", "kept"), [("worker", "owner"), ("worker_auto", "worker_auto")])
+async def test_record_manual_on_second_app_fences_job_and_names_who_sent_it(
+    client: AsyncClient, committing_sessionmaker, sent_by, kept
 ):
     maker = committing_sessionmaker
     app1_id = await _application(maker, url="https://boards.greenhouse.io/acme/jobs/333")
-    # 1. App 1 has an uncertain fence with source='worker'
+    # 1. App 1 has an uncertain fence the worker wrote
     async with maker() as session:
         app1 = await session.get(Application, app1_id)
         from packages.core import submissions
 
-        await submissions.record(session, app1, state="uncertain", source="worker")
+        await submissions.record(session, app1, state="uncertain", source=sent_by)
         await session.commit()
 
     # Create App 2 for same candidate and job alias
@@ -1040,12 +1041,12 @@ async def test_record_manual_on_second_app_fences_job_and_updates_source_owner(
     resp = await client.post(f"/applications/{app2_id}/submitted", json={"note": "sent by hand"})
     assert resp.status_code == 200
 
-    # Assert fence row: state == 'submitted', source == 'owner'
+    # An automatic attempt stays one, so the day's limit still counts it
     async with maker() as session:
         fence = await session.get(AppliedPosting, app1_id)
         assert fence is not None
         assert fence.state == "submitted"
-        assert fence.source == "owner"
+        assert fence.source == kept
 
         # Check App 2's ApplicationEvent
         events = (
@@ -1074,6 +1075,7 @@ async def test_record_manual_on_second_app_fences_job_and_updates_source_owner(
         app1 = await session.get(Application, app1_id)
         assert app1.status == "needs_review"
         assert "already recorded as submitted" in app1.review_json.get("reason", "").lower()
+        assert app1.review_json["submission_recorded_application_id"] == str(app2_id)
 
 
 async def test_record_manual_while_other_fence_is_released(
