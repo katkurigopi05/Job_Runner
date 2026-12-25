@@ -92,6 +92,40 @@ describe("answers", () => {
     assert.equal(state.draft.text, "Next one");
   });
 
+  test("a correction started while a newer question is pending survives its answer", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "typed", text: "Next?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Next?") },
+    ]);
+    assert.deepEqual(state.session.questions.map((q) => q.text), ["Coffee?", "Next?"]);
+    assert.deepEqual([state.correcting, state.draft.text, state.pending], [1, "Coffee?", null]);
+    assert.equal(run([{ type: "typed", text: "Kafka?" }, { type: "asked" }], state).pending, 1);
+  });
+
+  test("a correction with the same words as the newer question survives its answer", () => {
+    const state = run([
+      opened({ questions: [question(1, "Why?")] }), { type: "typed", text: "Why?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Why?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [1, "Why?"]);
+  });
+
+  test("a correction changed again while its answer was coming is still that correction", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, { type: "typed", text: "Kafka?" }, { type: "asked" },
+      { type: "typed", text: "Kafka Streams?" }, { type: "answered", question: question(1, "Kafka?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [1, "Kafka Streams?"]);
+  });
+
+  test("an answered correction is over", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, { type: "typed", text: "Kafka?" },
+      { type: "asked" }, { type: "answered", question: question(1, "Kafka?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [null, ""]);
+  });
+
   test("a corrected question replaces its first wording", () => {
     const state = run([
       opened({ questions: [question(1, "Coffee?")] }), { type: "correct" },

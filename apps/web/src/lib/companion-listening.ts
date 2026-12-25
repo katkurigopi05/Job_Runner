@@ -3,12 +3,15 @@
  * Mac's speech model and back as words (`CompanionSource`).
  *
  * Sound goes nowhere but `api`, and only while somebody is talking. One upload
- * runs at a time; what arrives meanwhile goes in the next one. If the model
- * falls too far behind, the capture stops and says so. There is no other source
- * to fall back to: never the microphone, never a service.
+ * runs at a time; what arrives meanwhile goes in the next one, up to where words
+ * start again after a pause: the words come back with no times, so two questions
+ * in one upload could not be told apart. If the model falls too far behind, the
+ * capture stops and says so. There is no other source to fall back to: never the
+ * microphone, never a service.
  */
 import { CompanionAudio, type CompanionAudioState, type DisplaySource } from "./companion-audio.ts";
 import {
+  QUESTION_QUIET_MS,
   detectQuestion,
   initialQuestionState,
   type QuestionEvent,
@@ -103,6 +106,28 @@ function joined(chunks: Chunk[]): Uint8Array<ArrayBuffer> {
   return all;
 }
 
+/**
+ * The chunk where words start again after a quiet long enough to end a question,
+ * or the number of chunks if none does. `quietSince` is the quiet before them.
+ */
+function nextWordsAt(chunks: Chunk[], hasWords: boolean, quietSince: number | null): number {
+  let isAfterWords = hasWords;
+  let since = quietSince;
+  for (const [index, { startMs, voiced }] of chunks.entries()) {
+    for (const [frame, isVoiced] of voiced.entries()) {
+      const atMs = startMs + frame * FRAME_MS;
+      if (!isVoiced) {
+        if (isAfterWords) since ??= atMs + FRAME_MS;
+        continue;
+      }
+      if (since !== null && atMs - since >= QUESTION_QUIET_MS) return index;
+      isAfterWords = true;
+      since = null;
+    }
+  }
+  return chunks.length;
+}
+
 /** A question comes at the end of what was said, so the end is what is kept. */
 const fitted = (text: string) =>
   text.length <= MAX_QUESTION_CHARS ? text : text.slice(-MAX_QUESTION_CHARS).replace(/^\S*\s+/, "");
@@ -116,7 +141,7 @@ class Listening implements CompanionSource {
   private ready: Promise<void> = Promise.resolve();
   private sending?: Promise<void>;
   private waiting: Chunk[] = [];
-  /** The quiet chunk before the first word, which may hold its first sound. */
+  /** The last quiet chunk before a first word, which may hold its first sound. */
   private before?: Chunk;
   private heardMs = 0;
   private utterance?: Utterance;
@@ -210,12 +235,25 @@ class Listening implements CompanionSource {
     while (this.waiting.length > 0) {
       const { signal } = this.uploads;
       try {
-        await this.hear(this.waiting.splice(0), signal);
+        await this.hear(this.nextUpload(), signal);
       } catch (error) {
         if (!signal.aborted) this.lose(reasonOf(error));
       }
     }
     this.sending = undefined;
+  }
+
+  /** What is waiting, up to where words start again after a pause. */
+  private nextUpload(): Chunk[] {
+    let end = nextWordsAt(this.waiting, this.utterance !== undefined, this.detector.quietSince);
+    if (end === 0) {
+      // The pause ends inside this chunk. If it ended a question, the chunk belongs to the next one.
+      const { startMs, voiced } = this.waiting[0];
+      this.asks({ type: "silence", atMs: startMs + voiced.indexOf(true) * FRAME_MS });
+      end = nextWordsAt(this.waiting, this.utterance !== undefined, null);
+    }
+    // At least one, or the loop that sends would never end.
+    return this.waiting.splice(0, Math.max(1, end));
   }
 
   private async hear(chunks: Chunk[], signal: AbortSignal): Promise<void> {
@@ -228,6 +266,8 @@ class Listening implements CompanionSource {
     const { text } = await this.api.hear(utterance.id, seq, joined(spoken), signal);
     if (signal.aborted) return;
     this.events?.onWords(fitted(text));
+    const last = spoken.at(-1);
+    this.before = last?.voiced.includes(true) ? undefined : last;
     this.listenFor(spoken, text, utterance);
   }
 
@@ -243,12 +283,13 @@ class Listening implements CompanionSource {
   }
 
   /**
-   * Look for the end of a question. The quiet before a new word is judged by the
-   * words already read, and everything after it by `text`, which covers it all.
+   * Look for the end of a question. `text` covers every one of these chunks, so it
+   * is read before any quiet that could end one: at their first word, or at once.
    */
   private listenFor(chunks: Chunk[], text: string, utterance: Utterance): void {
-    let isRead = false;
-    let atMs = utterance.startMs;
+    let atMs = chunks[0].startMs;
+    let isRead = !chunks.some(({ voiced }) => voiced.includes(true));
+    if (isRead && this.asks({ type: "partial", atMs, text })) return;
     for (const { startMs, voiced } of chunks) {
       for (const [frame, isVoiced] of voiced.entries()) {
         atMs = startMs + (frame + 1) * FRAME_MS;
@@ -258,7 +299,6 @@ class Listening implements CompanionSource {
         if (this.asks({ type: "partial", atMs, text })) return;
       }
     }
-    if (!isRead && this.asks({ type: "partial", atMs, text })) return;
     const { quietSince } = this.detector;
     const isOver = quietSince !== null && atMs - quietSince >= UTTERANCE_GAP_MS;
     if (isOver || atMs - utterance.startMs >= MAX_UTTERANCE_MS) this.endUtterance();

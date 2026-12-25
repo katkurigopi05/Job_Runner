@@ -93,7 +93,7 @@ function setup(t, config = {}) {
     },
     hear: async (utterance, seq, pcm, signal) => {
       calls.hear.push({ utterance, seq, bytes: pcm.byteLength, signal });
-      return { text: await config.hear?.(calls.hear.length, signal) ?? "" };
+      return { text: await config.hear?.(calls.hear.length, signal, pcm, utterance) ?? "" };
     },
     drop: async (utterance) => { calls.drop.push(utterance); },
   });
@@ -263,6 +263,87 @@ test("a question longer than the box keeps its end", async (t) => {
   assert.ok(env.heard.questions[0].startsWith("well ") && env.heard.questions[0].endsWith("used Kafka?"));
   env.source.stop();
 });
+
+/**
+ * Plays `[word, frames]` chunks to a decoder that answers as the API does: every
+ * word of the utterance so far. Each chunk's first sample is its place in the
+ * script. A slow decoder holds its answer to the chunk at `slowFrom` until the
+ * one at `slowTo` has been said.
+ */
+async function questionsIn(t, script, { slowFrom = -1, slowTo = -1 } = {}) {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const said = new Map();
+  const env = setup(t, {
+    hear: async (_n, _signal, pcm, utterance) => {
+      const samples = new Int16Array(pcm.buffer);
+      const places = Array.from({ length: samples.length / 8000 }, (_, i) => samples[i * 8000]);
+      said.set(utterance, [...(said.get(utterance) ?? []), ...places]);
+      const text = said.get(utterance).map((place) => script[place][0]).filter(Boolean).join(" ");
+      if (places.includes(slowFrom)) await gate;
+      return text;
+    },
+  });
+  await env.start();
+  for (const [place, [, frames]] of script.entries()) {
+    const pcm = chunk(...frames);
+    new Int16Array(pcm)[0] = place;
+    env.made.worklet.port.onmessage({ data: { type: "chunk", pcm, rms: 0, peak: 0 } });
+    await settle();
+    if (place === slowTo) {
+      release();
+      await settle();
+    }
+  }
+  env.source.stop();
+  return env.heard.questions;
+}
+const talk = (text) => text.split(" ").map((word) => [word, TALK]);
+const pause = (chunks) => Array.from({ length: chunks }, () => ["", QUIET]);
+const SCALE = "How do you scale queues?";
+const CHOOSE = "Why did you choose Postgres for that?";
+
+for (const [name, slow] of [["a fast", {}], ["a slow", { slowFrom: 0, slowTo: 9 }]]) {
+  test(`${name} decode hands over two questions a second apart whole and in order`, async (t) => {
+    const script = [...talk(SCALE), ...pause(2), ...talk(CHOOSE), ...pause(3)];
+    assert.deepEqual(await questionsIn(t, script, slow), [SCALE, CHOOSE]);
+  });
+}
+
+test("one slow decode over three questions still hands over each of them", async (t) => {
+  const script = [...talk("Why Kafka?"), ...pause(2), ...talk("Why Go?"), ...pause(2), ...talk(CHOOSE), ...pause(3)];
+  assert.deepEqual(await questionsIn(t, script, { slowFrom: 0, slowTo: 12 }), ["Why Kafka?", "Why Go?", CHOOSE]);
+});
+
+for (const [name, slow] of [["a fast", {}], ["a slow", { slowFrom: 0, slowTo: 9 }]]) {
+  test(`${name} decode keeps a first word that starts in the chunk where the last question ends`, async (t) => {
+    const script = [
+      ...talk("How do you scale"), ["queues?", [1, 1, 1, 1, 0]], ...pause(1),
+      ["Why", [0, 0, 1, 1, 1]], ...talk("did you choose Postgres for that?"), ...pause(3),
+    ];
+    assert.deepEqual(await questionsIn(t, script, slow), [SCALE, CHOOSE]);
+  });
+}
+
+test("a last word too soft to count as talk is still in the question after a slow decode", async (t) => {
+  const script = [...talk("How do you scale"), ["queues?", QUIET], ...pause(3)];
+  assert.deepEqual(await questionsIn(t, script, { slowFrom: 3, slowTo: 6 }), [SCALE]);
+});
+
+test("a first word too soft to count as talk is still in the next question", async (t) => {
+  const script = [...talk(SCALE), ...pause(2), ["Why", QUIET], ...talk("did you choose Postgres for that?"), ...pause(3)];
+  assert.deepEqual(await questionsIn(t, script), [SCALE, CHOOSE]);
+});
+
+for (const [name, slow] of [["a fast", {}], ["a slow", { slowFrom: 0, slowTo: 8 }]]) {
+  test(`${name} decode does not split talk that is no question from what follows it`, async (t) => {
+    const script = [
+      ...talk("We use Kafka here."), ...pause(2),
+      ["How", [0, 0, 1, 1, 1]], ...talk("do you scale queues?"), ...pause(3),
+    ];
+    assert.deepEqual(await questionsIn(t, script, slow), [`We use Kafka here. ${SCALE}`]);
+  });
+}
 
 // 4. Every way out lets go of the tracks, the sound and the work under way.
 

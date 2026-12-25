@@ -123,16 +123,20 @@ function open(state: CompanionState, session: CompanionView): CompanionState {
   return { ...same, session, lastSeq: Math.max(same.lastSeq, newest), error: null };
 }
 
-/** Keep the answer only if its question is still the one being waited for. */
+/**
+ * Keep the answer only if its question is still the one being waited for. What
+ * the owner has put in the box since, a correction included, stays theirs.
+ */
 function answer(state: CompanionState, question: CompanionQuestion): CompanionState {
   if (!state.session || question.seq !== state.pending) return state;
   const earlier = state.session.questions.filter((asked) => asked.seq < question.seq);
-  const untouched = state.draft.text === state.pendingText;
+  const isOther = state.correcting !== null && state.correcting !== question.seq;
+  const isAsked = !isOther && state.draft.text === state.pendingText;
   return {
     ...state,
     session: { ...state.session, questions: [...earlier, question] },
-    draft: untouched ? EMPTY_DRAFT : state.draft,
-    correcting: null,
+    draft: isAsked ? EMPTY_DRAFT : state.draft,
+    correcting: isAsked ? null : state.correcting,
     pending: null,
     pendingText: null,
     error: null,
