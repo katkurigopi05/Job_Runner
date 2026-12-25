@@ -174,7 +174,7 @@ Copy `.env.example` to `.env`, then:
 ```bash
 make install
 make nltk-data
-playwright install chromium
+.venv/bin/playwright install chromium
 make up
 make migrate
 make web-install
