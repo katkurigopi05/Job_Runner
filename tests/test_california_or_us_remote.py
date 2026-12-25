@@ -57,6 +57,67 @@ def test_out_of_state_on_site_abroad_and_unreadable_are_out(title, location, bod
     assert not california_or_us_remote(title=title, location=location, description=body)
 
 
+@pytest.mark.parametrize(
+    "location",
+    [
+        "Remote (United States); Remote (Canada)",
+        "Remote (United States | Canada)",
+        "Remote (US or Canada)",
+        "Remote in the United States or Canada",
+        "Remote Canada | Remote United States",
+        "Remote- US; Remote (Canada)",
+        "Gdansk, Poland; Remote - United States; United Kingdom",
+        "Remote (New York, New York, United States); Remote (London, United Kingdom)",
+        "100% Remote; Washington, DC",
+        "100% Remote",
+    ],
+)
+def test_us_remote_beside_another_country_is_in(location):
+    assert california_or_us_remote(title="Data Engineer", location=location, description="")
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "Remote - Poland; New York, NY",
+        "New York, NY; Remote (Canada)",
+        "New York, NY; Toronto, ON",
+        "Toronto, ON or Remote",
+        "Remote (United Kingdom); Remote (Canada)",
+    ],
+)
+def test_remote_in_the_other_country_only_is_out(location):
+    assert not california_or_us_remote(title="Data Engineer", location=location, description="")
+
+
+def test_a_body_that_says_remote_counts_for_a_us_and_canada_job():
+    where = "United States; Canada"
+    assert california_or_us_remote(title="Engineer", location=where, description=REMOTE_BODY)
+    assert not california_or_us_remote(title="Engineer", location=where, description="")
+
+
+@pytest.mark.parametrize(
+    ("location", "flag", "kept"),
+    [
+        ("United States", True, True),
+        ("Washington, DC, United States", True, True),
+        ("United States; Canada", True, True),
+        ("United States", False, False),
+        ("United States", None, False),
+        ("Hybrid - Austin, TX", True, False),
+        ("Toronto, ON", True, False),
+        ("Rwanda", True, False),
+        # The words beside the job outrank a flag that says no.
+        ("Remote - US", False, True),
+    ],
+)
+def test_the_employers_own_remote_field_is_read(location, flag, kept):
+    read = california_or_us_remote(
+        title="Data Engineer", location=location, description="", is_remote=flag
+    )
+    assert read is kept
+
+
 def test_a_canadian_address_is_not_a_california_office():
     assert names_california_office("San Diego, CA", title=None)
     assert not names_california_office("CA | BC | Burnaby", title=None)

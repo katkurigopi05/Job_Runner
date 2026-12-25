@@ -195,6 +195,7 @@ async def _in_area_ids(session: AsyncSession, *criteria: ColumnElement[bool]) ->
         Posting.locations_json,
     ).where(Posting.closed_at.is_(None), *criteria)
     remote_outside = get_settings().search_remote_outside_california
+    allow_unstated = get_settings().search_unstated_location
     return [
         posting_id
         for posting_id, title, location, country, state, remote, offices in (
@@ -205,6 +206,7 @@ async def _in_area_ids(session: AsyncSession, *criteria: ColumnElement[bool]) ->
             title=title,
             description=None,
             remote_outside_california=remote_outside,
+            allow_unknown_location=allow_unstated,
             country_code=country,
             state_code=state,
             is_remote=remote,

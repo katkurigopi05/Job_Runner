@@ -13,6 +13,7 @@ These go in `.env`.
 |---|---|---|
 | `SEARCH_US_ONLY` | Keeps the search inside the United States | `true` |
 | `SEARCH_REMOTE_OUTSIDE_CALIFORNIA` | Outside California, shows a job only if it is remote. Used only while `SEARCH_US_ONLY` is on | `true` |
+| `SEARCH_UNSTATED_LOCATION` | Also shows a job that names no California office and does not say it is remote, such as "United States". Used only while the two above are on | `false` |
 | `CAREER_OPS_MAP_COUNTRY` | The two-letter country sent to the career-ops Map. Used only when `CAREER_OPS_MAP_TITLES` is set | `US` |
 
 ## What is read in English only

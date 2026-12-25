@@ -120,6 +120,7 @@ from packages.matching.locality import (
     locality_of,
     names_bay_area_office,
     names_city_office,
+    prose_can_keep,
     reads_as_remote,
 )
 from packages.matching.location_fields import OfficeFacts, office_facts
@@ -949,7 +950,7 @@ def _search_area(place: Locality) -> str | None:
     if not settings.search_us_only or place is Locality.ELSEWHERE:
         return None
     if settings.search_remote_outside_california:
-        return "the United States, and outside California remote only"
+        return "California in any working mode, and the rest of the United States remote only"
     return "the United States"
 
 
@@ -1014,6 +1015,7 @@ def _outside_area(hit: _Hit) -> bool:
             title=hit.title,
             description=hit.description,
             remote_outside_california=get_settings().search_remote_outside_california,
+            allow_unknown_location=get_settings().search_unstated_location,
             country_code=hit.country_code,
             state_code=hit.state_code,
             is_remote=hit.is_remote,
@@ -1792,6 +1794,7 @@ def _metadata_area_exclusion(
     title: str | None,
     location: str | None,
     remote_outside: bool,
+    allow_unstated: bool,
     country_code: str | None = None,
     state_code: str | None = None,
     is_remote: bool | None = None,
@@ -1802,6 +1805,7 @@ def _metadata_area_exclusion(
         title=title,
         description=None,
         remote_outside_california=remote_outside,
+        allow_unknown_location=allow_unstated,
         country_code=country_code,
         state_code=state_code,
         is_remote=is_remote,
@@ -1860,6 +1864,7 @@ async def _matching_totals(
     employers: set[uuid.UUID] = set()
     kept: set[uuid.UUID] = set()
     remote_outside = get_settings().search_remote_outside_california
+    allow_unstated = get_settings().search_unstated_location
     eligibility: dict[MetadataKey, tuple[str | None, bool]] = {}
     structured: dict[uuid.UUID, LocationMetadata] = {}
     recheck: dict[uuid.UUID, tuple[str | None, str | None, uuid.UUID | None, bool]] = {}
@@ -1902,14 +1907,16 @@ async def _matching_totals(
         key = (title, location, *structured[ident])
         if key not in eligibility:
             reason = (
-                _metadata_area_exclusion(title, location, remote_outside, *structured[ident])
+                _metadata_area_exclusion(
+                    title, location, remote_outside, allow_unstated, *structured[ident]
+                )
                 if area
                 else None
             )
             place = standing(title, level) if level is not None else 0
             eligibility[key] = (reason, place < 2 or (allow_unknown and place == 2))
         reason, at_level = eligibility[key]
-        if reason is not None and reason.endswith(" is on-site outside California"):
+        if reason is not None and prose_can_keep(reason):
             recheck[ident] = (title, location, company_id, at_level)
             continue
         if reason is not None:
@@ -1934,6 +1941,7 @@ async def _matching_totals(
                 title=title,
                 description=description,
                 remote_outside_california=remote_outside,
+                allow_unknown_location=allow_unstated,
                 country_code=structured[ident][0],
                 state_code=structured[ident][1],
                 is_remote=structured[ident][2],
@@ -2062,17 +2070,18 @@ async def _open_area_counts(session: AsyncSession, *, descriptions: bool) -> tup
         select(*grouped, func.count()).where(Posting.closed_at.is_(None)).group_by(*grouped)
     )
     remote_outside = get_settings().search_remote_outside_california
+    allow_unstated = get_settings().search_unstated_location
     total = without = 0
     pending: set[MetadataKey] = set()
     for row in rows.all():
         title, location, country, state, remote, offices = row[:6]
         count, missing = row[-1], descriptions and bool(row[6])
         facts = (country, state, remote, office_facts(offices))
-        reason = _metadata_area_exclusion(title, location, remote_outside, *facts)
+        reason = _metadata_area_exclusion(title, location, remote_outside, allow_unstated, *facts)
         if reason is None:
             total += count
             without += count if missing else 0
-        elif reason.endswith(" is on-site outside California") and remote is not False:
+        elif prose_can_keep(reason) and remote is not False:
             pending.add((title, location, *facts))
     if not pending:
         return total, without
@@ -2095,6 +2104,7 @@ async def _open_area_counts(session: AsyncSession, *, descriptions: bool) -> tup
                 title=title,
                 description=description,
                 remote_outside_california=remote_outside,
+                allow_unknown_location=allow_unstated,
                 country_code=country,
                 state_code=state,
                 is_remote=remote,

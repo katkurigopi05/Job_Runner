@@ -10,8 +10,10 @@ fields and ways of working, and stay as they were (`skill_vocab.GENERAL`).
 
 from __future__ import annotations
 
+import re
+
 from packages.matching.skill_vocab import GENERAL, find_skills, normalize_skill
-from packages.tailor.aliases import equivalents
+from packages.tailor.aliases import equivalents, phrase_groups
 from packages.tailor.guard import CorpusItem, SourceCorpus, _index, normalize, singular
 from packages.tailor.names import written_as_names
 from packages.tailor.scope import content_words
@@ -58,7 +60,20 @@ def unknown_products(
         if (found := skill.pattern.search(candidate))
         for word in content_words(found.group(0))
     }
-    said = _index(f"{original}\n{entry_text(corpus, scope)}")
+    source = f"{original}\n{entry_text(corpus, scope)}"
+    said = _index(source)
+    normalized_source = f" {normalize(source)} "
+    # A supported alias is one name. Skip its components only within
+    # that spelling, so the same words in other products are still checked.
+    for phrase, forms in phrase_groups():
+        if any(f" {normalize(form)} " in normalized_source for form in forms):
+            spelling = r"\s+".join(re.escape(word) for word in phrase.split())
+            candidate = re.sub(
+                rf"(?<!\w){spelling}(?!\w)",
+                lambda match: match.group().lower(),
+                candidate,
+                flags=re.IGNORECASE,
+            )
     return tuple(
         name
         for name in written_as_names(candidate)

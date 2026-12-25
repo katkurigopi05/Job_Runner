@@ -30,7 +30,7 @@ from packages.matching.gaps import resume_skills
 from packages.matching.graph_questions import GraphConstraint, GraphIntent, GraphQuestion
 from packages.matching.graph_questions import graph_intent as graph_intent
 from packages.matching.it_titles import is_it_role
-from packages.matching.locality import area_exclusion
+from packages.matching.locality import area_exclusion, prose_can_keep
 from packages.matching.location_fields import office_facts
 from packages.matching.required_skills import fresh_requirements
 from packages.matching.retrieve import Passage, Retrieval
@@ -662,17 +662,12 @@ def _area_reason(posting: Posting, description: str | None) -> str | None:
         title=posting.title,
         description=description,
         remote_outside_california=settings.search_remote_outside_california,
+        allow_unknown_location=settings.search_unstated_location,
         country_code=posting.country_code,
         state_code=posting.state_code,
         is_remote=posting.is_remote,
         offices=office_facts(posting.locations_json),
     )
-
-
-#: A posting's description only ever admits it, as remote; so only postings the
-#: location fields leave out as on-site elsewhere are read again with it, the
-#: rule `retrieve._matching_totals` follows.
-_ONSITE_ELSEWHERE = " is on-site outside California"
 
 
 async def _gap_jobs_from_saved_links(
@@ -738,7 +733,7 @@ async def _gap_jobs_from_saved_links(
             reason = None if waived else _area_reason(posting, None)
             if reason is None:
                 kept.append((posting, company))
-            elif reason.endswith(_ONSITE_ELSEWHERE):
+            elif prose_can_keep(reason):
                 recheck.append((posting, company))
     for first in range(0, len(recheck), LOAD_BATCH):
         batch = recheck[first : first + LOAD_BATCH]

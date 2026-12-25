@@ -311,12 +311,17 @@ class PendingReport:
     repeats: int = 0
 
 
-#: Which postings an export may hold, read from title, location and description.
-Scope = Callable[[str | None, str | None, str | None], bool]
+#: Which postings an export may hold, read from title, location, description
+#: and the employer's own remote field.
+Scope = Callable[[str | None, str | None, str | None, bool | None], bool]
 
 
-def _owner_area(title: str | None, location: str | None, description: str | None) -> bool:
-    return california_or_us_remote(title=title, location=location, description=description)
+def _owner_area(
+    title: str | None, location: str | None, description: str | None, is_remote: bool | None
+) -> bool:
+    return california_or_us_remote(
+        title=title, location=location, description=description, is_remote=is_remote
+    )
 
 
 #: What gets Qwen vectors (owner, 2026-11-05): a California office in any
@@ -324,8 +329,9 @@ def _owner_area(title: str | None, location: str | None, description: str | None
 OWNER_AREA: Scope = _owner_area
 
 
-def _keeps(scope: Scope | None, title: str | None, location: str | None, body: str | None) -> bool:
-    return scope is None or scope(title, location, body)
+def _keeps(scope: Scope | None, row: Any) -> bool:
+    """`row` holds the four posting columns a scope reads."""
+    return scope is None or scope(row.title, row.location, row.description_raw, row.is_remote)
 
 
 async def _not_chunked(session: AsyncSession, scope: Scope | None) -> tuple[int, int]:
@@ -335,12 +341,12 @@ async def _not_chunked(session: AsyncSession, scope: Scope | None) -> tuple[int,
         return int(waiting or 0), 0
     rows = (
         await session.execute(
-            select(Posting.title, Posting.location, Posting.description_raw).where(
-                _with_text(), ~_chunked()
-            )
+            select(
+                Posting.title, Posting.location, Posting.description_raw, Posting.is_remote
+            ).where(_with_text(), ~_chunked())
         )
     ).all()
-    kept = sum(1 for row in rows if scope(row.title, row.location, row.description_raw))
+    kept = sum(1 for row in rows if _keeps(scope, row))
     return kept, len(rows) - kept
 
 
@@ -402,16 +408,18 @@ async def pending(
     """
     found = (
         await session.execute(
-            select(Posting.id, Posting.title, Posting.location, Posting.description_raw)
+            select(
+                Posting.id,
+                Posting.title,
+                Posting.location,
+                Posting.description_raw,
+                Posting.is_remote,
+            )
             .where(_with_text(), _chunked(), _missing_vector(model))
             .order_by(Posting.first_seen_at, Posting.id)
         )
     ).all()
-    waiting = [
-        (row.id, row.description_raw)
-        for row in found
-        if _keeps(scope, row.title, row.location, row.description_raw)
-    ]
+    waiting = [(row.id, row.description_raw) for row in found if _keeps(scope, row)]
     # A text already embedded is copied, and one text is sent once: the
     # import's `copy_vectors` gives the repeats the vectors made for it.
     copyable = await _copy_targets(session, model)
@@ -587,14 +595,11 @@ async def copy_vectors(
                 Posting.title,
                 Posting.location,
                 Posting.description_raw,
+                Posting.is_remote,
             ).join(Posting, Posting.id == pairs.c.target_id)
         )
     ).all()
-    kept = [
-        (row.target_id, row.donor_id)
-        for row in found
-        if _keeps(scope, row.title, row.location, row.description_raw)
-    ]
+    kept = [(row.target_id, row.donor_id) for row in found if _keeps(scope, row)]
     chunks = 0
     for first in range(0, len(kept), COPY_BATCH):
         chosen = values(

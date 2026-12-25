@@ -45,6 +45,7 @@ from packages.matching.locality import (
     names_bay_area_office,
     names_california_office,
     names_city_office,
+    prose_can_keep,
     reads_as_remote,
     remote_by_metadata,
 )
@@ -62,9 +63,6 @@ from packages.matching.stats_schema import (
 #: whose work mode only its body states never holds all their text at once.
 DESCRIPTION_BATCH = 1_000
 
-#: The one search-area verdict a description can change, as in
-#: `retrieve._open_area_total`: prose can make an on-site job remote.
-_PROSE_CAN_KEEP = " is on-site outside California"
 _MODE_WORDS = {
     WorkMode.ANY: "",
     WorkMode.REMOTE: "remote",
@@ -124,6 +122,7 @@ class _Classifier:
         self.request = request
         self.us_only = settings.search_us_only
         self.remote_outside = settings.search_remote_outside_california
+        self.allow_unstated = settings.search_unstated_location
 
     def verdict(
         self, row: _Row, description: str | None, *, final: bool
@@ -164,10 +163,11 @@ class _Classifier:
             title=row.title,
             description=description,
             remote_outside_california=self.remote_outside,
+            allow_unknown_location=self.allow_unstated,
         )
         if reason is None:
             return True
-        return None if not final and reason.endswith(_PROSE_CAN_KEEP) else False
+        return None if not final and prose_can_keep(reason) else False
 
 
 async def posting_stats(session: AsyncSession, request: StatsRequest) -> PostingStats:
@@ -307,7 +307,7 @@ def _place_words(request: StatsRequest) -> str:
     if not settings.search_us_only:
         area = "no location limit"
     elif settings.search_remote_outside_california:
-        area = "the United States, and outside California remote only"
+        area = "California in any working mode, and the rest of the United States remote only"
     else:
         area = "the United States"
     return f"in your search area ({area})"

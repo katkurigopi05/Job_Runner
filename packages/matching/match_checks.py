@@ -79,5 +79,6 @@ def filters_digest(profile: Profile, *, target_seniority: str | None = None) -> 
         _SOURCE_DIGEST,
         *(f"{name}={values[name]!r}" for name in FILTER_INPUTS),
         f"remote_outside_california={get_settings().search_remote_outside_california!r}",
+        f"unstated_location={get_settings().search_unstated_location!r}",
     ]
     return sha256("\x1f".join(parts).encode()).hexdigest()
