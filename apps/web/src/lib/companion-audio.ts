@@ -3,6 +3,7 @@ export type CompanionAudioState =
   | "idle"
   | "choosing"
   | "capturing"
+  | "paused"
   | "unsupported"
   | "permission-denied"
   | "permission-revoked"
@@ -38,6 +39,7 @@ interface PendingChunk {
 interface Capture {
   abort: AbortController;
   pending: PendingChunk[];
+  paused: boolean;
   audio?: MediaStreamTrack;
   context?: AudioContext;
   source?: MediaStreamAudioSourceNode;
@@ -67,7 +69,7 @@ export class CompanionAudio {
     }
 
     this.starting = true;
-    const capture: Capture = { abort: new AbortController(), pending: [] };
+    const capture: Capture = { abort: new AbortController(), pending: [], paused: false };
     this.capture = capture;
     const { signal } = capture.abort;
     const { permission } = this.options;
@@ -174,6 +176,10 @@ export class CompanionAudio {
         }
         if (data?.type !== "chunk" || !(data.pcm instanceof ArrayBuffer) ||
             data.pcm.byteLength !== CHUNK_SAMPLES * 2) return;
+        if (capture.paused) {
+          worklet.port.postMessage({ type: "ack_chunk" });
+          return;
+        }
 
         capture.pending.push({ seq, pcm: new Uint8Array(data.pcm), rms: data.rms, peak: data.peak });
         seq += 1;
@@ -187,6 +193,27 @@ export class CompanionAudio {
     } finally {
       this.starting = false;
     }
+  }
+
+  /** Hear nothing and drop what is queued. The track stays, so resuming asks nothing. */
+  pause(): void {
+    const { capture } = this;
+    if (!capture?.audio || !capture.worklet || capture.paused) return;
+    const { port } = capture.worklet;
+    capture.paused = true;
+    capture.audio.enabled = false;
+    port.postMessage({ type: "set_mode", mode: "idle" });
+    capture.pending.splice(0).forEach(() => port.postMessage({ type: "ack_chunk" }));
+    this.options.onState("paused");
+  }
+
+  resume(): void {
+    const { capture } = this;
+    if (!capture?.audio || !capture.worklet || !capture.paused) return;
+    capture.paused = false;
+    capture.audio.enabled = true;
+    capture.worklet.port.postMessage({ type: "set_mode", mode: "listening" });
+    this.options.onState("capturing");
   }
 
   stop(): void {

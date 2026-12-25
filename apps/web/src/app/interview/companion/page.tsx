@@ -9,8 +9,8 @@ export default function InterviewCompanionPage() {
       <header className="space-y-1">
         <h1>Interview Companion</h1>
         <p className="desk-subtitle">
-          For a real interview that allows notes. Type a question and get an outline quoted from your
-          own records, on this Mac. To practise, use the mock interview instead.
+          For a real interview that allows notes. Type a question, or let it hear the call&apos;s tab, and
+          get an outline quoted from your own records, on this Mac. To practise, use the mock interview instead.
         </p>
       </header>
       <Suspense fallback={<p role="status" className="text-sm text-ink-soft">Loading…</p>}>
