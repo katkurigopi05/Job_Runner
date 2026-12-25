@@ -21,6 +21,12 @@ export interface CompanionState {
   lastSeq: number;
   /** A heard question waiting because the box was in use. */
   heard: string | null;
+  /** The box holds a heard question that the owner neither put there nor changed. */
+  untouched: boolean;
+  /** Whether a heard question is asked without a press. Off in every new session. */
+  autoHints: boolean;
+  /** A heard question is in the box and automatic hints are on: ask it now. */
+  due: boolean;
   source: { state: SourceState | "off"; detail: string };
   error: string | null;
 }
@@ -36,7 +42,9 @@ export type CompanionEvent =
   | { type: "failed"; seq: number; message: string }
   | { type: "heard"; text: string }
   | { type: "useHeard" }
-  | { type: "source"; state: SourceState; detail: string };
+  | { type: "useWords"; text: string }
+  | { type: "autoHints"; on: boolean }
+  | { type: "source"; state: SourceState | "off"; detail: string };
 
 const EMPTY_DRAFT = { text: "", origin: "typed" } as const;
 
@@ -49,6 +57,9 @@ export function initialCompanionState(): CompanionState {
     pendingText: null,
     lastSeq: 0,
     heard: null,
+    untouched: false,
+    autoHints: false,
+    due: false,
     source: { state: "off", detail: "" },
     error: null,
   };
@@ -70,17 +81,28 @@ export function companionReducer(state: CompanionState, event: CompanionEvent): 
     case "closed":
       return initialCompanionState();
     case "typed":
-      return { ...state, draft: { text: event.text, origin: state.draft.text ? state.draft.origin : "typed" } };
+      return {
+        ...state,
+        draft: { text: event.text, origin: state.draft.text ? state.draft.origin : "typed" },
+        untouched: false,
+        due: false,
+      };
     case "correct": {
       const latest = latestQuestion(state);
       if (!latest) return state;
-      return { ...state, correcting: latest.seq, draft: { text: latest.text, origin: latest.origin } };
+      return { ...state, correcting: latest.seq, draft: { text: latest.text, origin: latest.origin }, untouched: false };
     }
     case "cancelCorrection":
       return { ...state, correcting: null, draft: EMPTY_DRAFT };
     case "asked": {
-      const seq = state.correcting ?? state.lastSeq + 1;
-      return { ...state, pending: seq, pendingText: state.draft.text, lastSeq: Math.max(seq, state.lastSeq), error: null };
+      // The server refuses a number below the newest, so a correction that something
+      // newer has overtaken is asked as a question of its own.
+      const isLatest = state.correcting !== null && state.correcting === state.lastSeq;
+      const seq = isLatest ? state.lastSeq : state.lastSeq + 1;
+      return {
+        ...state, correcting: isLatest ? seq : null, pending: seq, pendingText: state.draft.text,
+        lastSeq: seq, due: false, error: null,
+      };
     }
     case "answered":
       return answer(state, event.question);
@@ -91,7 +113,11 @@ export function companionReducer(state: CompanionState, event: CompanionEvent): 
       return hear(state, event.text);
     case "useHeard":
       if (state.heard === null) return state;
-      return { ...state, draft: { text: state.heard, origin: "audio" }, heard: null, correcting: null };
+      return { ...inBox(state, state.heard), heard: null };
+    case "useWords":
+      return inBox(state, event.text);
+    case "autoHints":
+      return { ...state, autoHints: event.on, due: false };
     case "source":
       return { ...state, source: { state: event.state, detail: event.detail } };
   }
@@ -103,24 +129,43 @@ function open(state: CompanionState, session: CompanionView): CompanionState {
   return { ...same, session, lastSeq: Math.max(same.lastSeq, newest), error: null };
 }
 
-/** Keep the answer only if its question is still the one being waited for. */
+/**
+ * Keep the answer only if its question is still the one being waited for. What
+ * the owner has put in the box since, a correction included, stays theirs.
+ */
 function answer(state: CompanionState, question: CompanionQuestion): CompanionState {
   if (!state.session || question.seq !== state.pending) return state;
   const earlier = state.session.questions.filter((asked) => asked.seq < question.seq);
-  const untouched = state.draft.text === state.pendingText;
+  const isOther = state.correcting !== null && state.correcting !== question.seq;
+  const isAsked = !isOther && state.draft.text === state.pendingText;
   return {
     ...state,
     session: { ...state.session, questions: [...earlier, question] },
-    draft: untouched ? EMPTY_DRAFT : state.draft,
-    correcting: null,
+    draft: isAsked ? EMPTY_DRAFT : state.draft,
+    correcting: isAsked ? null : state.correcting,
     pending: null,
     pendingText: null,
     error: null,
   };
 }
 
+const inBox = (state: CompanionState, text: string): CompanionState => ({
+  ...state,
+  draft: { text, origin: "audio" },
+  untouched: false,
+  correcting: null,
+});
+
+/**
+ * Put a heard question in the box if the owner is not using it: it is empty, or
+ * what it holds has been asked. Automatic hints also pass over a heard question
+ * nobody changed, so that one failed answer does not end them.
+ */
 function hear(state: CompanionState, text: string): CompanionState {
   if (state.session?.state !== "active") return state;
-  if (state.draft.text.trim()) return { ...state, heard: text };
-  return { ...state, draft: { text, origin: "audio" }, heard: null };
+  const isAsked = state.pending !== null && state.draft.text === state.pendingText;
+  const isEmpty = state.correcting === null && !state.draft.text.trim();
+  const isFree = isEmpty || isAsked || (state.autoHints && state.untouched);
+  if (!isFree) return { ...state, heard: text };
+  return { ...inBox(state, text), heard: null, untouched: true, due: state.autoHints };
 }

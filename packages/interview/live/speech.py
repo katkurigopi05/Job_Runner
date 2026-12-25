@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -61,21 +61,37 @@ class SpeechDecodeError(RuntimeError):
     """A speech failure that can be reported without exposing decoder details."""
 
 
-@lru_cache(maxsize=1)
-def _whisper_model() -> WhisperModel:
+def local_snapshot(name: str) -> Path:
+    """Where a complete copy of the model is on this machine. Raises when there is none."""
+    from faster_whisper.utils import download_model
+
+    snapshot = Path(download_model(name, local_files_only=True))
+    # WhisperModel can otherwise fetch a fallback tokenizer, even in local-only mode.
+    if not (snapshot / "tokenizer.json").is_file():
+        raise FileNotFoundError
+    return snapshot
+
+
+def load_model(name: str) -> WhisperModel:
     try:
         from faster_whisper import WhisperModel
-        from faster_whisper.utils import download_model
 
-        snapshot = Path(download_model(coach_media.WHISPER_MODEL, local_files_only=True))
-        # WhisperModel can otherwise fetch a fallback tokenizer, even in local-only mode.
-        if not (snapshot / "tokenizer.json").is_file():
-            raise FileNotFoundError
-        return WhisperModel(str(snapshot), device="cpu", compute_type="int8", local_files_only=True)
+        snapshot = str(local_snapshot(name))
+        return WhisperModel(snapshot, device="cpu", compute_type="int8", local_files_only=True)
     except Exception:
         raise SpeechDecodeError(
-            "The local base.en speech model is unavailable. Install a complete local model."
+            f"The local {name} speech model is unavailable. Install a complete local model."
         ) from None
+
+
+@lru_cache(maxsize=1)
+def _whisper_model() -> WhisperModel:
+    return load_model(coach_media.WHISPER_MODEL)
+
+
+def _live_model() -> WhisperModel:
+    """The mock interview's model, looked up at each call."""
+    return _whisper_model()
 
 
 @dataclass
@@ -93,7 +109,11 @@ class _Answer:
 
 
 def _decode(
-    samples: NDArray[np.float32], *, final: bool, offset: float = 0
+    samples: NDArray[np.float32],
+    *,
+    final: bool,
+    offset: float = 0,
+    load: Callable[[], WhisperModel] = _live_model,
 ) -> tuple[str, tuple[Word, ...]]:
     # Keep partials deterministic for prefix agreement. Finals get one fallback
     # per window when Whisper detects repetitive or low-confidence output.
@@ -102,7 +122,7 @@ def _decode(
     partial_budget = max(_PARTIAL_MIN_TOKENS, ceil(window_s * _PARTIAL_TOKENS_PER_SECOND))
     # Whisper's transcribe returns a lazy iterator. Hold the lock while consuming it.
     with _INFERENCE_LOCK:
-        model = _whisper_model()
+        model = load()
         try:
             segments, _ = model.transcribe(
                 samples,
@@ -149,12 +169,14 @@ def _words_after(words: tuple[Word, ...], boundary: float) -> tuple[Word, ...]:
 
 
 def _partials(
-    answer: _Answer, answer_id: UUID, seq: int
+    answer: _Answer, answer_id: UUID, seq: int, load: Callable[[], WhisperModel]
 ) -> tuple[PartialTranscript, tuple[Word, ...], tuple[Word, ...], float]:
     duration = len(answer.pcm) / _BYTES_PER_SECOND
     start = _tail_start(answer.committed_through)
     pcm = np.frombuffer(answer.pcm, dtype="<i2", offset=2 * start)
-    _, words = _decode(pcm.astype(np.float32) / 32768.0, final=False, offset=start / SAMPLE_RATE)
+    _, words = _decode(
+        pcm.astype(np.float32) / 32768.0, final=False, offset=start / SAMPLE_RATE, load=load
+    )
     current = _words_after(words, answer.committed_through)
 
     cutoff = max(answer.committed_through, duration - _STABLE_LAG_S)
@@ -194,16 +216,19 @@ def _partials(
     return partial, current[:agreed], tentative, boundary
 
 
-def _final_transcript(answer: _Answer) -> FinalTranscript:
+def _final_transcript(answer: _Answer, load: Callable[[], WhisperModel]) -> FinalTranscript:
     samples = np.frombuffer(answer.pcm, dtype="<i2")
     start = _tail_start(answer.committed_through) if answer.committed_words else 0
     text, words = _decode(
-        samples[start:].astype(np.float32) / 32768.0, final=True, offset=start / SAMPLE_RATE
+        samples[start:].astype(np.float32) / 32768.0,
+        final=True,
+        offset=start / SAMPLE_RATE,
+        load=load,
     )
     if start:
         if text and not words:
             # Untimed text cannot safely be stitched across the overlap.
-            text, words = _decode(samples.astype(np.float32) / 32768.0, final=True)
+            text, words = _decode(samples.astype(np.float32) / 32768.0, final=True, load=load)
         else:
             tail = _words_after(words, answer.committed_through)
             last_end = answer.committed_words[-1].end
@@ -235,7 +260,16 @@ def _metrics(samples: NDArray[np.int16], text: str) -> DeliveryMetrics:
 
 
 class LocalStreamingTranscriber:
-    def __init__(self) -> None:
+    """`load` gives the model to decode with, and `idle_seconds` is how long the
+    audio of an answer that stopped arriving is kept."""
+
+    def __init__(
+        self,
+        load: Callable[[], WhisperModel] = _live_model,
+        idle_seconds: float = _IDLE_SECONDS,
+    ) -> None:
+        self._load = load
+        self._idle_seconds = idle_seconds
         self._answers: dict[_AnswerKey, _Answer] = {}
         self._closed_answers: OrderedDict[_AnswerKey, None] = OrderedDict()
         self._registry_lock = Lock()
@@ -284,7 +318,7 @@ class LocalStreamingTranscriber:
             self._closed_answers.popitem(last=False)
 
     def _expire_idle(self) -> None:
-        cutoff = monotonic() - _IDLE_SECONDS
+        cutoff = monotonic() - self._idle_seconds
         for key, answer in list(self._answers.items()):
             if not answer.users and answer.last_used <= cutoff:
                 self._buffered_bytes -= len(answer.pcm)
@@ -307,7 +341,7 @@ class LocalStreamingTranscriber:
                     self._expire_idle()
                     self._schedule_expiry()
 
-        timer = Timer(max(0, min(idle) + _IDLE_SECONDS - monotonic()), expire)
+        timer = Timer(max(0, min(idle) + self._idle_seconds - monotonic()), expire)
         timer.daemon = True
         self._expiry_timer = timer
         timer.start()
@@ -362,7 +396,9 @@ class LocalStreamingTranscriber:
             original_size = len(answer.pcm)
             try:
                 answer.pcm.extend(pcm)
-                partial, committed, tentative, boundary = _partials(answer, answer_id, seq)
+                partial, committed, tentative, boundary = _partials(
+                    answer, answer_id, seq, self._load
+                )
             except BaseException:
                 # A decoder exception can retain the NumPy view in a traceback.
                 # Replace the bytearray rather than resizing the exported buffer.
@@ -393,7 +429,7 @@ class LocalStreamingTranscriber:
             if not answer.pcm:
                 self._close(key, answer)
                 return None
-            result = _final_transcript(answer)
+            result = _final_transcript(answer, self._load)
             self._close(key, answer)
 
         log.debug(

@@ -177,6 +177,40 @@ export const askCompanion = (
 ): Promise<CompanionQuestion> =>
   call(`${sessionPath(id)}/questions/${seq}`, { ...withBody("PUT", question), signal });
 
+export interface SpeechStatus {
+  model: string;
+  /** Whether this Mac has the model's files. They are never downloaded from here. */
+  installed: boolean;
+}
+
+const audioPath = (id: string, utterance: string) =>
+  `${sessionPath(id)}/audio/${encodeURIComponent(utterance)}`;
+
+export const fetchCompanionSpeech = (id: string, signal: AbortSignal): Promise<SpeechStatus> =>
+  call(`${sessionPath(id)}/audio`, { signal });
+
+export const loadCompanionSpeech = (id: string, signal: AbortSignal): Promise<void> =>
+  call(`${sessionPath(id)}/audio/load`, { method: "POST", signal });
+
+/** Send one chunk of 16 kHz PCM to this Mac's API, and read the utterance's words so far. */
+export const hearCompanion = (
+  id: string,
+  utterance: string,
+  seq: number,
+  pcm: Uint8Array<ArrayBuffer>,
+  signal: AbortSignal,
+): Promise<{ seq: number; text: string }> =>
+  call(`${audioPath(id, utterance)}?seq=${seq}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: pcm,
+    signal,
+  });
+
+/** `keepalive`, so that it still goes out while the page is being left. */
+export const dropCompanionSound = (id: string, utterance: string): Promise<void> =>
+  call(audioPath(id, utterance), { method: "DELETE", keepalive: true });
+
 /** The owner's applications, named by the page they were made on. */
 export async function fetchApplicationOptions(signal: AbortSignal): Promise<ApplicationOption[]> {
   const response = await fetch("/api/applications", { cache: "no-store", signal });

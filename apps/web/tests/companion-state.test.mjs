@@ -92,6 +92,50 @@ describe("answers", () => {
     assert.equal(state.draft.text, "Next one");
   });
 
+  test("a correction started while a newer question is pending survives its answer", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "typed", text: "Next?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Next?") },
+    ]);
+    assert.deepEqual(state.session.questions.map((q) => q.text), ["Coffee?", "Next?"]);
+    assert.deepEqual([state.correcting, state.draft.text, state.pending], [1, "Coffee?", null]);
+    assert.equal(run([{ type: "typed", text: "Kafka?" }, { type: "asked" }], state).pending, 3);
+  });
+
+  test("a correction with the same words as the newer question survives its answer", () => {
+    const state = run([
+      opened({ questions: [question(1, "Why?")] }), { type: "typed", text: "Why?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Why?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [1, "Why?"]);
+  });
+
+  test("a correction changed again while its answer was coming is still that correction", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, { type: "typed", text: "Kafka?" }, { type: "asked" },
+      { type: "typed", text: "Kafka Streams?" }, { type: "answered", question: question(1, "Kafka?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [1, "Kafka Streams?"]);
+  });
+
+  test("an answered correction is over", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, { type: "typed", text: "Kafka?" },
+      { type: "asked" }, { type: "answered", question: question(1, "Kafka?") },
+    ]);
+    assert.deepEqual([state.correcting, state.draft.text], [null, ""]);
+  });
+
+  test("a correction overtaken by a newer question is asked as a new one", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "typed", text: "Next?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Next?") },
+      { type: "typed", text: "Kafka?" }, { type: "asked" }, { type: "answered", question: question(3, "Kafka?") },
+    ]);
+    assert.deepEqual(state.session.questions.map((asked) => asked.text), ["Coffee?", "Next?", "Kafka?"]);
+    assert.deepEqual([state.correcting, state.pending, state.draft.text], [null, null, ""]);
+  });
+
   test("a corrected question replaces its first wording", () => {
     const state = run([
       opened({ questions: [question(1, "Coffee?")] }), { type: "correct" },
@@ -121,6 +165,57 @@ describe("what a heard question may do", () => {
     assert.equal(state.draft.text, "");
     assert.equal(state.heard, null);
   });
+});
+
+describe("automatic hints", () => {
+  const auto = [opened(), { type: "autoHints", on: true }];
+  const heard = (text) => ({ type: "heard", text });
+
+  test("are off until the owner turns them on, and turning them on asks nothing", () => {
+    assert.equal(run([opened(), heard("How do you use Kafka?")]).due, false);
+    assert.equal(run([opened(), heard("How do you use Kafka?"), { type: "autoHints", on: true }]).due, false);
+  });
+
+  test("ask for a heard question once, and never for a typed one", () => {
+    assert.equal(run([...auto, { type: "typed", text: "Mine" }]).due, false);
+    const state = run([...auto, heard("How do you use Kafka?")]);
+    assert.equal(state.due, true);
+    assert.equal(run([{ type: "asked" }], state).due, false);
+  });
+
+  test("a newer heard question replaces one still being answered", () => {
+    const state = run([...auto, heard("First?"), { type: "asked" }, heard("Second?"), { type: "asked" }]);
+    assert.deepEqual([state.draft.text, state.pending], ["Second?", 2]);
+    const late = run([{ type: "answered", question: question(1, "First?") }], state);
+    assert.deepEqual(late.session.questions, []);
+  });
+
+  test("go on after a failure, but not over text the owner changed", () => {
+    const failed = run([...auto, heard("First?"), { type: "asked" }, { type: "failed", seq: 1, message: "down" }]);
+    assert.deepEqual([run([heard("Second?")], failed).draft.text, run([heard("Second?")], failed).due], ["Second?", true]);
+    const edited = run([{ type: "typed", text: "First, in Go?" }, heard("Second?")], failed);
+    assert.deepEqual([edited.draft.text, edited.heard, edited.due], ["First, in Go?", "Second?", false]);
+  });
+
+  test("wait while the owner is typing or correcting", () => {
+    const typing = run([...auto, { type: "typed", text: "Mine" }, heard("Heard?")]);
+    assert.deepEqual([typing.draft.text, typing.heard, typing.due], ["Mine", "Heard?", false]);
+    const correcting = run([...auto, opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, heard("Heard?")]);
+    assert.deepEqual([correcting.correcting, correcting.heard, correcting.due], [1, "Heard?", false]);
+    const cleared = run([opened({ questions: [question(1, "Coffee?")] }), { type: "correct" }, { type: "typed", text: "" }, heard("Heard?")]);
+    assert.deepEqual([cleared.correcting, cleared.draft.text, cleared.heard], [1, "", "Heard?"]);
+  });
+
+  test("do not carry over to another session", () => {
+    assert.equal(run([...auto, opened({ id: "s2" })]).autoHints, false);
+  });
+});
+
+test("words still being said go in the box only when the owner puts them there", () => {
+  const state = run([opened(), { type: "autoHints", on: true }, { type: "useWords", text: "about your last job" }]);
+  assert.deepEqual([state.draft, state.due], [{ text: "about your last job", origin: "audio" }, false]);
+  const next = run([{ type: "heard", text: "Heard?" }], state);
+  assert.deepEqual([next.draft.text, next.heard, next.due], ["about your last job", "Heard?", false]);
 });
 
 test("closing a session leaves none of its text behind", () => {

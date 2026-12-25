@@ -6,6 +6,8 @@ const SOURCE = {
   quote: "Moved the ingestion jobs from cron to Kafka consumers",
   url: "/applications/a1",
 };
+/** What the fake decoder hears, one utterance after another. */
+const HEARD = ["How have you used Kafka?", "What is your biggest weakness?"];
 const EMPTY = {
   outline: [], star: [], protected: [], sources: [], beside: [], fill: [], unknown: [], followups: [], ask_back: null,
 };
@@ -54,6 +56,7 @@ const context = (applicationId) => ({
 export function createCompanionHandler(now) {
   let sessions = new Map();
   let created = 0;
+  let utterances = [];
 
   const summary = (held) => ({
     id: held.id, state: held.state, company: held.context.company, role: held.context.role,
@@ -83,6 +86,14 @@ export function createCompanionHandler(now) {
       };
       sessions.set(held.id, held);
       json(held, 201);
+    } else if (part === "audio") {
+      if (sessions.get(id)?.state !== "active") refuse("invalid_state", "The session is not active.", 409);
+      else if (req.method === "GET") json({ model: "base", installed: true });
+      else if (req.method === "PUT") {
+        if (!utterances.includes(seqText)) utterances = [...utterances, seqText];
+        const text = HEARD[utterances.indexOf(seqText) % HEARD.length];
+        json({ seq: Number(url.searchParams.get("seq")), text });
+      } else json(null, 204);
     } else if (req.method === "DELETE") {
       sessions.delete(id);
       json(null, 204);
@@ -114,5 +125,5 @@ export function createCompanionHandler(now) {
     return true;
   }
 
-  return { handle, reset: () => { sessions = new Map(); created = 0; } };
+  return { handle, reset: () => { sessions = new Map(); created = 0; utterances = []; } };
 }
