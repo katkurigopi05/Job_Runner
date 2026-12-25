@@ -361,9 +361,7 @@ async def test_standalone_count_matches_both_routes(monkeypatch, history):
         searched=400,
         area="Bay Area",
         outside_area=7,
-        roles=("AI / ML engineer",),
-        role_total=264,
-        kinds=(("AI engineer", 116), ("ML engineer", 148)),
+        match_total=12,
         passages=(passage,),
     )
     from packages.core.schemas import ChatReply
@@ -383,7 +381,8 @@ async def test_standalone_count_matches_both_routes(monkeypatch, history):
         return await chat.prepare(body, None)
 
     monkeypatch.setattr(chat_stream, "_prepared", prepared)
-    payload = {"message": "how many posting on AI Engineer", "provider": "kaggle"}
+    # A benefit is not a filter the counts have: the search counts it.
+    payload = {"message": "how many jobs have a pension", "provider": "kaggle"}
     if history:
         payload["history"] = [
             {
@@ -408,11 +407,7 @@ async def test_standalone_count_matches_both_routes(monkeypatch, history):
     assert result["sources"]
     assert not any(source["cited"] for source in result["sources"])
     answer = result["reply"]
-    assert answer.startswith(
-        "116 open postings are titled AI engineer in your search area. "
-        "With the related AI / ML engineer titles: 264."
-    )
-    assert answer.index("Kinds:") < answer.index("Searched 400")
+    assert "Searched 400" in answer
     assert answer.endswith("7 matching postings outside your search area were left out.")
     assert "Source text" not in answer
     assert "[P1]" not in answer
@@ -432,7 +427,7 @@ async def test_referential_count_keeps_selection_with_earlier_postings(monkeypat
         provider="kaggle",
         history=[
             {
-                "question": "What engineer jobs are open?",
+                "question": "Which jobs fit me best?",
                 "answer": "See [P1].",
                 "mail_in_context": False,
                 "cited": [earlier[0].posting_id],

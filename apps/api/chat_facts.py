@@ -13,8 +13,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from apps.api.chat_applications import read_own_count
 from packages.core.notify import ParkReason, asks
 from packages.core.schemas import ChatCountFact
+from packages.matching.question_words import counts_other_things
 from packages.matching.retrieve import OpenTotals, Retrieval
 from packages.matching.roles import full_title
 
@@ -33,7 +35,7 @@ def one_line(value: object) -> str:
 
 
 def asks_for_counts(question: str) -> bool:
-    return bool(_COUNT_QUESTION.search(question))
+    return bool(_COUNT_QUESTION.search(question)) and not counts_other_things(question)
 
 
 _POSTING_SUBJECT = re.compile(r"\b(?:jobs?|postings?|roles?|positions?|openings?|listings?)\b")
@@ -100,11 +102,7 @@ def asks_for_application_snapshot(question: str) -> bool:
     """
     words = one_line(question).casefold().rstrip("?.!")
     return words == "what needs me" or bool(
-        re.fullmatch(
-            r"how many (?:applications do i have|(?:jobs|roles|positions|applications) "
-            r"(?:did i apply|have i applied)(?: to| for)?(?: so far)?)",
-            words,
-        )
+        read_own_count(question)
         or (
             re.search(r"\bstatus(?:es)?\b", words)
             and not re.search(r"\b(?:why|questions?|reply|replied|mail|reason)\b", words)
@@ -167,7 +165,8 @@ class OwnerFacts:
         if self.application is not None:
             return self.application.line()
         lines = [
-            f"{sum(count for _, count in self.statuses)} applications across all companies.",
+            f"{_plural(sum(count for _, count in self.statuses), 'application', 'applications')} "
+            "across all companies.",
             "Statuses: "
             + (
                 ", ".join(f"{one_line(status)}: {count}" for status, count in self.statuses)

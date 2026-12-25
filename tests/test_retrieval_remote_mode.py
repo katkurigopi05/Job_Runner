@@ -188,8 +188,7 @@ async def test_remote_count_answers_keep_mode_scope_on_both_routes(
         else response.json()
     )
     assert reply["postings_work_mode"] == "remote"
-    assert "1 open postings in your search area with remote-work evidence" in reply["reply"]
-    assert "postings at  " not in reply["reply"]
-    count = next(f for f in reply["count_facts"] if f["key"] == "matched")
-    assert count["predicate"] == "postings with remote-work evidence"
-    assert count["scope"].endswith("with remote-work evidence")
+    assert reply["reply"].startswith("1 open remote posting in your search area.")
+    count = next(f for f in reply["count_facts"] if f["key"] == "counted")
+    assert (count["value"], count["predicate"]) == (1, "open remote postings")
+    assert [source["location"] for source in reply["sources"]] == ["Remote, US"]

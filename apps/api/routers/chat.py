@@ -50,6 +50,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api import chat_history, chat_stats, chat_web
+from apps.api.chat_applications import own_count_answer, read_own_count
 from apps.api.chat_budget import BudgetReport, PromptBudget, pack
 from apps.api.chat_facts import (
     ApplicationFact,
@@ -124,6 +125,7 @@ from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, targ
 from packages.matching.graph_questions import TopicUnavailable
 from packages.matching.graph_rag import GraphResult, graph_intent, retrieve_graph
 from packages.matching.level import LevelCount
+from packages.matching.question_words import counts_other_things
 from packages.matching.retrieve import (
     DEFAULT_LIMIT,
     Passage,
@@ -135,9 +137,8 @@ from packages.matching.roles import display_name
 from packages.matching.sponsored import SponsorshipCount
 from packages.matching.stat_question import (
     QuestionKind,
-    card_count_query,
-    is_plain_count,
     parse_stat_question,
+    search_count,
 )
 from packages.matching.tiers import RELATED_PREFIX
 
@@ -1138,26 +1139,34 @@ async def prepare(
     )
     posting_question = about_jobs and not asks_about_gaps(question)
 
-    card_plan = None
+    # The owner's own applications, whatever was talked about before.
+    if body.application_id is None and (own_count := read_own_count(question)):
+        return ChatReply(
+            reply=await own_count_answer(session, own_count),
+            provider="facts",
+            grounded=True,
+            shared_mail=False,
+        )
+
     retrieval_question = question
+    if body.application_id is not None:
+        # An application is open beside the chat. A question that names its own
+        # postings is still about the database; one that says "it" is not.
+        plan = parse_stat_question(question)
+        if plan and plan.kind not in (QuestionKind.UNCLEAR, QuestionKind.UNREAD):
+            return await chat_stats.stat_reply(session, plan)
     if about_jobs:
-        previous = body.history[-1].question if body.history else None
-        plan = parse_stat_question(question, previous)
+        plan = parse_stat_question(question, [turn.question for turn in body.history])
+        # "Of those" after a question the reader cannot count: the postings that
+        # answer cited are still there, and they are what "those" means.
+        if plan and plan.kind is QuestionKind.UNCLEAR and body.history and body.history[-1].cited:
+            plan = None
         # "top skills for data engineers" is about the jobs, not the owner's gaps.
         if plan and (posting_question or plan.kind is QuestionKind.SKILLS):
-            count_query = card_count_query(question)
-            # A plain count of a role, or of everything, lists its jobs under the answer.
-            if is_plain_count(plan) and (count_query or is_self_contained_count(question)):
-                card_plan = plan if count_query else None
-                retrieval_question = count_query or question
-            else:
-                return ChatReply(
-                    reply=await chat_stats.answer_stat_question(session, plan),
-                    provider="facts",
-                    grounded=True,
-                    shared_mail=False,
-                )
-    direct_count = posting_question and is_self_contained_count(question)
+            return await chat_stats.stat_reply(session, plan)
+        # A skill or a benefit is counted by the search, in whatever words it was asked.
+        retrieval_question = search_count(question) or question
+    direct_count = posting_question and is_self_contained_count(retrieval_question)
 
     # Explicit personal relationship questions traverse current source facts.
     # The model selects only existing paths; local rendering restores project
@@ -1273,10 +1282,7 @@ async def prepare(
             include_mail=False,
             prompt="",
             found=found,
-            factual_answer=(
-                (chat_stats.card_count_reply(card_plan, found) if card_plan else None)
-                or render_count(question, found)
-            ),
+            factual_answer=render_count(retrieval_question, found),
             question=question,
         )
 
@@ -1367,7 +1373,7 @@ async def prepare(
                         render_selection(direct),
                     )
                 ).rstrip()
-            elif found.roles and not found.beyond_role:
+            elif found.roles and not found.beyond_role and not counts_other_things(question):
                 factual_answer = render_postings(
                     found, skill_lines(found, named_skills, requirements)
                 )
