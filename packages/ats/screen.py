@@ -15,6 +15,7 @@ A **knock-out** is a question whose truthful answer, from this profile, is
 likely disqualifying — sponsorship on a posting that cannot sponsor, a
 clearance the owner does not hold. Nothing is wrong with the question. The
 point is to say so before the effort is spent, not after a rejection.
+So is a work-authorization or pay question asked in a way the stored answer may not fit.
 
 A **caution** is a question that is unlawful to ask in some jurisdictions, or
 that §2.2 protects. Salary history is prohibited in several US states; date of
@@ -51,7 +52,9 @@ from enum import StrEnum
 
 import structlog
 
+from packages.ats.answers import VERBATIM_KEYS, match_attribute
 from packages.ats.base import Question
+from packages.ats.plain_question import fits_stored_answer
 from packages.core.models import Profile
 
 log = structlog.get_logger(__name__)
@@ -159,7 +162,18 @@ def _text_of(question: Question) -> str:
 
 
 def _knock_out_for(question: Question, profile: Profile) -> ScreenedQuestion | None:
-    """A question whose honest answer from this profile likely disqualifies."""
+    """A question that requires owner review before unattended submission."""
+    attribute = match_attribute(question)
+    if attribute in VERBATIM_KEYS and not fits_stored_answer(
+        question, attribute, getattr(profile, attribute, None)
+    ):
+        return ScreenedQuestion(
+            question.key,
+            question.label,
+            Finding.KNOCK_OUT,
+            "your stored answer may not fit the way this is asked",
+        )
+
     text = _text_of(question)
 
     if profile.needs_sponsorship and _SPONSORSHIP_RE.search(text):

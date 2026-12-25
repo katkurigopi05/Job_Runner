@@ -188,3 +188,12 @@ half stays red forever by design.
 Nothing was submitted. No employer form was sent.
 
 ---
+
+### A stored legal answer fills only a plain question (2026-12-24)
+
+`packages/ats/plain_question.py`. "Will you NOT require sponsorship?" and "Are you legally
+barred from working?" took the stored work-authorization answer. A first fix listed negative
+words, and an independent review got 15 more wordings past it. So a work-authorization or
+sponsorship question is now filled only when every word in it is on a list of plain ones, and
+anything else goes to the owner in the employer's words. Add to the list only a word that
+cannot turn the question round.

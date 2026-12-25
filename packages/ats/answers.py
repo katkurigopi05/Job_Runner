@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from packages.ats.base import Question, QuestionKind, UnsupportedSiteError
+from packages.ats.plain_question import fits_stored_answer
 from packages.ats.registry import adapter_by_name
 from packages.core.models import Candidate, Profile
 
@@ -32,11 +33,15 @@ LABEL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bwebsite\b"), "portfolio"),
     (re.compile(r"\bresume\b|\bcv\b"), "resume"),
     (re.compile(r"\bcover\s*letter\b"), "cover_letter"),
-    (re.compile(r"\blocation\b|\bcity\b|\bwhere are you\b"), "location"),
+    # Above location: "authorized to work at this location?" is not asking where you live.
     (
-        re.compile(r"\bsponsor|\bvisa\b|\bwork\s*(authoriz|permit)|\blegally\b"),
+        re.compile(
+            r"\bsponsor|\bvisa\b|\bwork\s*(authori[sz]|permit)|\blegally\b"
+            r"|\b(?:authori[sz]\w*|eligible|eligibility|right)\s+to\s+work\b"
+        ),
         "work_auth",
     ),
+    (re.compile(r"\blocation\b|\bcity\b|\bwhere are you\b"), "location"),
     (re.compile(r"\bsalary\b|\bcompensation\b|\bpay\s*expect"), "salary_expectation"),
 )
 
@@ -86,7 +91,7 @@ def profile_values(
     return values
 
 
-def _match_attribute(question: Question) -> str | None:
+def match_attribute(question: Question) -> str | None:
     """The profile attribute this question is asking for, by its wording.
 
     Label first, then the key. Searching them joined defeated every anchored
@@ -135,7 +140,7 @@ def asks_for_cover_letter(question: Question) -> bool:
     copies of this test would drift, and the direction it drifts matters: a
     letter written and then not recognized is paid for and discarded.
     """
-    return _match_attribute(question) == "cover_letter"
+    return match_attribute(question) == "cover_letter"
 
 
 def build_answers(
@@ -180,8 +185,10 @@ def build_answers(
             answers[question.key] = owner_supplied[question.key]
             continue
 
-        attribute = _mapped_attribute(question, ats) or _match_attribute(question)
+        attribute = _mapped_attribute(question, ats) or match_attribute(question)
         if attribute is None:
+            continue
+        if not fits_stored_answer(question, attribute, values.get(attribute)):
             continue
 
         if attribute == "resume":
