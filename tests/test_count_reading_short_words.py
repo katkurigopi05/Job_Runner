@@ -69,6 +69,28 @@ async def test_a_title_that_is_a_skill_is_believed_at_once(db_session):
     assert len(model.sent) == 1
 
 
+@pytest.mark.parametrize(
+    ("question", "titles"),
+    [
+        ("how many jobs excluding welders and painters", ("welder", "painter")),
+        ("how many jobs except research and development engineers", None),
+    ],
+)
+def test_each_title_left_out_is_its_own(question, titles):
+    left_out = parse_stat_question(question).requests[0].without_titles
+    assert left_out == (titles or ("research and development engineer",))
+
+
+def test_what_an_employer_posted_is_the_employers_date():
+    request = parse_stat_question("how many welder jobs did Acorn post last week").requests[0]
+    assert (request.company, request.published, request.first_seen) == ("acorn", "last week", None)
+
+
+def test_at_least_names_no_employer():
+    asked = parse_stat_question("how many welder jobs at least 3 weeks old")
+    assert all(request.company is None for request in asked.requests)
+
+
 def test_anywhere_in_a_place_is_that_place():
     asked = parse_stat_question("how many welder jobs anywhere in Fresno")
     assert all(request.place is not Place.EVERYWHERE for request in asked.requests)

@@ -416,18 +416,33 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
         return found, text
     run = re.split(r" (?:in|at) ", match[1])[0]
     kept = match[1][len(run) :]
-    words = singular(_bare(re.sub(rf" {POSTINGS}$|^{POSTINGS} (?:for )?", "", run)))
+    run = _bare(re.sub(rf" {POSTINGS}$|^{POSTINGS} (?:for )?", "", run))
+    titles = tuple(singular(_bare(part)) for part in re.split(r" (?:and|or|nor) ", run))
+    if not all(exact_role(words) or _is_title(words) for words in titles):
+        # "Research and development engineers" is one title.
+        titles = (singular(run),)
+    if not all(_is_left_out_title(words) for words in titles):
+        return found, text
+    return replace(found, without_titles=titles), f"{left} {kept}"
+
+
+def _is_left_out_title(words: str) -> bool:
     if not words or len(words.split()) > 4 or asked_level(words) or _place(words) or words in RANKS:
-        return found, text
-    if not (exact_role(words) or _is_title(words) or set(words.split()) <= FIELDS | {"frontend"}):
-        return found, text
-    return replace(found, without_titles=(words,)), f"{left} {kept}"
+        return False
+    named = exact_role(words) or _is_title(words)
+    return bool(named) or set(words.split()) <= FIELDS | {"frontend"}
 
 
 def _read_window(found: Reading, text: str) -> tuple[Reading, str]:
     gap = r"(?: (?:by the app|by us|here|in|within|over|during))*"
     text = re.sub(
         rf"(?:did )?{COMPANIES} (?:post|publish|advertise|list|put up)(?:ed)?\b", "posted", text
+    )
+    # "What did Acorn post last week": the employer's date, and the name is still to be read.
+    text = re.sub(
+        rf"\bdid (?!we\b)([^|]+?) (?:post|publish|advertise|list|release|put up) (?={PERIOD})",
+        r"did \1 have posted ",
+        text,
     )
     for verb in (POSTED_VERB, SEEN_VERB):
         match, left = _take(
@@ -457,7 +472,7 @@ def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
         (
             r"(?:does|is|has|did) ([^|]+?) (?:have|has|got|hiring|hire|posted|post|offer|list"
             r"|advertising|recruiting)(?: for)?",
-            r"(?:posted |listed |offered |advertised |run )?(?:at|from|by|@) "
+            r"(?:posted |listed |offered |advertised |run )?(?:at(?! (?:least|most)\b)|from|by|@) "
             r"(?:the company )?([^|]+)",
             rf"([^| ]+(?: [^| ]+)?)'s?(?= (?:\| )?{POSTINGS})",
         ),
