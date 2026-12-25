@@ -123,7 +123,10 @@ target-version = "py312"
 # `rust/*/python/` is the Python side of a Rust crate, written by
 # `rust-anything refresh` from the crate's signatures and rewritten on the next
 # one. Formatting it by hand would not survive that.
-extend-exclude = ["docs", "*.md", "scripts/adhoc", ".agents", "rust/*/python"]
+#
+# `eval/` scores the database questions, and each result records a hash of its
+# source. Reformatting it would make new scores incomparable with earlier ones.
+extend-exclude = ["docs", "*.md", "scripts/adhoc", ".agents", "rust/*/python", "eval"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
