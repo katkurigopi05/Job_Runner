@@ -15,6 +15,7 @@ A **knock-out** is a question whose truthful answer, from this profile, is
 likely disqualifying — sponsorship on a posting that cannot sponsor, a
 clearance the owner does not hold. Nothing is wrong with the question. The
 point is to say so before the effort is spent, not after a rejection.
+A field whose wording requires an owner answer also gates unattended submit.
 
 A **caution** is a question that is unlawful to ask in some jurisdictions, or
 that §2.2 protects. Salary history is prohibited in several US states; date of
@@ -51,6 +52,7 @@ from enum import StrEnum
 
 import structlog
 
+from packages.ats.answers import needs_question_specific_answer
 from packages.ats.base import Question
 from packages.core.models import Profile
 
@@ -159,7 +161,15 @@ def _text_of(question: Question) -> str:
 
 
 def _knock_out_for(question: Question, profile: Profile) -> ScreenedQuestion | None:
-    """A question whose honest answer from this profile likely disqualifies."""
+    """A question that requires owner review before unattended submission."""
+    if needs_question_specific_answer(question):
+        return ScreenedQuestion(
+            question.key,
+            question.label,
+            Finding.KNOCK_OUT,
+            "requires an answer specific to the employer's wording",
+        )
+
     text = _text_of(question)
 
     if profile.needs_sponsorship and _SPONSORSHIP_RE.search(text):

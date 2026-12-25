@@ -204,3 +204,61 @@ def test_empty_owner_answer_does_not_shadow_a_real_one(candidate, profile) -> No
         questions, candidate, profile, extra={"resume": None}, resume_path="/tmp/cv.pdf"
     )
     assert answers["resume"] == "/tmp/cv.pdf"
+
+
+def test_question_qualifiers_do_not_reuse_plain_profile_answers(candidate, profile) -> None:
+    profile.work_auth = "Yes"
+    profile.answers_kv_json = {"current_company": "Example Labs", "years_experience": "8"}
+    cases = [
+        (q("auth", "Are you legally authorized to work?"), "Yes"),
+        (q("sponsor", "Will you require sponsorship?"), "Yes"),
+        (q("future", "Will you now or in the future require sponsorship?"), "Yes"),
+        (q("org", "Current employer"), "Example Labs"),
+        (q("email", "Email address"), "ada@example.com"),
+        (q("sponsor", "Will you NOT require sponsorship?"), None),
+        (q("auth", "Can you work without sponsorship?"), None),
+        (q("sponsor", "Will you need no sponsorship?"), None),
+        (q("auth", "Are you unable to work legally?"), None),
+        (q("auth", "Do you have work authorization other than a student visa?"), None),
+        (q("sponsor", "Is it not true that you do not need sponsorship?"), None),
+        (q("auth", "Are you not unable to work legally?"), None),
+        (q("sponsor", "Won’t you require sponsorship?"), None),
+        (q("sponsor", "Will you require sponsorship now?"), None),
+        (q("sponsor", "Will you require sponsorship in the future?"), None),
+        (q("sponsor", "Do you currently need visa sponsorship?"), None),
+        (q("sponsor", "Will you need sponsorship later?"), None),
+        (q("org", "Are you no longer employed by your current employer?"), None),
+        (q("org", "Have you worked for your current employer for at least 5 years?"), None),
+        (q("org", "Have you worked for your current employer for fewer than 5 years?"), None),
+        (q("org", "How many months have you worked for your current employer?"), None),
+        (q("years_experience", "How many years of Python experience do you have?"), None),
+        (q("years_experience", "Do you have no experience with Python?"), None),
+        (q("years_experience", "Do you have at least 5 years of Python experience?"), None),
+        (q("years_experience", "Do you have fewer than 5 months of Python experience?"), None),
+        (q("sponsor", "I do not require sponsorship", QuestionKind.CHECKBOX), None),
+    ]
+
+    mismatches = {}
+    for question, expected in cases:
+        answers = build_answers([question], candidate, profile, ats="lever")
+        if answers != ({} if expected is None else {question.key: expected}):
+            mismatches[question.label] = answers
+
+    assert not mismatches, f"{len(mismatches)} of {len(cases)} mismatches: {mismatches!r}"
+
+
+def test_owner_can_answer_a_negated_checkbox(candidate, profile) -> None:
+    question = q("sponsor", "I do not require sponsorship", QuestionKind.CHECKBOX)
+    assert build_answers([question], candidate, profile, extra={"sponsor": False}) == {
+        "sponsor": False
+    }
+
+
+@pytest.mark.parametrize(
+    ("label", "key"),
+    [("Phone no.", "phone"), ("Email (not your work address)", "email")],
+)
+def test_a_contact_field_is_filled_whatever_its_label_adds(candidate, profile, label, key) -> None:
+    contact = {"phone": "+1-555-0100", "email": candidate.email}
+    question = q("field", label)
+    assert build_answers([question], candidate, profile)["field"] == contact[key]

@@ -44,6 +44,50 @@ LABEL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 #: These have legal consequences; never route them through a model.
 VERBATIM_KEYS = frozenset({"work_auth", "salary_expectation"})
 
+#: One value whatever the label says around it: "Phone no.", "LinkedIn (if not on your CV)".
+_SAME_HOWEVER_ASKED = frozenset(
+    {
+        "first_name",
+        "last_name",
+        "full_name",
+        "email",
+        "phone",
+        "linkedin",
+        "github",
+        "portfolio",
+        "resume",
+        "cover_letter",
+    }
+)
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|without|unable|other than)\b|n['’]t\b", re.I)
+_DURATION_RE = re.compile(
+    r"\b(?:how many|number of|at least|fewer than|less than|more than)\b.*\b(?:years?|months?)\b"
+    r"|\b\d+(?:\.\d+)?[\s-]*(?:years?|months?)\b",
+    re.I,
+)
+_SPONSORSHIP_RE = re.compile(r"\b(?:sponsor\w*|visa support|h-?1b transfer)\b", re.I)
+_TIME_RE = re.compile(
+    r"\b(?:now|currently|today|at (?:this|the) (?:time|moment)|presently|future|later)\b",
+    re.I,
+)
+_GENERAL_SPONSORSHIP_TIME_RE = re.compile(
+    r"\bnow\s*,?\s+or\s+(?:will you\s+)?in (?:the )?future\b", re.I
+)
+
+
+def needs_question_specific_answer(question: Question) -> bool:
+    """Profile keys do not encode polarity, duration, or a sponsorship date."""
+    if _match_attribute(question) in _SAME_HOWEVER_ASKED:
+        return False
+    label = question.label
+    if _NEGATION_RE.search(label) or _DURATION_RE.search(label):
+        return True
+
+    return bool(
+        _SPONSORSHIP_RE.search(label)
+        and _TIME_RE.search(_GENERAL_SPONSORSHIP_TIME_RE.sub("", label))
+    )
+
 
 def _split_name(full: str) -> tuple[str, str]:
     parts = full.strip().split()
@@ -182,6 +226,8 @@ def build_answers(
 
         attribute = _mapped_attribute(question, ats) or _match_attribute(question)
         if attribute is None:
+            continue
+        if attribute not in _SAME_HOWEVER_ASKED and needs_question_specific_answer(question):
             continue
 
         if attribute == "resume":

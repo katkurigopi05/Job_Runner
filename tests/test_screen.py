@@ -251,3 +251,42 @@ def _complete_fill_report():
     from packages.ats.base import FillReport
 
     return FillReport(filled=[], skipped=[], unanswered=[])
+
+
+async def test_unanswered_negated_question_reaches_review_verbatim(monkeypatch) -> None:
+    from apps.worker import apply_job
+    from packages.ats.answers import build_answers
+    from packages.ats.base import FillReport, UnansweredQuestion
+    from packages.core.models import Candidate
+
+    label = "  I do NOT require sponsorship  "
+    question = Question(key="sponsor", label=label, kind=QuestionKind.CHECKBOX)
+    profile = _profile(auto_submit=True, min_match_score=0.0, work_auth="Yes")
+    candidate = Candidate(id=uuid.uuid4(), user_id=uuid.uuid4(), name="Ada Lovelace")
+    answers = build_answers([question], candidate, profile)
+    assert question.key not in answers
+    unanswered = UnansweredQuestion(key=question.key, question=label, kind=question.kind)
+    recorded: dict[str, object] = {}
+
+    async def fake_transition(session, application, status, *, payload=None):
+        recorded["status"] = status.value
+        recorded["questions"] = (payload or {}).get("questions")
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("submitted despite an unanswered question")
+
+    monkeypatch.setattr(apply_job, "transition", fake_transition)
+    monkeypatch.setattr(apply_job, "_submit", fail_if_called)
+
+    await apply_job._decide(
+        session=None,
+        application=_stub_application(),
+        profile=profile,
+        report=FillReport(unanswered=[unanswered]),
+        adapter=None,
+        page=None,
+        screening=screen([question], profile),
+    )
+
+    assert recorded["status"] == "needs_review"
+    assert recorded["questions"] == [label]
