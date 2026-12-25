@@ -42,6 +42,8 @@ is not listed. The list and the rule are `packages/matching/title_watch.py`.
 **A Colab notebook always runs on a TPU or a GPU** (owner, 2026-12-09 and 2026-12-24),
 whichever the runtime has, TPU first. Never one that needs only one of them
 (`tests/test_colab_notebook_tpu_or_gpu.py` holds every notebook in `scripts/colab/`).
+Its files live in `storage/colab.nosync/`: `notebooks/`, `data/` (the `.gz`), `vectors/`
+(the `.npy`) and `notes/`, older ones in each `old/`.
 
 Reference teardown of the commercial product this is modeled on: `docs/TSENTA_ARCHITECTURE.md`.
 

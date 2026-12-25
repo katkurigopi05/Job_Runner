@@ -2,7 +2,7 @@
 
 Every batch saved the same `qwen4b_batch_f16.npy`, so a browser saved the next one
 as `qwen4b_batch_f16 (1).npy`, then `(2)`, and which export a vector file belonged
-to was a guess. The export, its folder and the vectors made from it now share one
+to was a guess. The export and the vectors made from it now share one
 stamp, read from the export's own `made` time, which the notebooks read too.
 """
 
@@ -38,18 +38,19 @@ def test_the_export_records_the_time_its_names_are_stamped_from(tmp_path: Path) 
     assert stamp_of(made) == "2026-11-30-0831"
 
 
-def test_the_default_folder_and_both_files_share_one_stamp() -> None:
-    folder, export, vectors = batch_paths(MADE, None)
+def test_each_kind_of_file_has_its_own_folder_and_both_share_one_stamp() -> None:
+    """Owner, 2026-12-24: one Colab folder, with a subfolder for each kind of file."""
+    export, vectors = batch_paths(MADE, None)
 
-    assert folder.name == "2026-11-30-0831"
-    assert export == folder / "pending_2026-11-30-0831.json.gz"
-    assert vectors == folder / "qwen4b_batch_f16_2026-11-30-0831.npy"
+    colab = Path("storage/colab.nosync")
+    assert export == colab / "data" / "pending_2026-11-30-0831.json.gz"
+    assert vectors == colab / "vectors" / "qwen4b_batch_f16_2026-11-30-0831.npy"
 
 
 def test_a_chosen_folder_keeps_the_stamped_names(tmp_path: Path) -> None:
-    folder, export, vectors = batch_paths(MADE, tmp_path)
+    export, vectors = batch_paths(MADE, tmp_path)
 
-    assert folder == tmp_path
+    assert export.parent == vectors.parent == tmp_path
     assert (export.name, vectors.name) == (
         "pending_2026-11-30-0831.json.gz",
         "qwen4b_batch_f16_2026-11-30-0831.npy",

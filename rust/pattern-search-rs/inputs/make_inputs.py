@@ -12,7 +12,7 @@ window around its find, which keeps every lookaround and keeps the file small.
 From the repository root, with the project's Python first on PATH:
 
     PYTHONPATH=. python rust/pattern-search-rs/inputs/make_inputs.py \\
-        storage/qwen_batches.nosync/colab_2026-11-25/pending.json.gz /tmp/vocab.jsonl
+        storage/colab.nosync/data/old/pending_2026-11-25.json.gz /tmp/vocab.jsonl
     cat /tmp/vocab.jsonl rust/pattern-search-rs/inputs/syntax.jsonl > /tmp/inputs.jsonl
     rust-anything record rust/pattern-search-rs --inputs /tmp/inputs.jsonl
 

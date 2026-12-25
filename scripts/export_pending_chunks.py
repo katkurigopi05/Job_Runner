@@ -5,7 +5,7 @@ whose vectors `make import-chunk-vectors` then attaches. Read-only: it writes a
 file, never the database.
 
     make export-chunk-vectors-pending dry=1   # count only
-    make export-chunk-vectors-pending         # write it to storage/qwen_batches.nosync/<date>/
+    make export-chunk-vectors-pending         # write it to storage/colab.nosync/data/
     make export-chunk-vectors-pending all=1   # every posting, not only the owner's area
 
 Only the owner's area is exported by default (`chunk_vectors.OWNER_AREA`): a
@@ -32,8 +32,11 @@ from packages.matching.chunk_vectors import (
 )
 from scripts.check_titles import title_filter
 
-#: `.nosync` keeps a batch out of iCloud, which syncs the owner's Desktop.
-BATCHES = Path("storage/qwen_batches.nosync")
+#: One folder for everything Colab, a kind of file to each subfolder (owner,
+#: 2026-12-24). `.nosync` keeps it out of iCloud, which syncs the owner's Desktop.
+COLAB = Path("storage/colab.nosync")
+DATA = COLAB / "data"
+VECTORS = COLAB / "vectors"
 #: What the notebook reads and writes, and the import reads, beside the export.
 #: Each carries its export's stamp (owner, 2026-11-30): every batch used to save
 #: the same `qwen4b_batch_f16.npy`, so downloads came as "(1)", "(2)" and which
@@ -64,11 +67,10 @@ def vectors_name(stamp: str) -> str:
     return f"{VECTORS_PREFIX}_{stamp}.npy"
 
 
-def batch_paths(made: datetime, out: Path | None) -> tuple[Path, Path, Path]:
-    """The batch's folder, export and vectors, all stamped from one `made` time."""
+def batch_paths(made: datetime, out: Path | None) -> tuple[Path, Path]:
+    """The batch's export and vectors, both stamped from one `made` time."""
     stamp = stamp_of(made.astimezone(UTC).isoformat(timespec="seconds"))
-    folder = out or BATCHES / stamp
-    return folder, folder / export_name(stamp), folder / vectors_name(stamp)
+    return (out or DATA) / export_name(stamp), (out or VECTORS) / vectors_name(stamp)
 
 
 def _args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -87,7 +89,7 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
         help="postings that already have vectors, first, for the import's check (0 for none)",
     )
     parser.add_argument(
-        "--out", type=Path, default=None, help="folder for the batch (default: a dated one)"
+        "--out", type=Path, default=None, help=f"folder for both files (default: {DATA}, {VECTORS})"
     )
     return parser.parse_args(argv)
 
@@ -133,14 +135,15 @@ async def main(argv: list[str] | None = None) -> None:
             print("nothing to export")
         return
     made = datetime.now(UTC).replace(microsecond=0)
-    folder, path, vectors = batch_paths(made, args.out)
+    path, vectors = batch_paths(made, args.out)
+    vectors.parent.mkdir(parents=True, exist_ok=True)
     write_export(path, exported, scope=ALL_SCOPE if all_areas else OWNER_AREA_SCOPE, made=made)
     minutes = report.chunks / TPU_CHUNKS_PER_S / 60
     print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB); about {minutes:.0f} min on the TPU")
     print("next:")
     print(f"  1. embed {path.name} on a Kaggle GPU (scripts/kaggle/qwen_embed_batch_gpu.ipynb)")
     print("     or Colab, on a TPU or else a GPU (scripts/colab/qwen_embed_batch.ipynb)")
-    print(f"  2. put the {vectors.name} it saves in {folder}/")
+    print(f"  2. put the {vectors.name} it saves in {vectors.parent}/")
     print(f"  3. make import-chunk-vectors export={path} vectors={vectors}")
     if report.calibration:
         print(
