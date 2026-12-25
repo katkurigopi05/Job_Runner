@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from packages.ats.base import Question, QuestionKind, UnsupportedSiteError
+from packages.ats.plain_question import fits_stored_answer
 from packages.ats.registry import adapter_by_name
 from packages.core.models import Candidate, Profile
 
@@ -43,50 +44,6 @@ LABEL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 #: Keys whose answers come straight from the profile with no transformation.
 #: These have legal consequences; never route them through a model.
 VERBATIM_KEYS = frozenset({"work_auth", "salary_expectation"})
-
-#: One value whatever the label says around it: "Phone no.", "LinkedIn (if not on your CV)".
-_SAME_HOWEVER_ASKED = frozenset(
-    {
-        "first_name",
-        "last_name",
-        "full_name",
-        "email",
-        "phone",
-        "linkedin",
-        "github",
-        "portfolio",
-        "resume",
-        "cover_letter",
-    }
-)
-_NEGATION_RE = re.compile(r"\b(?:not|no|never|without|unable|other than)\b|n['’]t\b", re.I)
-_DURATION_RE = re.compile(
-    r"\b(?:how many|number of|at least|fewer than|less than|more than)\b.*\b(?:years?|months?)\b"
-    r"|\b\d+(?:\.\d+)?[\s-]*(?:years?|months?)\b",
-    re.I,
-)
-_SPONSORSHIP_RE = re.compile(r"\b(?:sponsor\w*|visa support|h-?1b transfer)\b", re.I)
-_TIME_RE = re.compile(
-    r"\b(?:now|currently|today|at (?:this|the) (?:time|moment)|presently|future|later)\b",
-    re.I,
-)
-_GENERAL_SPONSORSHIP_TIME_RE = re.compile(
-    r"\bnow\s*,?\s+or\s+(?:will you\s+)?in (?:the )?future\b", re.I
-)
-
-
-def needs_question_specific_answer(question: Question) -> bool:
-    """Profile keys do not encode polarity, duration, or a sponsorship date."""
-    if _match_attribute(question) in _SAME_HOWEVER_ASKED:
-        return False
-    label = question.label
-    if _NEGATION_RE.search(label) or _DURATION_RE.search(label):
-        return True
-
-    return bool(
-        _SPONSORSHIP_RE.search(label)
-        and _TIME_RE.search(_GENERAL_SPONSORSHIP_TIME_RE.sub("", label))
-    )
 
 
 def _split_name(full: str) -> tuple[str, str]:
@@ -130,7 +87,7 @@ def profile_values(
     return values
 
 
-def _match_attribute(question: Question) -> str | None:
+def match_attribute(question: Question) -> str | None:
     """The profile attribute this question is asking for, by its wording.
 
     Label first, then the key. Searching them joined defeated every anchored
@@ -179,7 +136,7 @@ def asks_for_cover_letter(question: Question) -> bool:
     copies of this test would drift, and the direction it drifts matters: a
     letter written and then not recognized is paid for and discarded.
     """
-    return _match_attribute(question) == "cover_letter"
+    return match_attribute(question) == "cover_letter"
 
 
 def build_answers(
@@ -224,10 +181,10 @@ def build_answers(
             answers[question.key] = owner_supplied[question.key]
             continue
 
-        attribute = _mapped_attribute(question, ats) or _match_attribute(question)
+        attribute = _mapped_attribute(question, ats) or match_attribute(question)
         if attribute is None:
             continue
-        if attribute not in _SAME_HOWEVER_ASKED and needs_question_specific_answer(question):
+        if not fits_stored_answer(question, attribute, values.get(attribute)):
             continue
 
         if attribute == "resume":
