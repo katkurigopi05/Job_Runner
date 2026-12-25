@@ -43,8 +43,8 @@ InterviewType = Literal[
 ]
 Difficulty = Literal["easy", "medium", "hard", "adaptive"]
 Interviewer = Literal["friendly", "neutral", "challenging"]
-#: "companion" (captions and notes during a real interview) is not in Wave 1.
-#: It waits for the owner's decision, and it will never suggest answers.
+#: Practice only. The page kept beside a real interview is `packages/interview/companion`,
+#: with its own routes and tables. It outlines answers from the owner's own records.
 Mode = Literal["mock", "guided"]
 FeedbackMode = Literal["off", "minimal", "guided", "detailed"]
 
