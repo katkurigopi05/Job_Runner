@@ -309,11 +309,14 @@ class PendingReport:
     copyable: int = 0
     #: Left out: the same text as a posting this export already holds.
     repeats: int = 0
+    #: Title and description pairs that need a verdict before export.
+    needs_review: tuple[tuple[str | None, str | None], ...] = ()
 
 
 #: Which postings an export may hold, read from title, location, description
 #: and the employer's own remote field.
 Scope = Callable[[str | None, str | None, str | None, bool | None], bool]
+TitleFilter = Callable[[str | None, str | None], bool | None]
 
 
 def _owner_area(
@@ -395,6 +398,7 @@ async def pending(
     model: str = QWEN_4B,
     scope: Scope | None = None,
     calibrate: int = 0,
+    title_filter: TitleFilter | None = None,
 ) -> tuple[tuple[Exported, ...], PendingReport]:
     """Every open posting whose current chunks are missing a vector, as the importer reads them.
 
@@ -405,6 +409,7 @@ async def pending(
     the postings it accepts (`OWNER_AREA`); the rest are counted, not exported.
     `calibrate` puts that many postings that already have vectors first, so
     the import can compare the new batch with what is stored (`MIN_AGREEMENT`).
+    A title filter can reject a candidate or return None to request a verdict.
     """
     found = (
         await session.execute(
@@ -419,18 +424,30 @@ async def pending(
             .order_by(Posting.first_seen_at, Posting.id)
         )
     ).all()
-    waiting = [(row.id, row.description_raw) for row in found if _keeps(scope, row)]
-    # A text already embedded is copied, and one text is sent once: the
-    # import's `copy_vectors` gives the repeats the vectors made for it.
+    waiting = [row for row in found if _keeps(scope, row)]
+    # A text already embedded is copied, and one text is sent once.
     copyable = await _copy_targets(session, model)
     seen: set[str | None] = set()
     unique: list[tuple[uuid.UUID, str | None]] = []
-    for posting_id, description in waiting:
-        if posting_id not in copyable and description not in seen:
-            seen.add(description)
-            unique.append((posting_id, description))
-    copies = sum(1 for posting_id, _ in waiting if posting_id in copyable)
-    calibration = await _calibration(session, model, calibrate)
+    needs_review: list[tuple[str | None, str | None]] = []
+    copies = repeats = rejected = 0
+    for row in waiting:
+        if row.id in copyable:
+            copies += 1
+            continue
+        if row.description_raw in seen:
+            repeats += 1
+            continue
+        verdict = title_filter(row.title, row.description_raw) if title_filter else True
+        if verdict is False:
+            rejected += 1
+            continue
+        seen.add(row.description_raw)
+        if verdict is None:
+            needs_review.append((row.title, row.description_raw))
+        else:
+            unique.append((row.id, row.description_raw))
+    calibration = await _calibration(session, model, calibrate, scope, title_filter)
     exported = await _chunk_texts(session, [*calibration, *unique])
     covered = await session.scalar(
         select(func.count()).where(_with_text(), _chunked(), ~_missing_vector(model))
@@ -442,27 +459,47 @@ async def pending(
         chunks=sum(len(posting.chunks) for posting in new),
         covered=int(covered or 0),
         not_chunked=not_chunked,
-        out_of_scope=len(found) - len(waiting) + unchunked_out,
+        out_of_scope=len(found) - len(waiting) + unchunked_out + rejected,
         calibration=len(calibration),
         copyable=copies,
-        repeats=len(waiting) - copies - len(unique),
+        repeats=repeats,
+        needs_review=tuple(needs_review),
     )
     return exported, report
 
 
 async def _calibration(
-    session: AsyncSession, model: str, count: int
+    session: AsyncSession,
+    model: str,
+    count: int,
+    scope: Scope | None,
+    title_filter: TitleFilter | None,
 ) -> list[tuple[uuid.UUID, str | None]]:
-    """The newest postings whose every current chunk already has a vector."""
+    """The newest eligible postings whose every current chunk already has a vector."""
     if count <= 0:
         return []
-    result = await session.execute(
+    query = (
         select(Posting.id, Posting.description_raw)
         .where(_with_text(), _chunked(), ~_missing_vector(model))
         .order_by(Posting.first_seen_at.desc(), Posting.id)
-        .limit(count)
     )
-    return [(row.id, row.description_raw) for row in result.all()]
+    if title_filter is None:
+        result = await session.execute(query.limit(count))
+        return [(row.id, row.description_raw) for row in result.all()]
+
+    eligible: list[tuple[uuid.UUID, str | None]] = []
+    rows = await session.stream(
+        query.add_columns(Posting.title, Posting.location, Posting.is_remote)
+    )
+    try:
+        async for row in rows:
+            if _keeps(scope, row) and title_filter(row.title, row.description_raw) is True:
+                eligible.append((row.id, row.description_raw))
+                if len(eligible) == count:
+                    break
+    finally:
+        await rows.close()
+    return eligible
 
 
 async def _chunk_texts(
