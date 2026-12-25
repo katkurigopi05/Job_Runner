@@ -161,20 +161,19 @@ def location_matches(
     `SEARCH_REMOTE_OUTSIDE_CALIFORNIA=false`) restores ranking-only behaviour
     without a code change.
 
-    ## What still passes
+    ## A location that says neither
 
-    `UNKNOWN` and `UNPLACED` both pass, for the region check as well as the
-    country one. Silence is not evidence, and this is a hard filter: a posting
-    whose city no rule recognizes should be ranked down, not hidden. Only an
-    explicit foreign signal excludes.
+    Until 2026-12-24 a posting whose city no rule recognizes, or that gave no
+    location, passed: silence is not evidence. The owner then made the rule
+    "california anymode and us remote only", so a posting has to say one of
+    the two. `SEARCH_UNSTATED_LOCATION=true` brings the maybes back.
 
-    That matters more than it looks. An earlier version of the region rule
-    dropped `UNPLACED`, which made every gap in the hand-written city lists a
-    silently discarded job — and 143 of 205 Californian cities did not classify
-    from a bare name. The lists are much longer now, but the filter no longer
-    depends on their being complete.
+    The cost is that a Californian city missing from the hand-written lists
+    in `locality.py` is a job not shown. 143 of 205 did not classify from a
+    bare name once, so a city found missing belongs on those lists.
     """
-    if not profile.location or (not posting.location and not posting.country_code):
+    unstated = get_settings().search_unstated_location
+    if not profile.location or (unstated and not posting.location and not posting.country_code):
         # Nothing to contradict, so do not exclude on a guess.
         return True
 
@@ -196,6 +195,7 @@ def location_matches(
             title=posting.title,
             description=posting.description_raw,
             remote_outside_california=remote_outside_california,
+            allow_unknown_location=unstated,
             country_code=posting.country_code,
             state_code=posting.state_code,
             is_remote=posting.is_remote,

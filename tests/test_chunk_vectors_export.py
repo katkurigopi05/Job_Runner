@@ -112,6 +112,18 @@ async def test_a_scope_exports_only_california_and_us_remote(db_session):
     assert (report.postings, report.not_chunked, report.out_of_scope) == (4, 1, 4)
 
 
+async def test_the_scope_reads_the_employers_remote_field(db_session):
+    flagged = await _at(db_session, "United States")
+    flagged.is_remote = True
+    await _at(db_session, "United States")
+    await db_session.flush()
+
+    exported, report = await CV.pending(db_session, scope=CV.OWNER_AREA)
+
+    assert [posting.id for posting in exported] == [str(flagged.id)]
+    assert report.out_of_scope == 1
+
+
 async def test_no_scope_exports_every_posting_as_before(db_session):
     for location in ("San Francisco, CA", "Austin, TX", "2 Locations"):
         await _at(db_session, location)

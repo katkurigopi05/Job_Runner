@@ -191,7 +191,9 @@ async def list_matches(
     #: (Settings.search_remote_outside_california). Pass false to see on-site
     #: roles nationwide, which is what relocating would want.
     remote_outside_california: bool | None = None,
-    allow_unknown_location: bool = True,
+    #: None means "use the standing preference" (Settings.search_unstated_location).
+    #: Pass true to also see jobs that say neither California nor remote.
+    allow_unknown_location: bool | None = None,
     allow_unknown_seniority: bool = False,
     # Structured requirements. Each refuses to treat an unknown as satisfied
     # unless its include_unknown_* switch says otherwise.
@@ -243,7 +245,11 @@ async def list_matches(
             if remote_outside_california is None
             else remote_outside_california
         ),
-        allow_unknown_location=allow_unknown_location,
+        allow_unknown_location=(
+            get_settings().search_unstated_location
+            if allow_unknown_location is None
+            else allow_unknown_location
+        ),
         allow_unknown_seniority=allow_unknown_seniority,
         min_salary=min_salary,
         salary_currency=salary_currency.upper(),
@@ -678,6 +684,7 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
         SearchFilters(
             us_only=settings.search_us_only,
             remote_outside_california=settings.search_remote_outside_california,
+            allow_unknown_location=settings.search_unstated_location,
         ),
         profile_id=profile_id,
         min_score=0.0,

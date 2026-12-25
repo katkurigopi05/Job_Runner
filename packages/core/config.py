@@ -460,6 +460,13 @@ class Settings(BaseSettings):
     #: to relocate wants the first without the second.
     search_remote_outside_california: bool = True
 
+    #: Whether a job that neither names a California office nor says it is
+    #: remote is shown as a maybe: "United States", a blank location, a place
+    #: no rule recognizes. Off since 2026-12-24 (owner: "california anymode and
+    #: us remote only"). The crawler still stores such a job, so it appears once
+    #: its page says it is remote. Read only while the two above are on.
+    search_unstated_location: bool = False
+
     #: The career-ops Map (https://career-ops.org/map) as a discovery source: a
     #: public index of postings from career-ops' registry of employer boards.
     #: Empty is off, and nothing is sent. Set (comma-separated job titles), each

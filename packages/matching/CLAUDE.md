@@ -1042,3 +1042,30 @@ alike: that day 1,071 hidden for place, 678 for clearance, 672 for
 sponsorship, of 15,295, 1,214 and 2,111 in all. A refusal written in new words
 needs its line in `kind_of`; `tests/test_hidden_jobs.py` holds it to
 `apply_filters`' real output.
+
+## The rule is strict: California, or US-remote (2026-12-24)
+
+Owner: "make it has a rule california anymode and us remote only". Until then the area
+kept what it could not place (`UNKNOWN`, `UNPLACED`, a bare "United States"), as the
+sections above say; those reasons still explain the lists, not the rule. On 13,522 open IT
+postings the loose reading kept 12,174 and the rule keeps 10,041. Of the 2,133 it leaves out,
+672 name only the country, 281 a US place without a word on remote, 158 nothing, and the
+rest a place no rule reads, mostly abroad. No posting the loose reading left out came in.
+
+What must hold:
+
+- `area_exclusion(allow_unknown_location=False)` is the rule, and every reader passes
+  `Settings.search_unstated_location` (shipped false). Only the crawler's store decision
+  passes True, so a job appears once its page says it is remote.
+- **The first pass reads no description.** `prose_can_keep(reason)` names the reasons a
+  description can undo. A reader that skips it drops jobs that are remote only in their text.
+- One American office that is remote is enough. Where some offices say remote, only those
+  count: "Remote - Poland; New York, NY" is on-site here. "Remote (North America)" counts.
+  The owner asked for this the same day: a job may list other countries, "but mainly it
+  should be available in US". Of 96 open IT jobs that name both, 71 are in.
+- `postings.is_remote` counts when it is true and the title and location do not say on-site
+  or hybrid. False outranks the description, never a location that says remote.
+- "United States" with a Californian city in the title is that city.
+- A Californian city missing from the lists in `locality.py` is now a job not shown. Add it.
+- The test suite runs on the loose reading (`conftest.LOOSE_AREA`), because most of its
+  postings give no location. `tests/test_search_area_everywhere.py` runs each reader strict.
