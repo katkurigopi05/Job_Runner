@@ -11,6 +11,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
@@ -187,9 +188,10 @@ async def test_only_public_projects_and_confirmed_internships_back_an_answer(des
 
     sources = found["suggestion"]["sources"]
     assert "Rewrote a parser in Rust" in quotes(found)
-    assert {s["url"] for s in sources if s["url"].startswith("https://github.com")} == {
+    links = [source["url"] for source in sources]
+    assert [link for link in links if urlsplit(link).hostname == "github.com"] == [
         "https://github.com/owner/crawler"
-    }
+    ]
     assert "secret" not in str(found) and "guess" not in str(found) and "fork" not in str(found)
 
 
