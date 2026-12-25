@@ -136,7 +136,7 @@ def test_a_result_is_never_borrowed_from_another_job() -> None:
 
 
 def test_a_behavioral_question_nothing_backs_invents_no_story() -> None:
-    found = suggest("Tell me about a time you disagreed with your manager", _records())
+    found = suggest("Tell me about a time you missed a deadline", _records())
 
     assert found.kind == "star"
     assert found.sources == ()
@@ -289,8 +289,8 @@ def test_an_irregular_past_matches_its_verb() -> None:
 
 
 def test_a_misread_question_says_how_it_was_read() -> None:
-    """The filter reads "PR" as permanent residency (an over-block its contract accepts)."""
-    found = suggest("How do you review a PR?", _records(protected=SAVED))
+    """A travel visa or a payment card: in doubt, it is protected (§2.2)."""
+    found = suggest("Do you have a visa card?", _records(protected=SAVED))
 
     assert found.kind == "protected"
     assert any("Read as a question about your work authorization" in s for s in found.unknown)

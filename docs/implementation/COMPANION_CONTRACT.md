@@ -7,9 +7,8 @@ their own records. No model is called, and nothing leaves this machine.
 It is not Mock Interview (`/interview/live`): no shared routes, tables, state or page.
 Use it only where notes and transcription are allowed; the owner ticks that each session.
 
-**This replaces an earlier line.** `packages/interview/live/contracts.py` says a companion
-"will never suggest answers". Brief 312 asks for outlines, so this one gives an outline of
-the owner's own record lines, quoted. It writes no sentence for them to read out as fact.
+It gives an outline of the owner's own record lines, quoted, and prompts for what no record
+says. It writes no sentence for them to read out as fact.
 
 ## What is stored, and when
 
@@ -74,15 +73,20 @@ its reply. Suggesting never happens on its own: the owner presses Suggest.
 - **Shown beside it, never as backing:** job description lines, the plan's researched
   sources, and the owner's notes, each labelled. They are untrusted text. They are matched
   and quoted, and nothing in them is followed or counted as a fact about the owner.
-- **Nothing found:** the reply says what is unknown and offers a question to ask back.
+- **An open question that names no skill** may point at a kind of record: testing,
+  deployment, work with other people, or a project (`topics.py`). The closest lines are
+  quoted and called the closest record, not an answer. A disagreement is never read into one.
+- **What only the owner can say** (a weakness, a reason, a goal) comes back in `fill` as
+  prompts, shown under "Yours to fill in". No record line is offered as a weakness.
+- **Nothing found:** the reply says what is unknown, with prompts or a question to ask back.
 
 | `kind` | When | Gives |
 |---|---|---|
 | `evidence` | most questions; "tell me about a project" gives the ones nearest the posting | up to 3 quoted record lines |
 | `star` | behavioral questions | situation, task, action, result; a part no record states says so |
-| `fit` | "why this role", "tell me about yourself" | what the posting asks for beside the record that meets it |
+| `fit` | "why this role", "tell me about yourself", "your strengths" | what the posting asks for beside the record that meets it |
 | `ask` | "any questions for us?" | the prep plan's questions |
-| `protected` | §2.2: `protected.protected_reason` finds a topic | the profile's saved value word for word, or that none is saved; never an outline. It says how the question was read: the filter takes "PR" for permanent residency |
+| `protected` | §2.2: `reading.question_reason` finds a topic | the profile's saved value word for word, or that none is saved; never an outline. It says how the question was read. A pull request, an L1 cache, "opt out" and Visa the payments company are not §2.2; a phrase that could be either is |
 | `unknown` | nothing backs it | what is not in the records |
 
 English only. No rating of the owner's delivery. No screen-share hiding.

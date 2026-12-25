@@ -20,6 +20,9 @@ from packages.interview.companion.contracts import BesideKind, CompanionContext
 from packages.interview.live.contracts import FlagReason
 from packages.matching.skill_vocab import find_skills
 
+#: The section of a technology line: it names tools without saying what was done with them.
+DECLARED = "declared"
+
 _WORD = re.compile(r"[a-z][a-z'-]+", re.I)
 _ENDING = re.compile(r"(?:ing|ed|es|s|e)$")
 _DOUBLED = re.compile(r"([bdgmnprt])\1$")
@@ -48,7 +51,7 @@ _FRAMING = frozenset(
         than that the their them then there these they thing things this time to up us use
         used using very walk was we were what when where which while who why will with work
         worked working would you your yourself ever many long years year
-        after before best biggest current currently favorite favourite get getting go going got
+        after before best biggest code current currently favorite favourite get getting go going got
         hard hardest kind move part proud recent recently take takes through type way well you're
         """,
     )

@@ -34,10 +34,14 @@ function Quoted({ source }: { source: RecordSource }) {
   );
 }
 
-function Point({ point, sources }: { point: OutlinePoint; sources: RecordSource[] }) {
+const TO_FILL = "Yours to fill in";
+
+/** `toFill` marks a part no record states, so a prompt is not read out as an answer. */
+function Point({ point, sources, toFill = false }: { point: OutlinePoint; sources: RecordSource[]; toFill?: boolean }) {
   const source = sources.find((item) => item.id === point.source_id);
   return (
     <div className="space-y-1">
+      {toFill && !source ? <p className="text-xs text-ink-faint">{TO_FILL}</p> : null}
       <p className={source ? "text-sm text-ink-soft" : "text-base text-ink"}>{point.lead}</p>
       {source ? <Quoted source={source} /> : null}
     </div>
@@ -57,7 +61,7 @@ function TextList({ title, items }: { title: string; items: string[] }) {
 }
 
 export function SuggestionView({ suggestion }: { suggestion: Suggestion }) {
-  const { kind, outline, star, sources, beside, unknown, followups, ask_back: askBack } = suggestion;
+  const { kind, outline, star, sources, beside, fill, unknown, followups, ask_back: askBack } = suggestion;
   return (
     <div className="space-y-5">
       <h3 className="text-sm font-medium text-ink">{TITLES[kind]}</h3>
@@ -78,7 +82,7 @@ export function SuggestionView({ suggestion }: { suggestion: Suggestion }) {
           {star.map((point, index) => (
             <li key={`${point.part}-${index}`} className="grid gap-1 sm:grid-cols-[6rem_1fr]">
               <p className="text-sm font-medium text-ink">{PART_LABELS[point.part]}</p>
-              <Point point={point} sources={sources} />
+              <Point point={point} sources={sources} toFill />
             </li>
           ))}
         </ol>
@@ -92,6 +96,7 @@ export function SuggestionView({ suggestion }: { suggestion: Suggestion }) {
         </ol>
       ) : null}
 
+      <TextList title={`${TO_FILL}: your records do not say this`} items={fill} />
       <TextList title={kind === "protected" ? "Beyond that" : "What is unknown"} items={unknown} />
       {askBack ? <TextList title="You could ask" items={[askBack]} /> : null}
       <TextList title="They may ask next" items={followups} />

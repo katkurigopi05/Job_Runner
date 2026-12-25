@@ -27,6 +27,7 @@ from packages.interview.companion.contracts import (
     ResumeChoice,
 )
 from packages.interview.companion.records import (
+    DECLARED,
     BackingLine,
     BesideLine,
     Records,
@@ -54,8 +55,6 @@ _STUDY = ("education", "coursework", "certifications")
 _RESEARCHED = frozenset(
     {"official employer guidance", "firsthand report", "unverified public source"}
 )
-#: A technology line: it names tools without saying what was done with them.
-DECLARED = "declared"
 
 
 class SourceNotFound(Exception):
@@ -123,7 +122,9 @@ async def load(
         ),
         beside=(*_posting_lines(job, app), *_researched(plan)),
         requirements=tuple(
-            beside_line("posting", "Job description", _clip(item.wording), _web(app.url))
+            beside_line(
+                "posting", "Job description", _clip(without_mark(item.wording)), _web(app.url)
+            )
             for item in requirements(job.description)
         ),
         ask=_plan_questions(plan),

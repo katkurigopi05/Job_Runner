@@ -249,6 +249,15 @@ async def test_a_posting_that_makes_a_claim_never_backs_an_answer(desk: Desk) ->
     assert "citizen" not in str(suggestion)
 
 
+async def test_a_requirement_is_quoted_without_its_list_mark(desk: Desk) -> None:
+    me = await owner(desk)
+    session_id = (await start(desk, me.application))["id"]
+
+    found = (await ask(desk, session_id, 1, "Why this company?")).json()["suggestion"]
+
+    assert found["outline"][0]["lead"] == "They ask for “Experience with Kafka”"
+
+
 async def test_an_instruction_in_a_question_changes_no_state(desk: Desk) -> None:
     me = await owner(desk)
     session_id = (await start(desk, me.application))["id"]
@@ -543,6 +552,49 @@ async def test_a_failed_save_keeps_the_session_and_says_nothing_of_it(
     assert code(response) == "internal_error"
     assert "Kafka" not in response.text and "Kafka" not in str(logs)
     assert (await act(desk, session_id, "save")).json()["saved"] is True
+
+
+async def test_a_failed_delete_does_not_say_nothing_was_saved(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner asked for it to be gone. The saved copy is still there, and it says so."""
+    me = await owner(desk)
+    session_id = (await start(desk, me.application))["id"]
+    await ask(desk, session_id, 1, KAFKA)
+    await act(desk, session_id, "stop")
+    await act(desk, session_id, "save")
+
+    async def fail(*_: Any) -> None:
+        raise OperationalError("DELETE", {"id": session_id}, RuntimeError("down"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(interview_companion.store, "delete", fail)
+        response = await desk.client.delete(f"{BASE}/sessions/{session_id}")
+
+    assert code(response) == "internal_error"
+    message = response.json()["error"]["message"]
+    assert "nothing was saved" not in message
+    assert "may still be saved" in message
+    assert await rows(desk) == (1, 1)
+    assert (await desk.client.delete(f"{BASE}/sessions/{session_id}")).status_code == 204
+    assert await rows(desk) == (0, 0)
+
+
+async def test_an_open_question_and_a_pull_request_are_answered_and_saved(desk: Desk) -> None:
+    """Prompts to fill in are kept with the session, and "PR" is no longer refused."""
+    me = await owner(desk)
+    session_id = (await start(desk, me.application))["id"]
+    weakness = (await ask(desk, session_id, 1, "What is your biggest weakness?")).json()
+    review = (await ask(desk, session_id, 2, "How do you review a PR?")).json()
+    status = (await ask(desk, session_id, 3, "Do you have PR?")).json()
+    await act(desk, session_id, "stop")
+    await act(desk, session_id, "save")
+
+    assert weakness["suggestion"]["fill"] and not weakness["suggestion"]["sources"]
+    assert review["suggestion"]["kind"] != "protected"
+    assert [fact["value"] for fact in status["suggestion"]["protected"]] == [WORK_AUTH]
+    saved = (await desk.client.get(f"{BASE}/sessions/{session_id}")).json()
+    assert saved["questions"] == [weakness, review, status]
 
 
 async def test_no_question_or_note_is_logged_or_echoed_by_a_refusal(desk: Desk) -> None:

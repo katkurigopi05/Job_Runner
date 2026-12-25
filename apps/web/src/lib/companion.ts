@@ -49,6 +49,8 @@ export interface Suggestion {
   protected: { label: string; value: string; url: string }[];
   sources: RecordSource[];
   beside: { kind: "posting" | "research" | "notes"; reference: string; quote: string; url: string | null }[];
+  /** Prompts for what only the owner can say. Never a statement about them. */
+  fill: string[];
   unknown: string[];
   followups: string[];
   ask_back: string | null;

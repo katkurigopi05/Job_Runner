@@ -47,6 +47,12 @@ test("the typed path: consent, suggest, correct, pause, refresh, save and delete
   await expect(page.getByRole("link", { name: /Résumé v3, submitted: Experience/ })).toHaveAttribute("href", "/applications/a1");
   await expect(box).toHaveValue("");
 
+  // What only the owner can answer comes back as prompts, marked as theirs.
+  await box.fill("What is your biggest weakness?");
+  await box.press("Enter");
+  await expect(page.getByRole("heading", { name: /^Yours to fill in/ })).toBeVisible();
+  await expect(page.getByText("Where it stands now.")).toBeVisible();
+
   // A newer question replaces one whose answer is still on its way.
   await box.fill("A slow one about nothing");
   await box.press("Enter");

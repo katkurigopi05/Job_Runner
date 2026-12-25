@@ -7,7 +7,7 @@ const SOURCE = {
   url: "/applications/a1",
 };
 const EMPTY = {
-  outline: [], star: [], protected: [], sources: [], beside: [], unknown: [], followups: [], ask_back: null,
+  outline: [], star: [], protected: [], sources: [], beside: [], fill: [], unknown: [], followups: [], ask_back: null,
 };
 
 function suggestion(text) {
@@ -24,6 +24,13 @@ function suggestion(text) {
       outline: [{ lead: "Acme Labs, Software Intern", source_id: SOURCE.id }],
       sources: [SOURCE],
       followups: ["Why did you choose Kafka?"],
+    };
+  }
+  if (/weakness/i.test(text)) {
+    return {
+      ...EMPTY, kind: "unknown",
+      fill: ["Where it stands now."],
+      unknown: ["No record says what your weaknesses are, so nothing here suggests one."],
     };
   }
   return {

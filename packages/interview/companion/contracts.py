@@ -132,6 +132,9 @@ class Suggestion(_Model):
     protected: tuple[ProtectedFact, ...] = ()
     sources: tuple[Source, ...] = ()
     beside: tuple[Beside, ...] = ()
+    #: Prompts for what only the owner can say. Never a statement about them.
+    fill: tuple[str, ...] = ()
+    #: What the records do not say.
     unknown: tuple[str, ...] = ()
     #: What the interviewer may ask next.
     followups: tuple[str, ...] = ()

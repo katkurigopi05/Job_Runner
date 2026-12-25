@@ -2,9 +2,10 @@
 
 Each point quotes a line the records hold. What no line says is listed as
 unknown, so a gap is visible instead of filled. The question is matched for
-skills and words; nothing in it is followed (§2.1). A question touching pay,
-work authorization or employment history gets the saved value and no outline
-(§2.2), by the live interview's own filter, `protected.protected_reason`.
+skills, words and the kind of work it asks about (`topics`); nothing in it is
+followed (§2.1). What only the owner can answer comes back as prompts to fill in.
+A question touching pay, work authorization or employment history gets the saved
+value and no outline (§2.2), as `reading.question_reason` reads it.
 """
 
 from __future__ import annotations
@@ -21,12 +22,28 @@ from packages.interview.companion.contracts import (
     StarPart,
     Suggestion,
 )
+from packages.interview.companion.reading import question_reason
 from packages.interview.companion.records import (
+    DECLARED,
     BackingLine,
+    BesideLine,
     Records,
     line_id,
     skill_keys,
     subject_words,
+)
+from packages.interview.companion.topics import (
+    ABOUT_YOU,
+    GENERAL,
+    STRENGTH,
+    TEAMWORK,
+    TESTING,
+    WHY,
+    Structure,
+    Topic,
+    asks_about_conflict,
+    personal_structure,
+    topic_of,
 )
 from packages.interview.live.contracts import FlagReason
 from packages.interview.live.protected import protected_reason
@@ -38,7 +55,9 @@ MAX_ACTIONS = 2
 _FEW_WORDS = 2
 #: Sections that name a skill without showing any work done with it.
 LISTS = frozenset({"skills"})
+NAMES_ONLY = LISTS | {DECLARED}
 PROJECTS = frozenset({"projects", "github"})
+WORK = frozenset({"experience", "internship", *PROJECTS})
 
 _BEHAVIORAL = re.compile(
     r"\btell (?:me|us) about (?:a|an|the last) (?:time|situation|moment|instance|challenge|"
@@ -60,6 +79,7 @@ _FIT = re.compile(
 _WHY = re.compile(
     r"\bwhy (?:do|would|are|this|our|us)\b|\bwhat (?:interests|attracts|excites|draws|drew)\b", re.I
 )
+_HIRE = re.compile(r"\bwhy should we hire\b", re.I)
 _PROJECT = re.compile(r"\bprojects?\b", re.I)
 _ASKS_BACK = re.compile(
     r"\b(?:do|did) you have (?:any |some )?(?:other )?questions\b|\bany questions for (?:us|me)\b"
@@ -74,7 +94,6 @@ _TOPIC = {
     "work_authorization": "work authorization",
     "employment_history": "employment history",
 }
-_NOT_IN_RECORDS = "Nothing in your records matches this question. Say only what you know is true."
 _NO_STORY = (
     "Nothing in your records shows this. Use an example you remember, or say you do not have one."
 )
@@ -82,17 +101,30 @@ _TASK = "Your records do not state the goal. Say it in one sentence."
 _NO_PLACE = "Your records do not say where this was. Name the place and when."
 _NO_ACTION = "Your records do not show what you did here. Say only what you did yourself."
 _NO_RESULT = "No figure is recorded for this. Describe the outcome without one."
-_YOURS = "Why you want this role is yours to say. No record states it."
+_CONFLICT_PARTS = (
+    StarPart(part="situation", lead="Who disagreed, about what, and why it mattered."),
+    StarPart(part="task", lead="What had to be settled, and by when."),
+    StarPart(part="action", lead="What you said and did yourself. Give the other side fairly."),
+    StarPart(part="result", lead="How it ended, and what you do differently since."),
+)
+_NO_CONFLICT = (
+    "No record says you were in a disagreement. Use one you remember, or say you have not had one."
+)
 
 
 def suggest(question: str, records: Records) -> Suggestion:
     """The suggestion for one question. Pure, so it can be tested and repeated."""
-    if reason := protected_reason(question):
+    if reason := question_reason(question):
         return _protected(reason, records)
     if _ASKS_BACK.search(question):
         return _ask(records)
-    if _FIT.search(question):
-        return _fit(question, records)
+    yours = None if find_skills(question) else personal_structure(question)
+    if _FIT.search(question) or (yours is not None and yours.quotes_work):
+        return _fit(question, records, yours)
+    if yours is not None:
+        return Suggestion(kind="unknown", fill=yours.fill, unknown=(yours.unsaid,))
+    if asks_about_conflict(question):
+        return _conflict(records)
     if _BEHAVIORAL.search(question):
         return _star(question, records)
     return _evidence(question, records)
@@ -104,21 +136,26 @@ def suggest(question: str, records: Records) -> Suggestion:
 
 
 def _matches(
-    skills: frozenset[str], words: frozenset[str], lines: Iterable[BackingLine]
+    skills: frozenset[str],
+    words: frozenset[str],
+    lines: Iterable[BackingLine],
+    topic: Topic | None = None,
 ) -> list[BackingLine]:
     """Lines that share a named skill, or enough subject words when no skill is named.
 
     A question that names a skill is matched by skill alone: "deploy Kubernetes
-    services" must not be answered with a line that only deploys services.
+    services" must not be answered with a line that only deploys services. With
+    no skill, a line showing the kind of work asked about is a match too.
     """
     needed = 1 if len(words) <= _FEW_WORDS else 2
     scored = [
-        (len(skills & line.skills), len(words & line.words), line)
+        (len(skills & line.skills), len(words & line.words) + shows, line)
         for line in lines
-        if (skills & line.skills if skills else len(words & line.words) >= needed)
+        for shows in (topic is not None and not skills and topic.shown_by(line),)
+        if (skills & line.skills if skills else shows or len(words & line.words) >= needed)
     ]
     # Python's sort is stable, so equal lines keep the records' order: work first.
-    ranked = sorted(scored, key=lambda row: (row[2].section in LISTS, -row[0], -row[1]))
+    ranked = sorted(scored, key=lambda row: (row[2].section in NAMES_ONLY, -row[0], -row[1]))
     return [line for _skills, _words, line in ranked]
 
 
@@ -146,6 +183,15 @@ def _projects(records: Records) -> list[BackingLine]:
     return list(nearest.values())
 
 
+def _recent_work(records: Records) -> list[BackingLine]:
+    """The first line of each job and project, in the records' own order."""
+    first: dict[str, BackingLine] = {}
+    for line in records.backing:
+        if line.section in WORK and line.text != line.entry:
+            first.setdefault(line.entry or line.id, line)
+    return list(first.values())[:MAX_POINTS]
+
+
 def _shown(found: Sequence[BackingLine]) -> list[BackingLine]:
     """The best few lines, with a bare list shown only when nothing better exists."""
     worked = [line for line in found if line.section not in LISTS]
@@ -160,16 +206,35 @@ def _beside(question: str, records: Records) -> tuple[Beside, ...]:
     """Untrusted lines on the same subject, unless they touch a §2.2 topic."""
     skills, words = skill_keys([question]), subject_words(question)
     needed = 1 if len(words) <= _FEW_WORDS else 2
-    related = (
-        Beside(kind=line.kind, reference=line.reference, quote=line.text, url=line.url)
+    return _quoted_beside(
+        line
         for line in records.beside
         if (skills & line.skills if skills else len(words & line.words) >= needed)
-        and protected_reason(line.text) is None
     )
-    return tuple(islice(related, MAX_POINTS))
 
 
-def _followups(asked: Sequence[Skill], shown: Sequence[BackingLine]) -> tuple[str, ...]:
+def _about_company(records: Records) -> tuple[Beside, ...]:
+    """What the posting or the research says of the company, by name."""
+    company = records.context.company.strip().casefold()
+    return _quoted_beside(
+        line
+        for line in records.beside
+        if company and line.kind != "notes" and company in line.text.casefold()
+    )
+
+
+def _quoted_beside(lines: Iterable[BesideLine]) -> tuple[Beside, ...]:
+    allowed = (
+        Beside(kind=line.kind, reference=line.reference, quote=line.text, url=line.url)
+        for line in lines
+        if protected_reason(line.text) is None
+    )
+    return tuple(islice(allowed, MAX_POINTS))
+
+
+def _followups(
+    asked: Sequence[Skill], shown: Sequence[BackingLine], topic: Topic | None = None
+) -> tuple[str, ...]:
     """What the interviewer may ask next. Questions only, so nothing here is a claim."""
     if not shown:
         return ()
@@ -179,7 +244,7 @@ def _followups(asked: Sequence[Skill], shown: Sequence[BackingLine]) -> tuple[st
         for prompt in (
             "How did you measure that figure?" if _FIGURE.search(shown[0].text) else None,
             f"Why did you choose {named}?" if named else None,
-            "How did you test it?",
+            "How did you test it?" if topic is not TESTING else None,
             "What would you do differently now?",
         )
         if prompt is not None
@@ -218,7 +283,11 @@ def _ask(records: Records) -> Suggestion:
     return Suggestion(kind="ask", outline=points)
 
 
-def _fit(question: str, records: Records) -> Suggestion:
+def _fit(question: str, records: Records, yours: Structure | None) -> Suggestion:
+    """Why this role, why the owner, who they are, what they are good at."""
+    asks_why = _WHY.search(question) is not None
+    structure = yours or (WHY if asks_why else STRENGTH if _HIRE.search(question) else ABOUT_YOU)
+    beside = _about_company(records) if asks_why else ()
     met: list[tuple[str, BackingLine]] = []
     unmet: list[str] = []
     used: set[str] = set()
@@ -233,11 +302,17 @@ def _fit(question: str, records: Records) -> Suggestion:
         elif not found:
             unmet.append(f"The posting asks for “{wanted.text}”. Your records do not show it.")
     met = met[:MAX_POINTS]
-    unknown = (*((_YOURS,) if _WHY.search(question) else ()), *unmet[:MAX_ACTIONS])
+    unsaid = (structure.unsaid,) if asks_why or yours or not met else ()
+    unknown = (*unsaid, *unmet[:MAX_ACTIONS])
     if not met:
+        work = [] if asks_why else _recent_work(records)
         return Suggestion(
-            kind="unknown",
-            unknown=unknown or (_NOT_IN_RECORDS,),
+            kind="evidence" if work else "unknown",
+            outline=tuple(OutlinePoint(lead=_lead(line), source_id=line.id) for line in work),
+            sources=tuple(_source(line) for line in work),
+            beside=beside,
+            fill=structure.fill,
+            unknown=unknown,
             ask_back="Which part of the role matters most to you?",
         )
     return Suggestion(
@@ -246,15 +321,37 @@ def _fit(question: str, records: Records) -> Suggestion:
             OutlinePoint(lead=f"They ask for “{wanted}”", source_id=line.id) for wanted, line in met
         ),
         sources=tuple(_source(line) for _wanted, line in met),
+        beside=beside,
+        fill=structure.fill,
         unknown=unknown,
         followups=_followups((), [line for _wanted, line in met]),
     )
 
 
+def _conflict(records: Records) -> Suggestion:
+    """Prompts for a disagreement, beside the owner's work with others. No line is one."""
+    shown = [line for line in records.backing if line.section in WORK and TEAMWORK.shown_by(line)][
+        :MAX_POINTS
+    ]
+    return Suggestion(
+        kind="star",
+        star=_CONFLICT_PARTS,
+        outline=tuple(
+            OutlinePoint(
+                lead=f"Shows {TEAMWORK.name}, not a disagreement: {_lead(line)}", source_id=line.id
+            )
+            for line in shown
+        ),
+        sources=tuple(_source(line) for line in shown),
+        unknown=(_NO_CONFLICT,),
+    )
+
+
 def _evidence(question: str, records: Records) -> Suggestion:
     asked = find_skills(question)
+    topic = None if asked else topic_of(question)
     found = _matches(
-        frozenset(skill.key for skill in asked), subject_words(question), records.backing
+        frozenset(skill.key for skill in asked), subject_words(question), records.backing, topic
     )
     if not found and not asked and _PROJECT.search(question):
         found = _projects(records)
@@ -263,10 +360,12 @@ def _evidence(question: str, records: Records) -> Suggestion:
     missing = _missing_skills(asked, found)
     if not shown:
         first = asked[0].label if asked else None
+        absent = f"No record shows {topic.name}. {topic.structure.unsaid}" if topic else None
         return Suggestion(
             kind="unknown",
             beside=beside,
-            unknown=missing or (_NOT_IN_RECORDS,),
+            fill=() if asked else (topic.structure if topic else GENERAL).fill,
+            unknown=missing or (absent or GENERAL.unsaid,),
             ask_back=(
                 f"What does your team use {first} for?"
                 if first
@@ -279,11 +378,14 @@ def _evidence(question: str, records: Records) -> Suggestion:
     amount = ("Your records give no length of time or number for this.",) if no_amount else ()
     return Suggestion(
         kind="evidence",
-        outline=tuple(OutlinePoint(lead=_lead(line), source_id=line.id) for line in shown),
+        outline=tuple(
+            OutlinePoint(lead=_topic_lead(line, topic), source_id=line.id) for line in shown
+        ),
         sources=tuple(_source(line) for line in shown),
         beside=beside,
-        unknown=(*missing, *amount),
-        followups=_followups(asked, shown),
+        fill=topic.structure.fill if topic else (),
+        unknown=(*missing, *amount, *_topic_gaps(shown, topic)),
+        followups=_followups(asked, shown, topic),
     )
 
 
@@ -291,10 +393,27 @@ def _lead(line: BackingLine) -> str:
     return line.entry if line.entry and line.entry != line.text else line.reference
 
 
+def _topic_lead(line: BackingLine, topic: Topic | None) -> str:
+    if topic is None or not topic.shown_by(line):
+        return _lead(line)
+    return f"Closest record on {topic.name}: {_lead(line)}"
+
+
+def _topic_gaps(shown: Sequence[BackingLine], topic: Topic | None) -> tuple[str, ...]:
+    if topic is None:
+        return ()
+    listed = all(line.section in NAMES_ONLY for line in shown)
+    only = f"Your records name tools for {topic.name} only in a list, with no work shown."
+    return (*((only,) if listed else ()), topic.structure.unsaid)
+
+
 def _star(question: str, records: Records) -> Suggestion:
     asked = find_skills(question)
     found = _matches(
-        frozenset(skill.key for skill in asked), subject_words(question), records.backing
+        frozenset(skill.key for skill in asked),
+        subject_words(question),
+        records.backing,
+        None if asked else topic_of(question),
     )
     worked = [line for line in found if line.section not in LISTS and line.text != line.entry]
     beside = _beside(question, records)
