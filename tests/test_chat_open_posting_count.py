@@ -193,8 +193,8 @@ async def test_the_reply_is_the_count_and_no_model_is_asked(
     assert keys["in_area"] == 3
 
 
-async def test_a_follow_up_hands_the_model_the_totals_not_silence(worker_session):
-    """With history the model answers; it must be given the numbers to repeat."""
+async def test_the_totals_are_answered_in_code_later_in_a_chat_too(worker_session):
+    """An earlier turn used to send this to the model (2026-12-24)."""
     import apps.api.routers.chat as chat
     from packages.core.schemas import ChatRequest
 
@@ -210,8 +210,8 @@ async def test_a_follow_up_hands_the_model_the_totals_not_silence(worker_session
     )
 
     assert isinstance(ready, chat.Ready)
-    assert "OPEN POSTINGS: 5 open postings from 4 companies" in ready.prompt
-    assert "names no role, skill, company" not in ready.prompt
+    assert ready.factual_answer.startswith("5 open postings from 4 companies")
+    assert ready.selection_evidence is None and ready.prompt == ""
 
 
 async def test_my_applications_keep_their_own_answer(worker_session, client, monkeypatch):

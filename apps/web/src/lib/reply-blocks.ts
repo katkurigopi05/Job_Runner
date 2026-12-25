@@ -15,6 +15,38 @@ const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
+const SOURCE_HEADING = /^Source text (?:\[P\d+\]|from P\d+, not cited):$/;
+const FENCE = /^(`{3,})([^`]*)$/;
+
+/** Move complete server source excerpts into a single disclosure. */
+export function splitSourceText(text: string) {
+  const lines = text.split("\n");
+  const body: string[] = [];
+  const sources: { heading: string; text: string }[] = [];
+  let copiedThrough = 0;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const fence = FENCE.exec(lines[index]);
+    if (!fence) continue;
+    const start = index;
+    const [, ticks, language] = fence;
+    let end = start + 1;
+    while (end < lines.length && lines[end] !== ticks) end += 1;
+    if (end === lines.length) break;
+
+    const heading = lines[start - 1] ?? "";
+    if (language === "text" && SOURCE_HEADING.test(heading)) {
+      body.push(...lines.slice(copiedThrough, start - 1));
+      sources.push({ heading, text: lines.slice(start + 1, end).join("\n") });
+      copiedThrough = end + 1;
+    }
+    index = end;
+  }
+
+  body.push(...lines.slice(copiedThrough));
+  return { body: body.join("\n"), sources };
+}
+
 export function cells(line: string): string[] {
   return line
     .trim()
