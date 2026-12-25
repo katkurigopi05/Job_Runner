@@ -23,7 +23,8 @@ from packages.interview.live import speech
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
-#: Brief 319's choice for this path. The mock interview keeps `base.en`.
+#: The multilingual model got fewer words wrong than `base.en` in our own speech test. The
+#: mock interview keeps `base.en`.
 SPEECH_MODEL = "base"
 #: A page that is listening sends a chunk every half second.
 IDLE_SECONDS = 20.0
