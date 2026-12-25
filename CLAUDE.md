@@ -38,6 +38,10 @@ and an IT title that is not on the list. Established and older titles on the lis
 read and stay in. "Not for us" is a job without hands-on software, data, AI, cloud,
 security or IT work. The list and the rule are `packages/matching/title_watch.py`.
 
+**A Colab notebook always runs on a TPU or a GPU** (owner, 2026-12-09 and 2026-12-24),
+whichever the runtime has, TPU first. Never one that needs only one of them
+(`tests/test_colab_notebook_tpu_or_gpu.py` holds every notebook in `scripts/colab/`).
+
 Reference teardown of the commercial product this is modeled on: `docs/TSENTA_ARCHITECTURE.md`.
 
 **Runs entirely on localhost. Zero recurring cost. One user: the repo owner.**
