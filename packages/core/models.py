@@ -1286,6 +1286,9 @@ from packages.core import models_chunks as _models_chunks  # noqa: E402, F401
 from packages.core import models_evidence as _models_evidence  # noqa: E402, F401
 from packages.core import models_interview as _models_interview  # noqa: E402, F401
 from packages.core import models_interview_coding as _models_interview_coding  # noqa: E402, F401
+from packages.core import (  # noqa: E402
+    models_interview_companion as _models_interview_companion,  # noqa: F401
+)
 from packages.core import models_interview_live as _models_interview_live  # noqa: E402, F401
 from packages.core import models_issues as _models_issues  # noqa: E402, F401
 from packages.core import models_jobs as _models_jobs  # noqa: E402, F401

@@ -16,6 +16,8 @@ driver's message and the bound values stay out of every traceback, and it
 logs only the exception's class and the request's ids. An `IntegrityError`
 that escapes goes to the shared handler, which answers without logging it.
 Each of these routes saves in one final commit, so a failure saves nothing.
+Deleting a session is the exception: its saved rows outlive a failure, and the
+message says so. Discarding an answer's held audio touches no row.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from packages.core.enums import ErrorCode
 log = structlog.get_logger(__name__)
 
 NOT_SAVED = "A database error stopped this request, so nothing was saved. Try again."
+NOT_DELETED = "A database error stopped the delete, so it may still be saved. Try again."
 _ID_PARAMS = ("session_id", "answer_id", "seq")
 
 
@@ -41,6 +44,11 @@ def _ids(request: Request) -> dict[str, str]:
     return {
         name: str(request.path_params[name]) for name in _ID_PARAMS if name in request.path_params
     }
+
+
+def _message(request: Request) -> str:
+    deletes_a_session = request.method == "DELETE" and "answer_id" not in request.path_params
+    return NOT_DELETED if deletes_a_session else NOT_SAVED
 
 
 def _driver_error(exc: SQLAlchemyError) -> str | None:
@@ -69,4 +77,4 @@ async def database_failures(request: Request, db: SessionDep) -> AsyncIterator[N
             rollback_error_type=rollback_error,
             **_ids(request),
         )
-        raise ApiError(ErrorCode.INTERNAL_ERROR, NOT_SAVED) from None
+        raise ApiError(ErrorCode.INTERNAL_ERROR, _message(request)) from None
