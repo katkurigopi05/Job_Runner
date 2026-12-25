@@ -95,8 +95,14 @@ export function companionReducer(state: CompanionState, event: CompanionEvent): 
     case "cancelCorrection":
       return { ...state, correcting: null, draft: EMPTY_DRAFT };
     case "asked": {
-      const seq = state.correcting ?? state.lastSeq + 1;
-      return { ...state, pending: seq, pendingText: state.draft.text, lastSeq: Math.max(seq, state.lastSeq), due: false, error: null };
+      // The server refuses a number below the newest, so a correction that something
+      // newer has overtaken is asked as a question of its own.
+      const isLatest = state.correcting !== null && state.correcting === state.lastSeq;
+      const seq = isLatest ? state.lastSeq : state.lastSeq + 1;
+      return {
+        ...state, correcting: isLatest ? seq : null, pending: seq, pendingText: state.draft.text,
+        lastSeq: seq, due: false, error: null,
+      };
     }
     case "answered":
       return answer(state, event.question);

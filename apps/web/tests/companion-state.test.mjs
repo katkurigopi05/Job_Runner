@@ -99,7 +99,7 @@ describe("answers", () => {
     ]);
     assert.deepEqual(state.session.questions.map((q) => q.text), ["Coffee?", "Next?"]);
     assert.deepEqual([state.correcting, state.draft.text, state.pending], [1, "Coffee?", null]);
-    assert.equal(run([{ type: "typed", text: "Kafka?" }, { type: "asked" }], state).pending, 1);
+    assert.equal(run([{ type: "typed", text: "Kafka?" }, { type: "asked" }], state).pending, 3);
   });
 
   test("a correction with the same words as the newer question survives its answer", () => {
@@ -124,6 +124,16 @@ describe("answers", () => {
       { type: "asked" }, { type: "answered", question: question(1, "Kafka?") },
     ]);
     assert.deepEqual([state.correcting, state.draft.text], [null, ""]);
+  });
+
+  test("a correction overtaken by a newer question is asked as a new one", () => {
+    const state = run([
+      opened({ questions: [question(1, "Coffee?")] }), { type: "typed", text: "Next?" }, { type: "asked" },
+      { type: "correct" }, { type: "answered", question: question(2, "Next?") },
+      { type: "typed", text: "Kafka?" }, { type: "asked" }, { type: "answered", question: question(3, "Kafka?") },
+    ]);
+    assert.deepEqual(state.session.questions.map((asked) => asked.text), ["Coffee?", "Next?", "Kafka?"]);
+    assert.deepEqual([state.correcting, state.pending, state.draft.text], [null, null, ""]);
   });
 
   test("a corrected question replaces its first wording", () => {
