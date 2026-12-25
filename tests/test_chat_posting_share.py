@@ -124,9 +124,7 @@ async def test_percentage_word_is_kept_when_it_is_the_subject(db_session):
 
 
 @pytest.mark.parametrize("route", ["/chat", "/chat/stream"])
-async def test_computed_share_reaches_the_context_and_reply(
-    worker_session, client, monkeypatch, route
-):
+async def test_computed_share_reaches_the_reply(worker_session, client, monkeypatch, route):
     import json
 
     import apps.api.routers.chat as chat
@@ -159,9 +157,9 @@ async def test_computed_share_reaches_the_context_and_reply(
     }
     assert body["provider"] == "facts"
     assert "50.00%" in body["reply"]
-    assert "50.00%" in ready.prompt
-    assert "1 of 2 open postings in your search area" in ready.prompt
-    assert "mentions percentage" not in ready.prompt
+    assert "1 of 2 open postings in your search area" in body["reply"]
+    assert "mentions percentage" not in body["reply"]
+    assert ready.factual_answer in body["reply"]
 
 
 @pytest.mark.parametrize("title", ["AI/ML Engineer", "Senior AI / ML Engineer", "AI ML Engineer"])

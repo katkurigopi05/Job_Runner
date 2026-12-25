@@ -33,6 +33,60 @@ def asks_for_counts(question: str) -> bool:
     return bool(_COUNT_QUESTION.search(question))
 
 
+_POSTING_SUBJECT = re.compile(r"\b(?:jobs?|postings?|roles?|positions?|openings?|listings?)\b")
+_ROLE_SUBJECT = re.compile(
+    r"\bhow many [\w /-]+\b(?:engineers?|developers?|analysts?|scientists?|designers?)\b"
+)
+_COUNT_REFERENCE = re.compile(
+    r"\b(?:those|these|them|ones|the (?:above|previous|same)|"
+    r"you (?:just )?(?:listed|showed|found|mentioned)|"
+    r"(?:from|in|on) (?:that|this|your|the) (?:list|answer|results)|"
+    r"(?:jobs?|postings?|roles?) (?:above|below))\b"
+)
+
+
+def is_self_contained_count(question: str) -> bool:
+    """Can this posting count be read without knowing the preceding turns?"""
+    words = one_line(question).casefold()
+    if not asks_for_counts(words) or _COUNT_REFERENCE.search(words):
+        return False
+    if re.search(r"\bhow many (?:more|else|others?)\b", words):
+        return False
+    # "How many are in Texas?" names a place and no job: after another question it
+    # means the jobs already being talked about.
+    return bool(_POSTING_SUBJECT.search(words) or _ROLE_SUBJECT.search(words))
+
+
+def _asked_kind(question: str, found: Retrieval) -> tuple[str, int] | None:
+    """Compare a named title with the individual kinds counted by retrieval."""
+    subject = _COUNT_QUESTION.sub(" ", one_line(question).casefold(), count=1)
+    subject = re.sub(
+        r"^(?:\s|\b(?:of|the|open|on|for|titled|called|as)\b|" + _POSTING_SUBJECT.pattern + r")+",
+        "",
+        subject,
+    )
+    title = re.split(
+        r"\s+(?:(?:in|at|with|that|are|do)\b|" + _POSTING_SUBJECT.pattern + ")",
+        subject,
+        maxsplit=1,
+    )[0]
+    normalized = re.sub(r"[^\w]+", " ", title).strip()
+    matches = []
+    for kind, number in found.kinds:
+        name = re.sub(r"[^\w]+", " ", kind.casefold()).strip()
+        if normalized in {name, name + "s"}:
+            matches.append((kind, number))
+    return matches[0] if len(matches) == 1 else None
+
+
+def render_count(question: str, found: Retrieval) -> str:
+    if found.totals is not None:
+        return render_totals(found)
+    if not found.attempted:
+        return "The total matching count is unknown."
+    return render_postings(found, include_sources=False, count_question=question)
+
+
 def asks_for_application_snapshot(question: str) -> bool:
     """Only questions the status snapshot can answer without review or mail detail.
 
@@ -321,6 +375,7 @@ def render_postings(
     evidence: Mapping[uuid.UUID, list[str]] | None = None,
     *,
     include_sources: bool = True,
+    count_question: str | None = None,
 ) -> str:
     """State exact counts and sample limits, followed by supplied source facts."""
     # Validate coverage/values before rendering even callers outside chat.prepare.
@@ -334,15 +389,18 @@ def render_postings(
     )
     if found.work_mode:
         scope += " with remote-work evidence"
-    lines = [f"Searched {found.searched} of {found.searched + found.unsearchable} open postings."]
+    coverage = [
+        f"Searched {found.searched} of {found.searched + found.unsearchable} open postings."
+    ]
+    lines = coverage if count_question is None else []
     if found.not_hiring:
         lines.extend(f"no open postings at {one_line(name)}" for name in found.not_hiring)
     if found.area:
-        lines.append(f"Search area: {one_line(found.area)}.")
+        coverage.append(f"Search area: {one_line(found.area)}.")
     elif found.area_waived:
-        lines.append("Your standing search-area filter was waived for the named place.")
+        coverage.append("Your standing search-area filter was waived for the named place.")
     if found.work_mode:
-        lines.append(
+        coverage.append(
             "Work mode: remote; supported by title, location or description. "
             "Eligibility conditions still apply."
         )
@@ -366,11 +424,21 @@ def render_postings(
             else "Percentage unavailable: the complete matching count for this compound search "
             "is unknown. The available corpus or role count cannot supply that numerator."
         )
+    kind = None
     if found.role_total is not None:
-        lines.append(
-            f"{found.role_total} open postings with "
-            f"{' or '.join(map(one_line, found.roles))} titles in {scope}."
-        )
+        roles = " or ".join(map(one_line, found.roles))
+        kind = _asked_kind(count_question, found) if count_question is not None else None
+        if kind is not None:
+            name, number = kind
+            lead = (
+                f"{_plural(number, 'open posting is', 'open postings are')} "
+                f"titled {one_line(name)} in {scope}."
+            )
+            if number != found.role_total:
+                lead += f" With the related {roles} titles: {found.role_total}."
+            lines.append(lead)
+        else:
+            lines.append(f"{found.role_total} open postings with {roles} titles in {scope}.")
         if found.kinds:
             lines.append(
                 "Kinds: "
@@ -399,7 +467,9 @@ def render_postings(
             )
         else:
             lines.append(f"{found.match_total} open postings in {scope}.")
-    elif found.sponsorship is None:
+    elif found.sponsorship is None and not (
+        count_question is not None and (found.place_total is not None or found.not_hiring)
+    ):
         lines.append(
             "The total matching count is unknown; the ranked sample does not "
             "establish an exhaustive total."
@@ -422,19 +492,34 @@ def render_postings(
         lines.append("; ".join(parts) + ".")
         if any(term.casefold() == "remote" for term in found.beyond_role):
             lines.append("Text mentions do not establish remote eligibility.")
+    omissions = lines if count_question is None else []
     if found.place_total is not None:
         reach = "" if found.place_counts_complete else " among retrieved candidates"
-        lines.append(
-            f"Place filter applied — in {found.place_scope}: {found.place_total}{reach}; "
+        before_filter = (
             f"{found.search_area_total} matching postings{reach} "
             "in your search area before this filter."
         )
-        lines.append(
+        if count_question is None:
+            lines.append(
+                f"Place filter applied — in {found.place_scope}: {found.place_total}{reach}; "
+                + before_filter
+            )
+        else:
+            place_count = (
+                f"{_plural(found.place_total, 'matching posting', 'matching postings')} "
+                f"in {found.place_scope}{reach}."
+            )
+            if found.share is None and found.required_skill is None and kind is None:
+                lines.insert(0, place_count)
+            else:
+                lines.append(place_count)
+            lines.append(before_filter)
+        omissions.append(
             f"{found.remote_or_unplaced_not_listed} remote or unplaced roles in your "
             f"search area are not listed because they do not establish {found.place_office}{reach}."
         )
     if found.outside_area:
-        lines.append(
+        omissions.append(
             f"{found.outside_area} matching postings outside your search area were left out."
         )
     if found.sponsorship is not None:
@@ -453,6 +538,9 @@ def render_postings(
         )
     if found.job_total is not None and found.listing_total is not None:
         lines.append(f"Returned list: {found.job_total} jobs ({found.listing_total} listings).")
+    if count_question is not None:
+        lines.extend(coverage)
+        lines.extend(omissions)
     if not include_sources:
         return "\n".join(lines)
     if not found.passages:
