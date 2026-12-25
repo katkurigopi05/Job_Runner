@@ -43,6 +43,10 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     // Outgoing 16 kHz s16le buffer
     this.pcmBuffer = new Int16Array(this.chunkSamples);
     this.pcmCount = 0;
+    this.maxPendingChunks = opts.maxPendingChunks ?? 0;
+    this.pendingChunks = 0;
+    this.rms = 0;
+    this.peak = 0;
 
     // Energy / VAD analysis frame (~50 ms at input sampleRate)
     this.frameTarget = Math.max(128, Math.round((sampleRate * FRAME_MS) / 1000));
@@ -65,6 +69,8 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "set_mode") {
         this._setMode(msg.mode);
+      } else if (msg.type === "ack_chunk" && this.pendingChunks > 0) {
+        this.pendingChunks -= 1;
       } else if (msg.type === "flush") {
         this._flushChunk();
         this.port.postMessage({ type: "flushed" });
@@ -128,14 +134,26 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
 
   _flushChunk() {
     if (this.pcmCount <= 0) return;
+    if (this.maxPendingChunks && this.pendingChunks >= this.maxPendingChunks) {
+      this._setMode("idle");
+      this.port.postMessage({ type: "overrun" });
+      return;
+    }
     const slice = this.pcmBuffer.slice(0, this.pcmCount);
     this.pcmCount = 0;
-    this.port.postMessage({ type: "chunk", pcm: slice.buffer }, [slice.buffer]);
+    const chunk = { type: "chunk", pcm: slice.buffer };
+    if (this.maxPendingChunks) {
+      this.pendingChunks += 1;
+      chunk.rms = this.rms;
+      chunk.peak = this.peak;
+    }
+    this.port.postMessage(chunk, [slice.buffer]);
   }
 
   _appendPcmSample(floatVal) {
     const clamped = floatVal > 1 ? 1 : floatVal < -1 ? -1 : floatVal;
     const intVal = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+    if (this.maxPendingChunks && this.mode === "idle") return;
     this.pcmBuffer[this.pcmCount] = intVal;
     this.pcmCount += 1;
     if (this.pcmCount >= this.chunkSamples) {
@@ -180,6 +198,11 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   }
 
   _evaluateFrame(rms, peak) {
+    if (this.maxPendingChunks) {
+      this.rms = rms;
+      this.peak = peak;
+      return;
+    }
     const frameDurationMs = (this.frameCount / sampleRate) * 1000;
     const threshold = this._speechThreshold();
     let speaking = rms >= threshold;
