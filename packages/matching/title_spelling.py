@@ -47,7 +47,8 @@ async def title_corrections(
     }
     unknown = set()
     for word in sorted(doubtful):
-        held = select(Posting.id).where(Posting.title.op("~*")(rf"\m{word}")).limit(1)
+        # The whole word, as the count matches it: "devop" is not in "DevOps Engineer".
+        held = select(Posting.id).where(Posting.title.op("~*")(rf"\m{word}\M")).limit(1)
         if await session.scalar(held) is None:
             unknown.add(word)
     if not unknown:
@@ -82,6 +83,12 @@ async def unknown_names(
     unknown = []
     for names, column in ((titles, Posting.title), (employers, Company.name)):
         for name in sorted(names):
+            if column is Company.name and " and " in name:
+                # "Acorn and Birch" may be two employers: only a name held whole is one.
+                whole = select(column).where(column.icontains(name, autoescape=True)).limit(1)
+                if await session.scalar(whole) is None:
+                    unknown.append(name)
+                    continue
             for word in re.findall(r"[a-z0-9+#]+", name.casefold()):
                 held = select(column).where(column.op("~*")(rf"\m{re.escape(word)}")).limit(1)
                 if await session.scalar(held) is None:

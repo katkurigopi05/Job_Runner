@@ -12,12 +12,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from functools import lru_cache
 from typing import cast
 
 from packages.matching.level import asked_level
 from packages.matching.locality import bay_area_city_names, explicit_place_name
 from packages.matching.question_vocab import (
+    ALIKE,
     ANY_MODE,
     ANY_STATE,
     BACK,
@@ -25,7 +25,6 @@ from packages.matching.question_vocab import (
     CODES,
     COMPANIES,
     CONTROL,
-    CORRECTABLE,
     COUNT_OP,
     EVERY_KIND,
     EVERYWHERE,
@@ -64,7 +63,7 @@ from packages.matching.question_vocab import (
 )
 from packages.matching.roles import exact_role
 from packages.matching.skill_vocab import normalize_skill
-from packages.matching.slips import one_edit_apart
+from packages.matching.slips import corrected_words, one_edit_apart
 from packages.matching.stats_schema import GroupBy, Level, ListingState, Place, WorkMode
 
 
@@ -175,35 +174,9 @@ def _one_spelling(match: re.Match[str]) -> str:
     return match[0]
 
 
-@lru_cache(maxsize=1)
-def _slips() -> dict[str, str]:
-    """Everyday words with one letter dropped or two swapped: "hav", "waht"."""
-    slips: dict[str, str] = {}
-    for word in FILLER:
-        if len(word) < 4 or not word.isalpha():
-            continue
-        dropped = {word[:i] + word[i + 1 :] for i in range(1, len(word))}
-        swapped = {word[:i] + word[i + 1] + word[i] + word[i + 2 :] for i in range(len(word) - 1)}
-        for typed in (dropped | swapped) - FILLER - CONTROL - STRUCTURE:
-            if normalize_skill(typed) is None and exact_role(typed) is None:
-                slips[typed] = word
-    return slips
-
-
-def _corrected(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
-    changes: dict[str, str] = {}
-    text = " ".join(_slips().get(word, word) for word in text.split())
-    for word in text.split():
-        singular = word.removesuffix("s")
-        forms = {word, singular, f"{word}s", f"{singular}ies"}
-        if len(word) < 5 or forms & CORRECTABLE or word in FILLER | CONTROL | STRUCTURE:
-            continue
-        meant = {known for known in CORRECTABLE if one_edit_apart(word, known)}
-        if not meant and word != singular:
-            meant = {f"{known}s" for known in CORRECTABLE if one_edit_apart(singular, known)}
-        if len(meant) == 1:
-            changes[word] = meant.pop()
-    return " ".join(changes.get(word, word) for word in text.split()), tuple(changes.items())
+def spelled(question: str) -> str:
+    """The question with its slips put right: "numbr of enginers"."""
+    return corrected_words(plain(question))[0]
 
 
 def _take(pattern: str, text: str) -> tuple[re.Match[str] | None, str]:
@@ -405,6 +378,9 @@ def _read_mention(found: Reading, text: str) -> tuple[Reading, str]:
             return found, text
         match, left = named, rest
     phrase = re.sub(rf"^.*\bhow many (?:{POSTINGS} )?", "", _bare(match[1]))
+    if re.search(r"\b(?:or|nor|not|without|except|excluding|minus)\b", phrase):
+        # "Excel but not SQL" is two conditions, and no description says those words.
+        return found, text
     return replace(found, mentions=singular(phrase), postings=True), left
 
 
@@ -495,6 +471,9 @@ def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
         return found, text
     if re.search(rf"(?:^| ){COMPANIES}$", name):
         # "At publicly traded companies" describes employers and names none.
+        return found, text
+    if re.search(r" (?:or|nor|not) ", name):
+        # "At Acorn or Birch" is two employers, and a count holds one.
         return found, text
     return replace(found, company=name), f"{left} {match[1][len(words) :]}"
 
@@ -597,6 +576,8 @@ def _read_runs(found: Reading, text: str) -> Reading:
 
 def _points_within(text: str) -> bool:
     """ "Titanium welders: how many of those?" points at its own jobs, not at a question before."""
+    if re.search(rf"\b{ALIKE}\b", text):
+        return False
     starts = [at.start() for part in BACK if (at := re.search(rf"\b(?:{part})\b", text))]
     before = text[: min(starts)] if starts else ""
     if not before.strip(" |") or re.match(r"(?:and |but )?(?:what|how) about\b", text):
@@ -661,7 +642,7 @@ def _role_at_end(words: str) -> tuple[str, str, str] | None:
 
 def read(question: str) -> Reading:
     """Every part of a question, and the words none of them explains."""
-    text, corrected = _corrected(plain(question))
+    text, corrected = corrected_words(plain(question))
     found = Reading(corrected=corrected)
     if OTHER_UNITS.search(text):
         return replace(found, rest=(text,))
@@ -775,7 +756,7 @@ def read(question: str) -> Reading:
         (
             r"(?:and |but )?(?:what|how) about"
             r"|^(?:and|only|just)(?! (?:(?:the|a) )?(?:number|count|total|tell|give|how|show))",
-            r"(?:like|similar to) (?:that|this)(?: one)?",
+            ALIKE,
             *BACK,
         ),
         text,

@@ -135,6 +135,13 @@ SHORTHAND = (
     (r"nyc", "new york city"),
     (r"#|no\.|num|nr", "number"),
     (r"%|pct", "percent"),
+    (
+        r"(?<!of )(?:some|any|every)thing(?= (?:open|live|active|available|posted|listed)\b)",
+        "jobs",
+    ),
+    (r"remote (to|or|and|vs|versus) (?:the |in )?office", r"remote \1 on site"),
+    (r"(?:just|only)(?= (?:the |a )?(?:number|count|total|tally) of\b)", ""),
+    (r"r(?= (?:open|there|available|still|hiring|we|they|you)\b)", "are"),
     (r"plz|pls", "please"),
     (r"&|\+", "and"),
 )
@@ -255,13 +262,16 @@ STORED = (
 )
 WHOLE = r"(?:whole|entire|full|complete)"
 EVERYWHERE = (
+    r"(?:no|without (?:a|any)) (?:location|place|area|geographic\w*) "
+    r"(?:limits?|filters?|restrictions?|constraints?|preferences?)(?: whatsoever| at all)?",
     rf"(?:in|across|over) (?:our|my|the|your) {WHOLE} (?:db|database|data base)",
     r"(?:and |, )?(?:not just|not only|including|even|also|and) (?:in |those |ones |jobs )?"
     r"(?:outside )?(?:of )?my (?:search )?area(?: too| as well)?",
     r"(?:ignoring|without|regardless of|no matter) (?:my |the |any )?(?:search area|location"
     r"|place|area)(?: filter| limit| rule)?",
     r"(?:in |across |at |from )?(?:all|any|every) (?:locations?|places?|countr(?:y|ies))",
-    r"everywhere|anywhere|worldwide|globally|(?:all )?(?:around|over|across) the world",
+    r"(?:everywhere|anywhere)(?! (?:in|within|inside|near|around)\b)"
+    r"|worldwide|globally|(?:all )?(?:around|over|across) the world",
     r"(?:in )?the (?:whole|entire) world",
     r"(?:do not |not )(?:stop|stay) (?:at|in|inside|within) my (?:search )?area",
 )
@@ -275,7 +285,7 @@ MY_AREA = r"(?:in|within|inside) (?:my|our|the) (?:search )?area"
 ANY_STATE = (
     r"(?:both )?(?:open (?:and|or) closed|closed (?:and|or) open)(?: ones)?",
     r"(?:including|counting|plus|and also) (?:the )?(?:closed|expired|archived)(?: ones)?",
-    r"(?:open )?(?:or|and) not(?: open)?|ever",
+    r"open (?:or|and) not(?: open)?|(?:or|and) not open|ever",
 )
 CLOSED = r"(?:already |now )?(?:closed|expired|archived)(?: ones)?|no longer open"
 OPEN = (
@@ -284,7 +294,7 @@ OPEN = (
 )
 REMOTE = (
     r"(?:can be |may be |be )?(?:done |worked )?(?:fully |100% )?remote(?:ly)?"
-    r"|work from home|wfh"
+    r"|(?:(?:work|do|done|working|doing) )?(?:it )?from home|wfh"
 )
 #: "On site reliability engineer" is a job, not a work mode.
 NOT_REMOTE = (
@@ -319,7 +329,14 @@ COUNT_OP = (
 )
 IN_TITLE = r"in (?:the|their|its|a) (?:job )?titles?"
 IN_TEXT = r"in (?:the|their|its|a) (?:job )?(?:descriptions?|text|body)"
+#: Jobs compared with one shown before: never a description of the jobs asked about.
+ALIKE = (
+    r"(?:(?:is |are )?(?:like|similar to|resembling|comparable to))"
+    r" (?:that|this|it|those|these|them|the (?:last|first|previous|other) one)(?: one)?"
+    r"(?: you (?:just )?(?:showed|gave|sent|listed)(?: me)?)?"
+)
 BACK = (
+    r"(?:spread|split|shared) (?:over|across|between|among)(?= (?:how many\b|\|))",
     r"(?:of|among|from|out of) (?:those|these|them|that|it)(?: (?:jobs|postings|ones|results))?",
     r"(?:those|these|them|they|it|which ones|the ones|ones)"
     r"(?: (?:jobs|postings|ones|count|number|total))?",

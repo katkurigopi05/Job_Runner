@@ -26,13 +26,15 @@ from packages.matching.question_form import (
     Invented,
     Jobs,
     NotRead,
+    asks_outright,
     leans_back,
     plan_of,
     points_back,
+    swaps_the_job,
     without_idle_whole,
 )
 from packages.matching.question_vocab import COMPANIES, FIELDS, POSTINGS, TITLE_NOUNS
-from packages.matching.question_words import plain, singular
+from packages.matching.question_words import plain, singular, spelled
 from packages.matching.stat_question import QuestionKind, StatPlan
 from packages.matching.stats_schema import StatsRequest
 
@@ -50,8 +52,11 @@ _NUMBER_ASKED = re.compile(
     r"|totals|tally|sum|sums|figure|figures|quantity|volume|amount|percent|percentage|share"
     r"|ratio|proportion|fraction|portion|average|most|fewest|majority|half|biggest|largest"
     r"|split|breakdown)\b|%|\b(?:are|is) there\b|\bdo we (?:have|hold)\b|\bbreak .*\bdown\b"
-    r"|\bmore\b.*\b(?:or|than)\b|\b(?:add|adds|added) up\b|\bcomes? to\b|\baltogether\b"
-    r"|\bcombined\b|\b(?:plus|minus|hits|divided?)\b|\bat all\b|\btop \w+\b|=",
+    r"|\bmore\b.*\b(?:or|than)\b|\b(?:add|adds|added)(?: (?:it|them|that|those|these))? up\b"
+    r"|\bcomes? to\b|\baltogether\b"
+    r"|\bcombined\b|\b(?:plus|minus|hits|divided?)\b|\bat all\b|\btop \w+\b|="
+    r"|\b(?:exact|exactly|loads|lots|plenty|few|dozens|hundreds|thousands|rare|scarce|thin|plentiful"
+    r"|tons|heaps)\b|\ba single\b|\b(?:by|per) (?:employer|company|title|role)\b",
     re.I,
 )
 
@@ -64,12 +69,13 @@ _HAS_TEXT = re.compile(
 
 
 def sounds_like_a_count(question: str) -> bool:
-    return any(_NUMBER_ASKED.search(text) for text in (question, plain(question)))
+    texts = (question, plain(question), spelled(question))
+    return any(_NUMBER_ASKED.search(text) for text in texts)
 
 
 def _is_about_postings(question: str) -> bool:
     """It names a job, an employer or a posting. "How many are waiting on me?" does not."""
-    text = plain(question)
+    text = spelled(question)
     said = re.findall(r"[a-z]+", text)
     if any(singular(word) in TITLE_NOUNS for word in said):
         return True
@@ -77,6 +83,7 @@ def _is_about_postings(question: str) -> bool:
     if _HAS_TEXT.search(text):
         return False
     naming = rf"{POSTINGS}|{COMPANIES}|gigs?|ads?|titles?|hiring|list|database|db|descriptions?"
+    naming = rf"{naming}|everything|anything"
     return any(word in FIELDS or re.fullmatch(naming, word) for word in said)
 
 
@@ -133,7 +140,7 @@ async def read_with_model(
     back once, and a second faulty answer is not counted. A question that names its own
     jobs is read alone, so nothing asked before it can narrow it.
     """
-    earlier = earlier if leans_back(question) else []
+    earlier = earlier if leans_back(question) or _swaps(question, earlier) else []
     prompt = _prompt(question, earlier)
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS):
@@ -159,7 +166,11 @@ async def read_with_model(
         return None
     log.info("chat.count_form_refused", problems=len(problems))
     missed = tuple(re.findall(r'^You left out "(.+)"\.$', "\n".join(problems), re.M))
-    return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=missed) if missed else None
+    # The owner's own applications have a list of their own to be answered from.
+    if not missed and (not asks_outright(question) or _ABOUT_THEIRS.search(question)):
+        return None
+    # "How many" is never left for a model to answer from what it happens to be shown.
+    return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=missed)
 
 
 def needs_reading(question: str, plan: StatPlan | None, earlier: list[str]) -> bool:
@@ -176,5 +187,16 @@ def needs_reading(question: str, plan: StatPlan | None, earlier: list[str]) -> b
         return True
     if _is_about_postings(question) and sounds_like_a_count(question):
         # Unclear with nothing pointed at: the wording was not read, not the jobs missing.
-        return plan is None or bool(earlier) or not points_back(question)
+        return (
+            plan is None or bool(earlier) or not points_back(question) or not leans_back(question)
+        )
+    if _swaps(question, earlier):
+        return True
     return bool(earlier) and sounds_like_a_count(earlier[-1]) and leans_back(question)
+
+
+def _swaps(question: str, earlier: list[str]) -> bool:
+    """Another job named after a count, with nothing else asked: that count again, for it."""
+    if not earlier or sounds_like_a_count(question) or not sounds_like_a_count(earlier[-1]):
+        return False
+    return swaps_the_job(question)

@@ -390,7 +390,7 @@ async def test_a_limit_written_in_the_wrong_place_is_not_lost():
     assert read.kind is QuestionKind.UNREAD
     assert read.unread == ("with a pension",)
     unknown = {"asks": "count", "jobs": {"title": "nurse", "pension": True}}
-    assert await plan("nurse gigs with a pension, how many", unknown) is None
+    assert not (await plan("nurse gigs with a pension, how many", unknown)).requests
 
 
 async def test_which_of_two_jobs_has_more_counts_both():
@@ -417,7 +417,7 @@ async def test_which_of_two_jobs_has_more_counts_both():
 )
 async def test_a_short_form_may_be_written_in_full(said, title, is_kept):
     read = await plan(f"{said} openings, how many", {"asks": "count", "jobs": {"title": title}})
-    assert (read is not None) is is_kept
+    assert bool(read.requests) is is_kept
 
 
 @pytest.mark.parametrize(
@@ -608,7 +608,7 @@ def test_a_question_that_names_the_ads_is_its_own(question, leans):
 
 
 def test_an_unclear_question_that_points_at_nothing_is_read_by_the_model():
-    question = "Just the number of companies with something open, please"
+    question = "how many firms are on the hunt"
     assert needs_reading(question, parse_stat_question(question), [])
     for question in ("How many of them?", "How many jobs like that one?"):
         assert not needs_reading(question, parse_stat_question(question), [])

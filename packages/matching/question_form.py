@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from packages.matching.question_vocab import (
+    ALIKE,
     ANY_MODE,
     BACK,
     FILLER,
@@ -40,7 +41,7 @@ from packages.matching.question_words import (
 )
 from packages.matching.roles import exact_role
 from packages.matching.skill_vocab import normalize_skill
-from packages.matching.slips import one_edit_apart
+from packages.matching.slips import abbreviates, one_edit_apart
 from packages.matching.stat_question import (
     COMPANIES_SHOWN,
     Named,
@@ -190,13 +191,15 @@ def _shortens(short: str, said: list[str]) -> bool:
 
 def _is_grounded(value: str, heard: set[str]) -> bool:
     said = re.findall(r"[a-z0-9+#.]+", plain(value))
-    if "".join(said) in heard or any(_shortens(word, said) for word in heard):
+    telling = heard - FILLER - JOINING
+    if "".join(said) in heard or any(_shortens(word, said) for word in telling):
         return True
     return all(
         word in heard
         or singular(word) in heard
         or word in FILLER | JOINING
         or (len(word) > 3 and any(one_edit_apart(word, known) for known in heard))
+        or any(abbreviates(known, word) for known in telling)
         for word in said
     )
 
@@ -230,7 +233,7 @@ def _title(jobs: Jobs) -> dict[str, object]:
     if role := exact_role(words):
         return {"roles": (role,), "title": None if jobs.whole_family else words}
     levelled = read(f"{words} jobs")
-    if levelled.ranks and levelled.title and not levelled.rest:
+    if levelled.ranks and not levelled.rest:
         return {"title": levelled.title, "roles": levelled.roles, "ranks": levelled.ranks}
     return {"title": words}
 
@@ -269,14 +272,35 @@ def _with_said_choices(jobs: Jobs, texts: list[str]) -> Jobs:
     return jobs.model_copy(update=kept)
 
 
-def _with_level_in_title(jobs: Jobs) -> Jobs:
-    """ "Product marketing manager": the last word is the job, not a rung."""
+def _with_level_in_title(jobs: Jobs, question: str) -> Jobs:
+    """ "Product marketing manager": the last word is the job, not a rung.
+
+    Nor is it one in an exact title: "exactly 'Senior Data Analyst'" is all of the title.
+    """
     level = plain(jobs.level or "")
+    if jobs.exact_title and jobs.title and level:
+        for whole in (f"{level} {plain(jobs.title)}", f"{plain(jobs.title)} {level}"):
+            if whole in plain(question):
+                return jobs.model_copy(update={"title": whole, "level": None})
     if not jobs.title or not level or read(f"{level} jobs").level or level in RANKS:
         return jobs
     title = plain(jobs.title)
     whole = title if level in title.split() else f"{title} {level}"
     return jobs.model_copy(update={"title": whole, "level": None})
+
+
+_TITLES_ONLY = (
+    r"titles? (?:only|alone)|only (?:in |at )?(?:the )?(?:job )?titles?"
+    r"|not (?:in |at |the )*descriptions?"
+)
+
+
+def _in_titles_only(jobs: Jobs, question: str) -> Jobs:
+    """ "Titles only: how many say Tableau": the word is looked for in the title."""
+    word = jobs.description_says or (jobs.skills[0] if len(jobs.skills) == 1 else None)
+    if jobs.title or not word or not re.search(rf"\b(?:{_TITLES_ONLY})\b", plain(question)):
+        return jobs
+    return jobs.model_copy(update={"title": word, "skills": (), "description_says": None})
 
 
 def _without_repeats(jobs: Jobs) -> Jobs:
@@ -304,7 +328,8 @@ def _reading(jobs: Jobs) -> Reading:
     if jobs.not_level:
         parts |= _part(f"jobs not {jobs.not_level}", jobs.not_level, "without_ranks")
     if jobs.not_title:
-        parts["without_titles"] = (singular(plain(jobs.not_title)),)
+        out = re.split(r"\s*,\s*|\s+(?:and|or|nor)\s+", jobs.not_title.casefold())
+        parts["without_titles"] = tuple(singular(plain(title)) for title in out if title)
     if jobs.place:
         inside = re.sub(r"^(?:in|near|at) ", "", plain(jobs.place))
         parts |= _part(f"jobs in {inside}", jobs.place, "place", "cities", "located")
@@ -337,10 +362,13 @@ def _side(jobs: Jobs, by_rules: dict[str, object] | None = None) -> Named:
     reading = _reading(jobs)
     dated = {reading.first_seen, reading.published} - {None}
     # One period said once: the form has already put it under the date it belongs to.
+    # A place the form names is the whole of it, and not to be mixed with another.
+    placed = reading.place or reading.cities or reading.located
     sure = {
         name: value
         for name, value in (by_rules or {}).items()
-        if name not in ("first_seen", "published") or value not in dated
+        if not (name in ("first_seen", "published") and value in dated)
+        and not (name in ("place", "cities") and placed)
     }
     found = named_from(replace(reading, **sure))  # type: ignore[arg-type]
     if found is None:
@@ -397,6 +425,8 @@ def _cannot_hold(form: CountForm, heard: set[str]) -> tuple[tuple[str, ...], dic
             continue
         if form.jobs.exact_title and re.search(rf"\b(?:{_EXACT})\b", plain(phrase)):
             continue
+        if re.sub(rf"\b(?:{_TITLES_ONLY})\b|\|", " ", plain(phrase)).strip() == "":
+            continue
         reading = read(f"jobs {phrase}")
         sure = {name: kept for name in _SURE if (kept := getattr(reading, name))}
         if sure and not reading.rest and not reading.title:
@@ -420,23 +450,52 @@ def points_back(question: str) -> bool:
     )
 
 
+#: "Everything except Acorn", "anything in Fresno": jobs of every kind, whatever came before.
+_ANY_JOB = r"(?<!\bof )\b(?:everything|anything|something)\b(?! (?:else|like|similar))"
+
+
 def leans_back(question: str) -> bool:
     """It means nothing without the question before it: "only the remote ones?"."""
     text = plain(question)
-    if not _GOES_ON.match(text):
-        # "Security guard, and how many of those": a job named before any pointer is its own.
-        # So are the postings themselves: "search the ad text for Tableau".
-        said = text[: min(_pointers(text), default=len(text))].split()
-        if any(singular(word) in TITLE_NOUNS or word in ("ad", "ads") for word in said):
-            return False
+    # "Security guard, and how many of those": a job named before any pointer is its own.
+    # So are the postings themselves: "search the ad text for Tableau".
+    before = text[: min(_pointers(text), default=len(text))]
+    is_asked_whole = re.match(r"(?:only|just) (?:the |a )?(?:number|count|total)\b", text)
+    if (is_asked_whole or not _GOES_ON.match(text)) and (
+        _names_a_job(before) or re.search(_ANY_JOB, before)
+    ):
+        return False
+    if re.match(r"(?:only|just)\b", text) and _names_a_job(text) and asks_outright(question):
+        # "Only ads titled Analyst. What is the count?" asks all of its own question.
+        return False
     reading = read(question)
     return reading.refers_back or not reading.names_postings
+
+
+def asks_outright(question: str) -> bool:
+    return bool(re.search(r"\b(?:how many|count|number|total)\b", plain(question)))
+
+
+def _names_a_job(text: str) -> bool:
+    return any(singular(word) in TITLE_NOUNS or word in ("ad", "ads") for word in text.split())
+
+
+_OTHER_REQUEST = re.compile(
+    r"\b(?:show|list|find|which|who|why|when|where|explain|write|draft|compare|describe|tell"
+    r"|open|apply|should|recommend|suggest|summari[sz]e|help|skills?|salary|pay)\b"
+)
+
+
+def swaps_the_job(question: str) -> bool:
+    """ "Now do mechanical engineer": another job, for whatever was asked before it."""
+    text = plain(question)
+    return _names_a_job(text) and not _OTHER_REQUEST.search(text)
 
 
 def _as_said(jobs: Jobs, question: str, earlier: list[str]) -> Jobs:
     texts = [plain(text) for text in (question, *earlier)]
     said = dated_as_said(_with_said_choices(jobs, texts), question, earlier)
-    return _without_repeats(_with_level_in_title(said))
+    return _without_repeats(_in_titles_only(_with_level_in_title(said, question), question))
 
 
 def without_idle_whole(form: CountForm, question: str) -> CountForm:
@@ -466,6 +525,10 @@ def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | No
     unread, sure = _cannot_hold(form, heard)
     if unread:
         raise NotRead(unread)
+    alike = re.search(rf"\b{ALIKE}", plain(question))
+    if alike and form.jobs == Jobs():
+        # What makes two jobs alike is not a filter, and every job is not the answer.
+        raise NotRead((alike[0],))
     invented = [
         value
         for value in (*values_of(form.jobs), *values_of(form.compared_with))

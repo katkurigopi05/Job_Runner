@@ -257,7 +257,28 @@ def _ratio(words: str) -> StatPlan | None:
         return None
     if not found:
         return share(first)
-    return against(first, _subject(right))
+    second = _subject(right)
+    return against(_with_shared_end(first, second), second) if second else None
+
+
+#: What the end of "A to B at Acorn" says of both.
+_SAID_OF_BOTH = ("company", "place", "cities", "located", "first_seen", "published")
+_JOB = ("title", "exact_title", "any_titles", "roles", "skills", "mentions")
+
+
+def _with_shared_end(first: Named, second: Named) -> Named:
+    """ "Remote to on-site accountant jobs": the job named last is the job of both."""
+    unset = StatsRequest()
+    names_a_job = any(getattr(first.request, field) for field in _JOB)
+    fields = _SAID_OF_BOTH if names_a_job else (*_SAID_OF_BOTH, *_JOB)
+    shared = {
+        field: getattr(second.request, field)
+        for field in fields
+        if getattr(first.request, field) == getattr(unset, field)
+    }
+    return Named(
+        first.request.model_copy(update=shared), first.title if names_a_job else second.title
+    )
 
 
 def against(first: Named, second: Named | None) -> StatPlan | None:

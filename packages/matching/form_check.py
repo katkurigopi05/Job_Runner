@@ -33,6 +33,7 @@ from packages.matching.question_vocab import (
     words,
 )
 from packages.matching.question_words import plain, singular
+from packages.matching.skill_vocab import normalize_skill
 from packages.matching.slips import one_edit_apart
 from packages.matching.stat_question import StatPlan
 from packages.matching.stats_schema import ListingState, Place, WorkMode
@@ -49,7 +50,26 @@ _ASKING = words(
 )
 _PLAIN = FILLER | JOINING | TOGETHER | HIRING | STRUCTURE | _ASKING
 _CLOSED = r"\b(?:closed|expired|archived)\b"
+#: Which date a period is about. When a posting closed is not one the database holds.
+_STARTED = (
+    r"\b(?:added|posted|published|advertised|listed|new|found|crawled|appeared|opened|seen"
+    r"|(?:put|went|gone|going) (?:up|live|online))\b"
+)
+_TWO_PHRASES = r"\b(?:or|nor|not|without|except|excluding|minus)\b"
+_RUNG = (
+    r"\b(?:senior|snr|sr|junior|jnr|jr|entry level|mid level|staff|principal|lead"
+    r"|interns?|internships?)\b"
+)
 _LEFT_OUT = rf"\b(?:{EXCEPT}|not|non|except|excluding|minus)\b"
+#: "There is not a single one", "do we not have any": whether there are any, not a limit.
+_NOT_ANY = r"\b(?:(?:is|are) not (?:a|any|even)|not (?:a single|one|have any|got any))\b"
+#: A field the database holds, said to be empty: no description says so.
+_EMPTY_FIELD = (
+    r"\b(?:date|location|place|salary|pay|title|description|link|url)s?\b.*"
+    r"\b(?:missing|blank|empty|unknown|unset)\b"
+    r"|\b(?:missing|blank|empty|unknown|unset|no|without)\b.*"
+    r"\b(?:date|location|place|salary|pay|title|description|link|url)s?\b"
+)
 _WORD = r"[a-z0-9+#.]+"
 #: Where a posting is published, which "posted" already says.
 _EMPLOYERS_PAGE = (
@@ -102,9 +122,11 @@ def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
 
 def _limits_missed(form: CountForm, plan: StatPlan, question: str) -> list[str]:
     """Words that always change a count, and that no request of the plan applies."""
-    text, used, asked = re.sub(ANY_MODE, " ", plain(question)), _used(form), plan.requests
+    text = re.sub(rf"{ANY_MODE}|{_NOT_ANY}", " ", plain(question))
+    used, asked = _used(form), plan.requests
     held = {
         rf"\b(?:{REMOTE}|{NOT_REMOTE})\b": any(r.work_mode is not WorkMode.ANY for r in asked),
+        _RUNG: any(r.level or r.ranks or r.without_ranks for r in asked),
         _CLOSED: any(r.state is not ListingState.OPEN for r in asked),
         rf"\b(?:{PERIOD})\b": any(r.first_seen or r.published for r in asked),
         rf"\b(?:{'|'.join(EVERYWHERE)}|{OUTSIDE})\b": any(
@@ -169,18 +191,49 @@ async def problems_with(
     if form.compared_with and values_of(form.compared_with) and len(plan.requests) < 2:
         left.append("the second group of jobs")
     left += await names_left_out(session, form, question)
+    twice = [
+        side.title
+        for side in _sides(form)
+        if side.title and side.not_title and plain(side.title) == plain(side.not_title)
+    ]
     problems = [f'You left out "{word}".' for word in dict.fromkeys(left)]
+    problems += [f'"{title}" is both counted and left out.' for title in twice]
     if not re.search(_IN_THE_TEXT, plain(question)):
         problems += [
             f'The owner did not say a description holds "{side.description_says}".'
             for side in _sides(form)
             if side.description_says
         ]
+    problems += [
+        f'"{side.description_says}" is an empty field, not text. No form field holds it.'
+        for side in _sides(form)
+        if side.description_says and re.search(_EMPTY_FIELD, plain(side.description_says))
+    ]
+    if not re.search(_STARTED, plain(question)) and any(
+        request.state is ListingState.CLOSED and (request.first_seen or request.published)
+        for request in plan.requests
+    ):
+        problems.append(
+            "When a posting closed is not stored: that period is a limit no field holds."
+        )
+    problems += [
+        f'"{side.description_says}" is two conditions, not one phrase: no field holds it.'
+        for side in _sides(form)
+        if side.description_says and re.search(_TWO_PHRASES, plain(side.description_says))
+    ]
+    problems += [
+        f'"{side.not_title}" is a skill, not a title. Jobs without a skill: no field holds it.'
+        for side in _sides(form)
+        if side.not_title
+        and normalize_skill(side.not_title)
+        and (side.skills or side.description_says)
+    ]
     for typed, meant in (await title_corrections(session, plan.requests)).items():
         problems.append(f'No job title holds "{typed}". "{meant}" is one letter away.')
     if not problems and not is_last:
         problems += [
             f'Nothing here is called "{name}". Written short or misspelt, write it in full.'
             for name in await unknown_names(session, plan.requests)
+            if normalize_skill(name) is None
         ]
     return tuple(problems)

@@ -559,6 +559,12 @@ async def answer_stat_question(session: AsyncSession, plan: StatPlan) -> Answer:
             "I can't tell which jobs you mean. Name them in the question, such as "
             "“how many AI engineer jobs are remote”."
         )
+    if plan.kind is QuestionKind.UNREAD and not plan.unread:
+        return Answer(
+            "I did not count, because I could not read that question well enough and a number "
+            "could be wrong. Name the job and each limit in one sentence, such as “how many "
+            "remote data engineer jobs are in Oakland”."
+        )
     if plan.kind is QuestionKind.UNREAD:
         words = ", ".join(f"“{part}”" for part in plan.unread)
         return Answer(
