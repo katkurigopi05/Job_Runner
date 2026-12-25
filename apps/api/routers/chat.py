@@ -58,6 +58,8 @@ from apps.api.chat_facts import (
     asks_for_application_snapshot,
     asks_for_counts,
     count_facts,
+    is_self_contained_count,
+    render_count,
     render_postings,
     render_totals,
     totals_lines,
@@ -1123,15 +1125,25 @@ async def prepare(
     if web_postings:
         return await chat_web.posting_reply(session, question, selected, body.web_search)
 
+    direct_count = (
+        is_self_contained_count(question)
+        and body.application_id is None
+        and not asks_about_own_applications(question)
+        and not asks_for_application_rates(question)
+        and not asks_about_gaps(question)
+    )
+
     # Explicit personal relationship questions traverse current source facts.
     # The model selects only existing paths; local rendering restores project
     # attribution without uploading project names or résumé prose.
     try:
-        intent = (
-            await graph_intent(question, session=session, lexical_only=True)
-            if lexical_only
-            else await graph_intent(question, session=session)
-        )
+        intent = None
+        if not direct_count:
+            intent = (
+                await graph_intent(question, session=session, lexical_only=True)
+                if lexical_only
+                else await graph_intent(question, session=session)
+            )
     except TopicUnavailable as exc:
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
@@ -1217,20 +1229,30 @@ async def prepare(
     # non-loopback address is another computer and gets the remote rule.
     include_mail = (selected == LOCAL_PROVIDER and stays_on_machine(selected)) or body.share_mail
 
-    owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
-    context = owner_facts.context
     try:
         # Only Kaggle's search is asked for more; every other provider's call
         # is today's, argument for argument.
         limit = passages_for(selected)
         search = retrieve if limit == DEFAULT_LIMIT else partial(retrieve, limit=limit)
-        if lexical_only:
+        if lexical_only or direct_count:
             search = partial(search, lexical_only=True)
         elif chunk_search.qwen_enabled(settings):
             search = partial(search, free_embedder=selected == LOCAL_PROVIDER)
         found = await search(session, question)
     except chunk_search.QwenSearchUnavailable as exc:
         raise qwen_search_unavailable(exc) from exc
+    if direct_count:
+        return Ready(
+            selected=selected,
+            include_mail=False,
+            prompt="",
+            found=found,
+            factual_answer=render_count(question, found),
+            question=question,
+        )
+
+    owner_facts = await _read_context(session, body.application_id, include_mail=include_mail)
+    context = owner_facts.context
     # A rate of the owner's applications is computed here and handed over. If
     # retrieval also took "what percentage" as a posting share it could not
     # count, its "percentage unavailable" line would contradict the rates.
