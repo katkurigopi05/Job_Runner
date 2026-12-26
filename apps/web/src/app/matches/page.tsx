@@ -16,6 +16,7 @@ import { closesText } from "./closes";
 import { leadAge } from "./lead-age";
 import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
+import { AddJob } from "./add-job";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
 import { DiscoveryStrip } from "./discovery-strip";
@@ -136,6 +137,7 @@ export default async function MatchesPage({
       </Suspense>
 
       <DiceSearch />
+      <AddJob />
 
       <Suspense fallback={null}>
         <FilterBar resultCount={matches.length} savedFilters={savedFilters} />
