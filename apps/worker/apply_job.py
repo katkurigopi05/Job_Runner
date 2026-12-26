@@ -75,6 +75,7 @@ from packages.core.queue import ClaimedTask, enqueue
 from packages.core.state import WorkClaim, begin_work, transition
 from packages.core.storage import get_storage, receipt_key
 from packages.core.submission_identity import submission_key_v1
+from packages.core.worker_controls import load_worker_controls
 from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
@@ -1491,6 +1492,16 @@ async def _run_again_or_park(
     )
 
 
+async def _wait_for_sending(session: AsyncSession, application: Application) -> None:
+    """The owner paused sending while this form was filled, so it is not sent.
+
+    The approval stays. A new run waits in the queue, where no worker takes it
+    until sending continues, and then fills the form again and sends it once.
+    """
+    log.info("sending_paused_before_click", application_id=str(application.id))
+    await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
+
+
 async def _submit(
     session: AsyncSession,
     application: Application,
@@ -1515,6 +1526,7 @@ async def _submit(
     3. For automatic submits, lock the profile and enforce the daily limit.
        Read the work-authorization and salary answers again: if one changed since
        the fill, run once more or park, and return without a click.
+       If the owner paused sending, queue a run for when it continues, and return.
        Make the fence durable as 'attempting' (or re-arm 'released') and COMMIT
        before the browser clicks.
     4. Call adapter.submit(page):
@@ -1665,6 +1677,12 @@ async def _submit(
 
     if changed_answers is not None and (changed := await changed_answers()):
         await _run_again_or_park(session, application, changed)
+        await session.commit()
+        return
+
+    # Read last, so a pause pressed at any time up to here holds.
+    if load_worker_controls().sending_paused:
+        await _wait_for_sending(session, application)
         await session.commit()
         return
 

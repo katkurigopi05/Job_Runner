@@ -30,11 +30,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 from sqlalchemy import and_, desc, func, not_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
+from apps.api.errors import ApiError
 from apps.worker.crawl_job import CRAWL_TASK_KIND, request_crawl
 from packages.core import heartbeat
-from packages.core.enums import QueueTaskStatus
+from packages.core.enums import ErrorCode, QueueTaskStatus
 from packages.core.heartbeat import WorkerState
 from packages.core.models import Posting, QueueTask
 from packages.core.queue import cancel_pending
@@ -48,6 +50,7 @@ from packages.core.schemas import (
 )
 from packages.core.worker_controls import (
     ALL_WORKER_KINDS,
+    WorkerControlsState,
     load_worker_controls,
     save_worker_controls,
 )
@@ -201,37 +204,41 @@ async def stop_crawl(session: SessionDep) -> CrawlStopOut:
     )
 
 
-@router.get("/controls", response_model=WorkerControlsOut)
-async def get_controls(session: SessionDep) -> WorkerControlsOut:
-    """Read current crawler pause state and worker task/concurrency settings."""
-    controls = load_worker_controls()
+async def _controls_out(session: AsyncSession, controls: WorkerControlsState) -> WorkerControlsOut:
     alive_count = sum(
         1 for worker in await heartbeat.workers(session) if worker.state is WorkerState.ALIVE
     )
     return WorkerControlsOut(
         crawler_paused=controls.crawler_paused,
+        sending_paused=controls.sending_paused,
         enabled_kinds=controls.enabled_kinds,
         available_kinds=list(ALL_WORKER_KINDS),
         max_workers=controls.max_workers,
         alive_workers=alive_count,
     )
+
+
+@router.get("/controls", response_model=WorkerControlsOut)
+async def get_controls(session: SessionDep) -> WorkerControlsOut:
+    """Read current crawler pause state and worker task/concurrency settings."""
+    return await _controls_out(session, load_worker_controls())
 
 
 @router.put("/controls", response_model=WorkerControlsOut)
 async def update_controls(body: WorkerControlsUpdate, session: SessionDep) -> WorkerControlsOut:
-    """Update crawler pause state, enabled worker task kinds, or worker concurrency cap."""
-    controls = save_worker_controls(
+    """Update what is paused, enabled worker task kinds, or worker concurrency cap."""
+    save_worker_controls(
         crawler_paused=body.crawler_paused,
         enabled_kinds=body.enabled_kinds,
         max_workers=body.max_workers,
+        sending_paused=body.sending_paused,
     )
-    alive_count = sum(
-        1 for worker in await heartbeat.workers(session) if worker.state is WorkerState.ALIVE
-    )
-    return WorkerControlsOut(
-        crawler_paused=controls.crawler_paused,
-        enabled_kinds=controls.enabled_kinds,
-        available_kinds=list(ALL_WORKER_KINDS),
-        max_workers=controls.max_workers,
-        alive_workers=alive_count,
-    )
+    # Read back, since a failed write is not raised: the owner must not be told
+    # sending is paused when the worker would still send.
+    stored = load_worker_controls()
+    if body.sending_paused is not None and stored.sending_paused != body.sending_paused:
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            f"the change was not saved: sending is {'paused' if stored.sending_paused else 'on'}",
+        )
+    return await _controls_out(session, stored)

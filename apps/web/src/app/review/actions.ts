@@ -10,6 +10,32 @@ export interface ReviewResult {
   typed?: { answers: Record<string, string>; note: string };
 }
 
+/** Pause or continue sending. Returns what went wrong, or null. */
+export async function setSendingPaused(paused: boolean): Promise<string | null> {
+  try {
+    await api.updateWorkerControls({ sending_paused: paused });
+  } catch (error) {
+    if (error instanceof ApiError) return error.message;
+    throw error;
+  }
+  revalidatePath("/review");
+  return null;
+}
+
+const APPROVED = "Approved and queued to be sent. If something has changed, it comes back here instead.";
+const APPROVED_WHILE_PAUSED =
+  "Approved. Sending is paused, so it will be sent when sending continues.";
+
+/** What to say of a stored approval. It stands even if the controls cannot be read. */
+async function approvedMessage(): Promise<string> {
+  try {
+    return (await api.workerControls()).sending_paused ? APPROVED_WHILE_PAUSED : APPROVED;
+  } catch (error) {
+    if (error instanceof ApiError) return APPROVED;
+    throw error;
+  }
+}
+
 /**
  * Approve an application, carrying whatever the owner typed for the questions
  * the agent could not answer.
@@ -54,13 +80,11 @@ export async function approve(
     return { ok: false, message: error.message, typed: { answers: Object.fromEntries(typed), note } };
   }
 
+  const message = await approvedMessage();
   revalidatePath("/review");
   revalidatePath("/applications");
   revalidatePath("/");
-  return {
-    ok: true,
-    message: "Approved and queued to be sent. If something has changed, it comes back here instead.",
-  };
+  return { ok: true, message };
 }
 
 export async function reject(

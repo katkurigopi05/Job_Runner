@@ -94,7 +94,7 @@ async def test_worker_run_once_respects_enabled_kinds_and_pause(
     )
     captured_kinds: list[str] = []
 
-    async def fake_claim(session, *, worker_id, kinds, after_others, lease_seconds):
+    async def fake_claim(session, *, kinds, **_):
         captured_kinds.extend(kinds)
         return None
 

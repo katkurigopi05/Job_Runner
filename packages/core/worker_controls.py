@@ -38,6 +38,9 @@ CRAWLER_TASK_KINDS: frozenset[str] = frozenset(
     }
 )
 
+#: The kind that fills and sends applications. Pausing sending turns it off.
+SENDING_KIND = "apply"
+
 DEFAULT_CONTROLS_PATH = Path("storage/worker-controls.json")
 _LOCK = threading.Lock()
 
@@ -49,6 +52,11 @@ class WorkerControlsState:
     crawler_paused: bool = False
     enabled_kinds: list[str] = field(default_factory=lambda: list(ALL_WORKER_KINDS))
     max_workers: int = 1
+
+    @property
+    def sending_paused(self) -> bool:
+        """No application starts, and none being filled is sent."""
+        return SENDING_KIND not in self.enabled_kinds
 
     def active_kinds(
         self, available: list[str] | tuple[str, ...], *, has_network: bool = True
@@ -143,14 +151,20 @@ def save_worker_controls(
     crawler_paused: bool | None = None,
     enabled_kinds: list[str] | None = None,
     max_workers: int | None = None,
+    sending_paused: bool | None = None,
 ) -> WorkerControlsState:
-    """Atomically update and persist worker controls on disk."""
+    """Atomically update and persist worker controls on disk.
+
+    `sending_paused` changes only the sending kind, whatever else is enabled.
+    """
     current = load_worker_controls()
+    kinds = current.enabled_kinds if enabled_kinds is None else _sanitize_kinds(enabled_kinds)
+    if sending_paused is not None:
+        others = [kind for kind in kinds if kind != SENDING_KIND]
+        kinds = others if sending_paused else [SENDING_KIND, *others]
     updated = WorkerControlsState(
         crawler_paused=current.crawler_paused if crawler_paused is None else bool(crawler_paused),
-        enabled_kinds=(
-            current.enabled_kinds if enabled_kinds is None else _sanitize_kinds(enabled_kinds)
-        ),
+        enabled_kinds=kinds,
         max_workers=(
             current.max_workers if max_workers is None else _sanitize_max_workers(max_workers)
         ),

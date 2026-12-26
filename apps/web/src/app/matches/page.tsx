@@ -16,6 +16,7 @@ import { closesText } from "./closes";
 import { leadAge } from "./lead-age";
 import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
+import { UndoDecision } from "./undo-decision";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
 import { DiscoveryStrip } from "./discovery-strip";
@@ -466,6 +467,8 @@ export default async function MatchesPage({
                     not a low score.
                   </p>
                 ) : null}
+
+                {match.decision === "skipped" ? <UndoDecision matchId={match.id} /> : null}
 
                 {/* Actions, set apart from the reasoning above them. */}
                 <div className="mt-6 flex flex-wrap items-center gap-5 border-t border-rule-soft pt-4">
