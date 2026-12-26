@@ -8,7 +8,7 @@ test.afterEach(async ({ request }) => {
 
 test("a job is added by hand, with errors beside the fields", async ({ page }) => {
   const sent: Record<string, unknown>[] = [];
-  const outside = "Saved. It will not show in your matches: location 'Austin, TX' is on-site outside California.";
+  const outside = "Saved. Your saved search settings keep it out of your matches: location 'Austin, TX' is on-site outside California.";
   await page.route("**/api/postings/manual", (route) => {
     sent.push(route.request().postDataJSON());
     return sent.length === 1

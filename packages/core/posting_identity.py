@@ -106,11 +106,12 @@ def link_key(url: str) -> str:
     """One key for a link and the same link with other tracking tags.
 
     `submission_key_v1`, except that it drops everything after the hash, and
-    on some boards that is where the job is named (`#/job/123`).
+    on some boards that is where the job is named (`#/job/123`, `#job-123`).
     """
     key = submission_key_v1(url)
     route = urlsplit(url).fragment.rstrip("/")
-    if not route.startswith(("/", "!")):
+    names_a_job = route.startswith(("/", "!")) or any(char.isdigit() for char in route)
+    if not names_a_job:
         return key
     return hashlib.sha256(f"{key}#{route}".encode()).hexdigest()
 

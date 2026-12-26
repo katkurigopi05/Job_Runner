@@ -5,15 +5,19 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, text
+from sqlalchemy.dialects import postgresql
 
 from apps.worker.rescore_job import handle_rescore
 from packages.core.config import get_settings
 from packages.core.models import Company, Match, Posting, PostingSourceRef, QueueTask
 from packages.core.models_jobs import PostingCopy
+from packages.core.posting_identity import link_key
 from packages.core.queue import ClaimedTask
 from packages.crawler.crawl import _store
 from packages.crawler.extract import ExtractedPosting
+from packages.matching.manual_import import same_host_links
+from packages.matching.versions import PASTED_TEXT_KEY, history
 
 LINK = "https://careers.example.com/jobs/42"
 JOB = {
@@ -475,3 +479,128 @@ async def test_filling_in_a_closed_job_leaves_it_closed(client, committing_sessi
 
     assert (body["disposition"], body["closed"]) == ("filled", True)
     assert "marked closed" in body["message"]
+
+
+# -- which stored job a pasted one is ------------------------------------------
+
+
+async def test_the_same_text_from_another_employer_is_another_job(client, committing_sessionmaker):
+    first = await _add(client)
+    other = await _add(client, url="https://jobs.example.org/9", company="Globex")
+    again = await _add(client, url="https://jobs.example.org/10", company=" EXAMPLE ")
+
+    assert (other["disposition"], again["disposition"]) == ("created", "same_text")
+    assert again["posting_id"] == first["posting_id"] != other["posting_id"]
+    history = (await client.get(f"/postings/{first['posting_id']}/history")).json()
+    assert history["company"].strip().lower() == "example"
+
+
+async def test_the_pasted_text_stays_in_the_history_when_the_crawler_takes_over(
+    client, committing_sessionmaker
+):
+    pasted = "Python is required. Salary: $100,000 - $120,000 per year."
+    added = await _add(client, url=BOARD_LINK, description=pasted)
+
+    listing = _listed("R701", BOARD_LINK, title="Senior Data Engineer")
+    for _ in range(2):  # a repeat crawl adds no version
+        await _crawl(committing_sessionmaker, "Example", listing)
+
+    async with committing_sessionmaker() as session:
+        posting = (await session.scalars(select(Posting))).one()
+        assert (posting.title, posting.description_raw) == (listing.title, listing.description_raw)
+        assert PASTED_TEXT_KEY not in posting.requirements_json
+        old, new = await history(session, uuid.UUID(added["posting_id"]))
+    assert (old.version, old.title) == (1, JOB["title"])
+    assert old.requirements_json[PASTED_TEXT_KEY] == pasted
+    assert (new.version, new.title) == (2, listing.title)
+    assert PASTED_TEXT_KEY not in new.requirements_json
+    page = (await client.get(f"/postings/{added['posting_id']}/history")).json()
+    assert "100,000" in page["versions"][0]["pay"]
+
+
+async def _store_board(maker, company: dict, *urls: str) -> list[uuid.UUID]:
+    async with maker() as session:
+        board = Company(name="Example", ats_type="workday", **company)
+        session.add(board)
+        await session.flush()
+        rows = [
+            Posting(company_id=board.id, external_id=str(n), url=url, description_raw="Board text.")
+            for n, url in enumerate(urls)
+        ]
+        session.add_all(rows)
+        await session.commit()
+        return [row.id for row in rows]
+
+
+@pytest.mark.parametrize(
+    "company",
+    [
+        pytest.param({"careers_url": "https://careers.example.com/all"}, id="careers page"),
+        pytest.param({"domain": "example.com"}, id="company site"),
+    ],
+)
+async def test_a_crawled_job_is_found_by_its_link_with_other_tracking_tags(
+    client, committing_sessionmaker, company
+):
+    page = "https://careers.example.com/jobs/7"
+    stored, _ = await _store_board(
+        committing_sessionmaker, company, f"{page}?utm_source=board", f"{page}1?utm_source=board"
+    )
+
+    again = await _add(client, url=f"{page}?gh_src=mail", description="Edited text.")
+    other = await _add(client, url=f"{page}2?gh_src=mail", description="Edited text.")
+
+    assert (again["disposition"], again["posting_id"]) == ("same_link", str(stored))
+    assert other["disposition"] == "created"
+
+
+async def test_the_host_lookup_does_not_read_the_whole_postings_table(
+    committing_sessionmaker,
+):
+    async with committing_sessionmaker() as session:
+        await session.execute(
+            text(
+                "INSERT INTO companies (id, name, careers_url)"
+                " SELECT gen_random_uuid(), 'c' || n, 'https://c' || n || '.example.com/jobs'"
+                " FROM generate_series(1, 500) n"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO postings (id, company_id, external_id, url)"
+                " SELECT gen_random_uuid(), id, n::text, careers_url || '/' || n"
+                " FROM companies, generate_series(1, 40) n"
+            )
+        )
+        for table in ("companies", "postings", "posting_copies"):
+            await session.execute(text(f"ANALYZE {table}"))
+        statement = same_host_links("https://c7.example.com/jobs/3?utm_source=mail")
+        found = (await session.execute(statement)).all()
+        sql = statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+        plan = "\n".join(
+            await session.scalars(text("EXPLAIN ANALYZE " + str(sql).replace(":", "\\:")))
+        )
+
+    assert len(found) == 40
+    assert "ix_postings_company_id" in plan, plan
+    assert "Seq Scan on postings" not in plan, plan
+
+
+async def test_two_fragments_with_a_number_are_two_jobs(client, committing_sessionmaker):
+    page = "https://careers.example.com/open"
+    first = await _add(client, url=f"{page}#job-123", description="One.")
+    second = await _add(client, url=f"{page}#job-456", description="Two.")
+    again = await _add(client, url=f"{page}?utm_source=mail#job-123", description="Three.")
+
+    assert second["disposition"] == "created"
+    assert (again["disposition"], again["posting_id"]) == ("same_link", first["posting_id"])
+    assert link_key(f"{page}#apply") == link_key(page)
+
+
+@pytest.mark.parametrize("location", [JOB["location"], "London, UK"])
+async def test_the_message_says_it_reads_the_saved_settings(client, location):
+    body = await _add(client, location=location)
+
+    assert "your saved search settings" in body["message"].lower()
