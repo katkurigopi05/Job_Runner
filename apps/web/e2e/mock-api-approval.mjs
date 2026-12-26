@@ -64,7 +64,8 @@ export function createApprovalHandler({ now, candidateId, profileId }) {
         if (isUncertain) return refuse(`cannot ${body.approve ? "approve" : "reject"}: ${UNCERTAIN_SEND}`);
         if (!body.approve) return become({ status: "failed", failure_reason: "rejected_at_review" });
         if (body.review_fingerprint !== fingerprint()) return refuse(CHANGED_SINCE_SHOWN);
-        return become({ status: "queued" });
+        // The approval commits `running` with the task: the run has yet to start.
+        return become({ status: "running", review: { ...application.review, owner_approved: true } });
       }
       if (key === `POST ${base}/submitted`) {
         return become({ status: "submitted", review: settled(application.review) });

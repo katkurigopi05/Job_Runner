@@ -207,6 +207,8 @@ job system. Each was a gap that cost something:
   because each keeps a loop going. `max_attempts` stays `DEFAULT_MAX_ATTEMPTS`
   for every kind: `claim_task` judges a crashed worker's task by that number,
   so a kind given more would lose the extra attempts to a crash.
+  It fails such a task itself, except the kinds in `leave_exhausted`: an apply
+  task has an application to close with it (`apps/worker/ended_runs.py`).
 - **A pending task can be cancelled** (`cancel_pending`; `POST
   /queue/tasks/{id}/cancel`, `POST /queue/cancel` for a whole kind). Only
   pending ones: a running task finishes or fails on its own. `apply`, `crawl`

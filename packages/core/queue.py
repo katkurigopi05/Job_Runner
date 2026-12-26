@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import socket
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -156,6 +156,61 @@ async def enqueue(
     return task
 
 
+def _is_exhausted(max_attempts: int) -> Any:
+    """Due again, by its time or by its lapsed lease, with no try left."""
+    return and_(
+        or_(
+            and_(
+                QueueTask.status == QueueTaskStatus.RUNNING.value,
+                QueueTask.lease_expires_at.is_not(None),
+                QueueTask.lease_expires_at < _CLOCK,
+            ),
+            and_(
+                QueueTask.status == QueueTaskStatus.PENDING.value,
+                QueueTask.run_after <= _CLOCK,
+            ),
+        ),
+        QueueTask.attempts >= max_attempts,
+    )
+
+
+def _fail_exhausted(max_attempts: int) -> Any:
+    return (
+        update(QueueTask)
+        .where(_is_exhausted(max_attempts))
+        .values(
+            status=QueueTaskStatus.FAILED.value,
+            locked_by=None,
+            lease_expires_at=None,
+            last_error="lease_expired_retry_limit",
+            finished_at=_CLOCK,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def exhausted_tasks(
+    session: AsyncSession, kind: str, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS
+) -> list[tuple[uuid.UUID, dict[str, Any]]]:
+    """Tasks of this kind that ended on their last try, with their payloads."""
+    rows = await session.execute(
+        select(QueueTask.id, QueueTask.payload_json).where(
+            QueueTask.kind == kind, _is_exhausted(max_attempts)
+        )
+    )
+    return [(task_id, payload or {}) for task_id, payload in rows.tuples()]
+
+
+async def fail_exhausted_task(
+    session: AsyncSession, task_id: uuid.UUID, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS
+) -> bool:
+    """Fail one of them if it is still so. False if somebody else dealt with it."""
+    failed = await session.execute(
+        _fail_exhausted(max_attempts).where(QueueTask.id == task_id).returning(QueueTask.id)
+    )
+    return failed.first() is not None
+
+
 async def claim_task(
     session: AsyncSession,
     *,
@@ -164,7 +219,7 @@ async def claim_task(
     after_others: list[str] | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    on_exhausted: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+    leave_exhausted: Sequence[str] = (),
 ) -> ClaimedTask | None:
     """Atomically claim one runnable task, or return None if there are none.
 
@@ -183,8 +238,8 @@ async def claim_task(
     before it. The deep dive comes after discovery (`issues.py`).
 
     A task whose worker died on its last try is failed here, where no handler
-    will ever see it. `on_exhausted` is given its kind and payload in the same
-    transaction, so what it was working on can be closed with it.
+    will ever see it. Those of a kind in `leave_exhausted` are left to the
+    caller, which has something to close with each (`exhausted_tasks`).
     """
     kind_filter = ""
     params: dict[str, Any] = {
@@ -197,36 +252,12 @@ async def claim_task(
         kind_filter = "AND kind = ANY(:kinds)"
         params["kinds"] = kinds
 
-    exhausted = (
-        update(QueueTask)
-        .where(
-            (
-                (
-                    (QueueTask.status == QueueTaskStatus.RUNNING.value)
-                    & QueueTask.lease_expires_at.is_not(None)
-                    & (QueueTask.lease_expires_at < text("clock_timestamp()"))
-                )
-                | (
-                    (QueueTask.status == QueueTaskStatus.PENDING.value)
-                    & (QueueTask.run_after <= text("clock_timestamp()"))
-                )
-            ),
-            QueueTask.attempts >= max_attempts,
-        )
-        .values(
-            status=QueueTaskStatus.FAILED.value,
-            locked_by=None,
-            lease_expires_at=None,
-            last_error="lease_expired_retry_limit",
-            finished_at=_CLOCK,
-        )
-    )
+    exhausted = _fail_exhausted(max_attempts)
     if kinds:
         exhausted = exhausted.where(QueueTask.kind.in_(kinds))
-    gone = await session.execute(exhausted.returning(QueueTask.kind, QueueTask.payload_json))
-    for kind, payload in gone.tuples().all():
-        if on_exhausted is not None:
-            await on_exhausted(kind, payload or {})
+    if leave_exhausted:
+        exhausted = exhausted.where(QueueTask.kind.not_in(leave_exhausted))
+    await session.execute(exhausted)
 
     # Captured before the UPDATE overwrites locked_by, so the caller can tell
     # whose lease was reclaimed.

@@ -14,68 +14,81 @@ import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 
-_COUNT = (
-    r"(?:(?:over|about|around|almost|nearly|under|at least|(?:more|less|fewer) than)\s+)?"
-    r"\d[\d,.]*k?\+?"
-)
-_AGO = rf"(?:{_COUNT}|an?)\s+(?:second|minute|hour|day|week|month|year)s?\s+ago"
+# A page can be one line of 200,000 digits. So every repeat below has an end, a
+# number is looked for only where one starts (`\b`), and a single space is read
+# as a space: `_pieces` has evened the text by then.
+_ABOUT = r"(?:(?:over|about|around|almost|nearly|under|at least|(?:more|less|fewer) than)\s)?"
+_COUNT = rf"{_ABOUT}\b\d[\d,.]{{0,11}}k?\+?"
+_AGO = rf"(?:{_COUNT}|an?)\s(?:second|minute|hour|day|week|month|year)s?\sago"
 _POSTED = (
-    r"(?:this\s+(?:job|role|position)\s+was\s+)?"
-    r"(?:re-?)?(?:posted|published|listed|opened|updated)(?:\s+on)?:?"
+    r"(?:this\s(?:job|role|position)\swas\s)?"
+    r"(?:re-?)?(?:posted|published|listed|opened|updated)(?:\son)?:?"
 )
 _PEOPLE = r"(?:people|person|candidates?|others?)"
-_THIS_JOB = r"this\s+(?:job|role|position|posting|page)"
+_THIS_JOB = r"this\s(?:job|role|position|posting|page)"
 _APPLIED = (
-    r"(?:applied|clicked\s+(?:on\s+)?[\"“'‘]?apply(?:\s+now)?[\"”'’]?"
-    rf"|started\s+(?:an|their|the)\s+application|(?:saved|bookmarked)\s+{_THIS_JOB})"
+    r"(?:applied"
+    r"|clicked\s(?:on\s)?(?:the\s)?[\"“'‘]?apply(?:\snow)?[\"”'’]?(?:\sbutton)?"
+    rf"|started\s(?:an|their|the)\sapplication|(?:saved|bookmarked)\s{_THIS_JOB})"
 )
 _LATELY = (
-    r"(?:so\s+far|today|this\s+week|"
-    rf"in\s+the\s+(?:last|past)\s+(?:{_COUNT}\s+)?(?:hour|day|week|month)s?)"
+    r"(?:so\sfar|today|this\sweek|"
+    rf"in\sthe\s(?:last|past)\s(?:{_COUNT}\s)?(?:hour|day|week|month)s?)"
 )
 
 _UNIT = r"(?:hour|day|week|month)s?"
-_CLOSES = rf"(?:(?:{_THIS_JOB}|(?:the\s+)?applications?(?:\s+window)?)\s+)?clos(?:es?|ing)"
+#: Whole numbers only, so `_TIME_LEFT` reads every one that counts as a countdown.
+_LEFT = rf"{_ABOUT}\b\d{{1,4}}\+?"
+_CLOSES = rf"(?:(?:{_THIS_JOB}|(?:the\s)?applications?(?:\swindow)?)\s)?clos(?:es?|ing)"
 _CLOSINGS = (
-    rf"{_CLOSES}\s+(?:in\s+(?:{_COUNT}|an?)\s+{_UNIT}|today|tomorrow)",
-    rf"{_COUNT}\s+{_UNIT}\s+(?:left|remaining)(?:\s+to\s+apply)?",
+    rf"{_CLOSES}\s(?:in\s(?:{_LEFT}|an?)\s{_UNIT}|today|tomorrow)",
+    rf"{_LEFT}\s{_UNIT}\s(?:left|remaining)(?:\sto\sapply)?",
 )
-_CLOSING = re.compile("|".join(_CLOSINGS), re.IGNORECASE)
-_TIME_LEFT = re.compile(r"(\d[\d,]*|\ban?)\D*?\s+(hour|day|week|month)", re.IGNORECASE)
+_CLOSING = re.compile(rf"\b(?:{'|'.join(_CLOSINGS)})", re.IGNORECASE)
+_TIME_LEFT = re.compile(r"\b(\d{1,4}|an?)\+?\s(hour|day|week|month)", re.IGNORECASE)
 _HOURS_IN = {"hour": 1, "day": 24, "week": 7 * 24, "month": 30 * 24}
 
 _COUNTERS = (
-    rf"(?:{_POSTED}\s+)?{_AGO}",
-    rf"{_POSTED}\s+(?:today|yesterday|just\s+now|recently)",
-    r"(?:just|recently)\s+posted",
-    rf"{_COUNT}\s+applicants?(?:\s+so\s+far)?",
-    rf"(?:applicants|views):?\s+{_COUNT}",
+    rf"(?:{_POSTED}\s)?{_AGO}",
+    rf"{_POSTED}\s(?:today|yesterday|just\snow|recently)",
+    r"(?:just|recently)\sposted",
+    rf"{_COUNT}\sapplicants?(?:\sso\sfar)?",
+    rf"(?:applicants|views):?\s{_COUNT}",
     # Never "10 applications" alone: in an IT job those are programs to run.
-    rf"{_COUNT}\s+applications?\s+(?:received|submitted|so\s+far)",
-    rf"{_COUNT}\s+(?:{_PEOPLE}\s+)?(?:(?:has|have)\s+)?(?:already\s+)?{_APPLIED}"
-    rf"(?:\s+(?:to|for)\s+{_THIS_JOB})?(?:\s+{_LATELY})?",
-    r"be\s+the\s+first\s+to\s+apply",
-    rf"be\s+(?:among|one\s+of)\s+the\s+first\s+{_COUNT}\s+applicants?",
-    rf"{_COUNT}\s+(?:(?:job|page|total)\s+)?views?",
-    rf"(?:{_THIS_JOB}\s+(?:was|has\s+been)\s+)?viewed\s+{_COUNT}\s+times?",
-    rf"{_COUNT}\s+{_PEOPLE}\s+(?:(?:is|are)\s+)?(?:viewing|viewed|looking\s+at)\s+{_THIS_JOB}",
+    rf"{_COUNT}\sapplications?\s(?:received|submitted|so\sfar)",
+    rf"{_COUNT}\s(?:{_PEOPLE}\s)?(?:(?:has|have)\s)?(?:already\s)?{_APPLIED}"
+    rf"(?:\s(?:to|for)\s{_THIS_JOB})?(?:\s{_LATELY})?",
+    r"be\sthe\sfirst\sto\sapply",
+    rf"be\s(?:among|one\sof)\sthe\sfirst\s{_COUNT}\sapplicants?",
+    rf"{_COUNT}\s(?:(?:job|page|total)\s)?views?",
+    rf"(?:{_THIS_JOB}\s(?:was|has\sbeen)\s)?viewed\s{_COUNT}\stimes?",
+    rf"{_COUNT}\s{_PEOPLE}\s(?:(?:is|are)\s)?(?:viewing|viewed|looking\sat)\s{_THIS_JOB}",
     *_CLOSINGS,
 )
 _COUNTER = rf"(?:{'|'.join(_COUNTERS)})"
-_ONLY_COUNTERS = re.compile(rf"{_COUNTER}(?:(?:\s*[,;]\s*|\s+and\s+){_COUNTER})*", re.IGNORECASE)
+_ONLY_COUNTERS = re.compile(
+    rf"{_COUNTER}(?:(?:\s?[,;]\s?|\sand\s){_COUNTER}){{0,9}}", re.IGNORECASE
+)
+#: Longer than any statement made of counters alone.
+_LONGEST_COUNTER = 200
 
-#: Where a page puts one statement beside another.
-_BETWEEN = re.compile(r"[\r\n|·•]+|\s[-–—]\s|(?<=[.!?])\s+")
+#: Where a page puts one statement beside another: a dash, the end of a
+#: sentence, then a line, a bar or a dot. The first two are made into lines.
+_DASH = re.compile(r"[^\S\r\n][-–—]\s")
+_SENTENCE_END = re.compile(r"([.!?])\s")
+_BETWEEN = re.compile(r"[\r\n|·•]")
 _AROUND = " \t()[].,;:!*"
 
 
 def _pieces(text: str) -> list[str]:
-    evened = (" ".join(piece.split()) for piece in _BETWEEN.split(text))
+    apart = _SENTENCE_END.sub(r"\1\n", _DASH.sub("\n", text))
+    evened = (" ".join(piece.split()) for piece in _BETWEEN.split(apart))
     return [piece for piece in evened if piece]
 
 
 def _is_counter(piece: str) -> bool:
-    return _ONLY_COUNTERS.fullmatch(piece.strip(_AROUND)) is not None
+    statement = piece.strip(_AROUND)
+    return len(statement) <= _LONGEST_COUNTER and bool(_ONLY_COUNTERS.fullmatch(statement))
 
 
 def without_counters(text: str) -> str:
@@ -98,7 +111,7 @@ def _time_left(countdown: str) -> tuple[int, int]:
     left = _TIME_LEFT.search(countdown)
     if left is None:  # "closes today", "closes tomorrow"
         return int(countdown.lower().endswith("tomorrow")), _HOURS_IN["day"]
-    count = 1 if left[1].lower() in ("a", "an") else int(left[1].replace(",", ""))
+    count = 1 if left[1].lower() in ("a", "an") else int(left[1])
     return count, _HOURS_IN[left[2].lower()]
 
 
@@ -106,12 +119,14 @@ def same_closing(now: Sequence[Sequence[str | int]], then: Sequence[Sequence[str
     """Whether two readings of a page's countdowns can be of the same deadlines.
 
     A countdown is rounded to its unit, up or down but the same way each time,
-    so two readings of one deadline are always less than one unit apart. A
-    deadline put off by a day or more is therefore seen. One brought forward by
-    a single unit is not: that is what a countdown does by itself.
+    so two readings of one deadline in one unit are less than that unit apart.
+    A deadline brought forward by a single unit is not seen: that is what a
+    countdown does by itself. When the unit changes the finer one decides, or
+    "1 week" becoming "1 day" would pass as rounding. A page that rounds "9
+    days" to "1 week" then costs the owner a second look.
     """
     return len(now) == len(then) and all(
         abs(datetime.fromisoformat(str(at)) - datetime.fromisoformat(str(was)))
-        < timedelta(hours=max(int(unit), int(old_unit)))
+        < timedelta(hours=min(int(unit), int(old_unit)))
         for (at, unit), (was, old_unit) in zip(now, then, strict=True)
     )

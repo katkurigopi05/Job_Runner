@@ -46,6 +46,11 @@ export default async function ReviewPage() {
     .filter((application) => NEEDS_OWNER.includes(application.status))
     .sort((a, b) => a.updated_at.localeCompare(b.updated_at));
 
+  // An approved card leaves the queue at once, so the page says where it went.
+  const queued = applications.filter(
+    (application) => application.status === "running" && application.review?.owner_approved,
+  ).length;
+
   // One fetch per distinct résumé, not one per application — several parked
   // applications usually share the same base.
   const wanted = [...new Set(waiting.map((a) => attachedResumeId(a, profiles)).filter(Boolean))];
@@ -86,6 +91,11 @@ export default async function ReviewPage() {
             {waiting.length === 0
               ? "Nothing is waiting on you."
               : `${waiting.length} application${waiting.length === 1 ? "" : "s"} filled and held. Oldest first — these are the ones nothing happens to until you decide.`}
+          </p>
+          <p role="status" className="mt-2 max-w-prose text-sm text-ink-soft">
+            {queued > 0
+              ? `${queued} approved application${queued === 1 ? " is" : "s are"} queued to be sent. If something has changed, it comes back here instead.`
+              : null}
           </p>
         </div>
         <RefreshButton />

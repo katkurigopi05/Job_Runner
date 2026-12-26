@@ -112,7 +112,7 @@ async def test_only_an_application_waiting_for_review_has_a_fingerprint(
 def test_the_review_page_sends_back_what_it_showed():
     card = (WEB / "app/review/review-card.tsx").read_text(encoding="utf-8")
     actions = (WEB / "app/review/actions.ts").read_text(encoding="utf-8")
-    assert "approve.bind(null, application.id, application.review_fingerprint)" in card
+    assert "approve.bind(null, application.id, application.review_fingerprint," in card
     assert "review_fingerprint: reviewFingerprint" in actions
 
 
@@ -131,6 +131,11 @@ SAME_JOB = [
     (
         "https://apply.workable.com/acme/j/AB12CD34EF/",
         "https://apply.workable.com/acme/j/AB12CD34EF/apply?source=x",
+    ),
+    # The token is the id 1234, percent-encoded.
+    (
+        "https://boards.greenhouse.io/embed/job_app?for=acme&token=%31%32%33%34",
+        "https://boards.greenhouse.io/acme/jobs/1234",
     ),
 ]
 

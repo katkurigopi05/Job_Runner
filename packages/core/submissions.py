@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.ats.registry import ats_job
@@ -27,11 +27,29 @@ UNSETTLED = ("attempting", "uncertain", "released")
 AUTOMATIC_SOURCE = "worker_auto"
 
 
-async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None:
-    """Serialize job identity decisions, including known cross-source copies."""
+def _lock_key(candidate_id: uuid.UUID) -> int:
     digest = hashlib.sha256(f"submit:{candidate_id}".encode()).digest()[:8]
-    key = int.from_bytes(digest, signed=True)
-    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+    return int.from_bytes(digest, signed=True)
+
+
+async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None:
+    """Serialize job identity decisions, including known cross-source copies.
+
+    Taken before any application row, never while holding one: the owner's
+    routes take them in this order, and the other order deadlocks with them.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(candidate_id)}
+    )
+
+
+async def try_lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> bool:
+    """`lock_candidate` for a caller that can come back later: never waits."""
+    return bool(
+        await session.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _lock_key(candidate_id)}
+        )
+    )
 
 
 async def _rows_for_ats_job(
@@ -41,15 +59,15 @@ async def _rows_for_ats_job(
 
     One job has many addresses: a referral source in the query, an embedded
     form. `job_key` keeps every parameter it does not know, since one of them
-    may be the job's id, so it takes those for different jobs.
+    may be the job's id, so it takes those for different jobs. Every row is
+    read by the parser: a link can spell the id in ways SQL would not find.
     """
     job = ats_job(url)
     if job is None:
         return []
     rows = await session.execute(
         select(AppliedPosting.application_id, AppliedPosting.url).where(
-            AppliedPosting.candidate_id == candidate_id,
-            func.strpos(func.lower(AppliedPosting.url), job[1]) > 0,
+            AppliedPosting.candidate_id == candidate_id
         )
     )
     return [application_id for application_id, sent in rows if ats_job(sent) == job]

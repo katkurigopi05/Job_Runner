@@ -1,9 +1,12 @@
 """What counts as a change to a job's text, between the approval and the send."""
 
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from packages.core import job_text
 from packages.core.application_review import job_text_fingerprint
 from packages.core.job_text import closing_times, same_closing
 
@@ -44,6 +47,11 @@ def _same(before: str, after: str) -> bool:
         ("98 people clicked apply", "99 people clicked apply"),
         ("Over 100 people clicked “Apply”", "Over 200 people clicked “Apply”"),
         ("98 people have clicked on Apply now", "120 people have clicked on Apply now"),
+        ("98 people clicked the Apply button", "99 people clicked the Apply button"),
+        (
+            "98 people clicked on the “Apply now” button",
+            "9 people clicked on the “Apply now” button",
+        ),
         ("12 applied in the last 24 hours", "15 applied in the last 24 hours"),
         ("7 people saved this job", "9 people saved this job"),
         ("8 candidates started an application today", "9 candidates started an application today"),
@@ -143,6 +151,9 @@ def test_a_deadline_counting_down_is_the_same_deadline(before, after, passed) ->
         ("Closes in 5 days", "Closes in 6 days", timedelta(hours=1)),
         ("Closes in 5 days", "Closes in 5 days", timedelta(days=2)),
         ("Closes in 9 days", "Closes in 2 days", timedelta(days=1)),
+        ("Closes in 1 week", "Closes in 1 day", timedelta(days=1)),
+        ("Closes in 1 day", "Closes in 1 week", timedelta(hours=1)),
+        ("Closes in 1 month", "Closes in 2 weeks", timedelta(days=1)),
         ("Closes in 5 days", "Open until filled", timedelta(days=1)),
         ("Open until filled", "Closes in 5 days", timedelta(days=1)),
     ],
@@ -157,3 +168,34 @@ def test_the_words_of_a_countdown_are_not_part_of_the_jobs_text() -> None:
 
 def test_days_in_a_duty_are_not_a_deadline() -> None:
     assert closing_times(["Close the books in 5 days", "Ship within 3 days"], NOW) == []
+
+
+LONG = 200_000
+
+
+def _seconds(read: Callable[[], object]) -> float:
+    """The best of three, so a busy machine is not taken for a slow pattern."""
+
+    def once() -> float:
+        started = time.perf_counter()
+        read()
+        return time.perf_counter() - started
+
+    return min(once() for _ in range(3))
+
+
+@pytest.mark.parametrize("text", ["1" * LONG, "a " * (LONG // 2), "1 " * (LONG // 2), " " * LONG])
+@pytest.mark.parametrize("pattern", ["_CLOSING", "_TIME_LEFT"])
+def test_a_countdown_pattern_reads_a_very_long_line_quickly(pattern, text) -> None:
+    compiled = getattr(job_text, pattern)
+    assert _seconds(lambda: list(compiled.finditer(text))) < 0.1
+    assert "(?<" not in compiled.pattern
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1" * LONG + " applicants", "a " * (LONG // 2), "9 applicants, " * (LONG // 14), " " * LONG],
+)
+def test_a_whole_page_is_read_quickly(text) -> None:
+    assert _seconds(lambda: closing_times([text], NOW)) < 0.5
+    assert _seconds(lambda: job_text.without_counters(text)) < 0.5

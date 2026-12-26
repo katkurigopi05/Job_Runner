@@ -133,12 +133,20 @@ this and must not be undone:
     (These and the three below: 2026-12-25.)
 
     - `find_existing` matches the ATS and its job id as well as the link
-      (`registry.ats_job`): one job has many addresses.
-    - A task whose worker died on its last try is failed by `claim_task`, which
-      no handler sees. `park_abandoned` closes its application in the same
-      transaction: uncertain if an attempt was recorded, failed if none was.
+      (`registry.ats_job`): one job has many addresses. The parser reads every
+      row; a SQL search for the id missed a percent-encoded one.
+    - A run nobody is left to finish is closed by `ended_runs.py`: uncertain if
+      an attempt was recorded, failed if none was. Its task fails in the same
+      transaction, never before it. The same rule closes an application left
+      `running` for longer than a lease with no run waiting or going.
+    - Locks go candidate, application, queue task, everywhere. `_submit`
+      commits before it asks for the candidate, since filling the form wrote to
+      the row. `close_abandoned_runs` never waits for a lock: it comes back.
     - The work-authorization and salary answers are read again just before the
-      fence. If one changed, the run is queued again and nothing is clicked.
+      fence. If one changed, nothing is clicked: the run is queued again once
+      for each approval (`RERUN_KEY`), and after that it parks and names it.
+    - A task that finds its application waiting for the owner does nothing. The
+      owner's answer makes it `running` first, so such a task is an old one.
 
 13. **`submitted=True` means the site confirmed it** (2026-10-15). It was
     `True` for any click: `submit_form` clicked, waited for the network, and

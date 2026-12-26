@@ -18,6 +18,7 @@ from apps.api.status_stream import stream
 from packages.core import submissions
 from packages.core.application_review import (
     APPROVED_PARTS,
+    RERUN_KEY,
     file_fingerprint,
     fingerprint,
     shown_fingerprint,
@@ -315,6 +316,7 @@ async def review_application(
         # never submit anything.
         review = dict(application.review_json or {})
         review["owner_approved"] = True
+        review.pop(RERUN_KEY, None)
         packet = review.get("packet")
         answers = body.answers
         if packet is not None:

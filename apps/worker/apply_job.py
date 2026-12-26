@@ -49,13 +49,14 @@ from packages.ats.screen import ScreenReport, screen
 from packages.career.contracts import CALENDAR_TZ
 from packages.core import submissions
 from packages.core.application_review import (
+    RERUN_KEY,
     file_fingerprint,
     fingerprint,
     job_text_fingerprint,
     why_approve_again,
 )
 from packages.core.config import get_settings
-from packages.core.enums import ApplicationStatus, FailureReason, QueueTaskStatus, TailorMode
+from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.job_text import closing_times
 from packages.core.models import (
     Application,
@@ -67,7 +68,6 @@ from packages.core.models import (
     Posting,
     Profile,
     Project,
-    QueueTask,
     Resume,
 )
 from packages.core.models_jobs import PostingVersion
@@ -143,6 +143,16 @@ async def handle_apply(session: AsyncSession, claimed: ClaimedTask) -> None:
             own_lease=claimed.reclaimed_from_self,
             attempts=claimed.task.attempts,
         )
+
+    if application.status in (
+        ApplicationStatus.NEEDS_REVIEW.value,
+        ApplicationStatus.NEEDS_OTP.value,
+    ):
+        # The owner's answer makes it `running` and then queues a run, so this
+        # task is from before: its run parked, and it died before completing.
+        # Running it again would undo the park, and could send with no new yes.
+        log.info("application_waits_for_the_owner", application_id=str(application.id))
+        return
 
     claim = await begin_work(session, application)
 
@@ -352,14 +362,15 @@ async def _run_pipeline(
         )
         answers = build()
 
-        async def is_out_of_date() -> bool:
-            """Whether a work-authorization or salary answer has changed since.
+        async def changed_answers() -> list[str]:
+            """The questions whose work-authorization or salary answer is new.
 
             Only those two are read again: they are the ones with consequences
             for the applicant (§2.2), and everything else goes as approved.
             """
             await session.refresh(profile, sorted(VERBATIM_KEYS))
-            return build() != answers
+            latest = build()
+            return [q.label for q in questions if latest.get(q.key) != answers.get(q.key)]
 
         file_fields = {q.key for q in questions if q.kind is QuestionKind.FILE}
         answer_digests = {
@@ -424,7 +435,7 @@ async def _run_pipeline(
             cover_letter=letter,
             submission_sources=source,
             packet=packet,
-            is_out_of_date=is_out_of_date,
+            changed_answers=changed_answers,
         )
 
 
@@ -1263,7 +1274,7 @@ async def _decide(
     cover_letter: dict[str, Any] | None = None,
     submission_sources: dict[str, Any] | None = None,
     packet: dict[str, Any] | None = None,
-    is_out_of_date: Callable[[], Awaitable[bool]] | None = None,
+    changed_answers: Callable[[], Awaitable[list[str]]] | None = None,
 ) -> None:
     """Submit a complete, approved packet or enforce the unattended-submit rules."""
     settings = get_settings()
@@ -1336,7 +1347,7 @@ async def _decide(
             adapter,
             page,
             submission_sources=submission_sources,
-            is_out_of_date=is_out_of_date,
+            changed_answers=changed_answers,
         )
         return
 
@@ -1414,7 +1425,7 @@ async def _decide(
         adapter,
         page,
         submission_sources=submission_sources,
-        is_out_of_date=is_out_of_date,
+        changed_answers=changed_answers,
     )
 
 
@@ -1427,7 +1438,7 @@ def _uncertain_message(attempt_time: str) -> str:
     )
 
 
-async def _park_uncertain(
+async def park_uncertain(
     session: AsyncSession, application: Application, fence: AppliedPosting
 ) -> None:
     """Leave an attempt nobody can vouch for where the owner can settle it."""
@@ -1452,6 +1463,34 @@ async def _park_uncertain(
     )
 
 
+async def _run_again_or_park(
+    session: AsyncSession, application: Application, changed: list[str]
+) -> None:
+    """An answer changed after the form was filled, so this form is not sent.
+
+    Run it again from the form, once for each approval: the new answer is filled
+    in, and an approval of the old one then parks and says which changed. An
+    answer that changes again is one the owner is still editing, so it parks.
+    """
+    review = application.review_json or {}
+    log.info("answers_changed_before_click", application_id=str(application.id))
+    if not review.get(RERUN_KEY):
+        application.review_json = {**review, RERUN_KEY: True}
+        await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
+        return
+    names = ", ".join(f"the answer to “{label}”" for label in changed)
+    reason = f"changed while the form was being filled: {names}; review it again"
+    application.review_json = {
+        **review,
+        "owner_approved": False,
+        "approved_packet": None,
+        "reason": reason,
+    }
+    await transition(
+        session, application, ApplicationStatus.NEEDS_REVIEW, payload={"reason": reason}
+    )
+
+
 async def _submit(
     session: AsyncSession,
     application: Application,
@@ -1459,9 +1498,12 @@ async def _submit(
     page: Any,
     *,
     submission_sources: dict[str, Any] | None = None,
-    is_out_of_date: Callable[[], Awaitable[bool]] | None = None,
+    changed_answers: Callable[[], Awaitable[list[str]]] | None = None,
 ) -> None:
     """Send the form and record the receipt. The only path that submits.
+
+    Commits first: filling the form wrote to the application, so this session
+    holds its row, and the owner's routes hold the candidate and want the row.
 
     Order of operations for the submission ledger (defect #16):
     1. Lock candidate and re-read application FOR UPDATE; return if not RUNNING.
@@ -1472,7 +1514,7 @@ async def _submit(
          with submission_uncertain=True and warning message.
     3. For automatic submits, lock the profile and enforce the daily limit.
        Read the work-authorization and salary answers again: if one changed since
-       the fill, queue the run again and return without a click.
+       the fill, run once more or park, and return without a click.
        Make the fence durable as 'attempting' (or re-arm 'released') and COMMIT
        before the browser clicks.
     4. Call adapter.submit(page):
@@ -1487,6 +1529,7 @@ async def _submit(
        - If BaseException (worker death): fence remains 'attempting' in Postgres,
          which step 2 detects on task retry.
     """
+    await session.commit()
     # 1. Lock candidate advisory lock and re-read application FOR UPDATE
     await submissions.lock_candidate(session, application.candidate_id)
     app_locked = await session.get(
@@ -1541,7 +1584,7 @@ async def _submit(
 
         # This application's own fence in state attempting or uncertain: do not click.
         if fence.state in ("attempting", "uncertain"):
-            await _park_uncertain(session, application, fence)
+            await park_uncertain(session, application, fence)
             await session.commit()
             return
 
@@ -1620,11 +1663,8 @@ async def _submit(
     else:
         attempted_at = datetime.now(UTC)
 
-    if is_out_of_date is not None and await is_out_of_date():
-        # Run it again from the form: the new answer is filled in, and an
-        # approval of the old one then parks and says which answer changed.
-        log.info("answers_changed_before_click", application_id=str(application.id))
-        await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
+    if changed_answers is not None and (changed := await changed_answers()):
+        await _run_again_or_park(session, application, changed)
         await session.commit()
         return
 
@@ -1685,7 +1725,7 @@ async def _submit(
         return
 
     # It raises any Exception, or returns submitted=False:
-    await _park_uncertain(session, application, fence)
+    await park_uncertain(session, application, fence)
     await session.commit()
 
 
@@ -1702,65 +1742,3 @@ async def _fail(
         failure_reason=reason,
         payload={"message": message[:500]},
     )
-
-
-async def park_if_maybe_sent(session: AsyncSession, application: Application) -> bool:
-    """Park a run that ended for good with its send unaccounted for.
-
-    An attempt is recorded before the click, so `attempting` here means the
-    employer may have it. False when there is no such attempt to settle.
-    """
-    # The lock order of `_submit`: the candidate, then the row.
-    await submissions.lock_candidate(session, application.candidate_id)
-    await session.refresh(application, with_for_update=True)
-    if application.status != ApplicationStatus.RUNNING.value:
-        return False
-    fence = await session.get(AppliedPosting, application.id, populate_existing=True)
-    if fence is None or fence.state not in ("attempting", "uncertain"):
-        return False
-    await _park_uncertain(session, application, fence)
-    return True
-
-
-async def park_abandoned(session: AsyncSession, application_id: uuid.UUID) -> bool:
-    """Close an application whose worker died on the last try. False if left alone.
-
-    Left alone when another run of it is waiting or going: that run settles it.
-    """
-    application = await session.get(Application, application_id)
-    if application is None:
-        return False
-    another = await session.scalar(
-        select(QueueTask.id)
-        .where(
-            QueueTask.kind == APPLY_TASK_KIND,
-            QueueTask.status.in_((QueueTaskStatus.PENDING.value, QueueTaskStatus.RUNNING.value)),
-            QueueTask.payload_json["application_id"].astext == str(application_id),
-        )
-        .limit(1)
-    )
-    if another is not None:
-        return False
-    if await park_if_maybe_sent(session, application):
-        return True
-    if application.status != ApplicationStatus.RUNNING.value:
-        return False
-    await park_failed(
-        session, application, FailureReason.SITE_ERROR, "the worker stopped on its last try"
-    )
-    return True
-
-
-async def park_failed(
-    session: AsyncSession,
-    application: Application,
-    reason: FailureReason,
-    message: str,
-) -> None:
-    """Move an application to failed, if it is still in a state that allows it."""
-    status = ApplicationStatus(application.status)
-    if status in (ApplicationStatus.SUBMITTED, ApplicationStatus.FAILED):
-        return
-    if status is not ApplicationStatus.RUNNING:
-        await begin_work(session, application)
-    await _fail(session, application, reason, message)

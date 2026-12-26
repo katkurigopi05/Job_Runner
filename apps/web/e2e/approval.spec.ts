@@ -20,6 +20,7 @@ const PHONE = { width: 390, height: 844 };
 const MOST_TAB_STOPS = 80;
 
 const CHANGED = "This application changed since you opened it. Look it over again, then approve it.";
+const QUEUED = "1 approved application is queued to be sent.";
 const START_DATE = { key: "start_date", label: "Earliest start date", kind: "text" };
 const FIRST = {
   filled: [{ ...START_DATE, value: "4 January 2027" }],
@@ -147,7 +148,8 @@ for (const mode of ["mouse", "keyboard", "phone"] as const) {
 
       await press(page, mode, "Approve & submit");
       await expect(nothingWaits(page)).toBeVisible();
-      expect(await status(page)).toBe("queued");
+      await expect(page.getByRole("status").getByText(QUEUED)).toBeVisible();
+      expect(await status(page)).toBe("running");
 
       const [refused, approved, ...others] = await posted(page);
       expect(others).toEqual([]);
@@ -167,6 +169,7 @@ for (const mode of ["mouse", "keyboard", "phone"] as const) {
       await press(page, mode, "It was sent");
       await expect(nothingWaits(page)).toBeVisible();
       expect(await status(page)).toBe("submitted");
+      await expect(page.getByText(QUEUED)).toHaveCount(0);
       expect((await posted(page)).map(({ route }) => route)).toEqual(["submitted"]);
     });
 
@@ -181,7 +184,8 @@ for (const mode of ["mouse", "keyboard", "phone"] as const) {
 
       await press(page, mode, "Approve & submit");
       await expect(nothingWaits(page)).toBeVisible();
-      expect(await status(page)).toBe("queued");
+      await expect(page.getByRole("status").getByText(QUEUED)).toBeVisible();
+      expect(await status(page)).toBe("running");
       expect((await posted(page)).map(({ route }) => route)).toEqual(["not-submitted", "review"]);
     });
 

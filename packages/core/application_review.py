@@ -19,6 +19,9 @@ APPROVED_PARTS = {
     "form": "the form's questions",
 }
 
+#: Set when a changed answer has had its one rerun. An approval clears it.
+RERUN_KEY = "reran_for_changed_answers"
+
 #: For an application parked before those parts were kept.
 NOT_RECORDED = (
     "This application was filled in before Jobrunner kept a record of the job you approve. "

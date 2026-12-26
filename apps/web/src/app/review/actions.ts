@@ -59,7 +59,7 @@ export async function approve(
   revalidatePath("/");
   return {
     ok: true,
-    message: "Approved. The worker will send it, unless something has changed: then it comes back here.",
+    message: "Approved and queued to be sent. If something has changed, it comes back here instead.",
   };
 }
 
