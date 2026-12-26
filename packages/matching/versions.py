@@ -35,6 +35,10 @@ SNAPSHOT_FIELDS = (
     "requirements_json",
 )
 
+#: Where a version's `requirements_json` keeps the text the owner pasted, once
+#: the employer's board has replaced it. Only a hand-added job's first version.
+PASTED_TEXT_KEY = "pasted_text"
+
 
 @dataclass(frozen=True)
 class Change:
@@ -153,4 +157,13 @@ async def history(session: AsyncSession, posting_id: uuid.UUID) -> list[PostingV
     return list(rows.all())
 
 
-__all__ = ["SNAPSHOT_FIELDS", "Change", "describe_pay", "diff", "history", "record", "snapshot"]
+__all__ = [
+    "PASTED_TEXT_KEY",
+    "SNAPSHOT_FIELDS",
+    "Change",
+    "describe_pay",
+    "diff",
+    "history",
+    "record",
+    "snapshot",
+]

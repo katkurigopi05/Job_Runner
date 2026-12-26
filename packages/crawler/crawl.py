@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Company, Posting, company_board_identity
 from packages.core.posting_identity import (
     ADOPTABLE_SOURCES,
+    MANUAL_SOURCE,
     dice_detail_key,
     employer_job_key,
     hand_added_by_link,
@@ -831,11 +832,14 @@ async def _unversioned_baselines(
     first time it changes, its current row *is* that record, so it is kept as
     version 1 before the edit becomes version 2 — otherwise the first change a
     person would want to see is the one change with nothing to compare against.
+
+    A hand-added job's text is the owner's and is stored nowhere else, so its
+    version keeps it, with the pay and skills read from it.
     """
     if not posting_ids:
         return {}
     from packages.core.models_jobs import PostingVersion
-    from packages.matching.versions import SNAPSHOT_FIELDS
+    from packages.matching.versions import PASTED_TEXT_KEY, SNAPSHOT_FIELDS
 
     versioned = set(
         (
@@ -851,12 +855,27 @@ async def _unversioned_baselines(
         return {}
     columns = [getattr(Posting, name) for name in SNAPSHOT_FIELDS]
     rows = await session.execute(
-        select(Posting.id, Posting.first_seen_at, *columns).where(Posting.id.in_(pending))
+        select(
+            Posting.id,
+            Posting.first_seen_at,
+            # Only the owner's own text is read; a board's is large and unused.
+            case((Posting.ats_type == MANUAL_SOURCE, Posting.description_raw)).label("pasted"),
+            *columns,
+        ).where(Posting.id.in_(pending))
     )
-    return {
-        row.id: ({name: getattr(row, name) for name in SNAPSHOT_FIELDS}, row.first_seen_at)
-        for row in rows
-    }
+    baselines: dict[uuid.UUID, tuple[dict[str, object], datetime]] = {}
+    for row in rows:
+        state: dict[str, object] = {name: getattr(row, name) for name in SNAPSHOT_FIELDS}
+        if row.pasted:
+            reading = _requirement_columns(row.pasted, row.first_seen_at, needed=True)
+            requirements = cast("dict[str, Any]", reading["requirements_json"])
+            state = {
+                **state,
+                **{name: reading[name] for name in SNAPSHOT_FIELDS if name in reading},
+                "requirements_json": {**requirements, PASTED_TEXT_KEY: row.pasted},
+            }
+        baselines[row.id] = (state, row.first_seen_at)
+    return baselines
 
 
 async def _record_versions(
