@@ -1363,6 +1363,8 @@ export interface WorkerControls {
   crawler_paused: boolean;
   /** Nothing starts, and nothing being filled is sent. */
   sending_paused: boolean;
+  /** Paused because the stored settings could not be read. */
+  settings_unreadable: boolean;
   enabled_kinds: string[];
   available_kinds: string[];
   max_workers: number;

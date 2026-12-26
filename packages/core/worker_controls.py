@@ -52,6 +52,8 @@ class WorkerControlsState:
     crawler_paused: bool = False
     enabled_kinds: list[str] = field(default_factory=lambda: list(ALL_WORKER_KINDS))
     max_workers: int = 1
+    #: The stored file is there and could not be read.
+    settings_unreadable: bool = False
 
     @property
     def sending_paused(self) -> bool:
@@ -117,33 +119,42 @@ def _sanitize_max_workers(value: int | None) -> int:
     return max(1, min(8, int(value)))
 
 
+def _unreadable_controls() -> WorkerControlsState:
+    """The defaults, except that nothing is sent: the owner may have paused it."""
+    return WorkerControlsState(
+        enabled_kinds=[kind for kind in ALL_WORKER_KINDS if kind != SENDING_KIND],
+        settings_unreadable=True,
+    )
+
+
 def load_worker_controls() -> WorkerControlsState:
-    """Read current worker controls from disk, falling back to safe defaults."""
+    """Read current worker controls from disk.
+
+    A missing file means they were never set, so the defaults hold. One that is
+    there and cannot be read counts as sending paused.
+    """
     path = _controls_path()
     with _LOCK:
-        if not path.exists():
-            return WorkerControlsState()
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return WorkerControlsState()
         except (OSError, ValueError, TypeError):
-            return WorkerControlsState()
-        if not isinstance(raw, dict):
-            return WorkerControlsState()
-        paused = bool(raw.get("crawler_paused", False))
-        raw_kinds = raw.get("enabled_kinds")
-        kinds = (
-            _sanitize_kinds(raw_kinds) if isinstance(raw_kinds, list) else list(ALL_WORKER_KINDS)
-        )
-        raw_max = raw.get("max_workers", 1)
-        try:
-            max_w = _sanitize_max_workers(int(raw_max))
-        except (ValueError, TypeError):
-            max_w = 1
-        return WorkerControlsState(
-            crawler_paused=paused,
-            enabled_kinds=kinds,
-            max_workers=max_w,
-        )
+            return _unreadable_controls()
+    if not isinstance(raw, dict):
+        return _unreadable_controls()
+    raw_kinds = raw.get("enabled_kinds")
+    if raw_kinds is not None and not isinstance(raw_kinds, list):
+        return _unreadable_controls()
+    try:
+        max_workers = _sanitize_max_workers(int(raw.get("max_workers", 1)))
+    except (ValueError, TypeError):
+        max_workers = 1
+    return WorkerControlsState(
+        crawler_paused=bool(raw.get("crawler_paused", False)),
+        enabled_kinds=_sanitize_kinds(raw_kinds),
+        max_workers=max_workers,
+    )
 
 
 def save_worker_controls(

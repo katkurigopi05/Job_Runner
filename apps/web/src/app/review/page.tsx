@@ -110,7 +110,7 @@ export default async function ReviewPage() {
         <RefreshButton />
       </header>
 
-      <PauseSending paused={paused} waiting={heldBack} />
+      <PauseSending paused={paused} unreadable={controls.settings_unreadable} waiting={heldBack} />
 
       {waiting.length === 0 ? (
         <p className="border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-faint">

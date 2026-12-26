@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -103,6 +104,34 @@ async def test_a_pause_that_was_not_stored_is_an_error(
 
     assert response.status_code == 500
     assert "not saved" in response.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "content", [b"{half a fi", b"\xff\xfe", b"[]", b'{"enabled_kinds": "apply"}']
+)
+async def test_an_unreadable_controls_file_pauses_sending_until_the_switch_is_turned(
+    client: AsyncClient, complete_candidate: dict[str, str], site: _Site, content: bytes
+) -> None:
+    controls_file = Path(os.environ["JOBRUNNER_WORKER_CONTROLS_FILE"])
+    controls_file.unlink(missing_ok=True)
+    never_set = (await client.get("/crawl/controls")).json()
+    assert (never_set["sending_paused"], never_set["settings_unreadable"]) == (False, False)
+
+    controls_file.write_bytes(content)
+    await client.post("/applications", json={**complete_candidate, "url": URL.format(5)})
+
+    unread = (await client.get("/crawl/controls")).json()
+    assert (unread["sending_paused"], unread["settings_unreadable"]) == (True, True)
+    assert unread["enabled_kinds"] == [kind for kind in ALL_WORKER_KINDS if kind != "apply"]
+    assert unread["crawler_paused"] is False
+    assert await _drain() == 0
+    assert site.filled == []
+
+    await _pause(client, False)
+    stored = load_worker_controls()
+    assert (stored.sending_paused, stored.settings_unreadable) == (False, False)
+    assert sorted(stored.enabled_kinds) == sorted(ALL_WORKER_KINDS)
+    assert await _drain() == 1
 
 
 async def test_nothing_new_starts_while_paused(

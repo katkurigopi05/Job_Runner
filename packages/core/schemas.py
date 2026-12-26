@@ -767,6 +767,8 @@ class WorkerControlsOut(BaseModel):
     crawler_paused: bool
     #: The `apply` kind is off: nothing starts, and nothing being filled is sent.
     sending_paused: bool
+    #: Paused because the stored controls could not be read, not by the owner.
+    settings_unreadable: bool = False
     enabled_kinds: list[str]
     available_kinds: list[str]
     max_workers: int

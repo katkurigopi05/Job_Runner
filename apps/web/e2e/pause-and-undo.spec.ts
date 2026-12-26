@@ -51,3 +51,33 @@ test("a job marked not for me can be put back from the matches page", async ({ p
   const [match] = await (await request.get(`${apiOrigin}/matches`)).json();
   expect(match.decision).toBeNull();
 });
+
+test("sending shows as paused when its settings cannot be read, until the switch is turned", async ({ page, request }) => {
+  await request.post(`${apiOrigin}/__controls-unreadable`);
+  await page.goto("/review");
+  const pause = page.getByRole("switch", { name: "Pause sending" });
+  await expect(pause).toBeChecked();
+  await expect(page.getByText("Sending is paused because its settings could not be read.")).toBeVisible();
+
+  await pause.click();
+
+  await expect(pause).not.toBeChecked();
+  await expect(page.getByText("Sending is on.")).toBeVisible();
+});
+
+test("a job just marked not for me comes back to the swipe page", async ({ page, request }) => {
+  await page.goto("/swipe");
+  const card = page.getByRole("heading", { name: "Software Engineer, Agent Tools" });
+  await page.getByRole("button", { name: "← skip" }).click();
+  await page.getByRole("button", { name: "No reason" }).click();
+  await expect(page.getByText("Nothing left to rate")).toBeVisible();
+  await expect(page.getByText("Marked not for me.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(card).toBeVisible();
+  await expect(page.getByText("Marked not for me.")).toHaveCount(0);
+  await expect(page.getByText("0 kept · 0 skipped · 1 left")).toBeVisible();
+  const [match] = await (await request.get(`${apiOrigin}/matches`)).json();
+  expect(match.decision).toBeNull();
+});

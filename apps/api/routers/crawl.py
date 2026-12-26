@@ -211,6 +211,7 @@ async def _controls_out(session: AsyncSession, controls: WorkerControlsState) ->
     return WorkerControlsOut(
         crawler_paused=controls.crawler_paused,
         sending_paused=controls.sending_paused,
+        settings_unreadable=controls.settings_unreadable,
         enabled_kinds=controls.enabled_kinds,
         available_kinds=list(ALL_WORKER_KINDS),
         max_workers=controls.max_workers,

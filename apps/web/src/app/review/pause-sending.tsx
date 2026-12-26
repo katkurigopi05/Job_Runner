@@ -9,7 +9,16 @@ import { setSendingPaused } from "./actions";
  * It shows the stored state, never the one just asked for: a pause that was not
  * saved must not look like one.
  */
-export function PauseSending({ paused, waiting }: { paused: boolean; waiting: number }) {
+export function PauseSending({
+  paused,
+  unreadable,
+  waiting,
+}: {
+  paused: boolean;
+  /** Paused because the stored settings could not be read, not by the owner. */
+  unreadable: boolean;
+  waiting: number;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -41,7 +50,7 @@ export function PauseSending({ paused, waiting }: { paused: boolean; waiting: nu
         </button>
         <p role="status" className="max-w-prose text-sm text-ink-soft">
           {paused
-            ? `Sending is paused. No application starts, and none is sent.${waiting > 0 ? ` ${waiting} waiting.` : ""}`
+            ? `Sending is paused${unreadable ? " because its settings could not be read" : ""}. No application starts, and none is sent.${waiting > 0 ? ` ${waiting} waiting.` : ""}`
             : "Sending is on."}
         </p>
       </div>

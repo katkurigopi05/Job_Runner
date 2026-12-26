@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { undoDecision } from "./actions";
 
 /** Shown on a job marked "not for me", with the way back. */
-export function UndoDecision({ matchId }: { matchId: string }) {
+export function UndoDecision({ matchId, onUndone }: { matchId: string; onUndone?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -16,7 +16,9 @@ export function UndoDecision({ matchId }: { matchId: string }) {
         disabled={pending}
         onClick={() =>
           startTransition(async () => {
-            setError(await undoDecision(matchId));
+            const problem = await undoDecision(matchId);
+            setError(problem);
+            if (problem === null) onUndone?.();
           })
         }
         className="underline underline-offset-4 hover:text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-soft"
