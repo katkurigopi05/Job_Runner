@@ -11,7 +11,7 @@ import re
 from packages.matching.roles import ROLE_ALIASES
 from packages.matching.stats_schema import GroupBy
 
-POSTINGS = r"(?:jobs?|postings?|positions?|openings?|roles?|listings?|vacanc(?:y|ies)|reqs?)"
+POSTINGS = r"(?:jobs?|postings?|positions?|openings?|roles?|listings?|vacanc(?:y|ies)|reqs?|gigs?)"
 COMPANIES = r"(?:companies|company|employers?|organi[sz]ations?|firms?)"
 PERIOD = (
     r"today|yesterday|this week|last week|this month|last month"
@@ -20,6 +20,16 @@ PERIOD = (
     r"|since (?:yesterday|last week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
     r"|(?:in |during )(?:january|february|march|april|may|june|july|august|september|october"
     r"|november|december)"
+)
+
+#: The app finding a posting, and the employer publishing it: two different dates.
+SEEN_VERB = (
+    r"(?:first |newly )?(?:added|seen|found|discovered|crawled|scraped|imported|collected"
+    r"|fetched|first showed up|picked up|came in|come in|showed up|arrived|appeared|new)"
+)
+POSTED_VERB = (
+    r"(?:newly )?(?:posted|published|advertised|listed|went up|put up|released"
+    r"|went live|gone live)"
 )
 
 
@@ -31,26 +41,30 @@ def words(text: str) -> frozenset[str]:
 #: purpose: each changes the answer, so one left unread has to stop the count.
 FILLER = words(
     """
-    a an the of on for as are is be been being was were there here that which who what whats
-    do does did have has had got get we our us you your i me to please can could would will
-    tell give show say know want need just exactly currently now right moment at all any
-    total overall together exist existing out so then ok okay hey hi and or with many much
-    number count job work type kind its their they thanks thank great cool nice yes roughly
-    speaking approximately about around instead kinds types sort sorts gotten idea sitting
-    collected gathered like look looks looking i'd i'm wonder wondering curious interested
-    check quick question actually basically really even still far wise between available
-    listed stand stands standing situation pool
+    office offices a an the of on for as are is be been being was were there here that which
+    who what whats do does did have has had got get we our us you your i me to please can
+    could would will tell give show say know want need just exactly currently now right
+    moment at all any total overall together exist existing out so then ok okay hey hi and
+    or with many much number count job work type kind its their they thanks thank great cool
+    nice yes roughly speaking approximately about around instead kinds types sort sorts
+    gotten idea sitting collected gathered like look looks looking i'd i'm wonder wondering
+    curious interested check quick question actually basically really even still far wise
+    between available listed stand stands standing situation pool hold holding holds store
+    storing keep keeping carry carrying grand large big size figure figures sums sum numbers
+    altogether represent represents meant mean one ones first per if amount come comes
+    totals tally headcount them ask asking today's how curiosity pick choose wanted anything
+    something u
     """
 )
 #: Left over once the part they led to has been read.
 JOINING = words("in at from by it")
 #: How several jobs asked about together are to be added up.
-TOGETHER = words("both each combined altogether together")
+TOGETHER = words("both each combined together versus vs")
 #: What an employer does with a posting: read only once employers are the subject.
 HIRING = words(
     """
     hiring hire hires recruiting looking seeking advertising advertise offering offer
-    posting post listing list wanting
+    posting post listing list wanting across
     """
 )
 #: Counted things that are not postings. "How many years of experience" is not a count of jobs.
@@ -87,7 +101,14 @@ SPELLINGS: tuple[tuple[str, str], ...] = (
     ("fullstack", "full stack"),
 )
 
+#: "Seven days" is 7 days.
+_NUMBERS = "one two three four five six seven eight nine ten eleven twelve".split()  # noqa: SIM905
+COUNTED_TIME = tuple(
+    (rf"{word}(?= (?:days?|weeks?|months?|hours?)\b)", str(number))
+    for number, word in enumerate(_NUMBERS, 1)
+)
 SHORTHAND = (
+    *COUNTED_TIME,
     (r"what's|whats", "what is"),
     (r"how's", "how is"),
     (r"where's", "where is"),
@@ -99,7 +120,14 @@ SHORTHAND = (
     (r"howmany", "how many"),
     (r"eng|engr|engg", "engineer"),
     (r"engs|engrs", "engineers"),
+    (r"dev ops", "devops"),
+    (r"gimme", "give me"),
+    (r"pls|plz", "please"),
+    (r"4 me", "for me"),
+    (r"tot", "total"),
+    (r"how many percent", "what percent"),
     (r"dev", "developer"),
+    (r"sec engineer", "security engineer"),
     (r"devs", "developers"),
     (r"mgr", "manager"),
     (r"mgrs", "managers"),
@@ -107,8 +135,15 @@ SHORTHAND = (
     (r"nyc", "new york city"),
     (r"#|no\.|num|nr", "number"),
     (r"%|pct", "percent"),
+    (
+        r"(?<!of )(?:some|any|every)thing(?= (?:open|live|active|available|posted|listed)\b)",
+        "jobs",
+    ),
+    (r"remote (to|or|and|vs|versus) (?:the |in )?office", r"remote \1 on site"),
+    (r"(?:just|only)(?= (?:the |a )?(?:number|count|total|tally) of\b)", ""),
+    (r"r(?= (?:open|there|available|still|hiring|we|they|you)\b)", "are"),
     (r"plz|pls", "please"),
-    (r"&", "and"),
+    (r"&|(?<!\+)\+", "and"),
 )
 #: What a misspelled word may be corrected to. Six letters or more, so that
 #: "county" is never read as "count", and closed, so a name is never touched.
@@ -173,14 +208,35 @@ SHORT_ROLES = {
     "full stack": "fullstack_engineer",
     "fullstack": "fullstack_engineer",
 }
+#: What only the owner can judge. "Good jobs" is not a title.
+OPINION = words(
+    """
+    good great best better decent nice suitable relevant interesting matching easy hard top
+    worst bad fun cool perfect right wrong other different same such real fake main
+    """
+)
 #: A word that turns the phrase round it into something other than its subject.
 CONTROL = words(
     """
     not no non never without except more less fewer than over under above below least most
     before after since until between if my mine new newer newest recent recently best better
-    or either only visa sponsor sponsors sponsorship sponsored citizen citizens citizenship
-    clearance pay pays paying salary salaries usd
+    or either only hybrid like similar applied apply visa sponsor sponsors sponsorship sponsored
+    citizen citizens citizenship
+    clearance pay pays paying salary salaries usd filter filters
     """
+)
+#: Said of a time no window here reads. The search would look for "monday" in the text.
+DATES = words(
+    """
+    between older newer before after ago monday tuesday wednesday thursday friday saturday
+    sunday january february march april june july august september october november december
+    today yesterday day days week weeks month months year years
+    """
+)
+#: Ways to split postings that no count here can.
+UNGROUPED = re.compile(
+    r"\b(?:by|per|for each|in each) (?:the )?(cit(?:y|ies)|states?|locations?|places?|days?|weeks?"
+    r"|months?|salar(?:y|ies)|levels?|seniority|skills?)\b"
 )
 USES = (
     r"^(?:(?:that|which|to|also|and|really|all|do|does|you) )*"
@@ -196,21 +252,28 @@ STORED = (
     r"(?:db|database|data base|system|app|tracker|records?|index|corpus)",
     r"(?:in|from) (?:db|database|data base)(?= \||$| (?:are|is|that|do|we|right|currently)\b)",
     r"on (?:file|record)",
+    r"(?:our|the|my|your) (?:db|database|data base|system|app) (?:has|holds|contains|have)",
     r"(?:that )?(?:we|you) (?:are tracking|track|have (?:got )?stored|know (?:of|about))",
     r"stored|on the books",
+    r"(?:part |piece |slice )?(?:of|on|in) (?:the|our|my|your|this) (?:job )?list",
     r"(?:does|do|did|would) (?:our|my|the|your|this) (?:local )?"
     r"(?:db|database|data base|system|app) "
     r"(?:hold|have|contain|list|show|know (?:of|about)|store|include|keep)",
 )
 WHOLE = r"(?:whole|entire|full|complete)"
 EVERYWHERE = (
+    r"(?:no|without (?:a|any)) (?:location|place|area|geographic\w*) "
+    r"(?:limits?|filters?|restrictions?|constraints?|preferences?)(?: whatsoever| at all)?",
     rf"(?:in|across|over) (?:our|my|the|your) {WHOLE} (?:db|database|data base)",
     r"(?:and |, )?(?:not just|not only|including|even|also|and) (?:in |those |ones |jobs )?"
     r"(?:outside )?(?:of )?my (?:search )?area(?: too| as well)?",
     r"(?:ignoring|without|regardless of|no matter) (?:my |the |any )?(?:search area|location"
     r"|place|area)(?: filter| limit| rule)?",
     r"(?:in |across |at |from )?(?:all|any|every) (?:locations?|places?|countr(?:y|ies))",
-    r"everywhere|anywhere|worldwide|globally|(?:all )?(?:around|over|across) the world",
+    r"(?:everywhere|anywhere)(?! (?:in|within|inside|near|around)\b)"
+    r"|worldwide|globally|(?:all )?(?:around|over|across) the world",
+    r"(?:in )?the (?:whole|entire) world",
+    r"(?:do not |not )(?:stop|stay) (?:at|in|inside|within) my (?:search )?area",
 )
 OUTSIDE = r"(?:that are |are )?outside (?:of )?(?:my|our|the) (?:search )?area"
 UNSTATED = (
@@ -222,41 +285,64 @@ MY_AREA = r"(?:in|within|inside) (?:my|our|the) (?:search )?area"
 ANY_STATE = (
     r"(?:both )?(?:open (?:and|or) closed|closed (?:and|or) open)(?: ones)?",
     r"(?:including|counting|plus|and also) (?:the )?(?:closed|expired|archived)(?: ones)?",
-    r"(?:open )?(?:or|and) not(?: open)?|ever",
+    r"open (?:or|and) not(?: open)?|(?:or|and) not open|ever",
 )
 CLOSED = r"(?:already |now )?(?:closed|expired|archived)(?: ones)?|no longer open"
 OPEN = (
     r"(?:still |currently )?(?<!went )(?<!gone )"
     r"(?:open|active|live|available)(?: ones| today| right now| now)?"
 )
-REMOTE = r"(?:fully |100% )?remote(?:ly)?|work from home|wfh"
+REMOTE = (
+    r"(?:can be |may be |be )?(?:done |worked )?(?:fully |100% )?remote(?:ly)?"
+    r"|(?:(?:work|do|done|working|doing) )?(?:it )?from home|wfh"
+)
+#: "On site reliability engineer" is a job, not a work mode.
 NOT_REMOTE = (
-    r"(?:not|non) remote|(?:on site|onsite|in office|in person)(?: or hybrid| and hybrid)?"
+    r"(?:not|non) remote|(?:on site(?! reliability)|onsite|in office|office only|office based"
+    r"|in person)(?: or hybrid| and hybrid)?"
     r"|hybrid (?:or|and) (?:on site|onsite)"
 )
+#: Said to take a work mode off, not to set one.
+ANY_MODE = (
+    r"(?:not|and not) (?:just|only) (?:the )?(?:remote|on site|onsite)(?: ones| jobs)?"
+    r"|remote or (?:on site|onsite|in office)|(?:on site|onsite|in office) or remote"
+    r"|remote or not|(?:in )?any work mode"
+)
+#: "Every kind of job" is every job.
+EVERY_KIND = rf"\b(?:every|all|any) (?:kinds?|types?|sorts?) of (?={POSTINGS}\b)"
 EXCEPT = (
     r"(?:but )?(?:excluding|exclude|except(?: for)?|without|not counting|not including"
-    r"|leaving out|minus|other than|apart from|but not)"
+    r"|leaving out|minus|other than|apart from|aside from|besides|but not)"
 )
 COUNT_OP = (
     r"how many|how much(?! of)|(?:are|is) any"
     r"|(?:are|is) there(?: any| many| a| an| lots of| plenty of| enough| some| several)?"
-    r"|do we have(?: any| a| an)?|have we got(?: any| a| an)?"
+    r"|do we (?:have|hold|store|keep)(?: any| a| an)?|have we got(?: any| a| an)?"
     r"|does [^| ]+(?: [^| ]+)? have any"
     r"|(?:the )?(?:(?:total|overall|full|exact|current|combined) )?"
     r"(?:number|count|tally|sum|total|quantity|volume|amount|size|figure|supply|inventory"
     r"|stock|headcount)"
     r"(?: number| count)?(?: of| for)?(?: (?:the )?(?:list|pool|pile|set|supply) of)?"
-    r"|how (?:big|large) is (?:the |our )?(?:list|pool|pile|set|supply|number|count) (?:of|for)"
+    r"|how (?:big|large) (?:is |are )?(?:the |our )?"
+    r"(?:list|pool|pile|set|supply|number|count) (?:of|for)"
     r"|(?:tally|add|sum|count)(?: up)?|pool"
+    r"|(?:do|run|crunch) the (?:sums|numbers|maths?)"
 )
 IN_TITLE = r"in (?:the|their|its|a) (?:job )?titles?"
 IN_TEXT = r"in (?:the|their|its|a) (?:job )?(?:descriptions?|text|body)"
+#: Jobs compared with one shown before: never a description of the jobs asked about.
+ALIKE = (
+    r"(?:(?:is |are )?(?:like|similar to|resembling|comparable to))"
+    r" (?:that|this|it|those|these|them|the (?:last|first|previous|other) one)(?: one)?"
+    r"(?: you (?:just )?(?:showed|gave|sent|listed)(?: me)?)?"
+)
 BACK = (
+    r"(?:spread|split|shared) (?:over|across|between|among)(?= (?:how many\b|\|))",
     r"(?:of|among|from|out of) (?:those|these|them|that|it)(?: (?:jobs|postings|ones|results))?",
     r"(?:those|these|them|they|it|which ones|the ones|ones)"
     r"(?: (?:jobs|postings|ones|count|number|total))?",
     r"that(?: (?:jobs?|count|number|total))?(?= \||$)",
+    r"(?:is|are) (?:that|this|those|these|they)(?= across\b| (?:in all|altogether)\b)",
     r"(?:the )?same (?:thing |question |count )?(?:for|but|with)",
 )
 GROUPS = {

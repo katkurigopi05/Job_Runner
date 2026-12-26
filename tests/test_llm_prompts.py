@@ -77,6 +77,11 @@ PINNED = [
         2,
         "e5958f4367e85d85a5f6f194a11c10c91776b68eb0c48e14272ec15095a5c2f4",
     ),
+    (
+        "chat.count_form.system",
+        1,
+        "98db749519ffa5078df1a13ad768151f551468a11368387bc4244ffafcf29038",
+    ),
 ]
 
 
