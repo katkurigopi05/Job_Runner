@@ -10,6 +10,7 @@ import { createAiReviewHandler } from "./mock-api-ai-review.mjs";
 import { createLiveInterviewHandler } from "./mock-api-live.mjs";
 import { createInterviewInsightsHandler } from "./mock-api-insights.mjs";
 import { createResumeReviewHandler } from "./mock-api-review.mjs";
+import { createApprovalHandler } from "./mock-api-approval.mjs";
 import { createSystemHandler } from "./mock-api-system.mjs";
 
 const now = "2026-01-15T12:00:00Z";
@@ -99,6 +100,7 @@ const followups = createFollowupsHandler();
 const career = createCareerHandler(now);
 const aiReview = createAiReviewHandler();
 const resumeReview = createResumeReviewHandler({ now, candidateId, profileId, resumeId, url: match.url, parsed });
+const approval = createApprovalHandler({ now, candidateId, profileId });
 const designPrompts = [
   {
     id: "url-shortener",
@@ -152,6 +154,7 @@ const server = createServer(async (req, res) => {
     companion.reset();
     interviewInsights.reset();
     resumeReview.reset();
+    approval.reset();
     coding.reset();
     careerInsights.reset();
     followups.reset();
@@ -182,6 +185,7 @@ const server = createServer(async (req, res) => {
     applications = [resumeReview.park(body)];
     return json({ ok: true });
   }
+  if (key === "POST /__approval") return json(approval.show(body));
   if (key === "POST /__live-review-mode") {
     return json(liveInterview.setReviewMode(body));
   }
@@ -215,6 +219,7 @@ const server = createServer(async (req, res) => {
     return json({ ...contributions, username: url.searchParams.get("username"), read_at: new Date().toISOString() });
   }
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
+  if (approval.handle(req, url, body, json)) return;
   if (key === "GET /applications") return json(applications);
   if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);
   if (key === "POST /applications") {

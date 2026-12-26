@@ -50,12 +50,12 @@ export interface UnansweredQuestion {
   question: string;
   kind?: string;
   required?: boolean;
-  options?: string[] | null;
+  options?: { label: string; value: string }[] | null;
 }
 
 export interface FilledField {
   key?: string;
-  question?: string;
+  label?: string;
   value?: unknown;
 }
 

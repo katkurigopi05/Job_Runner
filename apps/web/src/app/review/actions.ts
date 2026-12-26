@@ -6,6 +6,8 @@ import { ApiError, api } from "@/lib/api";
 export interface ReviewResult {
   ok: boolean;
   message: string;
+  /** What the owner had typed when an approval was refused: React empties the form. */
+  typed?: { answers: Record<string, string>; note: string };
 }
 
 /**
@@ -18,10 +20,14 @@ export interface ReviewResult {
  *
  * `reviewFingerprint` names what this page showed. The API refuses an older one,
  * and the page is read again so the owner looks at what would be sent now.
+ *
+ * `asked` is each question as shown, by its key. A refusal hands the answers back
+ * under those, so an answer never moves to a question that was worded differently.
  */
 export async function approve(
   applicationId: string,
   reviewFingerprint: string | null,
+  asked: Record<string, string>,
   _prev: ReviewResult | null,
   form: FormData,
 ): Promise<ReviewResult> {
@@ -44,7 +50,8 @@ export async function approve(
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     revalidatePath("/review");
-    return { ok: false, message: error.message };
+    const typed = Object.entries(answers).map(([key, text]) => [asked[key], text]);
+    return { ok: false, message: error.message, typed: { answers: Object.fromEntries(typed), note } };
   }
 
   revalidatePath("/review");
@@ -66,8 +73,10 @@ export async function reject(
   try {
     await api.review(applicationId, { approve: false, note: note || undefined });
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
-    throw error;
+    if (!(error instanceof ApiError)) throw error;
+    // Refused because this page is old: show what the application is now.
+    revalidatePath("/review");
+    return { ok: false, message: error.message };
   }
 
   revalidatePath("/review");

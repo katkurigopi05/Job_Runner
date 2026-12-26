@@ -12,7 +12,13 @@ const BUTTON =
  * Approving would send it a second time if it had, so the API refuses until
  * the owner says which it was. Neither answer sends anything.
  */
-export function SettleSend({ applicationId }: { applicationId: string }) {
+export function SettleSend({
+  applicationId,
+  onSettled,
+}: {
+  applicationId: string;
+  onSettled: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -20,7 +26,8 @@ export function SettleSend({ applicationId }: { applicationId: string }) {
     startTransition(async () => {
       setError(null);
       const result = await record(applicationId);
-      if (!result.ok) setError(result.message);
+      if (result.ok) onSettled();
+      else setError(result.message);
     });
 
   return (
