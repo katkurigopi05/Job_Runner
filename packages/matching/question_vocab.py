@@ -143,7 +143,7 @@ SHORTHAND = (
     (r"(?:just|only)(?= (?:the |a )?(?:number|count|total|tally) of\b)", ""),
     (r"r(?= (?:open|there|available|still|hiring|we|they|you)\b)", "are"),
     (r"plz|pls", "please"),
-    (r"&|\+", "and"),
+    (r"&|(?<!\+)\+", "and"),
 )
 #: What a misspelled word may be corrected to. Six letters or more, so that
 #: "county" is never read as "count", and closed, so a name is never touched.
@@ -305,6 +305,7 @@ NOT_REMOTE = (
 #: Said to take a work mode off, not to set one.
 ANY_MODE = (
     r"(?:not|and not) (?:just|only) (?:the )?(?:remote|on site|onsite)(?: ones| jobs)?"
+    r"|remote or (?:on site|onsite|in office)|(?:on site|onsite|in office) or remote"
     r"|remote or not|(?:in )?any work mode"
 )
 #: "Every kind of job" is every job.

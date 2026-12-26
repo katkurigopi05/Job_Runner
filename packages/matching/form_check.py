@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
@@ -29,11 +29,12 @@ from packages.matching.question_vocab import (
     REMOTE,
     STORED,
     STRUCTURE,
+    TITLE_NOUNS,
     TOGETHER,
     words,
 )
 from packages.matching.question_words import plain, singular
-from packages.matching.skill_vocab import normalize_skill
+from packages.matching.skill_vocab import find_skills, normalize_skill
 from packages.matching.slips import one_edit_apart
 from packages.matching.stat_question import StatPlan
 from packages.matching.stats_schema import ListingState, Place, WorkMode
@@ -54,6 +55,12 @@ _CLOSED = r"\b(?:closed|expired|archived)\b"
 _STARTED = (
     r"\b(?:added|posted|published|advertised|listed|new|found|crawled|appeared|opened|seen"
     r"|(?:put|went|gone|going) (?:up|live|online))\b"
+)
+#: A clause that says what is counted, or adds a limit to it.
+_COUNTING = (
+    rf"\b(?:how many|how much|number|count|total|tally|sum|gigs?|ads?|{POSTINGS}|{COMPANIES})\b"
+    r"|^ *(?:(?:and|but|or) )?(?:in|at|near|around|from|for|with|without|only|just|not|no|non"
+    r"|except|excluding|minus)\b"
 )
 _TWO_PHRASES = r"\b(?:or|nor|not|without|except|excluding|minus)\b"
 _RUNG = (
@@ -86,14 +93,27 @@ def _sides(form: CountForm) -> tuple[Jobs, ...]:
     return (form.jobs, form.compared_with) if form.compared_with else (form.jobs,)
 
 
-def _used(form: CountForm) -> set[str]:
+def _held(form: CountForm, *beside: str) -> set[str]:
+    """The words of every filter the form fills, and of what is `beside` them."""
     said = [value for side in _sides(form) for value in values_of(side)]
-    found = {
-        word
-        for value in (*said, *form.cannot_hold, *form.chatter)
-        for word in re.findall(_WORD, plain(value))
-    }
+    found = {word for value in (*said, *beside) for word in re.findall(_WORD, plain(value))}
     return found | {singular(word) for word in found}
+
+
+def _idle_chatter(form: CountForm, question: str) -> tuple[str, ...]:
+    """What the form calls chatter, where the owner said it apart from the jobs counted.
+
+    "Driver jobs, cheers from Oakland" sets no limit. In "remote driver jobs at Acorn" no
+    word is chatter, whatever the model calls it.
+    """
+    idle = [
+        clause
+        for clause in plain(question).split("|")
+        if not re.search(_COUNTING, clause)
+        and not any(singular(word) in TITLE_NOUNS for word in clause.split())
+    ]
+    said = {word for clause in idle for word in clause.split()}
+    return tuple(word for value in form.chatter for word in plain(value).split() if word in said)
 
 
 def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
@@ -104,7 +124,7 @@ def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
         " ",
         plain(question),
     )
-    used = _used(form)
+    used = _held(form, *form.cannot_hold, *_idle_chatter(form, question))
     return tuple(
         dict.fromkeys(
             word
@@ -123,7 +143,7 @@ def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
 def _limits_missed(form: CountForm, plan: StatPlan, question: str) -> list[str]:
     """Words that always change a count, and that no request of the plan applies."""
     text = re.sub(rf"{ANY_MODE}|{_NOT_ANY}", " ", plain(question))
-    used, asked = _used(form), plan.requests
+    used, asked = _held(form), plan.requests
     held = {
         rf"\b(?:{REMOTE}|{NOT_REMOTE})\b": any(r.work_mode is not WorkMode.ANY for r in asked),
         _RUNG: any(r.level or r.ranks or r.without_ranks for r in asked),
@@ -150,26 +170,32 @@ def _limits_missed(form: CountForm, plan: StatPlan, question: str) -> list[str]:
 
 
 async def _is_known(session: AsyncSession, word: str) -> bool:
-    """Whether a job title, a place or an employer here holds the word."""
-    pattern = rf"\m{re.escape(word)}\M"
-    held = (
-        select(Posting.id)
-        .outerjoin(Company, Company.id == Posting.company_id)
-        .where(
-            or_(
-                Posting.title.op("~*")(pattern),
-                Posting.location.op("~*")(pattern),
-                Company.name.op("~*")(pattern),
-            )
-        )
-        .limit(1)
-    )
-    return await session.scalar(held) is not None
+    """Whether an employer, a job title or a place here holds the word, shortest table first."""
+    # Not "\M", which never matches after "c++".
+    pattern = rf"\m{re.escape(word)}(?!\w)"
+    for column in (Company.name, Posting.title, Posting.location):
+        held = select(column).where(column.op("~*")(pattern)).limit(1)
+        if await session.scalar(held) is not None:
+            return True
+    return False
 
 
 async def names_left_out(session: AsyncSession, form: CountForm, question: str) -> tuple[str, ...]:
-    """Words of the question that a title, a place or an employer here holds, and no field does."""
-    return tuple([word for word in unused_words(form, question) if await _is_known(session, word)])
+    """Words of the question that no field holds, though a skill, a title, a place or an
+    employer here is called that."""
+    skills = {skill.key for skill in find_skills(question)}
+    return tuple(
+        [
+            word
+            for word in unused_words(form, question)
+            if normalize_skill(word) in skills or await _is_known(session, word)
+        ]
+    )
+
+
+def limits_an_own_count(question: str) -> bool:
+    """A word that narrows or turns round a count of the owner's applications."""
+    return bool(re.search(rf"\b(?:{REMOTE}|{NOT_REMOTE})\b|{_RUNG}|{_LEFT_OUT}", plain(question)))
 
 
 async def problems_with(

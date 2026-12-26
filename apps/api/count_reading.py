@@ -20,7 +20,7 @@ from apps.api.provider_errors import PROVIDER_FAILURES
 from packages.llm.prompts import CHAT_COUNT_FORM_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.structured import extract_json
-from packages.matching.form_check import names_left_out, problems_with
+from packages.matching.form_check import limits_an_own_count, names_left_out, problems_with
 from packages.matching.question_form import (
     CountForm,
     Invented,
@@ -114,7 +114,9 @@ async def _attempt(
     try:
         form = without_idle_whole(CountForm.model_validate(extract_json(answer)), question)
         if form.asks == "applications":
-            is_wider = session is not None and await names_left_out(session, form, question)
+            is_wider = limits_an_own_count(question) or (
+                session is not None and await names_left_out(session, form, question)
+            )
             return None if is_wider else own_count_of(form, question), ()
         if form.asks != "not_a_count" and form.jobs == Jobs() and _ABOUT_THEIRS.search(question):
             return None, ('It asks about the owner\'s own applications: "asks" is "applications".',)

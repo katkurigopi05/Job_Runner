@@ -9,9 +9,8 @@ does not already know.
 from __future__ import annotations
 
 import re
-from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
@@ -36,6 +35,17 @@ def _title_words(requests: tuple[StatsRequest, ...]) -> set[str]:
     return {word for phrase in phrases for word in re.findall(r"[a-z]+", phrase.casefold())}
 
 
+async def _common_title_words(session: AsyncSession) -> dict[str, int]:
+    """Each word enough open titles hold, counted in the database rather than read from it."""
+    word = func.regexp_split_to_table(func.lower(Posting.title), "[^a-z]+").label("word")
+    each = select(Posting.id, word).where(Posting.closed_at.is_(None)).distinct().subquery()
+    held = func.count().label("held")
+    rows = await session.execute(
+        select(each.c.word, held).group_by(each.c.word).having(held >= _COMMON)
+    )
+    return {known: count for known, count in rows if known}
+
+
 async def title_corrections(
     session: AsyncSession, requests: tuple[StatsRequest, ...]
 ) -> dict[str, str]:
@@ -53,17 +63,10 @@ async def title_corrections(
             unknown.add(word)
     if not unknown:
         return {}
-    titles = await session.scalars(select(Posting.title).where(Posting.closed_at.is_(None)))
-    counts = Counter(
-        word for title in titles for word in set(re.findall(r"[a-z]+", (title or "").casefold()))
-    )
+    counts = await _common_title_words(session)
     corrections = {}
     for word in sorted(unknown):
-        near = [
-            (count, known)
-            for known, count in counts.items()
-            if count >= _COMMON and one_edit_apart(word, known)
-        ]
+        near = [(count, known) for known, count in counts.items() if one_edit_apart(word, known)]
         if near:
             corrections[word] = max(near)[1]
     return corrections

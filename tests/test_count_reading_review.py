@@ -1,0 +1,152 @@
+"""What the independent review of the count form found, each one a wrong number it gave."""
+
+from __future__ import annotations
+
+import pytest
+
+from apps.api.count_reading import read_with_model
+from packages.core.models import Company, Posting
+from packages.matching.form_check import names_left_out
+from packages.matching.question_form import CountForm
+from packages.matching.stat_question import QuestionKind, parse_stat_question
+from packages.matching.stats_schema import WorkMode
+from packages.matching.title_spelling import title_corrections
+from tests.test_count_reading import Answers, plan
+
+
+def counts(**jobs):
+    return {"asks": "count", "jobs": jobs}
+
+
+@pytest.fixture
+async def held(db_session):
+    company = Company(name="Acorn")
+    db_session.add(company)
+    await db_session.flush()
+    db_session.add_all(
+        Posting(
+            company_id=company.id, title=title, location="Oakland, CA", url=f"https://x.test/{at}"
+        )
+        for at, title in enumerate(["Welder", "C++ Engineer", "Engineer"])
+    )
+    await db_session.flush()
+    return db_session
+
+
+@pytest.mark.parametrize(
+    ("question", "form"),
+    [
+        (
+            "How many remote senior welder gigs at Acorn?",
+            {**counts(title="welder"), "chatter": ["remote", "senior", "acorn"]},
+        ),
+        ("welder gigs, at Acorn, how many", {**counts(title="welder"), "chatter": ["at Acorn"]}),
+        ("How many C++ engineer gigs do we have?", counts(title="engineer")),
+        ("How many welder gigs require Kubernetes?", counts(title="welder")),
+    ],
+)
+async def test_a_limit_is_never_lost_by_calling_it_chatter_or_leaving_it_out(held, question, form):
+    read = await read_with_model(Answers(form), question, [], held)
+    assert read.kind is QuestionKind.UNREAD
+    assert not read.requests
+
+
+async def test_a_skill_named_like_an_ordinary_word_is_not_a_limit(held):
+    form = CountForm.model_validate(counts(title="welder"))
+    assert await names_left_out(held, form, "how many welder jobs before they go") == ()
+
+
+async def test_a_limit_put_in_other_words_is_asked_about_again():
+    form = {**counts(title="welder"), "cannot_hold": ["salary"]}
+    read = await plan("How many welder gigs pay six figures?", form)
+    assert not read.requests
+    model = Answers([form, {**counts(title="welder"), "cannot_hold": ["pay six figures"]}])
+    read = await read_with_model(model, "How many welder gigs pay six figures?", [])
+    assert read.unread == ("pay six figures",)
+    assert 'never said "salary"' in model.sent[1]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How many of my applications for remote jobs were rejected?",
+        "How many of my applications were not rejected?",
+        "How many of my senior applications were rejected?",
+    ],
+)
+async def test_a_narrower_count_of_applications_goes_to_their_list(question):
+    assert await plan(question, {"asks": "applications", "status": "rejected"}) is None
+
+
+@pytest.mark.parametrize("asks", ["percentage", "ratio"])
+async def test_a_share_of_the_employers_is_not_a_share_of_their_jobs(asks):
+    form = {"asks": asks, "unit": "employers", "jobs": {"work_mode": "remote"}, "compared_with": {}}
+    read = await plan("What percent of employers are remote?", form)
+    assert not read.requests
+
+
+@pytest.mark.parametrize("by_model", [True, False])
+async def test_employers_hiring_either_of_two_jobs_are_counted_as_employers(by_model):
+    question = "How many employers are hiring welders or painters?"
+    form = {**counts(title="welder", more_titles=["painter"]), "unit": "employers"}
+    read = await plan(question, form) if by_model else parse_stat_question(question)
+    assert read.companies and not read.either
+    assert read.requests[0].any_titles == ("welder", "painter")
+
+
+@pytest.mark.parametrize(
+    ("question", "first", "second"),
+    [
+        ("remote painter jobs and how many on-site welder jobs", "remote", "not_remote"),
+        ("painter jobs and remote welder jobs", "any", "remote"),
+        ("remote painter jobs and welder jobs", "remote", "any"),
+        ("painter and remote welder jobs", "any", "remote"),
+        ("painter jobs are remote and how many welder jobs are on-site", "remote", "not_remote"),
+    ],
+)
+def test_each_of_two_counts_keeps_its_own_limit(question, first, second):
+    read = parse_stat_question(f"how many {question}")
+    assert [request.title for request in read.requests] == ["painter", "welder"]
+    assert [request.work_mode for request in read.requests] == [first, second]
+
+
+def test_a_level_said_of_each_job_is_kept_for_each():
+    read = parse_stat_question("how many senior painter and junior welder jobs")
+    assert read.requests[0].ranks and not read.requests[0].level
+    assert read.requests[1].level == "junior" and not read.requests[1].ranks
+
+
+@pytest.mark.parametrize(
+    "question", ["remote painter and welder jobs", "painter jobs and welder jobs at Acorn"]
+)
+def test_a_limit_said_once_is_of_both_jobs(question):
+    read = parse_stat_question(f"how many {question}")
+    assert read.requests[0].any_titles == ("painter", "welder")
+    assert read.requests[0].work_mode == "remote" or read.requests[0].company == "acorn"
+
+
+def test_two_places_are_not_counted_as_one():
+    read = parse_stat_question("how many painter jobs in Oakland and welder jobs in San Diego")
+    assert read is None or not read.requests
+
+
+def test_remote_or_on_site_is_every_job_and_not_half_of_them():
+    read = parse_stat_question("how many employers have remote or on-site jobs")
+    assert read.companies
+    assert read.requests[0].work_mode is WorkMode.ANY
+
+
+def test_a_plus_in_a_name_is_not_the_word_and():
+    assert parse_stat_question("how many C++ engineer jobs").requests[0].title == "c++ engineer"
+
+
+async def test_spelling_is_read_from_words_counted_in_the_database(db_session):
+    db_session.add_all(
+        Posting(url=f"https://x.test/s/{at}", title=title)
+        for at, title in enumerate(
+            ["Prosthetist", "Prosthetist II", "Prosthetist, prosthetist", "X"]
+        )
+    )
+    await db_session.flush()
+    asked = parse_stat_question("how many prosthetst jobs")
+    assert await title_corrections(db_session, asked.requests) == {"prosthetst": "prosthetist"}

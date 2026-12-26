@@ -18,6 +18,7 @@ from packages.matching.question_vocab import (
     ALIKE,
     ANY_MODE,
     BACK,
+    COMPANIES,
     FILLER,
     JOINING,
     NOT_REMOTE,
@@ -52,6 +53,7 @@ from packages.matching.stat_question import (
     named_from,
     share,
     together,
+    two_counts,
 )
 from packages.matching.stats_schema import GroupBy, ListingState, WorkMode
 
@@ -415,8 +417,12 @@ def _cannot_hold(form: CountForm, heard: set[str]) -> tuple[tuple[str, ...], dic
     """The limits no field holds, and those the rules do read after all."""
     left: list[str] = []
     found: dict[str, object] = {}
+    made_up: list[str] = []
     for phrase in form.cannot_hold:
-        if not _is_grounded(phrase, heard) or _restates(phrase, form):
+        if not _is_grounded(phrase, heard):
+            made_up.append(phrase)
+            continue
+        if _restates(phrase, form):
             continue
         said = set(plain(phrase).split())
         if all(word.isdigit() or word in FILLER for word in said) or re.fullmatch(
@@ -433,6 +439,9 @@ def _cannot_hold(form: CountForm, heard: set[str]) -> tuple[tuple[str, ...], dic
             found |= sure
         else:
             left.append(phrase)
+    if made_up and not left:
+        # "Salary", for "six figures": a limit was seen, in words that are not the owner's.
+        raise Invented(made_up)
     return tuple(left), found
 
 
@@ -517,6 +526,12 @@ def without_idle_whole(form: CountForm, question: str) -> CountForm:
     return form.model_copy(update={"asks": "count", "compared_with": None})
 
 
+_COUNTS_EMPLOYERS = (
+    r"\b(?:how many|(?:percent|percentage|share|fraction|proportion|portion|ratio|number|half) of)"
+    rf"(?: (?:the|all|our|different|distinct|unique))* ({COMPANIES})\b"
+)
+
+
 def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | None:
     """The counts to run, None when nothing is counted, or `NotRead`."""
     if form.asks == "not_a_count":
@@ -539,6 +554,10 @@ def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | No
     jobs = _as_said(form.jobs, question, earlier)
     other = form.compared_with and _as_said(form.compared_with, question, earlier)
     first = _side(jobs, sure | _read_by_rules(form, question))
+    of_employers = form.unit == "employers" and re.search(_COUNTS_EMPLOYERS, plain(question))
+    if of_employers and (form.asks in ("percentage", "ratio") or form.by == "work_mode"):
+        # A share of the employers is not a share of their postings.
+        raise NotRead((of_employers[1],))
     if form.asks == "percentage":
         plan = share(first, _side(other) if other else None)
     elif form.asks == "ratio" or (other and values_of(other)):
@@ -551,7 +570,8 @@ def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | No
         plan = against(remote, on_site)
     elif jobs.more_titles:
         # "A or B, which has more": each one's count, not a list of every title.
-        plan = together(_reading(jobs), first)
+        own = None if of_employers else two_counts(plain(question))
+        plan = own or together(replace(_reading(jobs), companies=bool(of_employers)), first)
     elif form.asks in ("ranking", "breakdown") or form.by:
         by = {"title": GroupBy.TITLE, "role": GroupBy.ROLE}.get(form.by or "", GroupBy.COMPANY)
         kind = QuestionKind.MOST if form.asks == "ranking" else QuestionKind.GROUP

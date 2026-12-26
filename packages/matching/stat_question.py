@@ -15,7 +15,15 @@ from enum import StrEnum
 
 from pydantic import ValidationError
 
-from packages.matching.question_vocab import DATES, NOT_REMOTE, POSTINGS, REMOTE, UNGROUPED, USES
+from packages.matching.question_vocab import (
+    COMPANIES,
+    DATES,
+    NOT_REMOTE,
+    POSTINGS,
+    REMOTE,
+    UNGROUPED,
+    USES,
+)
 from packages.matching.question_words import Asks, Reading, plain, read
 from packages.matching.roles import ROLE_ALIASES
 from packages.matching.skill_vocab import normalize_skill
@@ -277,20 +285,20 @@ def _ratio(words: str) -> StatPlan | None:
 #: What the end of "A to B at Acorn" says of both.
 _SAID_OF_BOTH = ("company", "place", "cities", "located", "first_seen", "published")
 _JOB = ("title", "exact_title", "any_titles", "roles", "skills", "mentions")
+_RUNGS = ("level", "ranks", "without_ranks")
 
 
 def _with_shared_end(first: Named, second: Named) -> Named:
     """ "Remote to on-site accountant jobs": the job named last is the job of both."""
     unset = StatsRequest()
-    names_a_job = any(getattr(first.request, field) for field in _JOB)
-    fields = _SAID_OF_BOTH if names_a_job else (*_SAID_OF_BOTH, *_JOB)
+    fields = _SAID_OF_BOTH if _job_of(first) else (*_SAID_OF_BOTH, *_JOB)
     shared = {
         field: getattr(second.request, field)
         for field in fields
         if getattr(first.request, field) == getattr(unset, field)
     }
     return Named(
-        first.request.model_copy(update=shared), first.title if names_a_job else second.title
+        first.request.model_copy(update=shared), first.title if _job_of(first) else second.title
     )
 
 
@@ -305,6 +313,48 @@ def against(first: Named, second: Named | None) -> StatPlan | None:
         _joined(first.request, second.request),
         titles=(first.title, second.title),
     )
+
+
+_NEXT_JOB = r"(?: \||,)? (?:and|or) (?:how many )?| \| (?:how many )?"
+
+
+def _limits(named: Named) -> dict[str, object]:
+    said = named.request.model_dump(exclude=set(_JOB) | {"without_titles"})
+    return {
+        field: tuple(value) if isinstance(value, list) else value for field, value in said.items()
+    }
+
+
+def two_counts(text: str) -> StatPlan | None:
+    """ "Nurse jobs and remote driver jobs": each with its own limits, or None when they share.
+
+    A limit said once, before two jobs that share their noun, is a limit of both:
+    "remote nurse and driver jobs". So is a place, an employer or a date said at the end.
+    """
+    halves = _halves(re.sub(r"\b(?:are|is)\b ?", "", text), r"(?:how many )?", _NEXT_JOB)
+    if halves is None:
+        return None
+    first, second = (_subject(half) for half in halves)
+    if not (first and second and _job_of(first) and _job_of(second)):
+        return None
+    first = _with_shared_end(first, second)
+    if not re.search(rf"\b{POSTINGS}\b", halves[0]):
+        unset = _limits(Named(StatsRequest()))
+        has_a_rung = any(getattr(second.request, field) for field in _RUNGS)
+        shared = {
+            field: getattr(first.request, field)
+            for field, value in _limits(second).items()
+            if value == unset[field] and not (field in _RUNGS and has_a_rung)
+        }
+        second = replace(second, request=second.request.model_copy(update=shared))
+    if _limits(first) == _limits(second):
+        return None
+    unread = StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=(halves[1],), settled=True)
+    return against(first, second) or unread
+
+
+def _job_of(named: Named) -> bool:
+    return any(getattr(named.request, field) for field in _JOB)
 
 
 def _portion(words: str, previous: StatPlan | None) -> StatPlan | None:
@@ -368,11 +418,16 @@ def _both_modes(text: str) -> StatPlan | None:
     """ "How many remote, how many on-site": each, because one alone is half an answer."""
     text = re.sub(r" by (?:work mode|remote status|work ?place type)$", " remote and on site", text)
     both = _REMOTE_AND.search(text)
-    if both is None or re.search(rf"\b{_PART}\b", text):
+    if both is None or re.search(rf"\b(?:{_PART}|{COMPANIES})\b", text):
         return None
-    kept = f"{text[: both.start()]} {both[1] or both[2] or ''} {text[both.end() :]}"
-    kept = re.sub(r"\b(?:how many|are|is|jobs|postings|roles)\b|\|", " ", kept)
-    named = _subject(f"{' '.join(kept.split())} jobs".strip())
+    between, around = (
+        " ".join(re.sub(r"\b(?:how many|are|is|jobs|postings|roles)\b|\|", " ", said).split())
+        for said in (both[1] or both[2] or "", f"{text[: both.start()]} {text[both.end() :]}")
+    )
+    if between and around and between != around:
+        # "Remote engineer jobs and on-site nurse jobs" are two different counts.
+        return None
+    named = _subject(f"{around or between} jobs".strip())
     if named is None:
         return None
     remote, on_site = (
@@ -593,6 +648,11 @@ def together(reading: Reading, named: Named) -> StatPlan:
     )
     titles = tuple(title for _, title in reading.either)
     both = StatsRequest.model_validate({**named.request.model_dump(), "any_titles": titles})
+    if reading.companies:
+        # One employer may post both, so each one's number does not add up to the whole.
+        return StatPlan(
+            QuestionKind.COUNTS, (both,), both, companies=True, corrected=reading.corrected
+        )
     return StatPlan(QuestionKind.COUNTS, (both,), both, either=apart, corrected=reading.corrected)
 
 
@@ -639,7 +699,9 @@ def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
     if named is None:
         return None
     if reading.either:
-        return together(reading, named) if reading.asks is Asks.COUNT else None
+        if reading.asks is not Asks.COUNT:
+            return None
+        return (None if reading.companies else two_counts(text)) or together(reading, named)
     if reading.group_by is not None:
         plan = grouped(named, reading.group_by, top=COMPANIES_SHOWN)
     elif reading.asks is Asks.COUNT or reading.first_seen or reading.published:
