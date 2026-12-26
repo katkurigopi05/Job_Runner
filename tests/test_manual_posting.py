@@ -5,7 +5,7 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from apps.worker.rescore_job import handle_rescore
 from packages.core.config import get_settings
@@ -105,7 +105,9 @@ async def test_a_job_added_twice_returns_the_stored_one(
 async def test_a_crawled_job_is_found_by_either_of_its_links(client, committing_sessionmaker):
     board = "https://boards.greenhouse.io/example/jobs/12345"
     async with committing_sessionmaker() as session:
-        posting = Posting(url=board, title="ML Engineer", location="Remote, US")
+        posting = Posting(
+            url=board, title="ML Engineer", location="Remote, US", description_raw="Text."
+        )
         session.add(posting)
         await session.flush()
         session.add(PostingCopy(posting_id=posting.id, external_id="2", url=f"{board}6"))
@@ -283,3 +285,193 @@ async def test_a_job_nobody_typed_in_names_no_typed_company(client, committing_s
     history = (await client.get(f"/postings/{posting.id}/history")).json()
 
     assert history["company"] is None
+
+
+# -- the crawler finds the job by its link, on any board -----------------------
+
+BOARD_LINK = "https://example.wd5.myworkdayjobs.com/Careers/job/San-Jose/Engineer_R701"
+
+
+def _listed(external_id: str, url: str, **changes) -> ExtractedPosting:
+    item = {
+        "external_id": external_id,
+        "url": url,
+        "ats_type": "workday",
+        "title": JOB["title"],
+        "location": JOB["location"],
+        "description_raw": f"The employer's text for {external_id}.",
+        "content_hash": external_id.rjust(64, "f"),
+    }
+    return ExtractedPosting(**(item | changes))
+
+
+async def _crawl(maker, name: str, *listings: ExtractedPosting) -> uuid.UUID:
+    async with maker() as session:
+        company = await session.scalar(select(Company).where(Company.name == name))
+        if company is None:
+            company = Company(name=name, ats_type="workday")
+            session.add(company)
+            await session.flush()
+        await _store(session, company, list(listings))
+        await session.commit()
+        return company.id
+
+
+async def _postings(maker) -> dict[str | None, Posting]:
+    async with maker() as session:
+        return {row.external_id: row for row in await session.scalars(select(Posting))}
+
+
+@pytest.mark.parametrize("pasted", [BOARD_LINK, f"{BOARD_LINK}/?utm_source=mail&gh_src=x"])
+async def test_the_crawler_takes_over_a_hand_added_job_with_the_same_link(
+    client, committing_sessionmaker, pasted
+):
+    added = await _add(client, url=pasted)
+
+    listings = [_listed("R701", BOARD_LINK), _listed("R702", f"{BOARD_LINK}2")]
+    company_id = await _crawl(committing_sessionmaker, "Example", *listings)
+    await _crawl(committing_sessionmaker, "Example", *listings)
+
+    rows = await _postings(committing_sessionmaker)
+    assert set(rows) == {"R701", "R702"}
+    assert str(rows["R701"].id) == added["posting_id"]
+    assert (rows["R701"].company_id, rows["R701"].url) == (company_id, BOARD_LINK)
+    assert rows["R701"].description_raw == "The employer's text for R701."
+
+
+async def test_a_hand_added_job_that_has_a_company_is_not_taken_over(
+    client, committing_sessionmaker
+):
+    added = await _add(client, url=BOARD_LINK)
+    first = await _crawl(committing_sessionmaker, "Example", _listed("R701", BOARD_LINK))
+
+    second = await _crawl(committing_sessionmaker, "Globex", _listed("G1", BOARD_LINK))
+
+    rows = await _postings(committing_sessionmaker)
+    assert (str(rows["R701"].id), rows["R701"].company_id) == (added["posting_id"], first)
+    assert rows["G1"].company_id == second
+
+
+@pytest.mark.parametrize(
+    "listings",
+    [
+        pytest.param([("1", f"{BOARD_LINK}?job=2")], id="another query"),
+        pytest.param([("1", f"{BOARD_LINK}#/job/2")], id="another route after the hash"),
+        pytest.param([("1", BOARD_LINK), ("2", BOARD_LINK)], id="one link for two jobs"),
+    ],
+)
+async def test_a_link_that_does_not_name_this_job_takes_nothing_over(
+    client, committing_sessionmaker, listings
+):
+    added = await _add(client, url=BOARD_LINK)
+
+    await _crawl(committing_sessionmaker, "Example", *(_listed(*item) for item in listings))
+
+    rows = await _postings(committing_sessionmaker)
+    assert len(rows) == len(listings) + 1
+    assert str(rows[None].id) == added["posting_id"]
+
+
+async def test_two_routes_after_the_hash_are_two_jobs(client, committing_sessionmaker):
+    page = "https://careers.example.com/"
+    first = await _add(client, url=f"{page}#/job/1", description="One.")
+
+    second = await _add(client, url=f"{page}#/job/2", description="Two.")
+
+    assert second["disposition"] == "created"
+    assert second["posting_id"] != first["posting_id"]
+
+
+async def test_the_batch_is_looked_up_in_one_query(client, committing_sessionmaker, engine):
+    await _add(client, url=BOARD_LINK)
+    lookups: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args):
+        if "posting_source_refs" in statement:
+            lookups.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await _crawl(
+            committing_sessionmaker,
+            "Example",
+            *(_listed(f"N{n}", f"https://example.com/jobs/{n}") for n in range(50)),
+        )
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    assert len(lookups) == 1
+
+
+# -- a stored job with no description ------------------------------------------
+
+
+async def _store_bare(maker, **values) -> uuid.UUID:
+    async with maker() as session:
+        posting = Posting(**({"url": LINK, "title": "Stored title"} | values))
+        session.add(posting)
+        await session.commit()
+        return posting.id
+
+
+@pytest.mark.parametrize("external_id", ["career-ops-map:a", "42", None])
+@pytest.mark.parametrize("text", [None, " \n"])
+async def test_a_pasted_description_fills_in_a_stored_job_without_one(
+    client, bare_candidate, committing_sessionmaker, external_id, text
+):
+    posting_id = await _store_bare(
+        committing_sessionmaker, external_id=external_id, description_raw=text
+    )
+
+    body = await _add(client)
+
+    assert (body["disposition"], body["posting_id"]) == ("filled", str(posting_id))
+    assert "description was added" in body["message"]
+    assert body["in_search_area"] is True
+    await _score(committing_sessionmaker)
+    row = (await _postings(committing_sessionmaker))[external_id]
+    assert (row.id, row.description_raw) == (posting_id, JOB["description"])
+    assert (row.title, row.location) == ("Stored title", JOB["location"])
+    card = (await client.get("/matches")).json()[0]
+    assert (card["posting_id"], card["is_lead"]) == (str(posting_id), False)
+    assert card["company"] == JOB["company"]
+
+    again = await _add(client, description="Different text.")
+
+    assert again["disposition"] == "same_link"
+    rows = await _postings(committing_sessionmaker)
+    assert rows[external_id].description_raw == JOB["description"]
+
+
+async def test_a_filled_in_lead_can_be_applied_to(
+    client, complete_candidate, committing_sessionmaker
+):
+    await _store_bare(committing_sessionmaker, external_id="career-ops-map:a")
+    application = {**complete_candidate, "url": LINK}
+    assert (await client.post("/applications", json=application)).status_code == 409
+
+    await _add(client)
+
+    assert (await client.post("/applications", json=application)).status_code == 201
+
+
+async def test_filling_in_keeps_the_place_the_board_gave(client, committing_sessionmaker):
+    offices = [{"raw": "Austin", "country_code": "US", "state_code": "TX", "source_remote": False}]
+    await _store_bare(
+        committing_sessionmaker, external_id="42", location="Austin", locations_json=offices
+    )
+
+    body = await _add(client, description="This role is fully remote.")
+
+    row = (await _postings(committing_sessionmaker))["42"]
+    assert (row.location, row.country_code, row.is_remote) == ("Austin", "US", False)
+    assert body["in_search_area"] is False
+
+
+async def test_filling_in_a_closed_job_leaves_it_closed(client, committing_sessionmaker):
+    await _store_bare(committing_sessionmaker, closed_at=func.now())
+
+    body = await _add(client)
+
+    assert (body["disposition"], body["closed"]) == ("filled", True)
+    assert "marked closed" in body["message"]

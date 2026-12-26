@@ -6,7 +6,7 @@ import { ApiError, request } from "@/lib/api";
 
 type FieldName = "url" | "title" | "company" | "location" | "description";
 type FieldErrors = Partial<Record<FieldName, string>>;
-type AddedJob = { disposition: "created" | "same_link" | "same_text"; message: string };
+type AddedJob = { disposition: "created" | "filled" | "same_link" | "same_text"; message: string };
 
 const FIELDS: { name: FieldName; label: string; maxLength: number; missing: string; placeholder?: string }[] = [
   { name: "url", label: "Link to the job", maxLength: 2048, missing: "Paste the link to the job.", placeholder: "https://" },
@@ -66,7 +66,7 @@ export function AddJob() {
         body: JSON.stringify(values),
       });
       setAdded(result);
-      if (result.disposition === "created") form.reset();
+      if (result.disposition === "created" || result.disposition === "filled") form.reset();
       router.refresh();
     } catch (err) {
       const refused = err instanceof ApiError && err.code === "invalid_request" ? refusedFields(err.message) : {};

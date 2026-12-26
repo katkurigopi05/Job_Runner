@@ -54,7 +54,7 @@ class ManualPostingIn(BaseModel):
     description: Annotated[str, BeforeValidator(_cleaned), _required(100_000)]
 
 
-ManualDisposition = Literal["created", "same_link", "same_text"]
+ManualDisposition = Literal["created", "filled", "same_link", "same_text"]
 
 
 class ManualPostingOut(BaseModel):

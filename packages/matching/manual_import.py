@@ -20,13 +20,13 @@ from packages.core.posting_identity import (
     MANUAL_SOURCE,
     dice_detail_key,
     employer_job_key,
+    link_key,
     lock_posting_identities,
     postings_by_dice_detail_key,
     postings_by_employer_key,
 )
 from packages.core.queue import enqueue
 from packages.core.schemas_jobs import ManualDisposition, ManualPostingIn, ManualPostingOut
-from packages.core.submission_identity import submission_key_v1
 from packages.crawler.copies import PLACE_KEY, TITLE_KEY
 from packages.crawler.extract import ExtractedPosting, posting_hash
 from packages.matching import location_fields
@@ -71,7 +71,7 @@ async def typed_companies(
     return {posting_id: name for posting_id, name in rows if name is not None}
 
 
-async def _by_link(session: AsyncSession, url: str, link_key: str) -> Posting | None:
+async def _by_link(session: AsyncSession, url: str, key: str) -> Posting | None:
     """The posting already stored under this link, however it got here."""
     employer = employer_job_key(url)
     if employer and (found := await postings_by_employer_key(session, {employer})):
@@ -88,12 +88,18 @@ async def _by_link(session: AsyncSession, url: str, link_key: str) -> Posting | 
                 exists().where(
                     PostingSourceRef.posting_id == Posting.id,
                     PostingSourceRef.source == MANUAL_SOURCE,
-                    PostingSourceRef.external_id == link_key,
+                    PostingSourceRef.external_id == key,
                 ),
             )
         )
-        # An open listing before a closed one of the same link.
-        .order_by(Posting.closed_at.is_not(None), Posting.first_seen_at, Posting.id)
+        # An open listing before a closed one of the same link, and one that has
+        # its text before one that does not.
+        .order_by(
+            Posting.closed_at.is_not(None),
+            Posting.description_raw.is_(None),
+            Posting.first_seen_at,
+            Posting.id,
+        )
         .limit(1)
     )
     return posting
@@ -115,9 +121,9 @@ async def _by_text(session: AsyncSession, job: ManualPostingIn) -> Posting | Non
     return next((row for row in rows if normalize_text(row.description_raw or "") == text), None)
 
 
-def _posting(job: ManualPostingIn, link_key: str) -> Posting:
+def _posting(job: ManualPostingIn, key: str) -> Posting:
     item = ExtractedPosting(
-        external_id=link_key,
+        external_id=key,
         url=job.url,
         title=job.title,
         location=job.location,
@@ -134,6 +140,46 @@ def _posting(job: ManualPostingIn, link_key: str) -> Posting:
         content_hash=posting_hash(item),
         **location_fields.normalize(job.location, title=job.title, description=job.description),
     )
+
+
+async def _fill_in(session: AsyncSession, posting: Posting, job: ManualPostingIn) -> bool:
+    """Give a stored job with no description the pasted one. False when it has text.
+
+    Only what is missing is written; the place and offices a board gave stay.
+    """
+    # A crawl may have read the text since; the lock makes this the last word.
+    await session.refresh(posting, with_for_update=True)
+    if (posting.description_raw or "").strip():
+        return False
+    posting.title = posting.title or job.title
+    posting.location = posting.location or job.location
+    posting.description_raw = job.description
+    offices = posting.locations_json or []
+    reading = location_fields.normalize(
+        posting.location,
+        title=posting.title,
+        description=job.description,
+        source_locations=offices,
+        work_arrangement_conflict=location_fields.has_work_arrangement_conflict(offices),
+    )
+    for column, value in reading.items():
+        setattr(posting, column, value)
+    posting.content_hash = posting_hash(
+        ExtractedPosting(
+            external_id=posting.external_id or link_key(posting.url),
+            url=posting.url,
+            title=posting.title,
+            location=posting.location,
+            description_raw=job.description,
+            source_locations=offices,
+            work_arrangement=posting.work_arrangement,
+            employment_type=posting.employment_type,
+        )
+    )
+    # Both were read from the title alone, so both are read again.
+    posting.description_embedding = None
+    posting.requirements_version = None
+    return True
 
 
 def _outside_reason(posting: Posting) -> str | None:
@@ -156,6 +202,7 @@ def _outside_reason(posting: Posting) -> str | None:
 
 _SAVED: dict[ManualDisposition, str] = {
     "created": "Saved.",
+    "filled": "This job was already saved without a description. Your description was added.",
     "same_link": "This link is already saved, so nothing was added.",
     "same_text": "A job with the same title, place and description is already saved, "
     "so nothing was added.",
@@ -168,37 +215,57 @@ def _message(disposition: ManualDisposition, *, closed: bool, outside: str | Non
         return f"{saved} It is marked closed, so it will not show in your matches."
     if outside is not None:
         return f"{saved} It will not show in your matches: {outside}."
-    if disposition == "created":
+    if disposition in ("created", "filled"):
         return f"{saved} It will show in your matches once it is scored, if it fits your profile."
     return saved
+
+
+async def _queue_scoring(session: AsyncSession, posting: Posting) -> None:
+    # The worker's key for "score this one posting"; Dice was its first user.
+    await enqueue(session, RESCORE_KIND, {"dice_posting_id": str(posting.id)})
+
+
+async def _remember_link(
+    session: AsyncSession, posting: Posting, job: ManualPostingIn, key: str
+) -> None:
+    """Keep the pasted link and the typed company beside the posting."""
+    if await session.get(PostingSourceRef, (MANUAL_SOURCE, key)) is not None:
+        return
+    session.add(
+        PostingSourceRef(
+            source=MANUAL_SOURCE,
+            external_id=key,
+            posting_id=posting.id,
+            detail_url=job.url,
+            detail_key=key,
+            company_name=job.company,
+        )
+    )
+
+
+async def _store(session: AsyncSession, job: ManualPostingIn) -> tuple[Posting, ManualDisposition]:
+    key = link_key(job.url)
+    if (posting := await _by_link(session, job.url, key)) is not None:
+        if not await _fill_in(session, posting, job):
+            return posting, "same_link"
+        await _queue_scoring(session, posting)
+        await _remember_link(session, posting, job, key)
+        return posting, "filled"
+    if (posting := await _by_text(session, job)) is not None:
+        await _remember_link(session, posting, job, key)
+        return posting, "same_text"
+    posting = _posting(job, key)
+    session.add(posting)
+    await session.flush()
+    await _queue_scoring(session, posting)
+    await _remember_link(session, posting, job, key)
+    return posting, "created"
 
 
 async def add_manual_posting(session: AsyncSession, job: ManualPostingIn) -> ManualPostingOut:
     """Store the job, or find the stored one it repeats. Does not commit."""
     await lock_posting_identities(session)
-    link_key = submission_key_v1(job.url)
-    disposition: ManualDisposition = "same_link"
-    posting = await _by_link(session, job.url, link_key)
-    if posting is None:
-        disposition = "same_text"
-        posting = await _by_text(session, job)
-        if posting is None:
-            disposition = "created"
-            posting = _posting(job, link_key)
-            session.add(posting)
-            await session.flush()
-            # The worker's key for "score this one posting"; Dice was its first user.
-            await enqueue(session, RESCORE_KIND, {"dice_posting_id": str(posting.id)})
-        session.add(
-            PostingSourceRef(
-                source=MANUAL_SOURCE,
-                external_id=link_key,
-                posting_id=posting.id,
-                detail_url=job.url,
-                detail_key=link_key,
-                company_name=job.company,
-            )
-        )
+    posting, disposition = await _store(session, job)
     outside = _outside_reason(posting)
     closed = posting.closed_at is not None
     log.info("manual_posting_processed", disposition=disposition, in_search_area=outside is None)

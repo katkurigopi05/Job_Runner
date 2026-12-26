@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? 18321}`;
+
+test.afterEach(async ({ request }) => {
+  await request.post(`${apiOrigin}/__reset`);
+});
+
 test("a job is added by hand, with errors beside the fields", async ({ page }) => {
   const sent: Record<string, unknown>[] = [];
   const outside = "Saved. It will not show in your matches: location 'Austin, TX' is on-site outside California.";
@@ -55,4 +61,16 @@ test("a job is added by hand, with errors beside the fields", async ({ page }) =
   await expect(panel.getByRole("status")).toHaveText(outside);
   await expect(link).toHaveValue("");
   expect(sent).toEqual([job, job]);
+});
+
+test("the matches card shows the company the owner typed", async ({ page, request }) => {
+  const card = page.locator("li").filter({ has: page.getByRole("heading", { name: "Software Engineer, Agent Tools" }) }).first();
+
+  await page.goto("/matches");
+  await expect(card).toContainText("Remote, US · greenhouse");
+  await expect(card).not.toContainText("Typed Name");
+
+  await request.post(`${apiOrigin}/__match-company`, { data: { company: "Typed Name" } });
+  await page.reload();
+  await expect(card).toContainText("Typed Name · Remote, US · greenhouse");
 });
