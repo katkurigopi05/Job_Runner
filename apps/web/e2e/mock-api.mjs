@@ -306,6 +306,14 @@ const server = createServer(async (req, res) => {
       ...(body.enabled_kinds !== undefined ? { enabled_kinds: body.enabled_kinds } : {}),
       ...(body.max_workers !== undefined ? { max_workers: body.max_workers } : {}),
     };
+    if (body.kind_updates) {
+      const enabled = new Set(workerControls.enabled_kinds);
+      for (const kind of workerControls.available_kinds) {
+        if (body.kind_updates[kind] === true) enabled.add(kind);
+        if (body.kind_updates[kind] === false) enabled.delete(kind);
+      }
+      workerControls = { ...workerControls, enabled_kinds: [...enabled] };
+    }
     if (body.sending_paused !== undefined) {
       const others = workerControls.enabled_kinds.filter((kind) => kind !== "apply");
       workerControls = { ...workerControls, enabled_kinds: body.sending_paused ? others : ["apply", ...others] };

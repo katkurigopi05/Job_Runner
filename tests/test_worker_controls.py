@@ -77,6 +77,15 @@ def test_worker_controls_persist_and_filter_active_kinds(tmp_path: Path, monkeyp
     assert subset.active_kinds(available) == ["rescore"]
 
 
+def test_controls_without_enabled_kinds_pause_sending(tmp_path: Path) -> None:
+    (tmp_path / "worker-controls.json").write_text("{}", encoding="utf-8")
+
+    controls = load_worker_controls()
+
+    assert controls.sending_paused is True
+    assert controls.settings_unreadable is True
+
+
 async def test_worker_run_once_respects_enabled_kinds_and_pause(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -153,6 +162,18 @@ async def test_crawl_pause_resume_stop_and_controls_routes(
             assert put_res.status_code == 200
             assert put_res.json()["max_workers"] == 4
             assert put_res.json()["enabled_kinds"] == ["crawl", "rescore"]
+
+            # A page that loaded before the owner paused sending can still change another kind.
+            save_worker_controls(sending_paused=False)
+            stale_controls = (await client.get("/crawl/controls")).json()
+            assert "apply" in stale_controls["enabled_kinds"]
+            await client.put("/crawl/controls", json={"sending_paused": True})
+            toggled = await client.put(
+                "/crawl/controls", json={"kind_updates": {"crawl": False, "inbox": True}}
+            )
+            assert toggled.status_code == 200
+            assert toggled.json()["sending_paused"] is True
+            assert toggled.json()["enabled_kinds"] == ["rescore", "inbox"]
 
             stop_res = await client.post("/crawl/stop")
             assert stop_res.status_code == 200

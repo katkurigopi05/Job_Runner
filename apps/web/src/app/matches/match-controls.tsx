@@ -136,12 +136,7 @@ export function MatchControls() {
   );
 
   const toggleGroup = (kinds: string[], checked: boolean) => {
-    const next = new Set(enabledSet);
-    for (const k of kinds) {
-      if (checked) next.add(k);
-      else next.delete(k);
-    }
-    saveControls.mutate({ enabled_kinds: Array.from(next) });
+    saveControls.mutate({ kind_updates: Object.fromEntries(kinds.map((kind) => [kind, checked])) });
   };
 
   return (
