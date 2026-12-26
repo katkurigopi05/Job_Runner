@@ -17,12 +17,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from functools import partial
+from typing import Any
 
 import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.worker.apply_job import TaskPayloadError, handle_apply
+from apps.worker.apply_job import APPLY_TASK_KIND, TaskPayloadError, handle_apply
 from apps.worker.careers_correction_job import (
     CareersTemporarilyUnavailable,
     CareersThrottled,
@@ -74,8 +75,6 @@ IDLE_SLEEP_SECONDS = 1.0
 #: pass for startup and exhausted retries, so once a minute is enough.
 INBOX_SCHEDULE_TICK_SECONDS = 60.0
 
-
-APPLY_TASK_KIND = "apply"
 
 HANDLERS = {
     VERIFY_CAREERS_CORRECTION_TASK_KIND: handle_verify_careers_correction,
@@ -156,18 +155,27 @@ async def run_once(
     if not active_kinds:
         return False
     async with core_db.get_sessionmaker()() as session:
+        closed: list[uuid.UUID] = []
+
+        async def close_abandoned(kind: str, payload: dict[str, Any]) -> None:
+            application_id = await _close_abandoned(session, kind, payload)
+            if application_id is not None:
+                closed.append(application_id)
+
         claimed = await claim_task(
             session,
             worker_id=worker_id,
             kinds=active_kinds,
             after_others=list(YIELDING_KINDS),
             lease_seconds=lease_seconds,
+            on_exhausted=close_abandoned,
         )
         if claimed is None:
             # `claim_task` also parks expired work that exhausted its retry
             # budget. Keep that terminal transition even when no task remains
             # to return to this worker.
             await session.commit()
+            await _notify_all(session, closed)
             return False
 
         # Commit the claim before doing any work. If the handler raises, the
@@ -175,6 +183,7 @@ async def run_once(
         # that would leave the task retryable forever with attempts stuck at
         # zero.
         await session.commit()
+        await _notify_all(session, closed)
         if heartbeat is not None:
             # Forced: "which task is the worker on" is the question the setup
             # page is asked while a long browser run is in progress.
@@ -412,16 +421,52 @@ async def _notify(session: AsyncSession, claimed: ClaimedTask) -> None:
     Wrapped whole: the task has already committed and succeeded by the time
     this runs, and a notification problem must not turn that into a failure.
     """
-    payload = claimed.task.payload_json or {}
-    raw = payload.get("application_id")
-    if not raw:
-        return
-    try:
-        from packages.core.notify import notify_if_parked
+    application_id = _application_id(claimed.task.payload_json or {})
+    if application_id is not None:
+        await _notify_all(session, [application_id])
 
-        await notify_if_parked(session, uuid.UUID(str(raw)))
-    except Exception as exc:  # noqa: BLE001 — the work is already done
-        log.warning("notify_failed", error=type(exc).__name__)
+
+async def _notify_all(session: AsyncSession, application_ids: list[uuid.UUID]) -> None:
+    from packages.core.notify import notify_if_parked
+
+    for application_id in application_ids:
+        try:
+            await notify_if_parked(session, application_id)
+        except Exception as exc:  # noqa: BLE001 — the work is already done
+            log.warning("notify_failed", error=type(exc).__name__)
+
+
+def _application_id(payload: dict[str, Any]) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(payload.get("application_id")))
+    except ValueError:
+        return None
+
+
+async def _close_abandoned(
+    session: AsyncSession, kind: str, payload: dict[str, Any]
+) -> uuid.UUID | None:
+    """Close the application of an apply task whose worker died on its last try.
+
+    Its savepoint keeps one application that cannot be closed from stopping
+    every worker's claims, which are in the same transaction.
+    """
+    from apps.worker.apply_job import park_abandoned
+
+    application_id = _application_id(payload) if kind == APPLY_TASK_KIND else None
+    if application_id is None:
+        return None
+    try:
+        async with session.begin_nested():
+            closed = await park_abandoned(session, application_id)
+    except Exception as exc:  # noqa: BLE001 — logged; the claim has to go on
+        log.error(
+            "abandoned_application_not_closed",
+            application_id=str(application_id),
+            error=type(exc).__name__,
+        )
+        return None
+    return application_id if closed else None
 
 
 async def _fail(
@@ -464,7 +509,7 @@ async def _mark_application_failed(
     session: AsyncSession, claimed: ClaimedTask, message: str
 ) -> None:
     """Out of retries — the application must not sit in `running` forever."""
-    from apps.worker.apply_job import park_failed
+    from apps.worker.apply_job import park_failed, park_if_maybe_sent
 
     raw_id = claimed.task.payload_json.get("application_id")
     if not raw_id:
@@ -472,7 +517,8 @@ async def _mark_application_failed(
     application = await session.get(Application, raw_id)
     if application is None:
         return
-    await park_failed(session, application, FailureReason.SITE_ERROR, message)
+    if not await park_if_maybe_sent(session, application):
+        await park_failed(session, application, FailureReason.SITE_ERROR, message)
 
 
 def _stop_on_signals() -> asyncio.Event:

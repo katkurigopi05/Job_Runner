@@ -16,6 +16,7 @@ from packages.ats.base import ParsedPosting
 from packages.core.config import get_settings
 from packages.core.models import Application, AppliedPosting, Profile
 from packages.core.queue import enqueue, expire_leases
+from tests.approving import approve
 from tests.test_application_approval import URL, employer  # noqa: F401 - fixture
 
 WORKER = "approval-binding"
@@ -50,7 +51,7 @@ async def _parked(client: AsyncClient, owner: dict[str, str]) -> str:
 
 
 async def _approve(client: AsyncClient, endpoint: str) -> None:
-    approved = await client.post(f"{endpoint}/review", json={"approve": True})
+    approved = await approve(client, endpoint)
     assert approved.status_code == 200, approved.text
 
 

@@ -48,12 +48,17 @@ Both are now filled by a resolver that asks the person
 (`_owners_answers`, `_owners_code`): the client shows a form, each field
 titled with the employer's exact wording, a question with choices offering
 those choices and no others. Neither value is in its tool's input schema, so
-there is no argument for a model to fill. Four things to keep:
+there is no argument for a model to fill. Five things to keep:
 
 - **A closed form approves nothing.** Decline and cancel post nothing and say
   so; nothing is guessed in the form's place (§2.4).
 - **An empty field is not an answer.** It is left out, the question stays
   open, and the pipeline parks again.
+- **The approval names the version the form was built from**
+  (`review_fingerprint`, 2026-12-25), and the version is in the form's words.
+  On the newer protocol the resolver runs again when the answer arrives; the
+  library drops an answer to a question worded differently, so an application
+  that changed meanwhile is asked about again.
 - **A client that cannot show a form is refused**, with `/review` to go to.
   The questions are not handed to the model as a fallback.
 - **Written through the library's resolver, not `ctx.elicit`.** Calling

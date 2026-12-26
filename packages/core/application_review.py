@@ -6,13 +6,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from packages.core.job_text import without_counters
+from packages.core.job_text import same_closing, without_counters
 
 #: What an approval is for besides the answers, and how a change to it is named.
 APPROVED_PARTS = {
     "profile": "the profile",
     "job_link": "the job's link",
     "job_text": "the job's text",
+    "closing": "the closing date",
+    "company": "the company",
+    "form_address": "the form's address",
     "form": "the form's questions",
 }
 
@@ -38,6 +41,27 @@ def file_fingerprint(path: str | Path) -> str | None:
             return hashlib.file_digest(source, "sha256").hexdigest()
     except (OSError, ValueError):
         return None
+
+
+def shown_fingerprint(review: Mapping[str, Any] | None, resume_id: object) -> str:
+    """What the review screen shows of an application, for the approval to name.
+
+    An approval carries it back, so a tab opened before the résumé, an answer
+    or the job changed cannot approve what it never showed. The questions and
+    the résumé are named beside the packet for an application parked by a
+    version that kept no packet.
+    """
+    review = review or {}
+    return fingerprint(
+        {
+            "packet": review.get("packet"),
+            "questions": [
+                [question.get("key"), question.get("question")]
+                for question in review.get("unanswered") or []
+            ],
+            "resume": str(resume_id) if resume_id else None,
+        }
+    )
 
 
 def job_text_fingerprint(*texts: str | None) -> str:
@@ -69,7 +93,7 @@ def _changes(
     changes = [
         words
         for part, words in APPROVED_PARTS.items()
-        if part in approved and packet[part] != approved[part]
+        if part in approved and not _is_same(part, packet[part], approved[part])
     ]
     if packet["form"] != approved.get("form"):
         # Other questions drop the owner's answers, so each would be named too.
@@ -80,6 +104,10 @@ def _changes(
             what = "file for" if key in packet["file_fields"] else "answer to"
             changes.append(f"the {what} “{labels.get(key, key)}”")
     return changes
+
+
+def _is_same(part: str, now: Any, then: Any) -> bool:
+    return same_closing(now, then) if part == "closing" else bool(now == then)
 
 
 def with_resume(review: dict[str, Any], path: Path) -> dict[str, Any]:

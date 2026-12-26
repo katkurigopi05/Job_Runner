@@ -20,6 +20,7 @@ from packages.core.application_review import (
     APPROVED_PARTS,
     file_fingerprint,
     fingerprint,
+    shown_fingerprint,
     with_resume,
 )
 from packages.core.completeness import missing_requirements
@@ -72,8 +73,11 @@ APPLY_TASK_KIND = "apply"
 
 #: The Finish page lists every such attempt, whatever its application's status.
 UNCERTAIN_SEND = (
-    "cannot approve: the last attempt to send this may have reached the employer, so check with "
+    "the last attempt to send this may have reached the employer, so check with "
     "them and choose “It was sent” or “It was not sent” on the Finish page first"
+)
+CHANGED_SINCE_SHOWN = (
+    "This application changed since you opened it. Look it over again, then approve it."
 )
 
 
@@ -287,9 +291,16 @@ async def review_application(
 
         # "Approve" does not say whether the last attempt arrived, and if it did
         # another run sends it twice. Only the owner's answer settles that.
-        fence = await session.get(AppliedPosting, application.id)
-        if fence is not None and fence.state == "uncertain":
-            raise ApiError(ErrorCode.INVALID_STATE, UNCERTAIN_SEND)
+        if await _may_have_been_sent(session, application):
+            raise ApiError(ErrorCode.INVALID_STATE, f"cannot approve: {UNCERTAIN_SEND}")
+
+        # The yes is to what the owner was shown. A tab opened before another
+        # one changed the résumé, or before a run parked again, shows less than
+        # what would be sent, so it has to be looked at again.
+        if body.review_fingerprint != shown_fingerprint(
+            application.review_json, application.tailored_resume_id
+        ):
+            raise ApiError(ErrorCode.INVALID_STATE, CHANGED_SINCE_SHOWN)
 
         await require_no_insight_hold(session, application)
 
@@ -331,6 +342,9 @@ async def review_application(
         await transition(session, application, ApplicationStatus.RUNNING, payload=payload)
         await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
     else:
+        # "Rejected" reads as "never sent", which nobody can say of this one yet.
+        if await _may_have_been_sent(session, application):
+            raise ApiError(ErrorCode.INVALID_STATE, f"cannot reject: {UNCERTAIN_SEND}")
         await transition(
             session,
             application,
@@ -343,6 +357,11 @@ async def review_application(
     _announce()
     await session.refresh(application)
     return application
+
+
+async def _may_have_been_sent(session: AsyncSession, application: Application) -> bool:
+    fence = await session.get(AppliedPosting, application.id)
+    return fence is not None and fence.state in ("attempting", "uncertain")
 
 
 async def _cannot_approve(

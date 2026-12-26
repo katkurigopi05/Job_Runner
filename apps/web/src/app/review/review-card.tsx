@@ -106,7 +106,7 @@ export function ReviewCard({
   const unanswered = review.unanswered ?? [];
   const required = unanswered.filter((q) => q.required !== false);
 
-  const approveAction = approve.bind(null, application.id);
+  const approveAction = approve.bind(null, application.id, application.review_fingerprint);
   const rejectAction = reject.bind(null, application.id);
   const otpAction = submitOtp.bind(null, application.id);
 
@@ -454,14 +454,17 @@ export function ReviewCard({
           </footer>
         )}
 
-      <form action={runReject} className="border-t border-rule px-6 py-4">
-        <div className="flex items-center gap-4">
-          <Submitting tone="stop">Reject</Submitting>
-          <p className="text-xs text-ink-faint">
-            Marks it failed as rejected_at_review. Nothing is sent.
-          </p>
-        </div>
-      </form>
+      {/* Not while a send may have arrived: rejecting says it was never sent. */}
+      {review.submission_uncertain ? null : (
+        <form action={runReject} className="border-t border-rule px-6 py-4">
+          <div className="flex items-center gap-4">
+            <Submitting tone="stop">Reject</Submitting>
+            <p className="text-xs text-ink-faint">
+              Marks it failed as rejected_at_review. Nothing is sent.
+            </p>
+          </div>
+        </form>
+      )}
 
       {approveState || rejectState ? (
         <p

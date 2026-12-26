@@ -27,6 +27,7 @@ from packages.core.models import Posting, Profile, Resume
 from packages.tailor import batch, cache
 from packages.tailor import compare as compare_mod
 from packages.tailor.bullets import tailorable_bullets
+from tests.approving import approve
 from tests.test_application_approval import URL, employer  # noqa: F401 - a fixture
 from tests.test_tailor_mode_callers import (  # noqa: F401 - `no_projects` is a fixture
     _application,
@@ -232,9 +233,7 @@ async def test_an_approved_resume_is_not_tailored_again(
     assert await run_once(worker_id="reuse-eval")
     assert len(runs) == 1
 
-    approved = await client.post(
-        f"{endpoint}/review", json={"approve": True, "answers": {"why": "I like the work."}}
-    )
+    approved = await approve(client, endpoint, answers={"why": "I like the work."})
     assert approved.status_code == 200, approved.text
     assert await run_once(worker_id="reuse-eval")
 

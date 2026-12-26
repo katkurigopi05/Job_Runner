@@ -15,9 +15,13 @@ export interface ReviewResult {
  * The answers are passed through exactly as entered. CLAUDE.md §2.2 — these go
  * onto a real application and some of them have legal weight, so nothing here
  * rewrites, expands, or "cleans up" what the owner wrote.
+ *
+ * `reviewFingerprint` names what this page showed. The API refuses an older one,
+ * and the page is read again so the owner looks at what would be sent now.
  */
 export async function approve(
   applicationId: string,
+  reviewFingerprint: string | null,
   _prev: ReviewResult | null,
   form: FormData,
 ): Promise<ReviewResult> {
@@ -31,16 +35,25 @@ export async function approve(
   const note = String(form.get("note") ?? "").trim();
 
   try {
-    await api.review(applicationId, { approve: true, answers, note: note || undefined });
+    await api.review(applicationId, {
+      approve: true,
+      answers,
+      note: note || undefined,
+      review_fingerprint: reviewFingerprint,
+    });
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
-    throw error;
+    if (!(error instanceof ApiError)) throw error;
+    revalidatePath("/review");
+    return { ok: false, message: error.message };
   }
 
   revalidatePath("/review");
   revalidatePath("/applications");
   revalidatePath("/");
-  return { ok: true, message: "Approved. The worker will resume and submit it." };
+  return {
+    ok: true,
+    message: "Approved. The worker will send it, unless something has changed: then it comes back here.",
+  };
 }
 
 export async function reject(

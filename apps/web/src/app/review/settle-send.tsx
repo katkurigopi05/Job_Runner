@@ -45,6 +45,9 @@ export function SettleSend({ applicationId }: { applicationId: string }) {
         >
           It was not sent
         </button>
+        <p className="text-xs text-ink-faint">
+          Jobrunner cannot rule out that a slow request still reaches them after you say this.
+        </p>
       </div>
       {error ? (
         <p role="alert" className="text-xs text-stop">

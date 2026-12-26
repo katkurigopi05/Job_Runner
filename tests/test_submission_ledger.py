@@ -23,6 +23,7 @@ from packages.core.models import (
 )
 from packages.core.queue import ClaimedTask
 from packages.core.state import transition
+from tests.approving import approve
 
 
 class WorkerDied(BaseException):
@@ -289,7 +290,7 @@ async def test_an_uncertain_send_is_settled_before_it_can_be_approved_again(
         fence = await session.get(AppliedPosting, app_id)
         assert fence is not None and fence.state == "uncertain"
 
-    refused = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    refused = await approve(client, f"/applications/{app_id}")
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"]["code"] == "invalid_state"
     assert "“It was sent” or “It was not sent”" in refused.json()["error"]["message"]
@@ -304,7 +305,7 @@ async def test_an_uncertain_send_is_settled_before_it_can_be_approved_again(
     settled = await client.post(f"/applications/{app_id}/not-submitted", json={})
     assert settled.status_code == 200, settled.text
     assert "reason" not in settled.json()["review"]
-    resp = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app_id}")
     assert resp.status_code == 200, resp.text
 
     async with maker() as session:
@@ -333,7 +334,7 @@ async def test_an_uncertain_send_that_arrived_is_recorded_and_not_sent_again(
     assert sent.status_code == 200, sent.text
     assert sent.json()["status"] == "submitted"
 
-    again = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    again = await approve(client, f"/applications/{app_id}")
     assert again.json()["error"]["code"] == "invalid_state"
     async with maker() as session:
         assert (await session.scalars(select(QueueTask))).all() == []
@@ -816,7 +817,7 @@ async def test_uncertain_keys_cleared_on_retry_parking_for_required_question(
     # 2. Say it did not arrive, then approve via API
     settled = await client.post(f"/applications/{app_id}/not-submitted", json={})
     assert settled.status_code == 200
-    approved = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    approved = await approve(client, f"/applications/{app_id}")
     assert approved.status_code == 200
 
     # 3. Simulate retry running the pipeline and parking for required question
@@ -842,6 +843,10 @@ async def test_uncertain_keys_cleared_on_retry_parking_for_required_question(
         @staticmethod
         def external_id(url: str) -> str:
             return "123"
+
+        @staticmethod
+        def company_slug(url: str) -> str:
+            return "acme"
 
         async def wait_for_form(self, page):
             pass
@@ -936,7 +941,7 @@ async def test_approve_refused_on_conflict_park(client: AsyncClient, committing_
         assert app2.review_json.get("submission_conflict_application_id") == str(app1_id)
 
     # Approve app2 via API -> must return 409 invalid_state
-    resp = await client.post(f"/applications/{app2_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app2_id}")
     assert resp.status_code == 409, resp.text
     err = resp.json()["error"]
     assert err["code"] == "invalid_state"
@@ -1013,7 +1018,7 @@ async def test_approve_refused_on_canonical_conflict_mentions_splitting_group(
         await apply_job._submit(session, app2, employer, None)
         await session.commit()
 
-    resp = await client.post(f"/applications/{app2_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app2_id}")
     assert resp.status_code == 409, resp.text
     err = resp.json()["error"]
     assert err["code"] == "invalid_state"
@@ -1243,14 +1248,14 @@ async def test_splitting_the_posting_out_of_the_group_lets_approval_through(
     maker = committing_sessionmaker
     app1_id, app2_id, second_posting_id = await _canonical_pair(maker)
 
-    refused = await client.post(f"/applications/{app2_id}/review", json={"approve": True})
+    refused = await approve(client, f"/applications/{app2_id}")
     assert refused.status_code == 409, refused.text
     assert "split" in refused.json()["error"]["message"].lower()
 
     split = await client.post(f"/postings/{second_posting_id}/split")
     assert split.status_code == 200, split.text
 
-    approved = await client.post(f"/applications/{app2_id}/review", json={"approve": True})
+    approved = await approve(client, f"/applications/{app2_id}")
     assert approved.status_code == 200, approved.text
     async with maker() as session:
         assert (await session.get(Application, app2_id)).status == "running"
@@ -1290,7 +1295,7 @@ async def test_approval_reads_the_ledger_not_what_the_park_saved(
         await session.commit()
     assert employer.clicks == 1
 
-    resp = await client.post(f"/applications/{app1_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app1_id}")
     assert resp.status_code == 409, resp.text
     assert resp.json()["error"]["code"] == "invalid_state"
     assert str(app2_id) in resp.json()["error"]["message"]
@@ -1340,7 +1345,7 @@ async def test_already_submitted_park_names_the_application_sent_and_cannot_be_a
         assert str(app1_id) not in reason
         assert app1.review_json["submission_recorded_application_id"] == str(app2_id)
 
-    resp = await client.post(f"/applications/{app1_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app1_id}")
     assert resp.status_code == 409, resp.text
     assert resp.json()["error"]["code"] == "invalid_state"
     assert str(app2_id) in resp.json()["error"]["message"]
@@ -1403,7 +1408,7 @@ async def test_another_applications_record_outranks_an_older_one_of_its_own(
         await session.commit()
         app2_id = app2.id
 
-    resp = await client.post(f"/applications/{app1_id}/review", json={"approve": True})
+    resp = await approve(client, f"/applications/{app1_id}")
     assert resp.status_code == 409, resp.text
     assert str(app2_id) in resp.json()["error"]["message"]
     async with maker() as session:

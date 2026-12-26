@@ -354,6 +354,8 @@ export interface Application {
   outcome_at: string | null;
   created_at: string;
   updated_at: string;
+  /** What an approval sends back, to say what the owner was shown. Null unless it awaits review. */
+  review_fingerprint: string | null;
 }
 
 export interface ApplicationEvent {
@@ -1668,6 +1670,7 @@ export const api = {
       approve: boolean;
       answers?: Record<string, unknown>;
       note?: string;
+      review_fingerprint?: string | null;
     },
   ) =>
     request<Application>(`/applications/${id}/review`, {

@@ -12,9 +12,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.ats.registry import ats_job
 from packages.core.enums import EventType
 from packages.core.models import Application, ApplicationEvent, AppliedPosting, Posting
 from packages.core.submission_identity import submission_key_v1
@@ -31,6 +32,27 @@ async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None
     digest = hashlib.sha256(f"submit:{candidate_id}".encode()).digest()[:8]
     key = int.from_bytes(digest, signed=True)
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
+async def _rows_for_ats_job(
+    session: AsyncSession, candidate_id: uuid.UUID, url: str
+) -> list[uuid.UUID]:
+    """This candidate's rows for the job the ATS knows by the same id.
+
+    One job has many addresses: a referral source in the query, an embedded
+    form. `job_key` keeps every parameter it does not know, since one of them
+    may be the job's id, so it takes those for different jobs.
+    """
+    job = ats_job(url)
+    if job is None:
+        return []
+    rows = await session.execute(
+        select(AppliedPosting.application_id, AppliedPosting.url).where(
+            AppliedPosting.candidate_id == candidate_id,
+            func.strpos(func.lower(AppliedPosting.url), job[1]) > 0,
+        )
+    )
+    return [application_id for application_id, sent in rows if ats_job(sent) == job]
 
 
 async def find_existing(
@@ -54,6 +76,8 @@ async def find_existing(
         else await session.scalar(select(Posting).where(Posting.url == url).limit(1))
     )
     predicates = [AppliedPosting.job_key == submission_key_v1(url)]
+    if same_job := await _rows_for_ats_job(session, candidate_id, url):
+        predicates.append(AppliedPosting.application_id.in_(same_job))
     if application_id is not None:
         predicates.append(AppliedPosting.application_id == application_id)
     if posting is not None:
@@ -103,7 +127,10 @@ def through_group(row: AppliedPosting, url: str) -> bool:
 
     Then splitting the listing out of its group is a way out.
     """
-    return row.job_key != submission_key_v1(url)
+    if row.job_key == submission_key_v1(url):
+        return False
+    job = ats_job(url)
+    return job is None or ats_job(row.url) != job
 
 
 async def sent_through(session: AsyncSession, row: AppliedPosting) -> uuid.UUID:

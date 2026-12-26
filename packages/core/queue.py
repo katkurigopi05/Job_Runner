@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import socket
 import uuid
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -164,6 +164,7 @@ async def claim_task(
     after_others: list[str] | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    on_exhausted: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> ClaimedTask | None:
     """Atomically claim one runnable task, or return None if there are none.
 
@@ -180,6 +181,10 @@ async def claim_task(
 
     `after_others` is ordered: each kind in it also waits for the kinds
     before it. The deep dive comes after discovery (`issues.py`).
+
+    A task whose worker died on its last try is failed here, where no handler
+    will ever see it. `on_exhausted` is given its kind and payload in the same
+    transaction, so what it was working on can be closed with it.
     """
     kind_filter = ""
     params: dict[str, Any] = {
@@ -218,7 +223,10 @@ async def claim_task(
     )
     if kinds:
         exhausted = exhausted.where(QueueTask.kind.in_(kinds))
-    await session.execute(exhausted)
+    gone = await session.execute(exhausted.returning(QueueTask.kind, QueueTask.payload_json))
+    for kind, payload in gone.tuples().all():
+        if on_exhausted is not None:
+            await on_exhausted(kind, payload or {})
 
     # Captured before the UPDATE overwrites locked_by, so the caller can tell
     # whose lease was reclaimed.

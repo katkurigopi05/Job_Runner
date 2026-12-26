@@ -6,8 +6,9 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
+from packages.core.application_review import shown_fingerprint
 from packages.core.enums import (
     ApplicationStatus,
     CitizenshipStatus,
@@ -188,6 +189,14 @@ class ApplicationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def review_fingerprint(self) -> str | None:
+        """What an approval of this has to send back; null when none is awaited."""
+        if self.status is not ApplicationStatus.NEEDS_REVIEW:
+            return None
+        return shown_fingerprint(self.review, self.tailored_resume_id)
+
 
 class ReviewDecision(BaseModel):
     """Approve or reject a parked application. CLAUDE.md §2.3 — this is the
@@ -197,6 +206,9 @@ class ReviewDecision(BaseModel):
     #: Answers the owner supplied for questions the agent could not fill.
     answers: dict[str, Any] = Field(default_factory=dict)
     note: str | None = None
+    #: `ApplicationOut.review_fingerprint` as the owner was shown it. An
+    #: approval without it, or with an older one, is refused.
+    review_fingerprint: str | None = None
 
 
 class TailoringCompareRequest(BaseModel):

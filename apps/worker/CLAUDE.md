@@ -127,6 +127,18 @@ this and must not be undone:
     park saved, a split that ended a conflict was refused for ever, and an
     already-submitted park was approved, re-ran and parked again for ever.
     The route takes the candidate lock before the row lock, as the worker does.
+    An approval also sends back `review_fingerprint`, the application as the
+    owner was shown it, and an older one or none is refused. Rejecting is
+    refused while a send is uncertain: "rejected" reads as "never sent".
+    (These and the three below: 2026-12-25.)
+
+    - `find_existing` matches the ATS and its job id as well as the link
+      (`registry.ats_job`): one job has many addresses.
+    - A task whose worker died on its last try is failed by `claim_task`, which
+      no handler sees. `park_abandoned` closes its application in the same
+      transaction: uncertain if an attempt was recorded, failed if none was.
+    - The work-authorization and salary answers are read again just before the
+      fence. If one changed, the run is queued again and nothing is clicked.
 
 13. **`submitted=True` means the site confirmed it** (2026-10-15). It was
     `True` for any click: `submit_form` clicked, waited for the network, and

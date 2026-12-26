@@ -21,6 +21,7 @@ from packages.ats.greenhouse import GreenhouseAdapter
 from packages.core.config import get_settings
 from packages.core.models import Profile, Resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP
+from tests.approving import approve
 
 URL = "https://boards.greenhouse.io/acme/jobs/12345"
 
@@ -116,13 +117,7 @@ async def test_owner_approval_is_for_the_reviewed_packet(
         )
         assert edited.status_code == 200, edited.text
 
-    approved = await client.post(
-        f"{endpoint}/review",
-        json={
-            "approve": True,
-            "answers": {"why": "I like the team's work."},
-        },
-    )
+    approved = await approve(client, endpoint, answers={"why": "I like the team's work."})
     assert approved.status_code == 200, approved.text
 
     if change == "question":
@@ -144,9 +139,7 @@ async def test_owner_approval_is_for_the_reviewed_packet(
         if change == "question":
             assert result["review"]["unanswered"][0]["question"] == employer.question
             assert not result["review"]["owner_answers"]
-        approved_again = await client.post(
-            f"{endpoint}/review", json={"approve": True, "answers": {"why": "Three years."}}
-        )
+        approved_again = await approve(client, endpoint, answers={"why": "Three years."})
         assert approved_again.status_code == 200, approved_again.text
         assert await run_once(worker_id="approval-eval")
         assert (await client.get(endpoint)).json()["status"] == "submitted"

@@ -21,7 +21,9 @@ is the only way to prevent duplicate submissions on retries or crashes.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -30,7 +32,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.worker.browser import browser_page
-from packages.ats.answers import asks_for_cover_letter, build_answers
+from packages.ats.answers import VERBATIM_KEYS, asks_for_cover_letter, build_answers
 from packages.ats.base import (
     FillReport,
     ManualCompletionRequired,
@@ -53,7 +55,8 @@ from packages.core.application_review import (
     why_approve_again,
 )
 from packages.core.config import get_settings
-from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
+from packages.core.enums import ApplicationStatus, FailureReason, QueueTaskStatus, TailorMode
+from packages.core.job_text import closing_times
 from packages.core.models import (
     Application,
     ApplicationEvent,
@@ -64,12 +67,14 @@ from packages.core.models import (
     Posting,
     Profile,
     Project,
+    QueueTask,
     Resume,
 )
 from packages.core.models_jobs import PostingVersion
-from packages.core.queue import ClaimedTask
+from packages.core.queue import ClaimedTask, enqueue
 from packages.core.state import WorkClaim, begin_work, transition
 from packages.core.storage import get_storage, receipt_key
+from packages.core.submission_identity import submission_key_v1
 from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
@@ -91,6 +96,8 @@ from packages.tailor.project_selection import saved_projects_for
 from packages.tailor.readiness import assess
 
 log = structlog.get_logger(__name__)
+
+APPLY_TASK_KIND = "apply"
 
 
 async def _match_score(session: AsyncSession, application: Application) -> float | None:
@@ -329,7 +336,8 @@ async def _run_pipeline(
         letter = await _cover_letter(session, application, profile, posting, questions)
 
         resume_path, resume = await _resume_upload(session, application, profile)
-        answers = build_answers(
+        build = partial(
+            build_answers,
             questions,
             candidate,
             profile,
@@ -342,6 +350,17 @@ async def _run_pipeline(
             # rules do. Three adapters carried one and nothing asked.
             ats=adapter.name,
         )
+        answers = build()
+
+        async def is_out_of_date() -> bool:
+            """Whether a work-authorization or salary answer has changed since.
+
+            Only those two are read again: they are the ones with consequences
+            for the applicant (§2.2), and everything else goes as approved.
+            """
+            await session.refresh(profile, sorted(VERBATIM_KEYS))
+            return build() != answers
+
         file_fields = {q.key for q in questions if q.kind is QuestionKind.FILE}
         answer_digests = {
             key: file_fingerprint(str(value)) if key in file_fields else fingerprint(value)
@@ -350,12 +369,16 @@ async def _run_pipeline(
         verify_application_destination(adapter, page.url, application.url)
         report = await adapter.fill(page, answers)
         filled = {field.key for field in report.filled}
+        job_texts = (posting.title, posting.location, posting.description_raw)
         packet = {
             "profile": str(profile.id),
             "job_link": application.url,
-            "job_text": job_text_fingerprint(
-                posting.title, posting.location, posting.description_raw
-            ),
+            "job_text": job_text_fingerprint(*job_texts),
+            "closing": closing_times(job_texts, datetime.now(UTC)),
+            "company": posting.company or adapter.company_slug(page.url),
+            # Where the form is, not where the application says it is: a
+            # redirect can keep the job's id and change whose form it is.
+            "form_address": submission_key_v1(page.url),
             "form": form,
             "answers": {key: value for key, value in answer_digests.items() if key in filled},
             "answer_fields": sorted({q.key for q in questions}),
@@ -401,6 +424,7 @@ async def _run_pipeline(
             cover_letter=letter,
             submission_sources=source,
             packet=packet,
+            is_out_of_date=is_out_of_date,
         )
 
 
@@ -1239,6 +1263,7 @@ async def _decide(
     cover_letter: dict[str, Any] | None = None,
     submission_sources: dict[str, Any] | None = None,
     packet: dict[str, Any] | None = None,
+    is_out_of_date: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     """Submit a complete, approved packet or enforce the unattended-submit rules."""
     settings = get_settings()
@@ -1305,7 +1330,14 @@ async def _decide(
     # AUTO_SUBMIT and the score threshold govern submitting *without* a human,
     # and re-applying them here would park an approved application forever.
     if (application.review_json or {}).get("owner_approved"):
-        await _submit(session, application, adapter, page, submission_sources=submission_sources)
+        await _submit(
+            session,
+            application,
+            adapter,
+            page,
+            submission_sources=submission_sources,
+            is_out_of_date=is_out_of_date,
+        )
         return
 
     uploaded = (submission_sources or {}).get("resume", {}).get("parsed") or {}
@@ -1376,7 +1408,14 @@ async def _decide(
         )
         return
 
-    await _submit(session, application, adapter, page, submission_sources=submission_sources)
+    await _submit(
+        session,
+        application,
+        adapter,
+        page,
+        submission_sources=submission_sources,
+        is_out_of_date=is_out_of_date,
+    )
 
 
 def _uncertain_message(attempt_time: str) -> str:
@@ -1388,6 +1427,31 @@ def _uncertain_message(attempt_time: str) -> str:
     )
 
 
+async def _park_uncertain(
+    session: AsyncSession, application: Application, fence: AppliedPosting
+) -> None:
+    """Leave an attempt nobody can vouch for where the owner can settle it."""
+    fence.state = "uncertain"
+    attempt_time = (fence.attempted_at or datetime.now(UTC)).isoformat()
+    message = _uncertain_message(attempt_time)
+    application.review_json = {
+        **(application.review_json or {}),
+        "submission_uncertain": True,
+        "attempted_at": attempt_time,
+        "reason": message,
+    }
+    await transition(
+        session,
+        application,
+        ApplicationStatus.NEEDS_REVIEW,
+        payload={
+            "reason": message,
+            "submission_uncertain": True,
+            "attempted_at": attempt_time,
+        },
+    )
+
+
 async def _submit(
     session: AsyncSession,
     application: Application,
@@ -1395,6 +1459,7 @@ async def _submit(
     page: Any,
     *,
     submission_sources: dict[str, Any] | None = None,
+    is_out_of_date: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     """Send the form and record the receipt. The only path that submits.
 
@@ -1406,6 +1471,8 @@ async def _submit(
        - If fence belongs to this application and is attempting/uncertain: park at needs_review
          with submission_uncertain=True and warning message.
     3. For automatic submits, lock the profile and enforce the daily limit.
+       Read the work-authorization and salary answers again: if one changed since
+       the fill, queue the run again and return without a click.
        Make the fence durable as 'attempting' (or re-arm 'released') and COMMIT
        before the browser clicks.
     4. Call adapter.submit(page):
@@ -1474,28 +1541,7 @@ async def _submit(
 
         # This application's own fence in state attempting or uncertain: do not click.
         if fence.state in ("attempting", "uncertain"):
-            fence.state = "uncertain"
-            attempt_time = (
-                fence.attempted_at.isoformat()
-                if fence.attempted_at
-                else datetime.now(UTC).isoformat()
-            )
-            msg = _uncertain_message(attempt_time)
-            review = dict(application.review_json or {})
-            review["submission_uncertain"] = True
-            review["attempted_at"] = attempt_time
-            review["reason"] = msg
-            application.review_json = review
-            await transition(
-                session,
-                application,
-                ApplicationStatus.NEEDS_REVIEW,
-                payload={
-                    "reason": msg,
-                    "submission_uncertain": True,
-                    "attempted_at": attempt_time,
-                },
-            )
+            await _park_uncertain(session, application, fence)
             await session.commit()
             return
 
@@ -1574,6 +1620,14 @@ async def _submit(
     else:
         attempted_at = datetime.now(UTC)
 
+    if is_out_of_date is not None and await is_out_of_date():
+        # Run it again from the form: the new answer is filled in, and an
+        # approval of the old one then parks and says which answer changed.
+        log.info("answers_changed_before_click", application_id=str(application.id))
+        await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
+        await session.commit()
+        return
+
     released_attempt = None
     if fence is not None and fence.state == "released":
         released_attempt = (fence.source, fence.attempted_at)
@@ -1631,28 +1685,8 @@ async def _submit(
         return
 
     # It raises any Exception, or returns submitted=False:
-    fence.state = "uncertain"
-    attempt_time = (
-        fence.attempted_at.isoformat() if fence.attempted_at else datetime.now(UTC).isoformat()
-    )
-    msg = _uncertain_message(attempt_time)
-    review = dict(application.review_json or {})
-    review["submission_uncertain"] = True
-    review["attempted_at"] = attempt_time
-    review["reason"] = msg
-    application.review_json = review
-    await transition(
-        session,
-        application,
-        ApplicationStatus.NEEDS_REVIEW,
-        payload={
-            "reason": msg,
-            "submission_uncertain": True,
-            "attempted_at": attempt_time,
-        },
-    )
+    await _park_uncertain(session, application, fence)
     await session.commit()
-    return
 
 
 async def _fail(
@@ -1668,6 +1702,53 @@ async def _fail(
         failure_reason=reason,
         payload={"message": message[:500]},
     )
+
+
+async def park_if_maybe_sent(session: AsyncSession, application: Application) -> bool:
+    """Park a run that ended for good with its send unaccounted for.
+
+    An attempt is recorded before the click, so `attempting` here means the
+    employer may have it. False when there is no such attempt to settle.
+    """
+    # The lock order of `_submit`: the candidate, then the row.
+    await submissions.lock_candidate(session, application.candidate_id)
+    await session.refresh(application, with_for_update=True)
+    if application.status != ApplicationStatus.RUNNING.value:
+        return False
+    fence = await session.get(AppliedPosting, application.id, populate_existing=True)
+    if fence is None or fence.state not in ("attempting", "uncertain"):
+        return False
+    await _park_uncertain(session, application, fence)
+    return True
+
+
+async def park_abandoned(session: AsyncSession, application_id: uuid.UUID) -> bool:
+    """Close an application whose worker died on the last try. False if left alone.
+
+    Left alone when another run of it is waiting or going: that run settles it.
+    """
+    application = await session.get(Application, application_id)
+    if application is None:
+        return False
+    another = await session.scalar(
+        select(QueueTask.id)
+        .where(
+            QueueTask.kind == APPLY_TASK_KIND,
+            QueueTask.status.in_((QueueTaskStatus.PENDING.value, QueueTaskStatus.RUNNING.value)),
+            QueueTask.payload_json["application_id"].astext == str(application_id),
+        )
+        .limit(1)
+    )
+    if another is not None:
+        return False
+    if await park_if_maybe_sent(session, application):
+        return True
+    if application.status != ApplicationStatus.RUNNING.value:
+        return False
+    await park_failed(
+        session, application, FailureReason.SITE_ERROR, "the worker stopped on its last try"
+    )
+    return True
 
 
 async def park_failed(

@@ -19,6 +19,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, QueueTaskStatus
 from packages.core.models import Application, QueueTask
 from packages.core.queue import ClaimOwnershipLost, claim_task, enqueue, expire_leases
+from tests.approving import approve
 
 APPLY_URL = "https://boards.greenhouse.io/acme/jobs/98765"
 
@@ -103,9 +104,8 @@ async def test_approval_submits_under_the_shipped_default(
     await _drain()
     assert (await client.get(f"/applications/{app_id}")).json()["status"] == "needs_review"
 
-    approved = await client.post(
-        f"/applications/{app_id}/review",
-        json={"approve": True, "answers": {"why_us": "I like the product"}},
+    approved = await approve(
+        client, f"/applications/{app_id}", answers={"why_us": "I like the product"}
     )
     assert approved.status_code == 200
 
@@ -155,9 +155,8 @@ async def test_approval_resumes_and_submits(
     assert (await client.get(f"/applications/{app_id}")).json()["status"] == "needs_review"
 
     # Approving enqueues a fresh task; auto-submit lets the resumed run finish.
-    approved = await client.post(
-        f"/applications/{app_id}/review",
-        json={"approve": True, "answers": {"why_us": "I like the product"}},
+    approved = await approve(
+        client, f"/applications/{app_id}", answers={"why_us": "I like the product"}
     )
     assert approved.status_code == 200
     assert approved.json()["status"] == "running"

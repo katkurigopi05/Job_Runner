@@ -1,8 +1,11 @@
 """What counts as a change to a job's text, between the approval and the send."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from packages.core.application_review import job_text_fingerprint
+from packages.core.job_text import closing_times, same_closing
 
 TITLE = "Data Engineer"
 PLACE = "Oakland, CA"
@@ -38,6 +41,12 @@ def _same(before: str, after: str) -> bool:
         ("Applicants: 12", "Applicants: 13"),
         ("12 people have applied", "13 people have applied"),
         ("40 applications received", "41 applications received"),
+        ("98 people clicked apply", "99 people clicked apply"),
+        ("Over 100 people clicked “Apply”", "Over 200 people clicked “Apply”"),
+        ("98 people have clicked on Apply now", "120 people have clicked on Apply now"),
+        ("12 applied in the last 24 hours", "15 applied in the last 24 hours"),
+        ("7 people saved this job", "9 people saved this job"),
+        ("8 candidates started an application today", "9 candidates started an application today"),
         ("980 views", "1.1k views"),
         ("Viewed 12 times", "Viewed 13 times"),
         ("4 people are viewing this job", "7 people are viewing this job"),
@@ -87,8 +96,64 @@ def test_a_changed_title_or_place_is_a_change() -> None:
         ("Close the books in 5 days", "Close the books in 2 days"),
         ("Support 10 applications", "Support 40 applications"),
         ("10 applications", "40 applications"),
+        ("Drive 100 clicks a week", "Drive 900 clicks a week"),
+        ("Teach 10 people to apply SQL", "Teach 90 people to apply SQL"),
     ],
 )
 def test_a_number_inside_a_duty_or_requirement_is_not_a_counter(before: str, after: str) -> None:
     """The same words as a counter, saying what the job is."""
     assert not _same(_body(before), _body(after))
+
+
+NOW = datetime(2026, 12, 25, 9, tzinfo=UTC)
+
+
+def _same_closing(before: str, after: str, passed: timedelta) -> bool:
+    return same_closing(closing_times([before], NOW), closing_times([after], NOW + passed))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "passed"),
+    [
+        ("Closes in 5 days", "Closes in 5 days", timedelta(hours=3)),
+        ("Closes in 5 days", "Closes in 4 days", timedelta(minutes=10)),
+        ("Closes in 5 days", "Closes in 2 days", timedelta(days=3)),
+        ("Applications close in 1 day.", "Applications close in 20 hours.", timedelta(hours=4)),
+        ("Closes in 2 weeks", "Closes in 1 week", timedelta(days=7)),
+        ("5 days left to apply", "4 days left to apply", timedelta(days=1)),
+        ("This job closes in 2 days", "This job closes tomorrow", timedelta(days=1)),
+        ("Closes tomorrow", "Closes today", timedelta(hours=20)),
+        (
+            "Posted 3 days ago, closes in 5 days",
+            "Posted 4 days ago, closes in 4 days",
+            timedelta(1),
+        ),
+        ("No deadline here", "Nor here", timedelta(days=9)),
+    ],
+)
+def test_a_deadline_counting_down_is_the_same_deadline(before, after, passed) -> None:
+    assert _same_closing(before, after, passed)
+    assert _same_closing(before, before, timedelta())
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "passed"),
+    [
+        ("Applications close in 1 day.", "Applications close in 14 days.", timedelta(hours=1)),
+        ("Closes in 5 days", "Closes in 6 days", timedelta(hours=1)),
+        ("Closes in 5 days", "Closes in 5 days", timedelta(days=2)),
+        ("Closes in 9 days", "Closes in 2 days", timedelta(days=1)),
+        ("Closes in 5 days", "Open until filled", timedelta(days=1)),
+        ("Open until filled", "Closes in 5 days", timedelta(days=1)),
+    ],
+)
+def test_a_deadline_moved_added_or_removed_is_a_change(before, after, passed) -> None:
+    assert not _same_closing(before, after, passed)
+
+
+def test_the_words_of_a_countdown_are_not_part_of_the_jobs_text() -> None:
+    assert _same(_body("This job closes in 5 days"), _body("This job closes tomorrow"))
+
+
+def test_days_in_a_duty_are_not_a_deadline() -> None:
+    assert closing_times(["Close the books in 5 days", "Ship within 3 days"], NOW) == []
