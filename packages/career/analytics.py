@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from statistics import median
 from uuid import UUID
@@ -121,8 +122,27 @@ async def _resume_versions(session: AsyncSession) -> dict[UUID, str]:
     return versions
 
 
-async def _reply_history(session: AsyncSession) -> dict[UUID, dict[str, datetime]]:
-    query = (
+@dataclass(frozen=True)
+class EmployerReply:
+    """One answer from an employer, as the `Outcome` it means."""
+
+    outcome: str
+    at: datetime | None
+
+
+async def employer_replies(session: AsyncSession) -> dict[UUID, list[EmployerReply]]:
+    """Every answer each submitted application has had, whatever came after it.
+
+    `Application.outcome` holds only the last word, so an interview that ended
+    in a rejection is read from the stored mail. An automated receipt is not an
+    answer (`funnel.ANSWERED`), and mail only guessed onto an application
+    proves nothing. The analytics page and the assistant both count from here.
+    """
+    current = select(Application.id, Application.outcome, Application.outcome_at).where(
+        Application.status == ApplicationStatus.SUBMITTED.value,
+        Application.outcome.in_(funnel.ANSWERED),
+    )
+    mail = (
         select(
             InboundMessage.application_id,
             InboundMessage.classification,
@@ -136,34 +156,31 @@ async def _reply_history(session: AsyncSession) -> dict[UUID, dict[str, datetime
         )
         .group_by(InboundMessage.application_id, InboundMessage.classification)
     )
-    history: dict[UUID, dict[str, datetime]] = defaultdict(dict)
-    for app_id, classification, first_at in (await session.execute(query)).tuples():
+    replies: dict[UUID, list[EmployerReply]] = defaultdict(list)
+    for application_id, outcome, outcome_at in (await session.execute(current)).tuples():
+        if outcome is not None:
+            replies[application_id].append(EmployerReply(outcome, outcome_at))
+    for app_id, classification, first_at in (await session.execute(mail)).tuples():
         if app_id is not None and classification is not None:
-            history[app_id][_REPLY_OUTCOME[classification]] = first_at
-    return history
+            replies[app_id].append(EmployerReply(_REPLY_OUTCOME[classification], first_at))
+    return dict(replies)
 
 
 async def conversion(session: AsyncSession, by: GroupBy) -> ConversionOut:
     groups = await _conversion_groups(session, by)
-    history = await _reply_history(session) if groups else {}
+    replies = await employer_replies(session) if groups else {}
     rows: list[ConversionRow] = []
     for key, applications in groups.items():
-        stages = funnel._count_stages(applications, set())
-        replied = stages.answered
-        interviewing = offered = rejected = 0
+        submitted = len(applications)
+        replied = interviewing = offered = rejected = 0
         reply_days: list[int] = []
         for application in applications:
-            replies = history.get(application.id, {})
-            reached = set(replies)
-            first_reply = min(replies.values(), default=None)
-            if application.outcome in funnel.ANSWERED:
-                reached.add(application.outcome)
-                if application.outcome_at is not None and (
-                    first_reply is None or application.outcome_at < first_reply
-                ):
-                    first_reply = application.outcome_at
-            elif replies:
-                replied += 1
+            answers = replies.get(application.id, [])
+            reached = {answer.outcome for answer in answers}
+            first_reply = min(
+                (answer.at for answer in answers if answer.at is not None), default=None
+            )
+            replied += bool(answers)
             interviewing += Outcome.INTERVIEW.value in reached
             offered += Outcome.OFFER.value in reached
             rejected += Outcome.REJECTED.value in reached
@@ -172,13 +189,13 @@ async def conversion(session: AsyncSession, by: GroupBy) -> ConversionOut:
         rows.append(
             ConversionRow(
                 key=key,
-                submitted=stages.submitted,
+                submitted=submitted,
                 replied=replied,
                 interviewing=interviewing,
                 offered=offered,
                 rejected=rejected,
                 median_days_to_reply=median(reply_days) if reply_days else None,
-                small_sample=stages.submitted < SMALL_SAMPLE,
+                small_sample=submitted < SMALL_SAMPLE,
             )
         )
     return ConversionOut(by=by, rows=sorted(rows, key=lambda row: (-row.submitted, row.key)))

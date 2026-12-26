@@ -323,33 +323,36 @@ async def test_analytics_conversion_matches_hand_table(db_session: AsyncSession)
 @pytest.mark.asyncio
 async def test_assistant_counts_match_hand_table(db_session: AsyncSession) -> None:
     await _seed_twelve_applications(db_session)
-    assert await _ask_assistant(db_session, "How many applications do I have in total?") == (
-        EXPECTED["total"]
+    assert (
+        await _ask_assistant(db_session, "How many applications do I have in total?")
+        == (EXPECTED["total"])
     )
-    assert await _ask_assistant(db_session, "How many applications have I submitted?") == (
-        EXPECTED["submitted"]
+    assert (
+        await _ask_assistant(db_session, "How many applications have I submitted?")
+        == (EXPECTED["submitted"])
     )
-    assert await _ask_assistant(db_session, "How many of my applications are waiting on me?") == (
-        EXPECTED["needs_review"]
+    assert (
+        await _ask_assistant(db_session, "How many of my applications are waiting on me?")
+        == (EXPECTED["needs_review"])
     )
-    assert await _ask_assistant(db_session, "How many of my applications failed?") == (
-        EXPECTED["failed"]
+    assert (
+        await _ask_assistant(db_session, "How many of my applications failed?")
+        == (EXPECTED["failed"])
     )
-    assert await _ask_assistant(db_session, "How many of my applications are in progress?") == (
-        EXPECTED["in_progress"]
+    assert (
+        await _ask_assistant(db_session, "How many of my applications are in progress?")
+        == (EXPECTED["in_progress"])
     )
-    assert await _ask_assistant(db_session, "How many of my applications have offers?") == (
-        EXPECTED["offers"]
+    assert (
+        await _ask_assistant(db_session, "How many of my applications have offers?")
+        == (EXPECTED["offers"])
     )
-    assert await _ask_assistant(db_session, "How many of my applications were rejected?") == (
-        EXPECTED["rejected"]
+    assert (
+        await _ask_assistant(db_session, "How many of my applications were rejected?")
+        == (EXPECTED["rejected"])
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="apps/api/chat_applications.py:127 counts acknowledged as heard back (6 vs 4)",
-)
 @pytest.mark.asyncio
 async def test_assistant_replies_count_matches_hand_table(db_session: AsyncSession) -> None:
     await _seed_twelve_applications(db_session)
@@ -357,10 +360,6 @@ async def test_assistant_replies_count_matches_hand_table(db_session: AsyncSessi
     assert got == EXPECTED["answered"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="chat_applications.py:128 checks current outcome only, dropping post-interview reject",
-)
 @pytest.mark.asyncio
 async def test_assistant_interview_count_includes_rejected_after_interview(
     db_session: AsyncSession,
@@ -371,15 +370,72 @@ async def test_assistant_interview_count_includes_rejected_after_interview(
 
 
 @pytest.mark.asyncio
+async def test_a_dated_question_places_each_reply_by_its_own_date(
+    db_session: AsyncSession,
+) -> None:
+    """Interviewed 40 days ago and rejected today: only the rejection is this week's."""
+    candidate, profile, company = await _seed_owner(db_session)
+    now = datetime.now(UTC)
+    interviewed = now - timedelta(days=40)
+    await _add_application(
+        db_session,
+        candidate=candidate,
+        profile=profile,
+        company=company,
+        index=1,
+        status=ApplicationStatus.SUBMITTED,
+        outcome=Outcome.REJECTED,
+        created_at=now - timedelta(days=50),
+        outcome_at=now,
+        mail_events=[(Classification.INTERVIEW, interviewed), (Classification.REJECTION, now)],
+    )
+    await db_session.flush()
+
+    ask = "How many of my applications {} in the last {} days?"
+    assert await _ask_assistant(db_session, ask.format("got interviews", 7)) == 0
+    assert await _ask_assistant(db_session, ask.format("got interviews", 60)) == 1
+    assert await _ask_assistant(db_session, ask.format("were rejected", 7)) == 1
+    assert await _ask_assistant(db_session, ask.format("got replies", 7)) == 1
+
+
+@pytest.mark.asyncio
+async def test_assistant_and_analytics_leave_out_a_reply_to_an_unsent_application(
+    db_session: AsyncSession,
+) -> None:
+    candidate, profile, company = await _seed_owner(db_session)
+    now = datetime.now(UTC)
+    await _add_application(
+        db_session,
+        candidate=candidate,
+        profile=profile,
+        company=company,
+        index=1,
+        status=ApplicationStatus.FAILED,
+        failure_reason=FailureReason.MANUAL_COMPLETION_REQUIRED,
+        outcome=Outcome.INTERVIEW,
+        created_at=now,
+        outcome_at=now,
+        mail_events=[(Classification.INTERVIEW, now)],
+    )
+    await db_session.flush()
+    _clear_conversion_cache()
+
+    assert (await analytics_router.read_funnel(db_session)).answered == 0
+    assert (await analytics_router.read_conversion(db_session, by="source")).rows == []
+    assert await _ask_assistant(db_session, "How many of my applications got replies?") == 0
+    assert await _ask_assistant(db_session, "How many of my applications have interviews?") == 0
+
+
+@pytest.mark.asyncio
 async def test_rejection_after_interview_still_counts_as_interview(
     db_session: AsyncSession,
 ) -> None:
     await _seed_twelve_applications(db_session)
     _clear_conversion_cache()
     funnel_body = (await analytics_router.read_funnel(db_session)).model_dump()
-    conversion_row = (
-        await analytics_router.read_conversion(db_session, by="source")
-    ).model_dump()["rows"][0]
+    conversion_row = (await analytics_router.read_conversion(db_session, by="source")).model_dump()[
+        "rows"
+    ][0]
     assert funnel_body["engaged"] == EXPECTED["engaged"]
     assert conversion_row["interviewing"] == EXPECTED["interviews"]
     assert conversion_row["rejected"] == EXPECTED["rejected"]
@@ -430,7 +486,7 @@ async def test_no_submitted_applications_reports_null_rates_not_zero(
 
 @pytest.mark.xfail(
     strict=True,
-    reason="career/analytics.py:155-182 and routers/analytics.py:42-69 merge mail/owner outcomes",
+    reason="applications.outcome has no source column, and only the inbox writes it",
 )
 @pytest.mark.asyncio
 async def test_mail_and_owner_typed_outcomes_are_told_apart(
@@ -439,9 +495,7 @@ async def test_mail_and_owner_typed_outcomes_are_told_apart(
     await _seed_twelve_applications(db_session)
     _clear_conversion_cache()
     funnel_body = (await analytics_router.read_funnel(db_session)).model_dump()
-    conversion_body = (
-        await analytics_router.read_conversion(db_session, by="source")
-    ).model_dump()
+    conversion_body = (await analytics_router.read_conversion(db_session, by="source")).model_dump()
     provenance_keys = {
         key
         for payload in (funnel_body, *conversion_body["rows"])
