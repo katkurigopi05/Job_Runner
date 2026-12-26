@@ -54,25 +54,16 @@ def test_months_of_python_experience_not_filled_by_build_answers(
     assert build_answers([q], candidate, profile) == {}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "fits_stored_answer (plain_question.py:105) allows 'Months of Python experience' "
-        "for a years-based answer because _DURATION misses bare 'months of ...'"
-    ),
-)
 def test_months_of_python_experience_rejected_by_fits_stored_answer() -> None:
     q = _text("q_py_months", "Months of Python experience")
     assert not fits_stored_answer(q, "python_years", "3")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "fits_stored_answer (plain_question.py:99-100) only checks pay periods, "
-        "so build_answers fills '$180,000' into a 'salary in thousands' field"
-    ),
-)
+def test_plain_python_years_accepted_by_fits_stored_answer() -> None:
+    q = _text("q_py_years", "How many years of Python experience do you have?")
+    assert fits_stored_answer(q, "python_years", "3")
+
+
 def test_salary_in_thousands_is_not_filled(candidate: Candidate, profile: Profile) -> None:
     q = _text("q_sal_k", "Expected salary in thousands (USD)")
     answers = build_answers([q], candidate, profile)
@@ -92,17 +83,43 @@ def test_hourly_rate_is_not_filled(candidate: Candidate, profile: Profile, label
     assert q.key not in build_answers([q], candidate, profile)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "fits_stored_answer (plain_question.py:99-100) does not check currency, "
-        "so build_answers fills '$180,000' into a 'salary in euros' field"
-    ),
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Expected annual salary in euros",
+        "Expected salary (€)",
+        "Target OTE salary",
+        "Expected salary (base plus bonus)",
+    ],
 )
-def test_salary_in_euros_is_not_filled(candidate: Candidate, profile: Profile) -> None:
-    q = _text("q_sal_eur", "Expected annual salary in euros")
+def test_non_plain_salary_variants_are_not_filled(
+    candidate: Candidate, profile: Profile, label: str
+) -> None:
+    q = _text("q_sal_other", label)
     answers = build_answers([q], candidate, profile)
     assert q.key not in answers
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "What are your salary expectations?",
+        "Desired annual salary (USD)",
+        "Expected salary",
+        "What is your expected annual compensation?",
+        "Target base salary",
+        "Salary requirements",
+        "What is your desired yearly salary in US dollars?",
+        "Compensation expectations for this role",
+        "Pay expectations",
+        "Please enter your expected base salary per year",
+    ],
+)
+def test_ten_ordinary_salary_questions_fill_in(
+    candidate: Candidate, profile: Profile, label: str
+) -> None:
+    q = _text("q_sal_plain", label)
+    assert build_answers([q], candidate, profile) == {q.key: SALARY}
 
 
 # ---------------------------------------------------------------------------
@@ -189,25 +206,11 @@ def test_unclear_experience_not_filled_by_build_answers(
     assert build_answers([q], candidate, profile) == {}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "fits_stored_answer (plain_question.py:105) allows 'Years of experience' "
-        "with no skill named for a Python-specific stored answer"
-    ),
-)
 def test_years_of_experience_no_skill_rejected_by_fits_stored_answer() -> None:
     q = _text("q_yoe", "Years of experience")
     assert not fits_stored_answer(q, "python_years", "3")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "fits_stored_answer (plain_question.py:105) allows 'Experience with Python or Java' "
-        "for a Python-only stored answer"
-    ),
-)
 def test_python_or_java_experience_rejected_by_fits_stored_answer() -> None:
     q = _text("q_py_java", "Experience with Python or Java")
     assert not fits_stored_answer(q, "python_years", "3")
