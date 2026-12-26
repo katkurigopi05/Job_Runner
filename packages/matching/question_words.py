@@ -153,7 +153,7 @@ def plain(question: str) -> str:
     text = re.sub(r"[“”\"`]", " ", text)
     # "B.I." is BI, and "TPM (technical program manager)" says one thing twice.
     text = re.sub(r"\b([a-z])\.([a-z])\b\.?", r"\1\2", text)
-    text = re.sub(r"(\S+) \(([^()]+)\)", _one_spelling, text)
+    text = re.sub(r"(?<!\S)(\S+) \(([^()]+)\)", _one_spelling, text)
     text = re.sub(r"[()\[\]{}?!;:—–,…]|\.(?!\w)|\s-+\s", " | ", text)
     text = re.sub(r"(?<=\w)[-/](?=\w)|\s/\s", " ", text)
     for typed, meant in SHORTHAND:

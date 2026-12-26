@@ -249,6 +249,19 @@ def _measured(text: str) -> StatPlan | None:
     return None
 
 
+def _halves(text: str, opening: str, between: str) -> tuple[str, str] | None:
+    """What stands on each side of `between`, once `opening` has been taken off the front.
+
+    Searched for, not matched as ".+? between .+", which slows down on a long question.
+    """
+    opened = re.match(opening, text)
+    said = text[opened.end() :] if opened else ""
+    middle = re.search(between, said)
+    if middle is None or not said[: middle.start()] or not said[middle.end() :]:
+        return None
+    return said[: middle.start()], said[middle.end() :]
+
+
 def _ratio(words: str) -> StatPlan | None:
     separator = " to " if " to " in words else " vs " if " vs " in words else " and "
     left, found, right = words.partition(separator)
@@ -380,13 +393,13 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
     text = re.sub(as_share, "", text)
     # "Out of 100 open jobs, how many are on-site, as a percentage?"
     if is_share and (
-        out_of := re.fullmatch(
-            r"(?:out )?of (?:all |every |the )?(?:[1-9]\d* )?(.+?)(?: \|)? how many "
-            r"(?:of them )?(?:are|is|would be|can be) (.+)",
+        out_of := _halves(
             text,
+            r"(?:out )?of (?:all |every |the )?(?:[1-9]\d* )?",
+            r"(?: \|)? how many (?:of them )?(?:are|is|would be|can be) ",
         )
     ):
-        return _portion(f"{out_of[1]} are {out_of[2]}", previous)
+        return _portion(f"{out_of[0]} are {out_of[1]}", previous)
     if made := re.fullmatch(
         rf"(.+?) (?:(?:make up|makes up|represent|represents|account for|accounts for|are|is) "
         rf"what|as an?) {_PART} of (.+)",
@@ -398,14 +411,15 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         return modes
     if more_than := re.fullmatch(r"(?:is|are) (?:that|those|there) more than (.+)", text):
         return against(previous.named, _subject(more_than[1])) if previous else None
-    if larger := re.fullmatch(
-        r"(?:do|does|are|is) (.+?) (?:outnumber|more common than|bigger than) (.+)"
-        r"|(?:which|what) (?:one )?(?:is|has|are) (?:the )?(?:bigger|larger|more)"
-        r"(?: common| jobs| postings)?(?: \|)? (.+?) or (.+)",
+    if larger := _halves(
+        text, r"(?:do|does|are|is) ", r" (?:outnumber|more common than|bigger than) "
+    ) or _halves(
         text,
+        r"(?:which|what) (?:one )?(?:is|has|are) (?:the )?(?:bigger|larger|more)"
+        r"(?: common| jobs| postings)?(?: \|)? ",
+        r" or ",
     ):
-        left, right = (side for side in larger.groups() if side)
-        return _ratio(f"{left} to {right}")
+        return _ratio(" to ".join(larger))
     each = re.fullmatch(rf"(.+?) (?:versus|vs|or|and|to) (.+?){_EACH}", text)
     if each and (two := _ratio(f"{each[1]} to {each[2]}")):
         return two
@@ -435,11 +449,12 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         text,
     ):
         return _portion(f"{usual[1]} are {usual[2]}", previous)
-    if more := re.fullmatch(
-        r"(?:(?:are|is) there|do we (?:have|hold|see|get)|have we got) more (.+?) (?:or|than) (.+)",
+    if more := _halves(
         text,
+        r"(?:(?:are|is) there|do we (?:have|hold|see|get)|have we got) more ",
+        r" (?:or|than) ",
     ):
-        return _ratio(f"{more[1]} to {more[2]}")
+        return _ratio(" to ".join(more))
     bare = re.fullmatch(rf"(?:what )?{part} (?:(?:is|are) )?(?:for )?(.+)", text)
     if bare and not re.match(rf"{_THEM}(?: |$)", bare[1]):
         return _portion(f"{_THEM_SAID if previous else 'jobs'} are {bare[1]}", previous)
@@ -587,7 +602,7 @@ def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
     if (meant := _MEANT.match(question)) and previous:
         question = f"what about {question[meant.end() :]}"
     # "…per company, top 5": how many to show, which every list here already limits.
-    question = re.sub(r"[\s,]+(?:the )?top \d+\s*[?.!]*$", "", question, flags=re.I)
+    question = re.sub(r"(?<![\s,])[\s,]+(?:the )?top \d+\s*[?.!]*$", "", question, flags=re.I)
     text = _LEAD.sub("", plain(question))
     if (form := _form(text, previous)) is not None:
         return form
