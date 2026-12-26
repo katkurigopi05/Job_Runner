@@ -184,6 +184,12 @@ RULES: tuple[tuple[Classification, re.Pattern[str]], ...] = (
 )
 
 
+_POSITIVE_CLASSES = frozenset(
+    {Classification.OFFER, Classification.ASSESSMENT, Classification.INTERVIEW}
+)
+_OTP_CODE_RE = re.compile(r"\b\d{4,8}\b")
+
+
 class RuleClassifier:
     """Ordered pattern matching. Deterministic and auditable."""
 
@@ -192,12 +198,31 @@ class RuleClassifier:
     def classify(self, subject: str, body: str) -> ClassificationResult:
         # Subject first: it carries the decision in most recruiter mail, and
         # bodies often quote an earlier thread that would confuse the match.
+        full_text = f"{subject or ''}\n{body or ''}"
         for text in (subject or "", body or ""):
             if not text.strip():
                 continue
             for classification, pattern in RULES:
                 match = pattern.search(text)
                 if match:
+                    if (
+                        classification is Classification.REJECTION
+                        and match.group(0).lower() == "unfortunately"
+                    ):
+                        strong = next(
+                            (
+                                m
+                                for m in pattern.finditer(full_text)
+                                if m.group(0).lower() != "unfortunately"
+                            ),
+                            None,
+                        )
+                        if strong is not None:
+                            return ClassificationResult(
+                                classification=classification, evidence=strong.group(0)
+                            )
+                        if any(p.search(full_text) for c, p in RULES if c in _POSITIVE_CLASSES):
+                            continue
                     return ClassificationResult(
                         classification=classification, evidence=match.group(0)
                     )
@@ -226,7 +251,9 @@ class LLMClassifier:
         if not rule_result.abstained:
             return rule_result
 
-        prompt = f"Subject: {subject}\n\n{body[:4000]}"
+        safe_subject = _OTP_CODE_RE.sub("[REDACTED]", subject)
+        safe_body = _OTP_CODE_RE.sub("[REDACTED]", body[:4000])
+        prompt = f"Subject: {safe_subject}\n\n{safe_body}"
         try:
             raw = await self.provider.complete(  # type: ignore[attr-defined]
                 CLASSIFY_SYSTEM_PROMPT,
