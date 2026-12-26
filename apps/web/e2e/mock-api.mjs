@@ -37,6 +37,7 @@ const match = {
   adjustments: [], keyword_hits: [],
 };
 const parsed = { contact: { name: "Alex Rivera", email: "alex@example.com" }, sections: { skills: ["Python"] }, raw_lines: ["Alex Rivera", "Skills", "Python"] };
+let matchCompany = null;
 let applications = [];
 const emptyEvidence = () => ({ candidate_id: candidateId, internships: [], certifications: [] });
 let evidence = emptyEvidence();
@@ -147,7 +148,12 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(value));
   };
+  if (key === "POST /__match-company") {
+    matchCompany = body.company;
+    return json({ ok: true });
+  }
   if (key === "POST /__reset") {
+    matchCompany = null;
     applications = []; evidence = emptyEvidence();
     rescorePending = false; crawlPending = false; crawlPaused = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
@@ -237,7 +243,7 @@ const server = createServer(async (req, res) => {
     if (url.searchParams.get("leads") === "true") {
       return json([{ ...match, id: "synthetic-lead", title: "Synthetic Lead Engineer", is_lead: true }]);
     }
-    return json(excluded ? [] : [{ ...match, ...matchFields }]);
+    return json(excluded ? [] : [{ ...match, company: matchCompany, ...matchFields }]);
   }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });

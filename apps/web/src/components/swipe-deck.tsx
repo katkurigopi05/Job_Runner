@@ -111,6 +111,7 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
         </div>
 
         <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 text-xs text-ink-soft">
+          {current.company ? <span>{current.company} ·</span> : null}
           {current.location ? <span>{current.location}</span> : null}
           {current.location && current.ats_type ? <span className="text-ink-faint">·</span> : null}
           {current.ats_type ? <span >{current.ats_type}</span> : null}
