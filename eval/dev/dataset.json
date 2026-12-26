@@ -1,0 +1,111 @@
+{
+ "note": "Fixture A-N of the release brief. added/published are days ago, or last_saturday.",
+ "rows": [
+  {
+   "key": "A",
+   "title": "AI Engineer",
+   "company": "Acorn",
+   "location": "San Francisco, CA",
+   "added": "last_saturday",
+   "published": "last_saturday"
+  },
+  {
+   "key": "B",
+   "title": "Senior AI Engineer",
+   "company": "Acorn",
+   "location": "Oakland, CA"
+  },
+  {
+   "key": "C",
+   "title": "AI Engineer",
+   "company": "Birch",
+   "location": "Remote - US",
+   "published": "last_saturday"
+  },
+  {
+   "key": "D",
+   "title": "Machine Learning Engineer",
+   "company": "Cedar",
+   "location": "San Jose, CA"
+  },
+  {
+   "key": "E",
+   "title": "ML Engineer",
+   "company": "Elm",
+   "location": "Remote - US"
+  },
+  {
+   "key": "F",
+   "title": "Artificial Intelligence Engineer",
+   "company": "Fir",
+   "location": "Los Angeles, CA"
+  },
+  {
+   "key": "G",
+   "title": "AI Engineer",
+   "company": "Grove",
+   "location": "Boston, MA (on-site)"
+  },
+  {
+   "key": "H",
+   "title": "AI Engineer",
+   "company": "Hazel",
+   "location": "London, UK"
+  },
+  {
+   "key": "I",
+   "title": "AI Engineer",
+   "company": "Ivy",
+   "location": null
+  },
+  {
+   "key": "J",
+   "title": "AI Engineer",
+   "company": "Juniper",
+   "location": "Sacramento, CA",
+   "state": "closed"
+  },
+  {
+   "key": "K",
+   "title": "Database Engineer",
+   "company": "Kite",
+   "location": "San Diego, CA",
+   "added": "last_saturday",
+   "published": null
+  },
+  {
+   "key": "L",
+   "title": "Data Engineer",
+   "company": "Larch",
+   "location": "San Diego, CA",
+   "published": "last_saturday"
+  },
+  {
+   "key": "M",
+   "title": "Software Engineer",
+   "company": "Maple",
+   "location": "Remote - US",
+   "description": "Work with an AI Engineer."
+  },
+  {
+   "key": "N",
+   "title": "AI Engineer",
+   "company": "Acorn",
+   "location": "San Francisco, CA"
+  }
+ ],
+ "applications": [
+  {
+   "key": "D",
+   "status": "submitted"
+  },
+  {
+   "key": "K",
+   "status": "submitted"
+  },
+  {
+   "key": "B",
+   "status": "queued"
+  }
+ ]
+}

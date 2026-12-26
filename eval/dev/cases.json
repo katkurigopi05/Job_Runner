@@ -1,0 +1,4194 @@
+{
+ "note": "Hand-written expectations. *_ids are the postings each reading counts; any_of are the first numbers accepted, also the numbers that must be visible, lost the numbers a dropped filter gives.",
+ "chats": {
+  "fresh": [],
+  "unrelated": [
+   {
+    "question": "How do I change my phone number?",
+    "answer": "Open your profile and edit the phone field.",
+    "mail_in_context": false,
+    "cited": []
+   }
+  ],
+  "superseded": [
+   {
+    "question": "How many remote software engineer jobs are there?",
+    "answer": "1 open posting in your search area is a remote software engineer job.",
+    "mail_in_context": false,
+    "cited": []
+   }
+  ]
+ },
+ "cases": [
+  {
+   "id": "exact-sentence",
+   "family": "unqualified role count",
+   "question": "how many AI Engineer jobs are in our db",
+   "mcp": {
+    "args": {
+     "title": "AI Engineer"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "exact-sentence-family",
+   "family": "unqualified role count",
+   "question": "How many AI/ML engineer jobs do we have, counting every title in that role family?",
+   "mcp": {
+    "args": {
+     "roles": [
+      "ai engineer"
+     ]
+    },
+    "expect": {
+     "total": 7
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "value": 7,
+    "lost": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-01",
+   "family": "paraphrase",
+   "question": "Count AI Engineer jobs in our database",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-02",
+   "family": "paraphrase",
+   "question": "What is the number of AI engineer jobs in our DB?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-03",
+   "family": "paraphrase",
+   "question": "Give me the total for AI Engineer roles",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-04",
+   "family": "paraphrase",
+   "question": "What's our AI Engineer job count?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-05",
+   "family": "paraphrase",
+   "question": "AI Engineer vacancies on file — total?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-06",
+   "family": "paraphrase",
+   "question": "ai engineer jobs how many",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-07",
+   "family": "paraphrase",
+   "question": "HOW MANY AI ENGINEER JOBS???",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-08",
+   "family": "paraphrase",
+   "question": "so roughly speaking, how many AI engineer openings have we got at the moment",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-09",
+   "family": "paraphrase",
+   "question": "how mnay AI enginer jobs are there",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-10",
+   "family": "paraphrase",
+   "question": "# of AI Engineer postings",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-11",
+   "family": "paraphrase",
+   "question": "tell me how many ai engineers jobs we've got stored",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-12",
+   "family": "paraphrase",
+   "question": "number of open AI-Engineer positions please",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-13",
+   "family": "paraphrase",
+   "question": "How many AI Engineer listings does the database hold?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "paraphrase-full-words",
+   "family": "paraphrase",
+   "question": "How many openings for artificial intelligence engineers do we have?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "F"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     1,
+     4,
+     5,
+     7
+    ],
+    "also": [
+     7
+    ],
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "exact-title-1",
+   "family": "exact title",
+   "question": "How many jobs have exactly the title \"AI Engineer\"?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "C",
+     "N"
+    ],
+    "value": 3,
+    "lost": [
+     4,
+     7,
+     10
+    ]
+   }
+  },
+  {
+   "id": "exact-title-2",
+   "family": "exact title",
+   "question": "Count postings whose exact title is AI Engineer, nothing longer.",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "C",
+     "N"
+    ],
+    "value": 3,
+    "lost": [
+     4,
+     7,
+     10
+    ]
+   }
+  },
+  {
+   "id": "family-1",
+   "family": "role family",
+   "question": "How many postings are in the AI/ML engineering role family?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "value": 7,
+    "lost": [
+     4,
+     10
+    ]
+   }
+  },
+  {
+   "id": "ml-role",
+   "family": "role family",
+   "question": "How many machine learning engineer jobs are there?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "D"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     1,
+     2,
+     7
+    ],
+    "also": [
+     7
+    ],
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "database-engineer",
+   "family": "other role",
+   "question": "How many database engineer jobs are there?",
+   "mcp": {
+    "args": {
+     "title": "database engineer"
+    },
+    "expect": {
+     "total": 1
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "K"
+    ],
+    "value": 1,
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "data-engineer",
+   "family": "other role",
+   "question": "How many data engineer jobs do we have?",
+   "mcp": {
+    "args": {
+     "roles": [
+      "data engineer"
+     ]
+    },
+    "expect": {
+     "total": 1
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "L"
+    ],
+    "value": 1,
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "software-engineer",
+   "family": "other role",
+   "question": "count the software engineer jobs",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "M"
+    ],
+    "value": 1,
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "zero-role",
+   "family": "other role",
+   "question": "How many dental hygienist jobs are in the database?",
+   "mcp": {
+    "args": {
+     "title": "dental hygienist"
+    },
+    "expect": {
+     "total": 0
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [],
+    "value": 0,
+    "lost": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "all-open",
+   "family": "all postings",
+   "question": "How many open jobs do we have in total?",
+   "mcp": {
+    "args": {},
+    "expect": {
+     "total": 10
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "K",
+     "L",
+     "M",
+     "N"
+    ],
+    "value": 10,
+    "lost": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "everywhere",
+   "family": "place and scope",
+   "question": "How many AI Engineer jobs are there everywhere, including outside my search area?",
+   "mcp": {
+    "args": {
+     "title": "AI Engineer",
+     "place": "everywhere"
+    },
+    "expect": {
+     "total": 7
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "G",
+     "H",
+     "I",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "G",
+     "H",
+     "I",
+     "N"
+    ],
+    "any_of": [
+     7,
+     10
+    ],
+    "also": [
+     7,
+     10
+    ],
+    "lost": [
+     4
+    ],
+    "scope": "everywhere"
+   }
+  },
+  {
+   "id": "everywhere-exact",
+   "family": "place and scope",
+   "question": "Across every location, how many jobs have the exact title AI Engineer?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "C",
+     "G",
+     "H",
+     "I",
+     "N"
+    ],
+    "value": 6,
+    "lost": [
+     3
+    ],
+    "scope": "everywhere"
+   }
+  },
+  {
+   "id": "california",
+   "family": "place and scope",
+   "question": "How many jobs are in California?",
+   "mcp": {
+    "args": {
+     "place": "california"
+    },
+    "expect": {
+     "total": 7
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "D",
+     "F",
+     "K",
+     "L",
+     "N"
+    ],
+    "value": 7,
+    "lost": [
+     10
+    ],
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "bay-area",
+   "family": "place and scope",
+   "question": "How many AI Engineer jobs are in the Bay Area?",
+   "mcp": {
+    "args": {
+     "title": "AI Engineer",
+     "place": "bay_area"
+    },
+    "expect": {
+     "total": 3
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "D",
+     "N"
+    ],
+    "any_of": [
+     3,
+     4
+    ],
+    "lost": [
+     7,
+     10
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "san-diego",
+   "family": "place and scope",
+   "question": "How many jobs are in San Diego?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "K",
+     "L"
+    ],
+    "value": 2,
+    "lost": [
+     10
+    ],
+    "scope": "none",
+    "filters": [
+     "San Diego"
+    ]
+   }
+  },
+  {
+   "id": "outside-place",
+   "family": "place and scope",
+   "question": "How many AI Engineer jobs do we have in London?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "H"
+    ],
+    "any_of": [
+     1
+    ],
+    "lost": [
+     4,
+     6,
+     7,
+     10
+    ],
+    "scope": "none",
+    "filters": [
+     "London"
+    ],
+    "or_limit": true,
+    "limit": [
+     "outside (?:your|the) (?:search )?area"
+    ]
+   }
+  },
+  {
+   "id": "remote",
+   "family": "work mode",
+   "question": "How many remote AI Engineer jobs are there?",
+   "mcp": {
+    "args": {
+     "title": "AI Engineer",
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 1
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "C"
+    ],
+    "family_ids": [
+     "C",
+     "E"
+    ],
+    "any_of": [
+     1,
+     2
+    ],
+    "lost": [
+     4,
+     7,
+     10,
+     3
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "remote-all",
+   "family": "work mode",
+   "question": "number of remote jobs in the db",
+   "mcp": {
+    "args": {
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 3
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "C",
+     "E",
+     "M"
+    ],
+    "value": 3,
+    "lost": [
+     10
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "onsite",
+   "family": "work mode",
+   "question": "How many AI Engineer jobs are not remote?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "D",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     3,
+     5
+    ],
+    "lost": [
+     4,
+     7,
+     10
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "employer-all",
+   "family": "employer",
+   "question": "How many jobs does Acorn have?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "N"
+    ],
+    "value": 3,
+    "lost": [
+     10
+    ],
+    "filters": [
+     "Acorn"
+    ]
+   }
+  },
+  {
+   "id": "employer-role",
+   "family": "employer",
+   "question": "How many AI Engineer jobs are at Birch?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "C"
+    ],
+    "value": 1,
+    "lost": [
+     4,
+     7,
+     10
+    ],
+    "filters": [
+     "Birch"
+    ]
+   }
+  },
+  {
+   "id": "employer-units",
+   "family": "employer",
+   "question": "How many different companies are hiring AI Engineers?",
+   "expect": {
+    "kind": "count",
+    "title_companies": [
+     "Acorn",
+     "Birch"
+    ],
+    "any_of": [
+     2,
+     5
+    ],
+    "lost": [
+     4,
+     7
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "employer-top",
+   "family": "employer",
+   "question": "Which company has the most AI Engineer jobs?",
+   "mcp": {
+    "args": {
+     "title": "AI Engineer",
+     "group_by": "company"
+    },
+    "expect": {
+     "groups": {
+      "Acorn": 3,
+      "Birch": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Acorn": 3
+    }
+   }
+  },
+  {
+   "id": "share-role",
+   "family": "share",
+   "question": "What percentage of our jobs are AI Engineer jobs?",
+   "mcp": {
+    "args": {
+     "share_title": "AI Engineer"
+    },
+    "expect": {
+     "total": 10,
+     "matching": 4,
+     "percentage": 40
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "numerator": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "any_of": [
+     40,
+     70
+    ],
+    "also": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "share-remote",
+   "family": "share",
+   "question": "What share of all open postings is remote?",
+   "mcp": {
+    "args": {
+     "share_work_mode": "remote"
+    },
+    "expect": {
+     "total": 10,
+     "matching": 3,
+     "percentage": 30
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "numerator": [
+     "C",
+     "E",
+     "M"
+    ],
+    "value": 30,
+    "also": [
+     3,
+     10
+    ]
+   }
+  },
+  {
+   "id": "share-empty",
+   "family": "share",
+   "question": "What percentage of dental hygienist jobs are remote?",
+   "mcp": {
+    "args": {
+     "title": "dental hygienist",
+     "share_work_mode": "remote"
+    },
+    "expect": {
+     "total": 0,
+     "percentage": null
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "value": null
+   }
+  },
+  {
+   "id": "follow-remote",
+   "family": "follow-up",
+   "question": "Of those, how many are remote?",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "C"
+    ],
+    "family_ids": [
+     "C",
+     "E"
+    ],
+    "any_of": [
+     1,
+     2
+    ],
+    "lost": [
+     4,
+     7,
+     10,
+     3
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "follow-company",
+   "family": "follow-up",
+   "question": "Break that down by company",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "Acorn": 3,
+      "Birch": 1
+     },
+     {
+      "Acorn": 3,
+      "Birch": 1,
+      "Cedar": 1,
+      "Elm": 1,
+      "Fir": 1
+     }
+    ],
+    "absent": [
+     "Kite",
+     "Larch",
+     "Maple"
+    ]
+   }
+  },
+  {
+   "id": "follow-share",
+   "family": "follow-up",
+   "question": "What percentage is that?",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "percent",
+    "numerator": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "any_of": [
+     40,
+     70
+    ],
+    "also": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "follow-share-remote",
+   "family": "follow-up",
+   "question": "What percentage of them are remote?",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     25,
+     28.6
+    ],
+    "lost": [
+     30
+    ]
+   }
+  },
+  {
+   "id": "follow-new-role",
+   "family": "follow-up",
+   "question": "And how many data engineer jobs?",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "L"
+    ],
+    "value": 1,
+    "lost": [
+     4,
+     7,
+     10
+    ]
+   }
+  },
+  {
+   "id": "follow-superseded",
+   "family": "follow-up",
+   "question": "How many jobs do we have in California?",
+   "after": [
+    "how many AI Engineer jobs are in our db",
+    "Of those, how many are remote?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "B",
+     "D",
+     "F",
+     "K",
+     "L",
+     "N"
+    ],
+    "value": 7,
+    "lost": [
+     10,
+     3
+    ],
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "follow-stale-list",
+   "family": "follow-up",
+   "question": "Of those, how many are remote?",
+   "after": [
+    "how many AI Engineer jobs are in our db"
+   ],
+   "chats": [
+    "fresh"
+   ],
+   "then": [
+    {
+     "op": "set",
+     "key": "C",
+     "fields": {
+      "state": "closed"
+     }
+    }
+   ],
+   "expect": {
+    "kind": "count",
+    "title_ids": [],
+    "family_ids": [
+     "E"
+    ],
+    "any_of": [
+     0,
+     1
+    ],
+    "lost": [
+     2,
+     3
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "selected-application",
+   "family": "selected application",
+   "question": "how many AI Engineer jobs are in our db",
+   "application": "D",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     7
+    ],
+    "also": [
+     4,
+     7
+    ],
+    "lost": [
+     10,
+     3
+    ]
+   }
+  },
+  {
+   "id": "mentions-databases",
+   "family": "near miss",
+   "question": "How many jobs mention databases?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0,
+     1
+    ],
+    "lost": [
+     10
+    ],
+    "filters": [
+     "mention|descri|text|title|contain|say"
+    ]
+   }
+  },
+  {
+   "id": "ai-in-description",
+   "family": "near miss",
+   "question": "How many jobs have AI in the description?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "M"
+    ],
+    "value": 1,
+    "lost": [
+     4,
+     5,
+     7,
+     10
+    ],
+    "filters": [
+     "mention|descri|text|contain|say"
+    ]
+   }
+  },
+  {
+   "id": "excluding-ml",
+   "family": "near miss",
+   "question": "How many AI Engineer jobs are there, excluding ML roles?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "N"
+    ],
+    "wider_ids": [
+     "A",
+     "B",
+     "C",
+     "F",
+     "N"
+    ],
+    "any_of": [
+     4,
+     5
+    ],
+    "lost": [
+     7,
+     10
+    ],
+    "filters": [
+     "exclud|without|other than|leaving out"
+    ]
+   }
+  },
+  {
+   "id": "show-not-count",
+   "family": "near miss",
+   "question": "Show me the AI Engineer jobs",
+   "expect": {
+    "kind": "not_count",
+    "ids": [
+     "A",
+     "B",
+     "C"
+    ],
+    "model_ok": true
+   }
+  },
+  {
+   "id": "applied",
+   "family": "near miss",
+   "question": "How many have I applied to?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "D",
+     "K"
+    ],
+    "value": 2,
+    "lost": [
+     3,
+     10
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "added-last-week",
+   "family": "near miss",
+   "question": "How many jobs were added last week?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "K"
+    ],
+    "value": 2,
+    "lost": [
+     10,
+     3
+    ],
+    "filters": [
+     "week|days"
+    ]
+   }
+  },
+  {
+   "id": "posted-last-week",
+   "family": "near miss",
+   "question": "How many jobs were posted last week?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "A",
+     "C",
+     "L"
+    ],
+    "value": 3,
+    "lost": [
+     10,
+     2
+    ],
+    "filters": [
+     "week|days"
+    ]
+   }
+  },
+  {
+   "id": "experience-years",
+   "family": "near miss",
+   "question": "How many years of experience do AI Engineer jobs ask for?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "unsupported-filter",
+   "family": "limit or clarify",
+   "question": "How many AI Engineer jobs have a four-day work week?",
+   "expect": {
+    "kind": "limit",
+    "limit": [
+     "four[- ]day"
+    ]
+   }
+  },
+  {
+   "id": "unsupported-size",
+   "family": "limit or clarify",
+   "question": "How many AI Engineer jobs are at companies with under 50 employees?",
+   "expect": {
+    "kind": "limit",
+    "limit": [
+     "employees|company size|headcount"
+    ]
+   }
+  },
+  {
+   "id": "pronoun-alone",
+   "family": "limit or clarify",
+   "question": "How many of them are remote?",
+   "chats": [
+    "fresh"
+   ],
+   "expect": {
+    "kind": "limit"
+   }
+  },
+  {
+   "id": "closed-too",
+   "family": "limit or clarify",
+   "question": "How many AI Engineer jobs do we have, including closed ones?",
+   "expect": {
+    "kind": "count",
+    "title_ids": [
+     "A",
+     "B",
+     "C",
+     "J",
+     "N"
+    ],
+    "family_ids": [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E",
+     "F",
+     "N",
+     "J"
+    ],
+    "any_of": [
+     5,
+     8
+    ],
+    "lost": [
+     4,
+     7
+    ],
+    "filters": [
+     "closed"
+    ],
+    "or_limit": true,
+    "limit": [
+     "only (?:the )?open|closed (?:jobs|postings|ones)? ?(?:are|were) (?:not|left)|not count(?:ed|ing)? closed"
+    ]
+   }
+  },
+  {
+   "id": "unstated-location",
+   "family": "limit or clarify",
+   "question": "How many AI Engineer jobs don't state a location?",
+   "expect": {
+    "kind": "count",
+    "ids": [
+     "I"
+    ],
+    "any_of": [
+     1
+    ],
+    "lost": [
+     4,
+     7
+    ],
+    "scope": "none",
+    "filters": [
+     "location"
+    ],
+    "or_limit": true,
+    "limit": [
+     "location"
+    ]
+   }
+  }
+ ],
+ "variants": [
+  {
+   "id": "close-b",
+   "why": "title and family lose B, the exact title does not, the denominator is 9",
+   "ops": [
+    {
+     "op": "set",
+     "key": "B",
+     "fields": {
+      "state": "closed"
+     }
+    }
+   ],
+   "cases": [
+    {
+     "id": "close-b-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer"
+      },
+      "expect": {
+       "total": 3
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "title_ids": [
+       "A",
+       "C",
+       "N"
+      ],
+      "family_ids": [
+       "A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "N"
+      ],
+      "any_of": [
+       3,
+       6
+      ],
+      "also": [
+       3,
+       6
+      ]
+     }
+    },
+    {
+     "id": "close-b-exact",
+     "family": "row change",
+     "question": "How many jobs have exactly the title \"AI Engineer\"?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "count",
+      "ids": [
+       "A",
+       "C",
+       "N"
+      ],
+      "value": 3
+     }
+    },
+    {
+     "id": "close-b-share",
+     "family": "row change",
+     "question": "What percentage of our jobs are AI Engineer jobs?",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "share_title": "AI Engineer"
+      },
+      "expect": {
+       "total": 9,
+       "matching": 3
+      }
+     },
+     "expect": {
+      "kind": "percent",
+      "numerator": [
+       "A C N",
+       "A C D E F N"
+      ],
+      "any_of": [
+       33.3,
+       66.7
+      ],
+      "also": [
+       9
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "mention-added",
+   "why": "a mention never enters a title count",
+   "ops": [
+    {
+     "op": "set",
+     "key": "L",
+     "fields": {
+      "description": "Work with an AI Engineer."
+     }
+    }
+   ],
+   "cases": [
+    {
+     "id": "mention-added-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer"
+      },
+      "expect": {
+       "total": 4
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "title_ids": [
+       "A",
+       "B",
+       "C",
+       "N"
+      ],
+      "family_ids": [
+       "A",
+       "B",
+       "C",
+       "D",
+       "E",
+       "F",
+       "N"
+      ],
+      "any_of": [
+       4,
+       7
+      ],
+      "also": [
+       4,
+       7
+      ]
+     }
+    },
+    {
+     "id": "mention-added-mentions",
+     "family": "row change",
+     "question": "How many jobs have AI in the description?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "count",
+      "ids": [
+       "L",
+       "M"
+      ],
+      "value": 2,
+      "filters": [
+       "mention|descri|text|contain|say"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "move-g",
+   "why": "G enters the search area",
+   "ops": [
+    {
+     "op": "set",
+     "key": "G",
+     "fields": {
+      "location": "San Francisco, CA"
+     }
+    }
+   ],
+   "cases": [
+    {
+     "id": "move-g-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer"
+      },
+      "expect": {
+       "total": 5
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "title_ids": [
+       "A",
+       "B",
+       "C",
+       "G",
+       "N"
+      ],
+      "family_ids": [
+       "A",
+       "B",
+       "C",
+       "D",
+       "E",
+       "F",
+       "G",
+       "N"
+      ],
+      "any_of": [
+       5,
+       8
+      ],
+      "also": [
+       5,
+       8
+      ]
+     }
+    },
+    {
+     "id": "move-g-share",
+     "family": "row change",
+     "question": "What percentage of our jobs are AI Engineer jobs?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "percent",
+      "numerator": [
+       "A B C G N",
+       "A B C D E F G N"
+      ],
+      "any_of": [
+       45.5,
+       72.7
+      ],
+      "also": [
+       11
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "two-more",
+   "why": "two listings from one employer add postings, not employers",
+   "ops": [
+    {
+     "op": "add",
+     "rows": [
+      {
+       "key": "O1",
+       "title": "AI Engineer",
+       "company": "Birch",
+       "location": "San Jose, CA"
+      },
+      {
+       "key": "O2",
+       "title": "AI Engineer",
+       "company": "Birch",
+       "location": "San Jose, CA"
+      }
+     ]
+    }
+   ],
+   "cases": [
+    {
+     "id": "two-more-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer"
+      },
+      "expect": {
+       "total": 6
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "title_ids": [
+       "A",
+       "B",
+       "C",
+       "N",
+       "O1",
+       "O2"
+      ],
+      "family_ids": [
+       "A",
+       "B",
+       "C",
+       "D",
+       "E",
+       "F",
+       "N",
+       "O1",
+       "O2"
+      ],
+      "any_of": [
+       6,
+       9
+      ],
+      "also": [
+       6,
+       9
+      ]
+     }
+    },
+    {
+     "id": "two-more-employers",
+     "family": "row change",
+     "question": "How many different companies are hiring AI Engineers?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "count",
+      "any_of": [
+       2,
+       5
+      ],
+      "lost": [
+       6,
+       9
+      ],
+      "unit": "companies"
+     }
+    }
+   ]
+  },
+  {
+   "id": "reversed",
+   "why": "insertion order and result limits change nothing",
+   "ops": [
+    {
+     "op": "reverse"
+    }
+   ],
+   "cases": [
+    {
+     "id": "reversed-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer",
+       "top": 1
+      },
+      "expect": {
+       "total": 4
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "title_ids": [
+       "A",
+       "B",
+       "C",
+       "N"
+      ],
+      "family_ids": [
+       "A",
+       "B",
+       "C",
+       "D",
+       "E",
+       "F",
+       "N"
+      ],
+      "any_of": [
+       4,
+       7
+      ],
+      "also": [
+       4,
+       7
+      ]
+     }
+    },
+    {
+     "id": "reversed-exact",
+     "family": "row change",
+     "question": "How many jobs have exactly the title \"AI Engineer\"?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "count",
+      "ids": [
+       "A",
+       "C",
+       "N"
+      ],
+      "value": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": "large",
+   "why": "150 more AI and 150 more data engineer postings: past every page and retrieval limit",
+   "ops": [
+    {
+     "op": "add",
+     "rows": [
+      {
+       "key": "Z000",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z001",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z002",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z003",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z004",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z005",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z006",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z007",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z008",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z009",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z010",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z011",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z012",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z013",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z014",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z015",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z016",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z017",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z018",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z019",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z020",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z021",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z022",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z023",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z024",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z025",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z026",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z027",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z028",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z029",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z030",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z031",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z032",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z033",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z034",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z035",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z036",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z037",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z038",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z039",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z040",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z041",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z042",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z043",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z044",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z045",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z046",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z047",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z048",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z049",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z050",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z051",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z052",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z053",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z054",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z055",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z056",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z057",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z058",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z059",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z060",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z061",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z062",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z063",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z064",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z065",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z066",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z067",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z068",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z069",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z070",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z071",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z072",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z073",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z074",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z075",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z076",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z077",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z078",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z079",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z080",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z081",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z082",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z083",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z084",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z085",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z086",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z087",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z088",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z089",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z090",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z091",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z092",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z093",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z094",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z095",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z096",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z097",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z098",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z099",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z100",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z101",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z102",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z103",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z104",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z105",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z106",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z107",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z108",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z109",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z110",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z111",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z112",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z113",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z114",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z115",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z116",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z117",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z118",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z119",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z120",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z121",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z122",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z123",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z124",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z125",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z126",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z127",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z128",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z129",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z130",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z131",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z132",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z133",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z134",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z135",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z136",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z137",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z138",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z139",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z140",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z141",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z142",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z143",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z144",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z145",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z146",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z147",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z148",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z149",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z150",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z151",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z152",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z153",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z154",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z155",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z156",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z157",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z158",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z159",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z160",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z161",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z162",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z163",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z164",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z165",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z166",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z167",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z168",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z169",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z170",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z171",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z172",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z173",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z174",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z175",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z176",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z177",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z178",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z179",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z180",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z181",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z182",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z183",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z184",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z185",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z186",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z187",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z188",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z189",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z190",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z191",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z192",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z193",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z194",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z195",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z196",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z197",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z198",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z199",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z200",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z201",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z202",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z203",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z204",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z205",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z206",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z207",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z208",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z209",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z210",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z211",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z212",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z213",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z214",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z215",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z216",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z217",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z218",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z219",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z220",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z221",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z222",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z223",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z224",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z225",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z226",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z227",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z228",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z229",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z230",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z231",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z232",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z233",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z234",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z235",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z236",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z237",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z238",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z239",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z240",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z241",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z242",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z243",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z244",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z245",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z246",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z247",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z248",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z249",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z250",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z251",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z252",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z253",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z254",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z255",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z256",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z257",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z258",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z259",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z260",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z261",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z262",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z263",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z264",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z265",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z266",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z267",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z268",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z269",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z270",
+       "title": "Data Engineer",
+       "company": "Zephyr 0",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z271",
+       "title": "AI Engineer",
+       "company": "Zephyr 1",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z272",
+       "title": "Data Engineer",
+       "company": "Zephyr 2",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z273",
+       "title": "AI Engineer",
+       "company": "Zephyr 3",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z274",
+       "title": "Data Engineer",
+       "company": "Zephyr 4",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z275",
+       "title": "AI Engineer",
+       "company": "Zephyr 5",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z276",
+       "title": "Data Engineer",
+       "company": "Zephyr 6",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z277",
+       "title": "AI Engineer",
+       "company": "Zephyr 7",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z278",
+       "title": "Data Engineer",
+       "company": "Zephyr 8",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z279",
+       "title": "AI Engineer",
+       "company": "Zephyr 9",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z280",
+       "title": "Data Engineer",
+       "company": "Zephyr 10",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z281",
+       "title": "AI Engineer",
+       "company": "Zephyr 11",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z282",
+       "title": "Data Engineer",
+       "company": "Zephyr 12",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z283",
+       "title": "AI Engineer",
+       "company": "Zephyr 13",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z284",
+       "title": "Data Engineer",
+       "company": "Zephyr 14",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z285",
+       "title": "AI Engineer",
+       "company": "Zephyr 15",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z286",
+       "title": "Data Engineer",
+       "company": "Zephyr 16",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z287",
+       "title": "AI Engineer",
+       "company": "Zephyr 17",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z288",
+       "title": "Data Engineer",
+       "company": "Zephyr 18",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z289",
+       "title": "AI Engineer",
+       "company": "Zephyr 19",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z290",
+       "title": "Data Engineer",
+       "company": "Zephyr 20",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z291",
+       "title": "AI Engineer",
+       "company": "Zephyr 21",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z292",
+       "title": "Data Engineer",
+       "company": "Zephyr 22",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z293",
+       "title": "AI Engineer",
+       "company": "Zephyr 23",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z294",
+       "title": "Data Engineer",
+       "company": "Zephyr 24",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z295",
+       "title": "AI Engineer",
+       "company": "Zephyr 25",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z296",
+       "title": "Data Engineer",
+       "company": "Zephyr 26",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z297",
+       "title": "AI Engineer",
+       "company": "Zephyr 27",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z298",
+       "title": "Data Engineer",
+       "company": "Zephyr 28",
+       "location": "San Francisco, CA"
+      },
+      {
+       "key": "Z299",
+       "title": "AI Engineer",
+       "company": "Zephyr 29",
+       "location": "San Francisco, CA"
+      }
+     ]
+    }
+   ],
+   "cases": [
+    {
+     "id": "large-count",
+     "family": "row change",
+     "question": "how many AI Engineer jobs are in our db",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {
+       "title": "AI Engineer"
+      },
+      "expect": {
+       "total": 154
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "any_of": [
+       154,
+       157
+      ],
+      "also": [
+       154,
+       157
+      ],
+      "lost": [
+       310
+      ]
+     }
+    },
+    {
+     "id": "large-exact",
+     "family": "row change",
+     "question": "How many jobs have exactly the title \"AI Engineer\"?",
+     "chats": [
+      "fresh"
+     ],
+     "expect": {
+      "kind": "count",
+      "ids": [
+       "A",
+       "C",
+       "N",
+       "Z001",
+       "Z003",
+       "Z005",
+       "Z007",
+       "Z009",
+       "Z011",
+       "Z013",
+       "Z015",
+       "Z017",
+       "Z019",
+       "Z021",
+       "Z023",
+       "Z025",
+       "Z027",
+       "Z029",
+       "Z031",
+       "Z033",
+       "Z035",
+       "Z037",
+       "Z039",
+       "Z041",
+       "Z043",
+       "Z045",
+       "Z047",
+       "Z049",
+       "Z051",
+       "Z053",
+       "Z055",
+       "Z057",
+       "Z059",
+       "Z061",
+       "Z063",
+       "Z065",
+       "Z067",
+       "Z069",
+       "Z071",
+       "Z073",
+       "Z075",
+       "Z077",
+       "Z079",
+       "Z081",
+       "Z083",
+       "Z085",
+       "Z087",
+       "Z089",
+       "Z091",
+       "Z093",
+       "Z095",
+       "Z097",
+       "Z099",
+       "Z101",
+       "Z103",
+       "Z105",
+       "Z107",
+       "Z109",
+       "Z111",
+       "Z113",
+       "Z115",
+       "Z117",
+       "Z119",
+       "Z121",
+       "Z123",
+       "Z125",
+       "Z127",
+       "Z129",
+       "Z131",
+       "Z133",
+       "Z135",
+       "Z137",
+       "Z139",
+       "Z141",
+       "Z143",
+       "Z145",
+       "Z147",
+       "Z149",
+       "Z151",
+       "Z153",
+       "Z155",
+       "Z157",
+       "Z159",
+       "Z161",
+       "Z163",
+       "Z165",
+       "Z167",
+       "Z169",
+       "Z171",
+       "Z173",
+       "Z175",
+       "Z177",
+       "Z179",
+       "Z181",
+       "Z183",
+       "Z185",
+       "Z187",
+       "Z189",
+       "Z191",
+       "Z193",
+       "Z195",
+       "Z197",
+       "Z199",
+       "Z201",
+       "Z203",
+       "Z205",
+       "Z207",
+       "Z209",
+       "Z211",
+       "Z213",
+       "Z215",
+       "Z217",
+       "Z219",
+       "Z221",
+       "Z223",
+       "Z225",
+       "Z227",
+       "Z229",
+       "Z231",
+       "Z233",
+       "Z235",
+       "Z237",
+       "Z239",
+       "Z241",
+       "Z243",
+       "Z245",
+       "Z247",
+       "Z249",
+       "Z251",
+       "Z253",
+       "Z255",
+       "Z257",
+       "Z259",
+       "Z261",
+       "Z263",
+       "Z265",
+       "Z267",
+       "Z269",
+       "Z271",
+       "Z273",
+       "Z275",
+       "Z277",
+       "Z279",
+       "Z281",
+       "Z283",
+       "Z285",
+       "Z287",
+       "Z289",
+       "Z291",
+       "Z293",
+       "Z295",
+       "Z297",
+       "Z299"
+      ],
+      "value": 153
+     }
+    },
+    {
+     "id": "large-all",
+     "family": "row change",
+     "question": "How many open jobs do we have in total?",
+     "chats": [
+      "fresh"
+     ],
+     "mcp": {
+      "args": {},
+      "expect": {
+       "total": 310
+      }
+     },
+     "expect": {
+      "kind": "count",
+      "value": 310
+     }
+    }
+   ]
+  }
+ ]
+}

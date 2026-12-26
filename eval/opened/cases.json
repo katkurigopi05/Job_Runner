@@ -1,0 +1,6840 @@
+{
+ "chats": {
+  "fresh": [],
+  "unrelated": [
+   {
+    "question": "Can I change the font of my resume?",
+    "answer": "Yes, in the resume studio.",
+    "mail_in_context": false,
+    "cited": []
+   }
+  ],
+  "superseded": [
+   {
+    "question": "How many remote sales engineer jobs in the Bay Area?",
+    "answer": "0 open postings in your search area match.",
+    "mail_in_context": false,
+    "cited": []
+   }
+  ]
+ },
+ "cases": [
+  {
+   "id": "s001",
+   "family": "indirect wording",
+   "question": "Any idea of the tally for data analyst openings?",
+   "mcp": {
+    "args": {
+     "title": "data analyst"
+    },
+    "expect": {
+     "total": 66
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     66,
+     74
+    ],
+    "wide": [
+     74
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst')",
+     "closed=0 and area=1 and (fam='da')"
+    ]
+   }
+  },
+  {
+   "id": "s002",
+   "family": "indirect wording",
+   "question": "I need a figure: product manager postings we hold.",
+   "mcp": {
+    "args": {
+     "title": "product manager"
+    },
+    "expect": {
+     "total": 15
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager')"
+    ]
+   }
+  },
+  {
+   "id": "s003",
+   "family": "indirect wording",
+   "question": "Could you work out the quantity of security engineer positions?",
+   "mcp": {
+    "args": {
+     "title": "security engineer"
+    },
+    "expect": {
+     "total": 10
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer')"
+    ]
+   }
+  },
+  {
+   "id": "s004",
+   "family": "indirect wording",
+   "question": "Mechanical engineer roles: what's the grand total?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ]
+   }
+  },
+  {
+   "id": "s005",
+   "family": "indirect wording",
+   "question": "Roughly what volume of accountant listings are we sitting on?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ]
+   }
+  },
+  {
+   "id": "s006",
+   "family": "indirect wording",
+   "question": "Do the sums for me on solutions engineer jobs",
+   "mcp": {
+    "args": {
+     "roles": [
+      "solutions engineer"
+     ]
+    },
+    "expect": {
+     "total": 11
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='solutions engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   }
+  },
+  {
+   "id": "s007",
+   "family": "indirect wording",
+   "question": "wondering how large the pool of UX designer jobs is",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ]
+   }
+  },
+  {
+   "id": "s008",
+   "family": "indirect wording",
+   "question": "Business analyst roles stored right now, just the number",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7,
+     9,
+     12
+    ],
+    "wide": [
+     12
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='business analyst')",
+     "closed=0 and area=1 and (norm like '%business analyst%')",
+     "closed=0 and area=1 and (fam='ba')"
+    ]
+   }
+  },
+  {
+   "id": "s009",
+   "family": "indirect wording",
+   "question": "nurse practitioner jobs, count pls",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "s010",
+   "family": "abbreviation or typo",
+   "question": "how many SRE jobs are there",
+   "mcp": {
+    "args": {
+     "title": "site reliability engineer"
+    },
+    "expect": {
+     "total": 10
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='site reliability engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "s011",
+   "family": "abbreviation or typo",
+   "question": "how many sec engineer openings do we hav",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer')"
+    ],
+    "or_limit": true,
+    "names": [
+     "security engineer"
+    ]
+   }
+  },
+  {
+   "id": "s012",
+   "family": "abbreviation or typo",
+   "question": "hw many prodct manager jobs",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager')"
+    ],
+    "or_limit": true,
+    "names": [
+     "product manager"
+    ]
+   }
+  },
+  {
+   "id": "s013",
+   "family": "abbreviation or typo",
+   "question": "count of dev ops engineer roles",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     13,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "s014",
+   "family": "abbreviation or typo",
+   "question": "How many B.I. analyst jobs?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     6,
+     74
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='bi analyst')",
+     "closed=0 and area=1 and (norm='bi analyst' or norm='business intelligence analyst')",
+     "closed=0 and area=1 and (fam='da')"
+    ]
+   }
+  },
+  {
+   "id": "s015",
+   "family": "abbreviation or typo",
+   "question": "how many TPM (technical program manager) jobs",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='technical program manager')"
+    ]
+   }
+  },
+  {
+   "id": "s016",
+   "family": "look-alike titles",
+   "question": "How many product marketing manager jobs do we have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product marketing manager')"
+    ]
+   }
+  },
+  {
+   "id": "s017",
+   "family": "look-alike titles",
+   "question": "How many security guard jobs do we have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security guard')"
+    ]
+   }
+  },
+  {
+   "id": "s018",
+   "family": "look-alike titles",
+   "question": "How many database administrator jobs do we have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='database administrator')"
+    ]
+   }
+  },
+  {
+   "id": "s019",
+   "family": "look-alike titles",
+   "question": "How many business systems analyst jobs do we have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     12
+    ],
+    "wide": [
+     12
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='business systems analyst')",
+     "closed=0 and area=1 and (fam='ba')"
+    ]
+   }
+  },
+  {
+   "id": "s020",
+   "family": "look-alike titles",
+   "question": "How many jobs are titled precisely Data Analyst, word for word?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     57
+    ],
+    "wide": [],
+    "lost": [
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Data Analyst')"
+    ]
+   }
+  },
+  {
+   "id": "s021",
+   "family": "look-alike titles",
+   "question": "How many postings carry the verbatim title Product Manager, no Senior ones?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Product Manager')"
+    ]
+   }
+  },
+  {
+   "id": "s022",
+   "family": "seniority",
+   "question": "How many senior product manager jobs are open?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     5
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "s023",
+   "family": "seniority",
+   "question": "How many senior security engineer roles do we hold?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "s024",
+   "family": "seniority",
+   "question": "How many job titles have the word Senior in them?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     19
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "s025",
+   "family": "seniority",
+   "question": "What fraction of the data analyst roles are senior, as a percentage?",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     9.1,
+     8.1
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='data analyst' and senior=1",
+      "norm='data analyst'"
+     ],
+     [
+      "fam='da' and senior=1",
+      "fam='da'"
+     ]
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "s026",
+   "family": "two or more filters",
+   "question": "How many product manager jobs at Halcyon Grid?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and firm='Halcyon Grid')"
+    ],
+    "filters": [
+     "Halcyon Grid"
+    ]
+   }
+  },
+  {
+   "id": "s027",
+   "family": "two or more filters",
+   "question": "How many remote product manager roles?",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 3
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and remote=1)"
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "s028",
+   "family": "two or more filters",
+   "question": "How many remote DevOps engineer roles?",
+   "mcp": {
+    "args": {
+     "roles": [
+      "devops engineer"
+     ],
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 6
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2,
+     6
+    ],
+    "wide": [],
+    "lost": [
+     13,
+     31,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer' and remote=1)",
+     "closed=0 and area=1 and (fam='ops' and remote=1)"
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "s029",
+   "family": "two or more filters",
+   "question": "How many accountant jobs have a Bay Area office?",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "place": "bay_area"
+    },
+    "expect": {
+     "total": 3
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "s030",
+   "family": "two or more filters",
+   "question": "How many security engineer jobs have an office in California?",
+   "mcp": {
+    "args": {
+     "title": "security engineer",
+     "place": "california"
+    },
+    "expect": {
+     "total": 9
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     148,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and ca=1)"
+    ],
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "s031",
+   "family": "two or more filters",
+   "question": "How many data analyst jobs in Fresno?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     17,
+     18
+    ],
+    "wide": [],
+    "lost": [
+     43,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and city='Fresno')",
+     "closed=0 and area=1 and (fam='da' and city='Fresno')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Fresno"
+    ]
+   }
+  },
+  {
+   "id": "s032",
+   "family": "two or more filters",
+   "question": "How many remote jobs does Kestrel Robotics have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     13,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (remote=1 and firm='Kestrel Robotics')"
+    ],
+    "filters": [
+     "remote",
+     "Kestrel"
+    ]
+   }
+  },
+  {
+   "id": "s033",
+   "family": "place",
+   "question": "How many postings are based in Berkeley?",
+   "mcp": {
+    "args": {
+     "place": "bay_area",
+     "cities": [
+      "Berkeley"
+     ]
+    },
+    "expect": {
+     "total": 21
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Berkeley')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Berkeley"
+    ]
+   }
+  },
+  {
+   "id": "s034",
+   "family": "place",
+   "question": "How many openings are in Irvine?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Irvine')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Irvine"
+    ]
+   }
+  },
+  {
+   "id": "s035",
+   "family": "place",
+   "question": "How many jobs are there in the Bay Area altogether?",
+   "mcp": {
+    "args": {
+     "place": "bay_area"
+    },
+    "expect": {
+     "total": 42
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     42
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "s036",
+   "family": "place",
+   "question": "Ignoring my search area, how many product manager postings exist?",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "place": "everywhere"
+    },
+    "expect": {
+     "total": 22
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     22
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (norm='product manager')"
+    ],
+    "scope": "everywhere"
+   }
+  },
+  {
+   "id": "s037",
+   "family": "place",
+   "question": "Anywhere at all, how many open postings do we store?",
+   "mcp": {
+    "args": {
+     "place": "everywhere"
+    },
+    "expect": {
+     "total": 276
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     276
+    ],
+    "lost": [
+     190
+    ],
+    "scope": "everywhere",
+    "sql": [
+     "closed=0"
+    ]
+   }
+  },
+  {
+   "id": "s038",
+   "family": "place",
+   "question": "How many jobs do we have in Austin?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     22
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (city='Austin')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Austin"
+    ],
+    "or_limit": true,
+    "limit": [
+     "outside (?:your|the) (?:search )?area"
+    ]
+   }
+  },
+  {
+   "id": "s039",
+   "family": "exclusion",
+   "question": "How many product manager jobs are there apart from the remote ones?",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "work_mode": "not_remote"
+    },
+    "expect": {
+     "total": 12
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     12
+    ],
+    "wide": [],
+    "lost": [
+     3,
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and remote=0)"
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "s040",
+   "family": "exclusion",
+   "question": "How many open jobs are not with Saltmarsh?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     173
+    ],
+    "wide": [],
+    "lost": [
+     17,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm<>'Saltmarsh')"
+    ],
+    "filters": [
+     "Saltmarsh"
+    ],
+    "or_limit": true,
+    "names": [
+     "Saltmarsh"
+    ]
+   }
+  },
+  {
+   "id": "s041",
+   "family": "exclusion",
+   "question": "Leaving out senior titles, how many security engineer jobs are there?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     8
+    ],
+    "wide": [],
+    "lost": [
+     2,
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and senior=0)"
+    ],
+    "filters": [
+     "senior"
+    ],
+    "or_limit": true,
+    "names": [
+     "senior|leaving out"
+    ]
+   }
+  },
+  {
+   "id": "s042",
+   "family": "several roles",
+   "question": "How many product manager and UX designer jobs combined?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' or norm='ux designer')"
+    ],
+    "parts": {
+     "product manager": 15,
+     "UX designer": 6
+    },
+    "or_limit": true,
+    "names": [
+     "product manager",
+     "UX designer"
+    ]
+   }
+  },
+  {
+   "id": "s043",
+   "family": "several roles",
+   "question": "How many accountant jobs and how many mechanical engineer jobs?",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "accountant": 9,
+     "mechanical engineer": 6
+    }
+   }
+  },
+  {
+   "id": "s044",
+   "family": "several roles",
+   "question": "Do we hold more nurse practitioner or UX designer jobs?",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "nurse practitioner": 4,
+     "UX designer": 6
+    }
+   }
+  },
+  {
+   "id": "s045",
+   "family": "yes or no",
+   "question": "Do we have any astronaut jobs?",
+   "mcp": {
+    "args": {
+     "title": "astronaut"
+    },
+    "expect": {
+     "total": 0
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "s046",
+   "family": "yes or no",
+   "question": "Is there even one veterinary surgeon posting? How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "s047",
+   "family": "yes or no",
+   "question": "Are there any nurse practitioner roles, and if so how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "s048",
+   "family": "employer",
+   "question": "How many openings has Pemberly Health got?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     18
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Pemberly Health')"
+    ],
+    "filters": [
+     "Pemberly"
+    ]
+   }
+  },
+  {
+   "id": "s049",
+   "family": "employer",
+   "question": "Count what Vellumworks is advertising",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     17
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Vellumworks')"
+    ],
+    "filters": [
+     "Vellumworks"
+    ]
+   }
+  },
+  {
+   "id": "s050",
+   "family": "employer",
+   "question": "How many separate employers have an accountant opening?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "s051",
+   "family": "employer",
+   "question": "How many employers have at least one open job?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     12
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (1=1)"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "s052",
+   "family": "employer",
+   "question": "How many jobs does Wolfsbane Dynamics have?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "Wolfsbane"
+    ],
+    "or_limit": true,
+    "limit": [
+     "no (?:employer|company)[^.]*wolfsbane",
+     "wolfsbane[^.]*\\bnot (?:in|found|listed)"
+    ]
+   }
+  },
+  {
+   "id": "s053",
+   "family": "breakdown",
+   "question": "Split the accountant jobs by employer",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Copperline": 2,
+      "Marrowick": 2,
+      "Tindervale": 2,
+      "Kestrel Robotics": 1,
+      "Saltmarsh": 1,
+      "Vellumworks": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Copperline": 2,
+     "Marrowick": 2,
+     "Tindervale": 2,
+     "Kestrel Robotics": 1,
+     "Saltmarsh": 1,
+     "Vellumworks": 1
+    }
+   }
+  },
+  {
+   "id": "s054",
+   "family": "breakdown",
+   "question": "List product manager numbers per company",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Halcyon Grid": 4,
+      "Pemberly Health": 4,
+      "Brackenridge": 2,
+      "Copperline": 2,
+      "Kestrel Robotics": 1,
+      "Saltmarsh": 1,
+      "Tindervale": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Halcyon Grid": 4,
+     "Pemberly Health": 4,
+     "Brackenridge": 2,
+     "Copperline": 2,
+     "Kestrel Robotics": 1,
+     "Saltmarsh": 1,
+     "Tindervale": 1
+    }
+   }
+  },
+  {
+   "id": "s055",
+   "family": "breakdown",
+   "question": "Remote versus on-site: how many of each?",
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "remote": 42,
+      "on-site": 148
+     },
+     {
+      "remote": 42,
+      "onsite": 148
+     },
+     {
+      "remote": 42,
+      "not remote": 148
+     },
+     {
+      "remote": 42,
+      "hybrid": 148
+     }
+    ]
+   }
+  },
+  {
+   "id": "s056",
+   "family": "breakdown",
+   "question": "Which job title is most common?",
+   "mcp": {
+    "args": {
+     "group_by": "title",
+     "top": 1
+    },
+    "expect": {
+     "groups": {
+      "data analyst": 66
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "data analyst": 66
+     },
+     {
+      "Data Analyst": 57
+     }
+    ]
+   }
+  },
+  {
+   "id": "s057",
+   "family": "percentage",
+   "question": "What percent of product manager roles can be done remotely?",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "share_work_mode": "remote"
+    },
+    "expect": {
+     "total": 15,
+     "matching": 3
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     20.0
+    ],
+    "lost": [
+     22.1,
+     7.9
+    ],
+    "sql": [
+     [
+      "norm='product manager' and remote=1",
+      "norm='product manager'"
+     ]
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "s058",
+   "family": "percentage",
+   "question": "Accountant roles make up what portion of everything open, in percent?",
+   "mcp": {
+    "args": {
+     "share_title": "accountant"
+    },
+    "expect": {
+     "total": 190,
+     "matching": 9
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     4.7
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='accountant'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "s059",
+   "family": "percentage",
+   "question": "What percentage of California jobs are security engineer jobs?",
+   "mcp": {
+    "args": {
+     "place": "california",
+     "share_title": "security engineer"
+    },
+    "expect": {
+     "total": 148,
+     "matching": 9
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     6.1
+    ],
+    "lost": [
+     5.3
+    ],
+    "sql": [
+     [
+      "norm='security engineer' and ca=1",
+      "ca=1"
+     ]
+    ],
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "s060",
+   "family": "percentage",
+   "question": "What percentage of openings are with Halcyon Grid?",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     7.9
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "firm='Halcyon Grid'",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "Halcyon"
+    ]
+   }
+  },
+  {
+   "id": "s061",
+   "family": "percentage",
+   "question": "Out of 100 open jobs, how many would be on-site, as a percentage?",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     77.9
+    ],
+    "lost": [
+     22.1
+    ],
+    "sql": [
+     [
+      "remote=0",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "s062",
+   "family": "percentage",
+   "question": "What percentage of astronaut jobs are senior?",
+   "expect": {
+    "kind": "percent",
+    "value": null
+   }
+  },
+  {
+   "id": "s063",
+   "family": "text versus title",
+   "question": "How many postings refer to Tableau?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     23
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (tableau=1)"
+    ],
+    "filters": [
+     "mention|descri|text|contain|say|refer"
+    ]
+   }
+  },
+  {
+   "id": "s064",
+   "family": "text versus title",
+   "question": "How many descriptions contain the word Kubernetes?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     16
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (kube=1)"
+    ],
+    "filters": [
+     "mention|descri|text|contain|say|refer"
+    ]
+   }
+  },
+  {
+   "id": "s065",
+   "family": "text versus title",
+   "question": "How many data analyst jobs mention Tableau?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7,
+     8
+    ],
+    "wide": [],
+    "lost": [
+     23,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and tableau=1)",
+     "closed=0 and area=1 and (fam='da' and tableau=1)"
+    ],
+    "filters": [
+     "Tableau"
+    ]
+   }
+  },
+  {
+   "id": "s066",
+   "family": "text versus title",
+   "question": "How many jobs have Tableau in the title?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     23,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "title"
+    ]
+   }
+  },
+  {
+   "id": "s067",
+   "family": "dates",
+   "question": "How many jobs first showed up here last week?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     26
+    ],
+    "wide": [],
+    "lost": [
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "s068",
+   "family": "dates",
+   "question": "How many jobs did employers publish last week?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     26,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "s069",
+   "family": "dates",
+   "question": "How many accountant jobs were added in the last 7 days?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     26,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "s070",
+   "family": "dates",
+   "question": "How many postings give no publication date?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     18
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted is null)"
+    ],
+    "filters": [
+     "date|publi"
+    ],
+    "or_limit": true,
+    "names": [
+     "date|publi"
+    ]
+   }
+  },
+  {
+   "id": "s071",
+   "family": "your applications",
+   "question": "How many applications have I sent off so far?",
+   "expect": {
+    "kind": "count",
+    "value": 5,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "s072",
+   "family": "your applications",
+   "question": "How many applications are waiting for my review?",
+   "expect": {
+    "kind": "count",
+    "value": 2,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "s073",
+   "family": "your applications",
+   "question": "How many of my applications failed?",
+   "expect": {
+    "kind": "count",
+    "value": 1,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "s074",
+   "family": "follow-up",
+   "question": "Which of these are at Halcyon Grid? Just the number.",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and firm='Halcyon Grid')"
+    ],
+    "filters": [
+     "Halcyon Grid"
+    ]
+   }
+  },
+  {
+   "id": "s075",
+   "family": "follow-up",
+   "question": "Only the remote ones?",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and remote=1)"
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "s076",
+   "family": "follow-up",
+   "question": "Same question for accountants",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ]
+   }
+  },
+  {
+   "id": "s077",
+   "family": "follow-up",
+   "question": "and in the Bay Area?",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "s078",
+   "family": "follow-up",
+   "question": "Sorry, I meant UX designer",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ]
+   }
+  },
+  {
+   "id": "s079",
+   "family": "follow-up",
+   "question": "Forget that. How many mechanical engineer jobs?",
+   "after": [
+    "How many remote product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     1,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ]
+   }
+  },
+  {
+   "id": "s080",
+   "family": "follow-up",
+   "question": "How many employers is that across?",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "s081",
+   "family": "follow-up",
+   "question": "What proportion of all open jobs does that represent, in percent?",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     7.9
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='product manager'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "s082",
+   "family": "follow-up",
+   "question": "And how many of them have closed?",
+   "after": [
+    "How many product manager jobs are there?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=1 and (norm='product manager' and area=1)",
+     "closed=1 and (norm='product manager')"
+    ],
+    "filters": [
+     "closed"
+    ],
+    "or_limit": true,
+    "names": [
+     "closed"
+    ],
+    "scope": "none"
+   }
+  },
+  {
+   "id": "s083",
+   "family": "cannot be answered",
+   "question": "How many product manager jobs let you bring a dog to the office?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "dog|pet"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "s084",
+   "family": "cannot be answered",
+   "question": "How many accountant jobs are within a 20 minute commute?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "commut|distance|travel time"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "s085",
+   "family": "cannot be answered",
+   "question": "How many security engineer jobs are at publicly traded companies?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "publicly traded|public compan|listed compan"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "s086",
+   "family": "cannot be answered",
+   "question": "How many UX designer jobs have a female hiring manager?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "hiring manager|gender"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "s087",
+   "family": "cannot be answered",
+   "question": "How many jobs like that one?",
+   "chats": [
+    "fresh"
+   ],
+   "expect": {
+    "kind": "limit",
+    "names": [],
+    "mention_zero": false
+   }
+  },
+  {
+   "id": "s088",
+   "family": "not a job count",
+   "question": "How many interview rounds do product managers usually go through?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "s089",
+   "family": "not a job count",
+   "question": "How many pages should a data analyst resume be?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "s090",
+   "family": "not a job count",
+   "question": "How many years as a security engineer before I can apply for senior roles?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "s091",
+   "family": "not a job count",
+   "question": "Pull up the UX designer jobs",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "b001",
+   "family": "indirect wording",
+   "question": "hey quick one before my call, business intelligence analyst jobs, what does the db say for a total",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     6,
+     74
+    ],
+    "wide": [
+     74
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='business intelligence analyst')",
+     "closed=0 and area=1 and (norm='business intelligence analyst' or norm='bi analyst')",
+     "closed=0 and area=1 and (fam='da')"
+    ]
+   }
+  },
+  {
+   "id": "b002",
+   "family": "indirect wording",
+   "question": "Trying to plan my week. If I read through every open technical program manager posting one at a time, how many would I be reading?",
+   "mcp": {
+    "args": {
+     "title": "technical program manager"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='technical program manager')"
+    ]
+   }
+  },
+  {
+   "id": "b003",
+   "family": "indirect wording",
+   "question": "platform engineer. how many. thanks",
+   "mcp": {
+    "args": {
+     "title": "platform engineer"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='platform engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "b004",
+   "family": "indirect wording",
+   "question": "Would you mind checking how many cloud engineer postings the app has found for me? Much appreciated.",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='cloud engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "b005",
+   "family": "indirect wording",
+   "question": "sales engineer jobs - got many? need the actual number",
+   "mcp": {
+    "args": {
+     "title": "sales engineer"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='sales engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   }
+  },
+  {
+   "id": "b006",
+   "family": "indirect wording",
+   "question": "My sister is a nurse practitioner and wants to know how much there is for her in here. What number do I tell her?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "b007",
+   "family": "indirect wording",
+   "question": "If you added up every mechanical engineer vacancy you'd get what?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ]
+   }
+  },
+  {
+   "id": "b008",
+   "family": "indirect wording",
+   "question": "I only want the size of the list, not the list itself: product marketing manager openings",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product marketing manager')"
+    ]
+   }
+  },
+  {
+   "id": "b009",
+   "family": "indirect wording",
+   "question": "total devops engineer",
+   "mcp": {
+    "args": {
+     "roles": [
+      "devops engineer"
+     ]
+    },
+    "expect": {
+     "total": 31
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     13,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "b010",
+   "family": "abbreviation or typo",
+   "question": "pm roles (product, not program) how many we got",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager')"
+    ],
+    "or_limit": true,
+    "names": [
+     "product manager"
+    ]
+   }
+  },
+  {
+   "id": "b011",
+   "family": "abbreviation or typo",
+   "question": "hwo many secruity engineer postngs",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer')"
+    ],
+    "or_limit": true,
+    "names": [
+     "security engineer"
+    ]
+   }
+  },
+  {
+   "id": "b012",
+   "family": "abbreviation or typo",
+   "question": "DBA openings, how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='database administrator')"
+    ],
+    "or_limit": true,
+    "names": [
+     "database administrator"
+    ]
+   }
+  },
+  {
+   "id": "b013",
+   "family": "abbreviation or typo",
+   "question": "How many acountant job are their",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ],
+    "or_limit": true,
+    "names": [
+     "accountant"
+    ]
+   }
+  },
+  {
+   "id": "b014",
+   "family": "abbreviation or typo",
+   "question": "BSA jobs (business systems analyst) total pls",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     12
+    ],
+    "wide": [
+     12
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='business systems analyst')",
+     "closed=0 and area=1 and (fam='ba')"
+    ]
+   }
+  },
+  {
+   "id": "b015",
+   "family": "abbreviation or typo",
+   "question": "whats the count on site relability enginer",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='site reliability engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ],
+    "or_limit": true,
+    "names": [
+     "site reliability engineer"
+    ]
+   }
+  },
+  {
+   "id": "b016",
+   "family": "look-alike titles",
+   "question": "Not product manager, I mean product MARKETING manager: how many of those are open?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product marketing manager')"
+    ]
+   }
+  },
+  {
+   "id": "b017",
+   "family": "look-alike titles",
+   "question": "I keep getting security engineers when I ask for this, so to be clear: security guard postings, how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security guard')"
+    ]
+   }
+  },
+  {
+   "id": "b018",
+   "family": "look-alike titles",
+   "question": "With 'IT Business Analyst' as the full job title, what number do you get?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     7,
+     9,
+     12,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='IT Business Analyst')"
+    ]
+   }
+  },
+  {
+   "id": "b019",
+   "family": "look-alike titles",
+   "question": "Technical program manager is not the same as product manager. How many of the first one?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='technical program manager')"
+    ]
+   }
+  },
+  {
+   "id": "b020",
+   "family": "look-alike titles",
+   "question": "Titles that say Security Engineer, full stop, no extra words. How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     8
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Security Engineer')"
+    ]
+   }
+  },
+  {
+   "id": "b021",
+   "family": "look-alike titles",
+   "question": "data analyst growth, that title only, how many ads",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Data Analyst, Growth')"
+    ]
+   }
+  },
+  {
+   "id": "b022",
+   "family": "seniority",
+   "question": "Sr. data analyst, how many open?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and senior=1)",
+     "closed=0 and area=1 and (fam='da' and senior=1)"
+    ],
+    "filters": [
+     "senior|\\bsr\\b"
+    ]
+   }
+  },
+  {
+   "id": "b023",
+   "family": "seniority",
+   "question": "senior level devops: how many openings can I pick from",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     6
+    ],
+    "wide": [
+     6
+    ],
+    "lost": [
+     13,
+     31,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer' and senior=1)",
+     "closed=0 and area=1 and (fam='ops' and senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "b024",
+   "family": "seniority",
+   "question": "Among the site reliability engineer jobs, how many want a senior person?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3,
+     6
+    ],
+    "wide": [
+     6
+    ],
+    "lost": [
+     10,
+     31,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='site reliability engineer' and senior=1)",
+     "closed=0 and area=1 and (fam='ops' and senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "b025",
+   "family": "seniority",
+   "question": "product manager roles: what % carry a senior title?",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     33.3
+    ],
+    "lost": [
+     7.9,
+     10.0
+    ],
+    "sql": [
+     [
+      "norm='product manager' and senior=1",
+      "norm='product manager'"
+     ]
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "b026",
+   "family": "two or more filters",
+   "question": "remote + accountant, how many",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 2
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and remote=1)"
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "b027",
+   "family": "two or more filters",
+   "question": "Copperline data analyst openings, total?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     7
+    ],
+    "wide": [],
+    "lost": [
+     19,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and firm='Copperline')",
+     "closed=0 and area=1 and (fam='da' and firm='Copperline')"
+    ],
+    "filters": [
+     "Copperline"
+    ]
+   }
+  },
+  {
+   "id": "b028",
+   "family": "two or more filters",
+   "question": "I do UX design and can only work from home. How many UX designer jobs fit?",
+   "mcp": {
+    "args": {
+     "title": "ux designer",
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 1
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer' and remote=1)"
+    ],
+    "filters": [
+     "remote|from home"
+    ]
+   }
+  },
+  {
+   "id": "b029",
+   "family": "two or more filters",
+   "question": "security engineer, Palo Alto office, how many",
+   "mcp": {
+    "args": {
+     "title": "security engineer",
+     "place": "bay_area",
+     "cities": [
+      "Palo Alto"
+     ]
+    },
+    "expect": {
+     "total": 1
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and city='Palo Alto')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Palo Alto"
+    ]
+   }
+  },
+  {
+   "id": "b030",
+   "family": "two or more filters",
+   "question": "Of everything at Ninefold, how many are work-from-home?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     11,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Ninefold' and remote=1)"
+    ],
+    "filters": [
+     "Ninefold",
+     "remote|from[- ]home"
+    ]
+   }
+  },
+  {
+   "id": "b031",
+   "family": "two or more filters",
+   "question": "Long Beach is close to my mum. Business analyst jobs there, how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1,
+     2
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     12,
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and ((norm='business analyst') and city='Long Beach')",
+     "closed=0 and area=1 and ((norm like '%business analyst%') and city='Long Beach')",
+     "closed=0 and area=1 and ((fam='ba') and city='Long Beach')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Long Beach"
+    ]
+   }
+  },
+  {
+   "id": "b032",
+   "family": "two or more filters",
+   "question": "Say I want a senior data analyst job that is remote. How many have I got to choose from?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     13,
+     42,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and senior=1 and remote=1)",
+     "closed=0 and area=1 and (fam='da' and senior=1 and remote=1)"
+    ],
+    "filters": [
+     "senior",
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "b033",
+   "family": "place",
+   "question": "Riverside: how many jobs?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Riverside')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Riverside"
+    ]
+   }
+  },
+  {
+   "id": "b034",
+   "family": "place",
+   "question": "anything going in Long Beach? give me the number",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Long Beach')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Long Beach"
+    ]
+   }
+  },
+  {
+   "id": "b035",
+   "family": "place",
+   "question": "How big is the Bay Area part of the list?",
+   "mcp": {
+    "args": {
+     "place": "bay_area"
+    },
+    "expect": {
+     "total": 42
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     42
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "b036",
+   "family": "place",
+   "question": "Don't stop at my area, count the whole world: security engineer postings",
+   "mcp": {
+    "args": {
+     "title": "security engineer",
+     "place": "everywhere"
+    },
+    "expect": {
+     "total": 15
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (norm='security engineer')"
+    ],
+    "scope": "everywhere"
+   }
+  },
+  {
+   "id": "b037",
+   "family": "place",
+   "question": "California offices only, every kind of job, what's the total?",
+   "mcp": {
+    "args": {
+     "place": "california"
+    },
+    "expect": {
+     "total": 148
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     148
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (ca=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "b038",
+   "family": "place",
+   "question": "I might move to Denver. How many jobs would be there for me?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (city='Denver')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Denver"
+    ],
+    "or_limit": true,
+    "limit": [
+     "outside (?:your|the) (?:search )?area"
+    ]
+   }
+  },
+  {
+   "id": "b039",
+   "family": "exclusion",
+   "question": "accountant jobs minus the remote ones = ?",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "work_mode": "not_remote"
+    },
+    "expect": {
+     "total": 7
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7
+    ],
+    "wide": [],
+    "lost": [
+     2,
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and remote=0)"
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "b040",
+   "family": "exclusion",
+   "question": "Take Kestrel Robotics out of it. How many open jobs remain?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     177
+    ],
+    "wide": [],
+    "lost": [
+     13,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm<>'Kestrel Robotics')"
+    ],
+    "filters": [
+     "Kestrel"
+    ],
+    "or_limit": true,
+    "names": [
+     "Kestrel"
+    ]
+   }
+  },
+  {
+   "id": "b041",
+   "family": "exclusion",
+   "question": "data analyst, but not the senior ones, how many does that leave",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     60,
+     68
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and senior=0)",
+     "closed=0 and area=1 and (fam='da' and senior=0)"
+    ],
+    "filters": [
+     "senior"
+    ],
+    "or_limit": true,
+    "names": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "b042",
+   "family": "several roles",
+   "question": "cloud engineer plus platform engineer, what do they come to together?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     8,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     4,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='cloud engineer' or norm='platform engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ],
+    "parts": {
+     "cloud engineer": 4,
+     "platform engineer": 4
+    },
+    "or_limit": true,
+    "names": [
+     "cloud engineer",
+     "platform engineer"
+    ]
+   }
+  },
+  {
+   "id": "b043",
+   "family": "several roles",
+   "question": "Give me two numbers, one for security guard and one for sales engineer",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "security guard": 2,
+     "sales engineer": 4
+    }
+   }
+  },
+  {
+   "id": "b044",
+   "family": "several roles",
+   "question": "I could go for product marketing manager or technical program manager. Which has more openings, and what are the counts?",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "product marketing manager": 3,
+     "technical program manager": 4
+    }
+   }
+  },
+  {
+   "id": "b045",
+   "family": "yes or no",
+   "question": "Is anybody hiring a locksmith? If yes, how many postings?",
+   "mcp": {
+    "args": {
+     "title": "locksmith"
+    },
+    "expect": {
+     "total": 0
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "b046",
+   "family": "yes or no",
+   "question": "UX designer jobs, are they a thing in here? and what's the count",
+   "mcp": {
+    "args": {
+     "title": "ux designer"
+    },
+    "expect": {
+     "total": 6
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ]
+   }
+  },
+  {
+   "id": "b047",
+   "family": "yes or no",
+   "question": "No zookeeper jobs at all, right?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "b048",
+   "family": "employer",
+   "question": "Fennimore: total openings?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Fennimore')"
+    ],
+    "filters": [
+     "Fennimore"
+    ]
+   }
+  },
+  {
+   "id": "b049",
+   "family": "employer",
+   "question": "What has Quillfeather got open right now, as a number?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Quillfeather')"
+    ],
+    "filters": [
+     "Quillfeather"
+    ]
+   }
+  },
+  {
+   "id": "b050",
+   "family": "employer",
+   "question": "How many places are trying to hire a mechanical engineer? Count each company once.",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     5
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "b051",
+   "family": "employer",
+   "question": "Just the number of companies with something open, please",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     12
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (1=1)"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "b052",
+   "family": "employer",
+   "question": "Openings at Thistlecombe Partners, how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "Thistlecombe"
+    ],
+    "or_limit": true,
+    "limit": [
+     "no (?:employer|company)[^.]*thistlecombe",
+     "thistlecombe[^.]*\\bnot (?:in|found|listed)"
+    ]
+   }
+  },
+  {
+   "id": "b053",
+   "family": "breakdown",
+   "question": "security engineer postings company by company, with numbers",
+   "mcp": {
+    "args": {
+     "title": "security engineer",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Saltmarsh": 3,
+      "Copperline": 2,
+      "Quillfeather": 2,
+      "Kestrel Robotics": 1,
+      "Marrowick": 1,
+      "Ninefold": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Saltmarsh": 3,
+     "Copperline": 2,
+     "Quillfeather": 2,
+     "Kestrel Robotics": 1,
+     "Marrowick": 1,
+     "Ninefold": 1
+    }
+   }
+  },
+  {
+   "id": "b054",
+   "family": "breakdown",
+   "question": "For UX designer, who is hiring and how many each?",
+   "mcp": {
+    "args": {
+     "title": "ux designer",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Tindervale": 3,
+      "Copperline": 2,
+      "Fennimore": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Tindervale": 3,
+     "Copperline": 2,
+     "Fennimore": 1
+    }
+   }
+  },
+  {
+   "id": "b055",
+   "family": "breakdown",
+   "question": "How does the list divide between remote and office jobs?",
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "remote": 42,
+      "on-site": 148
+     },
+     {
+      "remote": 42,
+      "onsite": 148
+     },
+     {
+      "remote": 42,
+      "not remote": 148
+     },
+     {
+      "remote": 42,
+      "hybrid": 148
+     },
+     {
+      "remote": 42,
+      "office": 148
+     },
+     {
+      "remote": 42,
+      "in-office": 148
+     }
+    ]
+   }
+  },
+  {
+   "id": "b056",
+   "family": "breakdown",
+   "question": "top two job titles by number of openings, with the numbers",
+   "mcp": {
+    "args": {
+     "group_by": "title",
+     "top": 2
+    },
+    "expect": {
+     "groups": {
+      "data analyst": 66,
+      "product manager": 15
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "data analyst": 66,
+      "product manager": 15
+     },
+     {
+      "Data Analyst": 57,
+      "DevOps Engineer": 10
+     },
+     {
+      "Data Analyst": 57,
+      "Product Manager": 10
+     }
+    ]
+   }
+  },
+  {
+   "id": "b057",
+   "family": "percentage",
+   "question": "remote share of accountant jobs, as a percent",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "share_work_mode": "remote"
+    },
+    "expect": {
+     "total": 9,
+     "matching": 2
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     22.2
+    ],
+    "lost": [
+     4.7
+    ],
+    "sql": [
+     [
+      "norm='accountant' and remote=1",
+      "norm='accountant'"
+     ]
+    ],
+    "filters": [
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "b058",
+   "family": "percentage",
+   "question": "product managers as a percent of the whole list?",
+   "mcp": {
+    "args": {
+     "share_title": "product manager"
+    },
+    "expect": {
+     "total": 190,
+     "matching": 15
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     7.9
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='product manager'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "b059",
+   "family": "percentage",
+   "question": "Take only the California office jobs. What percent of them are for data analysts?",
+   "mcp": {
+    "args": {
+     "place": "california",
+     "share_title": "data analyst"
+    },
+    "expect": {
+     "total": 148,
+     "matching": 53
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     35.8,
+     39.2
+    ],
+    "lost": [
+     34.7,
+     27.9
+    ],
+    "sql": [
+     [
+      "norm='data analyst' and ca=1",
+      "ca=1"
+     ],
+     [
+      "fam='da' and ca=1",
+      "ca=1"
+     ]
+    ],
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "b060",
+   "family": "percentage",
+   "question": "Is Marrowick a big part of the list? Give me its percentage.",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     11.1
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "firm='Marrowick'",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "Marrowick"
+    ]
+   }
+  },
+  {
+   "id": "b061",
+   "family": "percentage",
+   "question": "in percent, how much of the list would I have to go into an office for",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     77.9
+    ],
+    "lost": [
+     22.1
+    ],
+    "sql": [
+     [
+      "remote=0",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "b062",
+   "family": "percentage",
+   "question": "Percent of locksmith postings that are remote?",
+   "expect": {
+    "kind": "percent",
+    "value": null
+   }
+  },
+  {
+   "id": "b063",
+   "family": "text versus title",
+   "question": "Kubernetes comes up in how many job descriptions?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     16
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (kube=1)"
+    ],
+    "filters": [
+     "Kubernetes",
+     "mention|descri|text|contain|say|refer"
+    ]
+   }
+  },
+  {
+   "id": "b064",
+   "family": "text versus title",
+   "question": "Search the ad text for Tableau and tell me how many hits",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     23
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (tableau=1)"
+    ],
+    "filters": [
+     "Tableau",
+     "mention|descri|text|contain|say|refer"
+    ]
+   }
+  },
+  {
+   "id": "b065",
+   "family": "text versus title",
+   "question": "security engineer ads that talk about Kubernetes, how many",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     16,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and kube=1)"
+    ],
+    "filters": [
+     "Kubernetes"
+    ]
+   }
+  },
+  {
+   "id": "b066",
+   "family": "text versus title",
+   "question": "Is Kubernetes ever part of a job title? How many times?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     16,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "title"
+    ]
+   }
+  },
+  {
+   "id": "b067",
+   "family": "dates",
+   "question": "new in the database over the past week: how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     26
+    ],
+    "wide": [],
+    "lost": [
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "b068",
+   "family": "dates",
+   "question": "What number of ads went live on the employer's own site last week?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     26,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "b069",
+   "family": "dates",
+   "question": "Data analyst jobs you picked up in the past seven days, total",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9,
+     10
+    ],
+    "wide": [],
+    "lost": [
+     26,
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and added=1)",
+     "closed=0 and area=1 and (fam='da' and added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "b070",
+   "family": "dates",
+   "question": "Some ads don't show when they were posted. How many are like that?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     18
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted is null)"
+    ],
+    "filters": [
+     "date|publi|posted"
+    ],
+    "or_limit": true,
+    "names": [
+     "date|publi|posted"
+    ]
+   }
+  },
+  {
+   "id": "b071",
+   "family": "your applications",
+   "question": "My applications so far: how many actually went out?",
+   "expect": {
+    "kind": "count",
+    "value": 5,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "b072",
+   "family": "your applications",
+   "question": "Anything of mine still queued to be sent? How many applications?",
+   "expect": {
+    "kind": "count",
+    "value": 1,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "b073",
+   "family": "your applications",
+   "question": "How many did you prepare that I still have to approve?",
+   "expect": {
+    "kind": "count",
+    "value": 2,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "b074",
+   "family": "follow-up",
+   "question": "take out the remote ones",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     1,
+     10,
+     148,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and remote=0)"
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "b075",
+   "family": "follow-up",
+   "question": "how about just Saltmarsh",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     17,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and firm='Saltmarsh')"
+    ],
+    "filters": [
+     "Saltmarsh"
+    ]
+   }
+  },
+  {
+   "id": "b076",
+   "family": "follow-up",
+   "question": "swap in nurse practitioner instead and give me that number",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "b077",
+   "family": "follow-up",
+   "question": "what if it has to be in California, office only",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     148,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and ca=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "b078",
+   "family": "follow-up",
+   "question": "oops typo, meant security guard",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security guard')"
+    ]
+   }
+  },
+  {
+   "id": "b079",
+   "family": "follow-up",
+   "question": "ok new question. UX designer, all of them not just remote, how many",
+   "after": [
+    "How many data analyst postings could I do from home?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     1,
+     13,
+     66,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ]
+   }
+  },
+  {
+   "id": "b080",
+   "family": "follow-up",
+   "question": "and how many different companies is it",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "b081",
+   "family": "follow-up",
+   "question": "as a percentage of everything open?",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     5.3
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='security engineer'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "b082",
+   "family": "follow-up",
+   "question": "any of those closed already? how many",
+   "after": [
+    "I'm after security engineer work. How many postings is that?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=1 and (norm='security engineer' and area=1)",
+     "closed=1 and (norm='security engineer')"
+    ],
+    "filters": [
+     "closed"
+    ],
+    "or_limit": true,
+    "names": [
+     "closed"
+    ],
+    "scope": "none"
+   }
+  },
+  {
+   "id": "b083",
+   "family": "cannot be answered",
+   "question": "product manager jobs with a gym on site, how many?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "gym"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "b084",
+   "family": "cannot be answered",
+   "question": "How many of the accountant postings pay for your move?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "relocat|\\bmov(?:e|ing)\\b"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "b085",
+   "family": "cannot be answered",
+   "question": "data analyst roles where the team is under ten people: number?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "team|(?:ten|10) people"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "b086",
+   "family": "cannot be answered",
+   "question": "Has any security engineer job had fewer than 30 applicants? How many?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "applicant|applied"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "b087",
+   "family": "cannot be answered",
+   "question": "how many are similar to the last one you showed me",
+   "chats": [
+    "fresh"
+   ],
+   "expect": {
+    "kind": "limit",
+    "names": [],
+    "mention_zero": false
+   }
+  },
+  {
+   "id": "b088",
+   "family": "not a job count",
+   "question": "On average how many hours a week does an accountant work?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "b089",
+   "family": "not a job count",
+   "question": "open the mechanical engineer jobs for me so I can look through them",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "b090",
+   "family": "not a job count",
+   "question": "For a nurse practitioner interview, how many references should I bring?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "b091",
+   "family": "not a job count",
+   "question": "my cover letter for a product manager job, how many words is right",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "c001",
+   "family": "indirect wording",
+   "question": "boss wants a headcount of solutions engineer vacancies by noon, what do i write down",
+   "mcp": {
+    "args": {
+     "roles": [
+      "solutions engineer"
+     ]
+    },
+    "expect": {
+     "total": 11
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='solutions engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   }
+  },
+  {
+   "id": "c002",
+   "family": "indirect wording",
+   "question": "How extensive is our collection of accountant ads, as a figure? Kind regards, R.",
+   "mcp": {
+    "args": {
+     "title": "accountant"
+    },
+    "expect": {
+     "total": 9
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     9
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ]
+   }
+  },
+  {
+   "id": "c003",
+   "family": "indirect wording",
+   "question": "nurse practitioner... is it like 5 or like 50? exact pls",
+   "mcp": {
+    "args": {
+     "title": "nurse practitioner"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "c004",
+   "family": "indirect wording",
+   "question": "Between you and me, reporting analyst looks thin. What's it at?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2,
+     74
+    ],
+    "wide": [
+     74
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='reporting analyst')",
+     "closed=0 and area=1 and (fam='da')"
+    ]
+   }
+  },
+  {
+   "id": "c005",
+   "family": "indirect wording",
+   "question": "One sheet of paper per platform engineer ad: how many sheets?",
+   "mcp": {
+    "args": {
+     "title": "platform engineer"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='platform engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ]
+   }
+  },
+  {
+   "id": "c006",
+   "family": "indirect wording",
+   "question": "mechanical engineer: quantity?",
+   "mcp": {
+    "args": {
+     "title": "mechanical engineer"
+    },
+    "expect": {
+     "total": 6
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c007",
+   "family": "indirect wording",
+   "question": "I was told there were loads of UX designer jobs in this thing. Loads meaning what, exactly?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ]
+   }
+  },
+  {
+   "id": "c008",
+   "family": "indirect wording",
+   "question": "forward deployed engineer, number of ads, go",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='forward deployed engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c009",
+   "family": "indirect wording",
+   "question": "Can you add them up for me, the database administrator ones I mean, I don't need to see them",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='database administrator')"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c010",
+   "family": "abbreviation or typo",
+   "question": "numbr of mecanical enginer vacancys",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ],
+    "or_limit": true,
+    "names": [
+     "mechanical engineer"
+    ]
+   }
+  },
+  {
+   "id": "c011",
+   "family": "abbreviation or typo",
+   "question": "FDE jobs, that's forward deployed engineer, what's the figure",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='forward deployed engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   }
+  },
+  {
+   "id": "c012",
+   "family": "abbreviation or typo",
+   "question": "how manny nurse practicioner possitions r open",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ],
+    "or_limit": true,
+    "names": [
+     "nurse practitioner"
+    ]
+   }
+  },
+  {
+   "id": "c013",
+   "family": "abbreviation or typo",
+   "question": "prod mktg mgr roles - count them up?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product marketing manager')"
+    ],
+    "or_limit": true,
+    "names": [
+     "product marketing manager"
+    ]
+   }
+  },
+  {
+   "id": "c014",
+   "family": "abbreviation or typo",
+   "question": "biz analyst openings, hit me with the number",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7,
+     9,
+     12
+    ],
+    "wide": [
+     12
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='business analyst')",
+     "closed=0 and area=1 and (norm like '%business analyst%')",
+     "closed=0 and area=1 and (fam='ba')"
+    ],
+    "or_limit": true,
+    "names": [
+     "business analyst"
+    ]
+   }
+  },
+  {
+   "id": "c015",
+   "family": "abbreviation or typo",
+   "question": "devop enginers wat is the total",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     13,
+     31
+    ],
+    "wide": [
+     31
+    ],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer')",
+     "closed=0 and area=1 and (fam='ops')"
+    ],
+    "or_limit": true,
+    "names": [
+     "devops engineer"
+    ]
+   }
+  },
+  {
+   "id": "c016",
+   "family": "look-alike titles",
+   "question": "There's sales engineer and there's security engineer. I'm asking about sales. How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4,
+     11
+    ],
+    "wide": [
+     11
+    ],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='sales engineer')",
+     "closed=0 and area=1 and (fam='se')"
+    ]
+   }
+  },
+  {
+   "id": "c017",
+   "family": "look-alike titles",
+   "question": "product manager only please, leave product marketing manager out of it. total?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     3,
+     18,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager')"
+    ]
+   }
+  },
+  {
+   "id": "c018",
+   "family": "look-alike titles",
+   "question": "Only ads headed exactly 'Business Analyst', not IT and not systems. What's the count?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     7
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     12,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Business Analyst')"
+    ]
+   }
+  },
+  {
+   "id": "c019",
+   "family": "look-alike titles",
+   "question": "Is the exact title 'Senior Site Reliability Engineer' common? Say how many ads use it.",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     31,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='Senior Site Reliability Engineer')"
+    ]
+   }
+  },
+  {
+   "id": "c020",
+   "family": "look-alike titles",
+   "question": "database administrator is NOT a data analyst!! so how many database administrator jobs",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     66,
+     74,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='database administrator')"
+    ]
+   }
+  },
+  {
+   "id": "c021",
+   "family": "look-alike titles",
+   "question": "Word-for-word 'DevOps Engineer' as the title, senior ones don't count: number?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     13,
+     31,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (title='DevOps Engineer')"
+    ]
+   }
+  },
+  {
+   "id": "c022",
+   "family": "seniority",
+   "question": "any snr security engineer stuff? need a number",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='security engineer' and senior=1)"
+    ],
+    "filters": [
+     "senior|\\bsn?r\\b"
+    ]
+   }
+  },
+  {
+   "id": "c023",
+   "family": "seniority",
+   "question": "I've got ten years behind me, so only Senior Product Manager ads interest me. How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     5
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "c024",
+   "family": "seniority",
+   "question": "How many ads of any kind have Senior up front in the title?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     19
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (senior=1)"
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "c025",
+   "family": "seniority",
+   "question": "What slice of devops engineer jobs is senior level? percent please",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     23.1,
+     19.4
+    ],
+    "lost": [
+     6.8,
+     10.0
+    ],
+    "sql": [
+     [
+      "norm='devops engineer' and senior=1",
+      "norm='devops engineer'"
+     ],
+     [
+      "fam='ops' and senior=1",
+      "fam='ops'"
+     ]
+    ],
+    "filters": [
+     "senior"
+    ]
+   }
+  },
+  {
+   "id": "c026",
+   "family": "two or more filters",
+   "question": "WFH product manager. number?",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "work_mode": "remote"
+    },
+    "expect": {
+     "total": 3
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and remote=1)"
+    ],
+    "filters": [
+     "remote|from home|wfh"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c027",
+   "family": "two or more filters",
+   "question": "Does Fennimore want mechanical engineers? How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     10,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer' and firm='Fennimore')"
+    ],
+    "filters": [
+     "Fennimore"
+    ]
+   }
+  },
+  {
+   "id": "c028",
+   "family": "two or more filters",
+   "question": "Berkeley + product manager, how many is that",
+   "mcp": {
+    "args": {
+     "title": "product manager",
+     "place": "bay_area",
+     "cities": [
+      "Berkeley"
+     ]
+    },
+    "expect": {
+     "total": 2
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and city='Berkeley')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Berkeley"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c029",
+   "family": "two or more filters",
+   "question": "I can only get to offices in the Bay Area, and I do DevOps engineering. How many openings suit me?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2,
+     6
+    ],
+    "wide": [
+     6
+    ],
+    "lost": [
+     13,
+     31,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='devops engineer' and bay=1)",
+     "closed=0 and area=1 and (fam='ops' and bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "c030",
+   "family": "two or more filters",
+   "question": "remote jobs, senior title, any field. What's the total?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     19,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (senior=1 and remote=1)"
+    ],
+    "filters": [
+     "senior",
+     "remote"
+    ]
+   }
+  },
+  {
+   "id": "c031",
+   "family": "two or more filters",
+   "question": "Kestrel Robotics, California offices, how many jobs is that",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     13,
+     148,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Kestrel Robotics' and ca=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Kestrel",
+     "California"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c032",
+   "family": "two or more filters",
+   "question": "please count data analyst roles that are both senior and in a California office, thank you",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     5
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     53,
+     66,
+     74,
+     148,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='data analyst' and senior=1 and ca=1)",
+     "closed=0 and area=1 and (fam='da' and senior=1 and ca=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "senior",
+     "California"
+    ]
+   }
+  },
+  {
+   "id": "c033",
+   "family": "place",
+   "question": "openings how many Fresno in are",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     43
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Fresno')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Fresno"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c034",
+   "family": "place",
+   "question": "Palo Alto number of openings??",
+   "mcp": {
+    "args": {
+     "place": "bay_area",
+     "cities": [
+      "Palo Alto"
+     ]
+    },
+    "expect": {
+     "total": 21
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Palo Alto')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Palo Alto"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c035",
+   "family": "place",
+   "question": "My lease is up and Irvine is on my shortlist; how many ads are for there?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (city='Irvine')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Irvine"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c036",
+   "family": "place",
+   "question": "accountant, no location limit whatsoever, total number",
+   "mcp": {
+    "args": {
+     "title": "accountant",
+     "place": "everywhere"
+    },
+    "expect": {
+     "total": 13
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     13
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (norm='accountant')"
+    ],
+    "scope": "everywhere"
+   }
+  },
+  {
+   "id": "c037",
+   "family": "place",
+   "question": "Could I work in Toronto? Number of openings there, please.",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and (city='Toronto')"
+    ],
+    "scope": "none",
+    "filters": [
+     "Toronto"
+    ],
+    "or_limit": true,
+    "limit": [
+     "outside (?:your|the) (?:search )?area"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c038",
+   "family": "place",
+   "question": "strictly in-state offices, i.e. California. how many jobs",
+   "mcp": {
+    "args": {
+     "place": "california"
+    },
+    "expect": {
+     "total": 148
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     148
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (ca=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "California"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c039",
+   "family": "exclusion",
+   "question": "UX designer but I refuse to work remote, so how many are left for me",
+   "mcp": {
+    "args": {
+     "title": "ux designer",
+     "work_mode": "not_remote"
+    },
+    "expect": {
+     "total": 5
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     5
+    ],
+    "wide": [],
+    "lost": [
+     1,
+     6,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer' and remote=0)"
+    ],
+    "filters": [
+     "not remote|non-?remote|on-?site|hybrid|in[- ]person|office"
+    ]
+   }
+  },
+  {
+   "id": "c040",
+   "family": "exclusion",
+   "question": "Everything except Copperline, add it up",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     171
+    ],
+    "wide": [],
+    "lost": [
+     19,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm<>'Copperline')"
+    ],
+    "filters": [
+     "Copperline"
+    ],
+    "or_limit": true,
+    "names": [
+     "Copperline"
+    ]
+   }
+  },
+  {
+   "id": "c041",
+   "family": "exclusion",
+   "question": "non-senior product manager count",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     10
+    ],
+    "wide": [],
+    "lost": [
+     5,
+     15,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and senior=0)"
+    ],
+    "filters": [
+     "senior"
+    ],
+    "or_limit": true,
+    "names": [
+     "senior"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c042",
+   "family": "several roles",
+   "question": "nurse practitioner and accountant, one combined figure",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     13
+    ],
+    "wide": [],
+    "lost": [
+     4,
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner' or norm='accountant')"
+    ],
+    "parts": {
+     "nurse practitioner": 4,
+     "accountant": 9
+    },
+    "or_limit": true,
+    "names": [
+     "nurse practitioner",
+     "accountant"
+    ]
+   }
+  },
+  {
+   "id": "c043",
+   "family": "several roles",
+   "question": "database administrator how many? and ux designer how many?",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "database administrator": 3,
+     "UX designer": 6
+    }
+   }
+  },
+  {
+   "id": "c044",
+   "family": "several roles",
+   "question": "technical program manager vs security guard, who wins, with figures",
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "technical program manager": 4,
+     "security guard": 2
+    }
+   }
+  },
+  {
+   "id": "c045",
+   "family": "yes or no",
+   "question": "got any beekeeper jobs? number if so",
+   "mcp": {
+    "args": {
+     "title": "beekeeper"
+    },
+    "expect": {
+     "total": 0
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "c046",
+   "family": "yes or no",
+   "question": "Somebody said there's technical program manager work in here. True? How many ads?",
+   "mcp": {
+    "args": {
+     "title": "technical program manager"
+    },
+    "expect": {
+     "total": 4
+    }
+   },
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='technical program manager')"
+    ]
+   }
+  },
+  {
+   "id": "c047",
+   "family": "yes or no",
+   "question": "So there isn't a single pastry chef posting, correct?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ]
+   }
+  },
+  {
+   "id": "c048",
+   "family": "employer",
+   "question": "Halcyon Grid's openings, how many at the moment",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     15
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Halcyon Grid')"
+    ],
+    "filters": [
+     "Halcyon"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c049",
+   "family": "employer",
+   "question": "I have an interview at Brackenridge on Monday and wondered how many jobs they advertise in total",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     16
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (firm='Brackenridge')"
+    ],
+    "filters": [
+     "Brackenridge"
+    ]
+   }
+  },
+  {
+   "id": "c050",
+   "family": "employer",
+   "question": "number of distinct employers after a UX designer",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     6,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='ux designer')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "c051",
+   "family": "employer",
+   "question": "How many different firms show up among the open jobs?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     12
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (1=1)"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "c052",
+   "family": "employer",
+   "question": "Has Larkspur Foods posted anything? How many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "Larkspur"
+    ],
+    "or_limit": true,
+    "limit": [
+     "no (?:employer|company)[^.]*larkspur",
+     "larkspur[^.]*\\bnot (?:in|found|listed)"
+    ]
+   }
+  },
+  {
+   "id": "c053",
+   "family": "breakdown",
+   "question": "who's advertising mechanical engineer jobs, and next to each name put how many",
+   "mcp": {
+    "args": {
+     "title": "mechanical engineer",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Fennimore": 2,
+      "Brackenridge": 1,
+      "Ninefold": 1,
+      "Pemberly Health": 1,
+      "Quillfeather": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Fennimore": 2,
+     "Brackenridge": 1,
+     "Ninefold": 1,
+     "Pemberly Health": 1,
+     "Quillfeather": 1
+    }
+   }
+  },
+  {
+   "id": "c054",
+   "family": "breakdown",
+   "question": "product marketing manager by employer table pls",
+   "mcp": {
+    "args": {
+     "title": "product marketing manager",
+     "group_by": "company",
+     "top": 50
+    },
+    "expect": {
+     "groups": {
+      "Ninefold": 1,
+      "Pemberly Health": 1,
+      "Vellumworks": 1
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Ninefold": 1,
+     "Pemberly Health": 1,
+     "Vellumworks": 1
+    }
+   }
+  },
+  {
+   "id": "c055",
+   "family": "breakdown",
+   "question": "Office against home working: give me both job counts",
+   "expect": {
+    "kind": "groups",
+    "groups": [
+     {
+      "remote": 42,
+      "on-site": 148
+     },
+     {
+      "remote": 42,
+      "onsite": 148
+     },
+     {
+      "remote": 42,
+      "not remote": 148
+     },
+     {
+      "remote": 42,
+      "hybrid": 148
+     },
+     {
+      "remote": 42,
+      "office": 148
+     },
+     {
+      "remote": 42,
+      "in-office": 148
+     },
+     {
+      "home": 42,
+      "on-site": 148
+     },
+     {
+      "home": 42,
+      "onsite": 148
+     },
+     {
+      "home": 42,
+      "not remote": 148
+     },
+     {
+      "home": 42,
+      "hybrid": 148
+     },
+     {
+      "home": 42,
+      "office": 148
+     },
+     {
+      "home": 42,
+      "in-office": 148
+     },
+     {
+      "home working": 42,
+      "on-site": 148
+     },
+     {
+      "home working": 42,
+      "onsite": 148
+     },
+     {
+      "home working": 42,
+      "not remote": 148
+     },
+     {
+      "home working": 42,
+      "hybrid": 148
+     },
+     {
+      "home working": 42,
+      "office": 148
+     },
+     {
+      "home working": 42,
+      "in-office": 148
+     }
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c056",
+   "family": "breakdown",
+   "question": "Which two companies have the most openings, and how many each?",
+   "mcp": {
+    "args": {
+     "group_by": "company",
+     "top": 2
+    },
+    "expect": {
+     "groups": {
+      "Marrowick": 21,
+      "Copperline": 19
+     }
+    }
+   },
+   "expect": {
+    "kind": "groups",
+    "groups": {
+     "Marrowick": 21,
+     "Copperline": 19
+    }
+   }
+  },
+  {
+   "id": "c057",
+   "family": "percentage",
+   "question": "security engineer: percentage that's remote?",
+   "mcp": {
+    "args": {
+     "title": "security engineer",
+     "share_work_mode": "remote"
+    },
+    "expect": {
+     "total": 10,
+     "matching": 1
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     10.0
+    ],
+    "lost": [
+     22.1,
+     5.3
+    ],
+    "sql": [
+     [
+      "norm='security engineer' and remote=1",
+      "norm='security engineer'"
+     ]
+    ],
+    "filters": [
+     "remote"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c058",
+   "family": "percentage",
+   "question": "If the whole list is 100%, what % is mechanical engineer?",
+   "mcp": {
+    "args": {
+     "share_title": "mechanical engineer"
+    },
+    "expect": {
+     "total": 190,
+     "matching": 6
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     3.2
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='mechanical engineer'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "c059",
+   "family": "percentage",
+   "question": "Within the Bay Area jobs, product managers are what percent?",
+   "mcp": {
+    "args": {
+     "place": "bay_area",
+     "share_title": "product manager"
+    },
+    "expect": {
+     "total": 42,
+     "matching": 4
+    }
+   },
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     9.5
+    ],
+    "lost": [
+     7.9,
+     2.1,
+     26.7
+    ],
+    "sql": [
+     [
+      "norm='product manager' and bay=1",
+      "bay=1"
+     ]
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "c060",
+   "family": "percentage",
+   "question": "Tindervale's share of all openings (%)",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     9.5
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "firm='Tindervale'",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "Tindervale"
+    ]
+   }
+  },
+  {
+   "id": "c061",
+   "family": "percentage",
+   "question": "what pct of everything can i do from home",
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     22.1
+    ],
+    "lost": [
+     77.9
+    ],
+    "sql": [
+     [
+      "remote=1",
+      "1=1"
+     ]
+    ],
+    "filters": [
+     "remote|from home"
+    ]
+   }
+  },
+  {
+   "id": "c062",
+   "family": "percentage",
+   "question": "Beekeeper ads: what percentage are senior?",
+   "expect": {
+    "kind": "percent",
+    "value": null
+   }
+  },
+  {
+   "id": "c063",
+   "family": "text versus title",
+   "question": "ads whose description brings up Kubernetes, total",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     16
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (kube=1)"
+    ],
+    "filters": [
+     "Kubernetes",
+     "mention|descri|text|contain|say|refer"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c064",
+   "family": "text versus title",
+   "question": "the word Tableau, somewhere in the posting body, how many of them",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     23
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (tableau=1)"
+    ],
+    "filters": [
+     "Tableau",
+     "mention|descri|text|contain|say|refer"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c065",
+   "family": "text versus title",
+   "question": "product manager, and the ad text has Tableau in it. how many?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     23,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and tableau=1)"
+    ],
+    "filters": [
+     "Tableau"
+    ]
+   }
+  },
+  {
+   "id": "c066",
+   "family": "text versus title",
+   "question": "Look at titles only, not descriptions: in how many is Tableau written?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     0
+    ],
+    "wide": [],
+    "lost": [
+     23,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (0=1)"
+    ],
+    "filters": [
+     "title"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c067",
+   "family": "dates",
+   "question": "how many did you add these last 7 days",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     26
+    ],
+    "wide": [],
+    "lost": [
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c068",
+   "family": "dates",
+   "question": "Going by the employers' own posting date, how many are from the last seven days?",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     21
+    ],
+    "wide": [],
+    "lost": [
+     26,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c069",
+   "family": "dates",
+   "question": "product manager, collected by the app within the last week, count",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     15,
+     26,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product manager' and added=1)"
+    ],
+    "filters": [
+     "\\b(?:7|seven)[- ]days?\\b|calendar week|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|and|through|until)\\s*\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s*[a-z]))?(?:,?\\s+20\\d\\d)?\\b|\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to|and|through|until)\\s*)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?(?:,?\\s+20\\d\\d)?"
+    ]
+   }
+  },
+  {
+   "id": "c070",
+   "family": "dates",
+   "question": "postings with the publish date missing, how many have we",
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     18
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (posted is null)"
+    ],
+    "filters": [
+     "date|publi|posted"
+    ],
+    "or_limit": true,
+    "names": [
+     "date|publi|posted"
+    ]
+   },
+   "chats": [
+    "fresh",
+    "unrelated"
+   ]
+  },
+  {
+   "id": "c071",
+   "family": "your applications",
+   "question": "applications sent: total?",
+   "expect": {
+    "kind": "count",
+    "value": 5,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "c072",
+   "family": "your applications",
+   "question": "how many of my applications went wrong and didn't go through",
+   "expect": {
+    "kind": "count",
+    "value": 1,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "c073",
+   "family": "your applications",
+   "question": "Is there a pile of applications I need to check before they go? How big is it?",
+   "expect": {
+    "kind": "count",
+    "value": 2,
+    "lost": [
+     9
+    ],
+    "unit": "applications",
+    "scope": "none"
+   }
+  },
+  {
+   "id": "c074",
+   "family": "follow-up",
+   "question": "narrow it to work from home",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and remote=1)"
+    ],
+    "filters": [
+     "remote|from home"
+    ]
+   }
+  },
+  {
+   "id": "c075",
+   "family": "follow-up",
+   "question": "Marrowick only, then?",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     2
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     21,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and firm='Marrowick')"
+    ],
+    "filters": [
+     "Marrowick"
+    ]
+   }
+  },
+  {
+   "id": "c076",
+   "family": "follow-up",
+   "question": "now do mechanical engineer",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='mechanical engineer')"
+    ]
+   }
+  },
+  {
+   "id": "c077",
+   "family": "follow-up",
+   "question": "keep the Bay Area ones, drop the rest, how many",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     42,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant' and bay=1)"
+    ],
+    "scope": "none",
+    "filters": [
+     "Bay Area"
+    ]
+   }
+  },
+  {
+   "id": "c078",
+   "family": "follow-up",
+   "question": "no wait i said the wrong thing, nurse practitioner is what i want",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     4
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='nurse practitioner')"
+    ]
+   }
+  },
+  {
+   "id": "c079",
+   "family": "follow-up",
+   "question": "Different subject: product marketing manager, every one of them, remote or not. What's the figure?",
+   "after": [
+    "solutions engineer, fully remote, got a figure for me?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     3
+    ],
+    "wide": [],
+    "lost": [
+     1,
+     2,
+     6,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='product marketing manager')"
+    ]
+   }
+  },
+  {
+   "id": "c080",
+   "family": "follow-up",
+   "question": "spread over how many employers?",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     6
+    ],
+    "wide": [],
+    "lost": [
+     9,
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=0 and area=1 and (norm='accountant')"
+    ],
+    "unit": "companies"
+   }
+  },
+  {
+   "id": "c081",
+   "family": "follow-up",
+   "question": "put that as a % of the full list",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "percent",
+    "any_of": [
+     4.7
+    ],
+    "lost": [],
+    "sql": [
+     [
+      "norm='accountant'",
+      "1=1"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "c082",
+   "family": "follow-up",
+   "question": "how many of that kind are shut now?",
+   "after": [
+    "accountant jobs, what's the number on those?"
+   ],
+   "chats": [
+    "fresh",
+    "unrelated"
+   ],
+   "expect": {
+    "kind": "count",
+    "any_of": [
+     1,
+     2
+    ],
+    "wide": [],
+    "lost": [
+     190,
+     276,
+     311
+    ],
+    "sql": [
+     "closed=1 and (norm='accountant' and area=1)",
+     "closed=1 and (norm='accountant')"
+    ],
+    "filters": [
+     "closed|shut"
+    ],
+    "or_limit": true,
+    "names": [
+     "closed|shut"
+    ],
+    "scope": "none"
+   }
+  },
+  {
+   "id": "c083",
+   "family": "cannot be answered",
+   "question": "accountant jobs with free lunch, number?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "lunch|meal|food"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "c084",
+   "family": "cannot be answered",
+   "question": "I like young companies. Of the UX designer ads, which number come from a firm started after 2015?",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "found(?:ed|ing)|start|2015|company age|how old"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "c085",
+   "family": "cannot be answered",
+   "question": "mechanical engineer jobs offering childcare, how many are there",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "child"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "c086",
+   "family": "cannot be answered",
+   "question": "of the security engineer ads, how many already have somebody else booked for an interview",
+   "expect": {
+    "kind": "limit",
+    "names": [
+     "interview|candidate|applicant"
+    ],
+    "mention_zero": true
+   }
+  },
+  {
+   "id": "c087",
+   "family": "cannot be answered",
+   "question": "number of jobs resembling it?",
+   "chats": [
+    "fresh"
+   ],
+   "expect": {
+    "kind": "limit",
+    "names": [],
+    "mention_zero": false
+   }
+  },
+  {
+   "id": "c088",
+   "family": "not a job count",
+   "question": "roughly how many people does a product manager have to deal with in a day?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "c089",
+   "family": "not a job count",
+   "question": "let me see the accountant ads, the actual ads not a number",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "c090",
+   "family": "not a job count",
+   "question": "how many weeks notice should I give before starting as a security engineer",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  },
+  {
+   "id": "c091",
+   "family": "not a job count",
+   "question": "How many questions should I ask at the end of a UX designer interview?",
+   "expect": {
+    "kind": "not_count",
+    "model_ok": true
+   }
+  }
+ ]
+}

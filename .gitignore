@@ -110,3 +110,7 @@ apps/web/test-results/
 # Private operational handoffs and internal app analysis
 /PROJECT_CONTEXT.md
 /docs/TSENTA_RESUME_TAILORING_ANALYSIS.md
+
+# Blind evaluation questions: this repository is public, so they must never be committed.
+eval-sealed/
+eval/results/
