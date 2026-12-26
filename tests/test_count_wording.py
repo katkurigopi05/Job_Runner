@@ -40,6 +40,27 @@ def test_two_employers_are_never_one_name(question):
     assert said(question) == [{"company": "acorn"}, {"company": "birch"}]
 
 
+def test_a_second_employer_is_not_read_as_a_job():
+    asked = "How many jobs at Procter and Gamble and what about Unilever?"
+    assert said(asked) == [{"company": "procter and gamble"}, {"company": "unilever"}]
+
+
+def test_two_employers_added_up_are_not_one_name():
+    read = parse_stat_question("How many jobs at Acorn and Birch together?")
+    assert read is None or not read.requests
+
+
+def test_an_employer_called_together_keeps_its_name():
+    read = parse_stat_question("How many jobs at Together AI versus Anthropic?")
+    assert [request.company for request in read.requests] == ["together ai", "anthropic"]
+    assert not read.is_summed
+
+
+def test_each_job_keeps_what_is_left_out_of_it():
+    asked = "How many nurse jobs excluding managers or driver jobs excluding supervisors?"
+    assert [one["without_titles"] for one in said(asked)] == [("manager",), ("supervisor",)]
+
+
 def test_an_employer_with_and_in_its_name_stays_one():
     assert said("How many jobs at Smith and Jones?") == [{"company": "smith and jones"}]
 
@@ -84,6 +105,8 @@ def test_two_counts_are_both_given(question, counts):
             "How many engineers, not counting DevOps or platform?",
             {"title": "engineer", "without_titles": ("devops", "platform")},
         ),
+        ("How many accountant jobs could I go for?", {"title": "accountant"}),
+        ("The number of accountant jobs I could go for today", {"title": "accountant"}),
         ("How many jobs in Oakland or San Jose?", {"cities": ("oakland", "san jose")}),
         ("The size of the list, not the list itself: accountant jobs", {"title": "accountant"}),
         (
@@ -105,6 +128,8 @@ def test_not_just_my_area_is_everywhere():
     "question",
     [
         "How many jobs did you show me yesterday?",
+        "How many jobs are in Berkeley and in Palo Alto at the same time?",
+        "How many jobs at Marks and Spencer versus Tesco jobs in London?",
         "How many nurses or drivers, excluding on-site jobs?",
         "How many jobs are in Seattle or Portland?",
     ],
@@ -143,6 +168,9 @@ async def test_two_employers_together_lead_with_the_sum(db_session):
     asked = "How many jobs at Acorn and jobs at Birch combined?"
     reply = await stat_reply(db_session, parse_stat_question(asked))
     assert reply.reply.startswith("3 open jobs between them.\n2 Acorn jobs and 1 Birch job")
+    asked = "How many closed jobs at Acorn versus closed jobs at Birch combined?"
+    reply = await stat_reply(db_session, parse_stat_question(asked))
+    assert reply.reply.startswith("0 closed jobs between them.")
 
 
 @pytest.mark.parametrize(
@@ -159,6 +187,8 @@ async def test_two_employers_together_lead_with_the_sum(db_session):
         ),
         ("How many nurse and driver jobs have I applied to?", None),
         ("How many remote jobs have I applied to?", None),
+        ("How many of my applications for Needs Assessment Specialist jobs did I send?", None),
+        ("How many of my applications were sent to the hiring manager?", None),
         ("How many applications did I send to Acorn?", None),
     ],
 )

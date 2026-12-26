@@ -13,8 +13,10 @@ from packages.matching.question_vocab import (
     COMPANIES,
     HIRING,
     POSTINGS,
+    TITLE_NOUNS,
 )
 from packages.matching.question_words import read
+from packages.matching.roles import exact_role
 from packages.matching.stat_plan import (
     AS_ONE,
     PART,
@@ -88,7 +90,8 @@ def two_counts(text: str) -> StatPlan | None:
             if value == unset[field] and not (field in _RUNGS and has_a_rung)
         }
         second = replace(second, request=second.request.model_copy(update=shared))
-    if _limits(first) == _limits(second):
+    kept_apart = first.request.without_titles not in ((), second.request.without_titles)
+    if _limits(first) == _limits(second) and not kept_apart:
         return _either_of(first, second)
     unread = StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=(sides[1],), settled=True)
     return against(first, second) or unread
@@ -100,6 +103,9 @@ def _either_of(first: Named, second: Named) -> StatPlan | None:
     if not all(titles):
         return None
     alone = {"title": None, "exact_title": None, "roles": (), "any_titles": tuple(titles)}
+    # "Nurses and drivers, no managers": what is left out at the end is left out of both.
+    left_out = {"without_titles": second.request.without_titles}
+    first = replace(first, request=first.request.model_copy(update=left_out))
     both = first.request.model_copy(update=alone)
     return StatPlan(QuestionKind.COUNTS, (both,), both, either=(first, second))
 
@@ -118,7 +124,7 @@ def _asked_apart(text: str) -> str:
     return re.sub(rf" and (?={POSTINGS} (?:at|in|from|for)\b)", " and how many ", text)
 
 
-def _leaning(second: str, first: str, one: Named) -> Named | None:
+def _leaning(second: str, first: str, one: Named, *, is_name: bool = False) -> Named | None:
     """The second count, read with the job of the first: "how many are at Birch?"."""
     base = subject(re.split(r" (?:are|is) ", first)[0])
     if base is None:
@@ -127,11 +133,18 @@ def _leaning(second: str, first: str, one: Named) -> Named | None:
     # "At Acorn and how many at Birch", "in Denver versus Chicago": a name in the same slot.
     slot = "at" if asked.company else "in" if asked.located or asked.cities else ""
     bare = second.removeprefix("at ").removeprefix("in ")
-    for words in (second, f"jobs {slot} {bare}" if slot else second):
+    in_slot = f"jobs {slot} {bare}" if slot else second
+    for words in (in_slot,) if is_name else (second, in_slot):
         read_as = read(words)
         if not (read_as.rest or read_as.asks or read_as.group_by):
             return named_from(read_as, base)
     return None
+
+
+def _is_guessed(named: Named | None) -> bool:
+    """A title no list of jobs knows, which may be a name instead."""
+    title = str(named and (named.title or named.request.title) or "")
+    return bool(title) and not (exact_role(title) or title.split()[-1] in TITLE_NOUNS)
 
 
 def two_questions(text: str) -> StatPlan | None:
@@ -153,6 +166,10 @@ def two_questions(text: str) -> StatPlan | None:
         return None  # "How many remote and how many on-site nurse jobs": the job is said last.
     if one and not (other and (_job_of(other) or re.search(rf"\b{POSTINGS}\b", second))):
         other = _leaning(second, first, one)
+    elif one and one.request.company and _is_guessed(other):
+        # "At Acorn and what about Birch": the second name is an employer too.
+        is_job = re.search(rf"\b{POSTINGS}\b", second) or second.endswith("s")
+        other = None if is_job else _leaning(second, first, one, is_name=True)
     is_two = len(others) == 1 and not re.search(rf"\b{COMPANIES}\b", text)
     if not (one and other and is_two) or one.request == other.request:
         unread = (second,)

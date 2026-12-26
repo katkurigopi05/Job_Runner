@@ -31,6 +31,7 @@ from packages.matching.question_vocab import (
     EXCEPT,
     FIELDS,
     FILLER,
+    FOR_ME_TO_TAKE,
     GROUPED,
     GROUPS,
     HIRING,
@@ -459,6 +460,8 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
 
 
 def _is_left_out_title(words: str) -> bool:
+    if re.search(rf"\b(?:{POSTINGS}|{EXCEPT})\b", words):
+        return False  # "Managers or driver jobs excluding …" runs on into the next job.
     if not words or len(words.split()) > 4 or asked_level(words) or _place(words) or words in RANKS:
         return False
     named = exact_role(words) or is_title(words)
@@ -520,7 +523,10 @@ def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
         # "At publicly traded companies" describes employers and names none.
         return found, text
     two = rf" (?:or|nor|not|versus|vs|against|compared) | and {POSTINGS}\b| (?:combined|together)$"
-    if re.search(two, name):
+    is_sum = " and " in name and re.search(r" (?:combined|together|altogether)$", words)
+    if words.startswith("together "):
+        name = f"together {name}"  # "Together AI": elsewhere the word adds two counts up.
+    if re.search(two, name) or is_sum or name.startswith("same "):
         # "At Acorn or Birch" is two employers, and a count holds one.
         return found, text
     return replace(found, company=name), f"{left} {match[1][len(words) :]}"
@@ -690,7 +696,9 @@ def _role_at_end(words: str) -> tuple[str, str, str] | None:
 
 def read(question: str) -> Reading:
     """Every part of a question, and the words none of them explains."""
-    text, corrected = corrected_words(re.sub(NOT_THE_LIST, " | ", plain(question)))
+    text, corrected = corrected_words(
+        re.sub(rf"{NOT_THE_LIST}|{FOR_ME_TO_TAKE}", " | ", plain(question))
+    )
     found = Reading(corrected=corrected)
     if OTHER_UNITS.search(text):
         return replace(found, rest=(text,))

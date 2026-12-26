@@ -390,7 +390,9 @@ async def _ratio(session: AsyncSession, plan: StatPlan) -> Answer:
     sides = f"{_jobs(first, names[0])} and {_jobs(second, names[1])}{_to_one(first, second)}."
     lines = [sides]
     if plan.is_summed:
-        lines = [f"{first + second:,} open jobs between them.", sides]
+        states = {request.state for request in plan.requests}
+        state = f"{states.pop()} " if len(states) == 1 and "any" not in states else ""
+        lines = [f"{first + second:,} {state}jobs between them.", sides]
     elif any(pair.title for pair in pairs):
         wider = [_role_name(pair.request) or name for pair, name in zip(pairs, names, strict=True)]
         lines = [
