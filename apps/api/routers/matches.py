@@ -820,6 +820,28 @@ async def decide(match_id: uuid.UUID, body: MatchDecision, session: SessionDep) 
     return match
 
 
+@router.delete("/{match_id}/decision", response_model=MatchDecisionOut)
+async def undo_decision(match_id: uuid.UUID, session: SessionDep) -> Match:
+    """Undo "not for me": the job is undecided again, and its reason is gone.
+
+    Undoing twice is fine. A job kept since is refused, so an old page cannot
+    clear the newer answer.
+    """
+    match = await session.get(Match, match_id, with_for_update=True)
+    if match is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "match not found")
+    if match.decision == "interested":
+        raise ApiError(ErrorCode.INVALID_STATE, "you kept this job since, so nothing was undone")
+
+    match.decision = None
+    match.decided_at = None
+    match.skip_reason = None
+    match.decision_note = None
+    await session.commit()
+    await session.refresh(match)
+    return match
+
+
 @router.get("/calibration", response_model=CalibrationOut)
 async def calibration(session: SessionDep, profile_id: uuid.UUID | None = None) -> CalibrationOut:
     """What the owner's swipes say the threshold should be.

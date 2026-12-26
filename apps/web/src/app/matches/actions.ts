@@ -16,6 +16,21 @@ export interface QueueApplicationResult {
   application: Application | null;
 }
 
+/** Undo "not for me". Returns what went wrong, or null. */
+export async function undoDecision(matchId: string): Promise<string | null> {
+  try {
+    await api.undoDecision(matchId);
+  } catch (error) {
+    if (error instanceof ApiError) return error.message;
+    throw error;
+  }
+  // Undecided again: it returns to the deck, and the counts move.
+  revalidatePath("/matches");
+  revalidatePath("/swipe");
+  revalidatePath("/");
+  return null;
+}
+
 /**
  * Queue a matched posting for tailoring and pre-submit form fill.
  *

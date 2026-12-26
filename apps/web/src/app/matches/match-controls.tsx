@@ -210,7 +210,8 @@ export function MatchControls() {
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={saveControls.isPending}
+                      // Before they load, a save would write the defaults and end a pause.
+                      disabled={saveControls.isPending || !controls.data}
                       onChange={(e) => toggleGroup(group.kinds, e.target.checked)}
                       className="size-3.5 accent-ink"
                     />
