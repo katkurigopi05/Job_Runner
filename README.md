@@ -160,20 +160,32 @@ All model calls go through `LLMProvider` (`packages/llm/provider.py`) and a task
 Prerequisites: Python 3.12, Node.js 22, npm, Docker with Compose v2, and native PDF libraries. On macOS: `brew install pango cairo gdk-pixbuf libffi`. On Debian/Ubuntu: `sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 libffi8` (see also [Dockerfile](Dockerfile)).
 
 ```bash
+git clone https://github.com/katkurigopi05/Job_Runner.git   # or your fork's address
+cd Job_Runner
 make demo
 ```
 
-This installs missing dependencies, starts loopback-only PostgreSQL, migrates a separate `jobrunner_demo` database, seeds synthetic fixtures, and starts the API and dashboard. Open **http://127.0.0.1:3001**. Ports 8000 and 3001 must be free; if they are not, use `DEMO_API_PORT=18000 DEMO_WEB_PORT=13001 make demo`. Ctrl-C stops the demo; `make down` stops the database without deleting its volume.
+This installs missing dependencies, starts loopback-only PostgreSQL, migrates a separate `jobrunner_demo` database, seeds synthetic fixtures, and starts the API and dashboard. Open **http://127.0.0.1:3001**. Ports 8000 and 3001 must be free; if they are not, use `DEMO_API_PORT=18000 DEMO_WEB_PORT=13001 make demo`. PostgreSQL uses port 5432; if that is taken, see [the setup guide's table](docs/SETUP.md#when-something-goes-wrong). Ctrl-C stops the demo; `make down` stops the database without deleting its volume.
 
 Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes`, and `/tracker` (interview, assessment, awaiting and rejected outcomes). All job links use the reserved `demo.invalid` domain, so nothing is sent. The demo starts no worker and needs no model or GitHub credentials. `DEMO_INTERVIEW=1 make demo` adds an interview round: see [Interview prep](docs/INTERVIEW_PREP.md).
 
-`make demo-story` runs one made-up application from start to finish and checks each step: the match, the tailored documents, a reviewed send to a local form, an interview invitation, and a Companion session that is saved and then deleted. It empties the database `TEST_DATABASE_URL` names, so it refuses one that is not marked as a test database.
+`make demo-story` runs one made-up application from start to finish and checks each step: the match, the tailored documents, a reviewed send to a local form, an interview invitation, and a Companion session that is saved and then deleted. It needs Chromium and a test database, which `make demo` does not set up for it. With PostgreSQL still running (`make up` starts it):
+
+```bash
+.venv/bin/playwright install chromium
+TEST_DATABASE_URL=postgresql+asyncpg://jobrunner:jobrunner@localhost:5432/jobrunner_test make demo-story
+```
+
+It empties the database `TEST_DATABASE_URL` names, so it refuses one that is not marked as a test database. PostgreSQL's first start creates and marks `jobrunner_test`.
+
+To stop, restart or remove everything, follow [Stop, Restart and Uninstall](docs/SETUP.md#stop).
 
 ## Running it on your own profile
 
-Copy `.env.example` to `.env`, then:
+[docs/SETUP.md](docs/SETUP.md) is the full guide: the vault key, your profile and résumé, backups and uninstalling. In short:
 
 ```bash
+cp .env.example .env
 make install
 make nltk-data
 .venv/bin/playwright install chromium
