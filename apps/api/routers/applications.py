@@ -656,9 +656,8 @@ async def edit_application_resume(
     `tailored_resume_id`, not on the profile, because on this screen the subject
     is one employer: adopting one posting's phrasing as the base for every
     future application is not what "fix this line" means. `adopt` opts into the
-    wider change when the owner does mean it, and then only for profiles that
-    were using the *base* résumé — a tailored document is per-posting and is
-    never a sensible base.
+    wider change when the owner does mean it, and then only for this
+    application's profile — another profile on the same base keeps it.
 
     **The edit is pinned.** Approving resumes the pipeline, which re-enters
     `_tailor` from the top and would otherwise re-attach a machine-tailored
@@ -710,13 +709,9 @@ async def edit_application_resume(
 
     profile = await session.get(Profile, application.profile_id)
     if body.adopt and profile is not None and profile.base_resume_id is not None:
-        # Only profiles on the *base* move. Adopting from a tailored source
-        # would hand every future application a résumé written for one posting.
-        base_id = profile.base_resume_id
-        for other in (
-            await session.scalars(select(Profile).where(Profile.base_resume_id == base_id))
-        ).all():
-            other.base_resume_id = resume.id
+        # Only this application's profile moves. The edited document can be one
+        # tailored for this posting, so another profile on the same base keeps it.
+        profile.base_resume_id = resume.id
 
     basis_data = (source.parsed_json or {}).get(REVIEW_BASIS_KEY)
     previous_basis = ReviewBasis.model_validate(basis_data) if basis_data else None
