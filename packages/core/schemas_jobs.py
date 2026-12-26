@@ -104,6 +104,8 @@ class PostingSourceOut(BaseModel):
 class PostingHistoryOut(BaseModel):
     posting_id: uuid.UUID
     title: str | None
+    #: The company the owner typed when adding the job by hand; None otherwise.
+    company: str | None = None
     canonical_job_id: uuid.UUID | None
     #: The owner split this listing out; it will not be grouped again.
     locked: bool

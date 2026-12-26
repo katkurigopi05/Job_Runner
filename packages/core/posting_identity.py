@@ -19,6 +19,9 @@ from packages.core.submission_identity import submission_key_v1
 DICE_SOURCE = "dice"
 #: A job the owner typed in (`matching/manual_import.py`).
 MANUAL_SOURCE = "manual"
+#: Sources that store a job before its employer's board has listed it here.
+#: The crawler takes such a row over instead of storing the job again.
+ADOPTABLE_SOURCES = frozenset({DICE_SOURCE, MANUAL_SOURCE})
 _IDENTITY_LOCK = 4_917_208
 _DICE_HOSTS = {"dice.com", "www.dice.com"}
 _DICE_DETAIL = re.compile(r"/job-detail/[a-zA-Z0-9_-]+/?")

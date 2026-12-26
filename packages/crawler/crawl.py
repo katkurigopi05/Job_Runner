@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting, company_board_identity
 from packages.core.posting_identity import (
-    DICE_SOURCE,
+    ADOPTABLE_SOURCES,
     dice_detail_key,
     employer_job_key,
     lock_posting_identities,
@@ -360,8 +360,8 @@ async def _store(
         await postings_by_dice_detail_key(session, {key for key in dice_keys.values() if key})
     )
 
-    # Adopt Dice-first rows before the normal upsert reads the board's rows.
-    # The employer identity takes over the board bookkeeping and the Dice
+    # Adopt Dice-first and hand-added rows before the normal upsert reads the
+    # board's rows. The employer identity takes over the board bookkeeping; the source
     # reference and ats_type continue to identify where the job first arrived.
     existing_ids = (
         set(
@@ -395,7 +395,7 @@ async def _store(
         elif owner is None and key not in key_writers:
             accepted.append(item)
             key_writers[key] = item.external_id
-        elif owner is not None and owner.ats_type == DICE_SOURCE and owner.company_id is None:
+        elif owner is not None and owner.ats_type in ADOPTABLE_SOURCES and owner.company_id is None:
             owner.company_id = company.id
             owner.external_id = item.external_id
             accepted.append(item)

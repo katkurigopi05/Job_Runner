@@ -9,9 +9,11 @@ from sqlalchemy import func, select
 
 from apps.worker.rescore_job import handle_rescore
 from packages.core.config import get_settings
-from packages.core.models import Posting, PostingSourceRef, QueueTask
+from packages.core.models import Company, Match, Posting, PostingSourceRef, QueueTask
 from packages.core.models_jobs import PostingCopy
 from packages.core.queue import ClaimedTask
+from packages.crawler.crawl import _store
+from packages.crawler.extract import ExtractedPosting
 
 LINK = "https://careers.example.com/jobs/42"
 JOB = {
@@ -214,3 +216,70 @@ async def test_no_request_leaves_the_machine(client, monkeypatch):
     await _add(client)
 
     assert set(looked_up) <= {"localhost", "127.0.0.1", "::1"}
+
+
+async def _score(maker) -> None:
+    async with maker() as session:
+        task = (await session.scalars(select(QueueTask).where(QueueTask.kind == "rescore"))).one()
+        await handle_rescore(session, ClaimedTask(task, False, None))
+        await session.commit()
+
+
+async def test_the_crawler_takes_over_a_hand_added_job_on_the_employers_board(
+    client, bare_candidate, committing_sessionmaker
+):
+    board = "https://boards.greenhouse.io/example/jobs/12345"
+    added = await _add(client, url=f"{board}?gh_src=mail", company="Typed Name")
+    posting_id = uuid.UUID(added["posting_id"])
+    await _score(committing_sessionmaker)
+    async with committing_sessionmaker() as session:
+        match_id = (await session.scalars(select(Match.id))).one()
+        company = Company(name="Example Board", ats_type="greenhouse")
+        session.add(company)
+        await session.flush()
+        listing = ExtractedPosting(
+            external_id="12345",
+            url=board,
+            ats_type="greenhouse",
+            title=JOB["title"],
+            location=JOB["location"],
+            description_raw="The employer's current description.",
+            content_hash="f" * 64,
+        )
+        for _ in range(2):  # a repeat crawl adds nothing either
+            await _store(session, company, [listing])
+        await session.commit()
+        company_id = company.id
+
+    async with committing_sessionmaker() as session:
+        posting = (await session.scalars(select(Posting))).one()
+        assert (posting.id, posting.company_id) == (posting_id, company_id)
+        assert (posting.external_id, posting.url) == ("12345", board)
+        assert posting.description_raw == "The employer's current description."
+        assert (await session.scalars(select(Match.id))).one() == match_id
+    history = (await client.get(f"/postings/{posting_id}/history")).json()
+    assert history["company"] == "Typed Name"
+
+
+async def test_the_card_and_the_jobs_page_show_the_typed_company(
+    client, bare_candidate, committing_sessionmaker
+):
+    added = await _add(client, company="Typed Name")
+    await _score(committing_sessionmaker)
+
+    card = (await client.get("/matches")).json()[0]
+    history = (await client.get(f"/postings/{added['posting_id']}/history")).json()
+
+    assert card["posting_id"] == added["posting_id"]
+    assert (card["company"], history["company"]) == ("Typed Name", "Typed Name")
+
+
+async def test_a_job_nobody_typed_in_names_no_typed_company(client, committing_sessionmaker):
+    async with committing_sessionmaker() as session:
+        posting = Posting(url="https://careers.example.com/jobs/7", title="ML Engineer")
+        session.add(posting)
+        await session.commit()
+
+    history = (await client.get(f"/postings/{posting.id}/history")).json()
+
+    assert history["company"] is None

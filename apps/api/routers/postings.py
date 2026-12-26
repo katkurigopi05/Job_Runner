@@ -34,7 +34,7 @@ from packages.core.schemas_jobs import (
 )
 from packages.matching import dice
 from packages.matching.dice_import import persist_dice_jobs
-from packages.matching.manual_import import add_manual_posting
+from packages.matching.manual_import import add_manual_posting, typed_companies
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
 from packages.matching.stats_schema import PostingStats, StatsRequest
@@ -248,6 +248,7 @@ async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut
     return PostingHistoryOut(
         posting_id=posting.id,
         title=posting.title,
+        company=(await typed_companies(session, [posting.id])).get(posting.id),
         canonical_job_id=posting.canonical_job_id,
         locked=posting.canonical_locked,
         sources=[

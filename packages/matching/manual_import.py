@@ -5,6 +5,8 @@ The link is never opened: everything stored is what the owner pasted.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import structlog
@@ -33,6 +35,40 @@ from packages.matching.dice_import import RESCORE_KIND
 from packages.matching.locality import area_exclusion
 
 log = structlog.get_logger(__name__)
+
+UNSUPPORTED_SITE_MESSAGE = (
+    "Jobrunner cannot fill in this site's form. "
+    "Open the posting and complete the application yourself."
+)
+
+
+async def is_hand_added(
+    session: AsyncSession, url: str, posting_id: uuid.UUID | None = None
+) -> bool:
+    """Whether the job applied to is one the owner typed in."""
+    same_job = [Posting.url == url]
+    if posting_id is not None:
+        same_job.append(Posting.id == posting_id)
+    found = await session.scalar(
+        select(Posting.id).where(Posting.ats_type == MANUAL_SOURCE, or_(*same_job)).limit(1)
+    )
+    return found is not None
+
+
+async def typed_companies(
+    session: AsyncSession, posting_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """The company the owner typed for each of these postings; the newest, if typed twice."""
+    rows = await session.execute(
+        select(PostingSourceRef.posting_id, PostingSourceRef.company_name)
+        .where(
+            PostingSourceRef.source == MANUAL_SOURCE,
+            PostingSourceRef.posting_id.in_(list(posting_ids)),
+            PostingSourceRef.company_name.is_not(None),
+        )
+        .order_by(PostingSourceRef.created_at)
+    )
+    return {posting_id: name for posting_id, name in rows if name is not None}
 
 
 async def _by_link(session: AsyncSession, url: str, link_key: str) -> Posting | None:
