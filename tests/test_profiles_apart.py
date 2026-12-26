@@ -31,6 +31,7 @@ from packages.matching.canonical import assign
 from packages.matching.embed import LexicalEmbedder
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.rescore import rescore
+from tests.approving import approve
 from tests.conftest import _attach_resume
 from tests.test_matches_groups_api import BODY
 from tests.test_pick_resume import BACKEND, DATA, _candidate, _resume
@@ -417,9 +418,8 @@ async def test_an_answer_given_on_one_review_stays_on_that_application(
     }
     before = (await client.get(f"/profiles/{pair['analyst']}")).json()
 
-    approved = await client.post(
-        f"/applications/{ids['engineer']}/review",
-        json={"approve": True, "answers": {"pay": "$180,000"}},
+    approved = await approve(
+        client, f"/applications/{ids['engineer']}", answers={"pay": "$180,000"}
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["review"]["owner_answers"] == {"pay": "$180,000"}
