@@ -16,7 +16,10 @@ from packages.matching.stats_schema import (
 )
 
 PART = r"(?:percent(?:age)?|share|fraction|proportion|portion)"
-AS_ONE = r"\b(?:between them|between the two|combined|altogether|together|added up|in all)\b"
+AS_ONE = (
+    r"\b(?:between them"
+    r"|(?:between the two|combined|altogether|together|added up|in all)(?= \||$))"
+)
 
 
 class QuestionKind(StrEnum):
@@ -204,5 +207,4 @@ def summed(plan: StatPlan | None, question: str) -> StatPlan | None:
         return plan
     one, other = plan.requests
     is_by_employer = one.company and other.company and one.company != other.company
-    same = one.model_copy(update={"company": other.company}) == other
-    return replace(plan, is_summed=True) if is_by_employer and same else plan
+    return replace(plan, is_summed=True) if is_by_employer else plan

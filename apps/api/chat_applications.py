@@ -19,7 +19,7 @@ from packages.core.models import Application, ApplicationEvent, Posting
 from packages.core.notify import needs_owner
 from packages.matching.posting_stats import says_title, window_bounds
 from packages.matching.question_form import CountForm, Jobs
-from packages.matching.question_vocab import PERIOD, words
+from packages.matching.question_vocab import PERIOD, POSTINGS, words
 from packages.matching.question_words import is_title, period, plain, singular
 from packages.matching.roles import exact_role
 
@@ -107,8 +107,10 @@ def read_own_count(question: str) -> OwnCount | None:
     text = re.sub(rf"\b(?:{_KINDS[-1][0]})\b", " ", text)
     left = [word for word in re.findall(r"[a-z0-9'+#.]+", text) if word not in _REST]
     title = " ".join(left)
-    # The words have to stand together, and to be a job: "for data analyst jobs".
-    is_job = title in " ".join(text.split()) and (exact_role(title) or is_title(title))
+    # The words have to stand together before "jobs", as asked: "for data analyst jobs".
+    before = r"(?:how many|number of|for|to|the|an?|any|my) "
+    asked = re.search(rf"\b{before}{re.escape(title)} {POSTINGS}\b", plain(question))
+    is_job = asked and (exact_role(title) or is_title(title))
     if title and not (is_job and {"and", "or"}.isdisjoint(left)):
         return None
     return OwnCount(counted, window, singular(title) if title else None)

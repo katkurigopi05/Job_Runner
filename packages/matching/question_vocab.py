@@ -310,6 +310,12 @@ NOT_THE_LIST = (
     r"|\bi do not (?:need|want|have) (?:you )?to (?:see|read|list|open|show) "
     r"(?:them|those|the list)(?: all)?(?= \||$)"
 )
+#: "Openings I could go for today" are the open ones: "go" is no skill there, and today no date.
+FOR_ME_TO_TAKE = (
+    r"\b(?:that |which )?(?:(?:i|we) (?:can|could|might|should|may)|(?:can|could) (?:i|we)) "
+    r"(?:still |just |actually )?"
+    r"(?:go for|apply (?:to|for)|try for)(?: (?:today|now|right now|this minute))?(?= \||$)"
+)
 #: Said to take a work mode off, not to set one.
 ANY_MODE = (
     r"(?:not|and not) (?:just|only) (?:the )?(?:remote|on site|onsite)(?: ones| jobs)?"
