@@ -249,3 +249,25 @@ def test_another_country_authorization_stops_for_owner(
     assert q.key not in build_answers([q], candidate, profile)
     report = screen([q], profile)
     assert any(k.key == q.key and k.finding is Finding.KNOCK_OUT for k in report.knock_outs)
+
+
+@pytest.mark.parametrize(
+    "label", ["What is your salary?", "Would you share your salary?", "What is the pay?"]
+)
+def test_the_pay_of_today_is_not_the_pay_hoped_for(label: str) -> None:
+    question = Question(key="q", label=label, kind="text")
+    assert not fits_stored_answer(question, "salary_expectation", "$180,000")
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Salary",
+        "Expected gross annual salary (USD)",
+        "What salary are you looking for?",
+        "What would your desired base salary be?",
+    ],
+)
+def test_the_pay_hoped_for_is_filled_in(label: str) -> None:
+    question = Question(key="q", label=label, kind="text")
+    assert fits_stored_answer(question, "salary_expectation", "$180,000")

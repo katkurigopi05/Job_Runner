@@ -58,12 +58,19 @@ _SALARY_WORDS = frozenset(
     is are be do does would
     you your what this that
     salary salaries compensation pay
-    base annual annually yearly year yr
+    base gross annual annually yearly year yr
     expected expectation expectations desired target preferred ideal
     requirement requirements range
     usd u s us united states america american dollar dollars
     role position job
     please enter provide specify share state indicate give looking
+    """.split()  # noqa: SIM905
+)
+#: Words that ask for the pay hoped for, the only one stored.
+_WANTED = frozenset(
+    """
+    expected expectation expectations desired target preferred ideal
+    requirement requirements looking
     """.split()  # noqa: SIM905
 )
 #: Every word a plain "years of <skill> experience" question is made of,
@@ -133,6 +140,9 @@ def _is_plain_salary_question(question: Question) -> bool:
         return False
     words = set(_WORD.findall(label.casefold()))
     if not words or (words - _SALARY_WORDS):
+        return False
+    if words & {"your", "you", "is", "do", "does"} and not words & _WANTED:
+        # "What is your salary?" asks for today's pay, and only the one hoped for is stored.
         return False
     return not (question.help_text and _INSTRUCTED.search(question.help_text))
 
