@@ -46,7 +46,12 @@ from packages.ats.registry import adapter_for
 from packages.ats.screen import ScreenReport, screen
 from packages.career.contracts import CALENDAR_TZ
 from packages.core import submissions
-from packages.core.application_review import file_fingerprint, fingerprint
+from packages.core.application_review import (
+    changes_since_approval,
+    file_fingerprint,
+    fingerprint,
+    job_text_fingerprint,
+)
 from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
 from packages.core.models import (
@@ -346,6 +351,11 @@ async def _run_pipeline(
         report = await adapter.fill(page, answers)
         filled = {field.key for field in report.filled}
         packet = {
+            "profile": str(profile.id),
+            "job_link": application.url,
+            "job_text": job_text_fingerprint(
+                posting.title, posting.location, posting.description_raw
+            ),
             "form": form,
             "answers": {key: value for key, value in answer_digests.items() if key in filled},
             "answer_fields": sorted({q.key for q in questions}),
@@ -1208,6 +1218,15 @@ async def _readiness(
     return assessment.as_dict()
 
 
+def _field_labels(report: FillReport) -> dict[str, str]:
+    """The form's own wording for each field this run came to."""
+    return {
+        **{filled.key: filled.label for filled in report.filled},
+        **{skipped.key: skipped.label for skipped in report.skipped},
+        **{question.key: question.question for question in report.unanswered},
+    }
+
+
 async def _decide(
     session: AsyncSession,
     application: Application,
@@ -1255,22 +1274,22 @@ async def _decide(
     }
 
     review = application.review_json
-    approved_packet = review.get("approved_packet") or {}
-    approval_changed = (
-        review.get("owner_approved")
-        and packet is not None
-        and (
-            packet["form"] != approved_packet.get("form")
-            or packet["answers"] != approved_packet.get("answers")
+    changes = (
+        changes_since_approval(
+            packet,
+            review.get("approved_packet") or {},
+            _field_labels(report),
         )
+        if review.get("owner_approved") and packet is not None
+        else []
     )
-    if approval_changed:
+    if changes:
         review = {**review, "owner_approved": False, "approved_packet": None}
 
-    if approval_changed or not report.is_complete:
+    if changes or not report.is_complete:
         reason = (
-            "application packet changed since approval; review it again"
-            if approval_changed
+            f"changed since approval: {', '.join(changes)}; review it again"
+            if changes
             else "required questions could not be answered"
         )
         application.review_json = {**review, "reason": reason}
@@ -1323,6 +1342,9 @@ async def _decide(
         )
         return
 
+    if settings.auto_submit:
+        # Read again: the owner may have switched it off while the form was filled.
+        await session.refresh(profile, ["auto_submit", "min_match_score"])
     if not (settings.auto_submit and profile.auto_submit):
         await transition(
             session,

@@ -16,7 +16,12 @@ from apps.api.errors import ApiError
 from apps.api.resume_insights import application_insights, require_no_insight_hold
 from apps.api.status_stream import stream
 from packages.core import submissions
-from packages.core.application_review import file_fingerprint, fingerprint, with_resume
+from packages.core.application_review import (
+    APPROVED_PARTS,
+    file_fingerprint,
+    fingerprint,
+    with_resume,
+)
 from packages.core.completeness import missing_requirements
 from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason
 from packages.core.models import (
@@ -308,7 +313,7 @@ async def review_application(
                 if value not in (None, "")
             }
             review["approved_packet"] = {
-                "form": packet["form"],
+                **{part: packet[part] for part in APPROVED_PARTS if part in packet},
                 "answers": {**packet["answers"], **approved_answers},
             }
         # Answers the owner supplied get merged into the review record so the
