@@ -11,7 +11,7 @@ import re
 from packages.matching.roles import ROLE_ALIASES
 from packages.matching.stats_schema import GroupBy
 
-POSTINGS = r"(?:jobs?|postings?|positions?|openings?|roles?|listings?|vacanc(?:y|ies)|reqs?)"
+POSTINGS = r"(?:jobs?|postings?|positions?|openings?|roles?|listings?|vacanc(?:y|ies)|reqs?|gigs?)"
 COMPANIES = r"(?:companies|company|employers?|organi[sz]ations?|firms?)"
 PERIOD = (
     r"today|yesterday|this week|last week|this month|last month"

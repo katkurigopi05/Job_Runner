@@ -60,7 +60,7 @@ _STARTED = (
 _COUNTING = (
     rf"\b(?:how many|how much|number|count|total|tally|sum|gigs?|ads?|{POSTINGS}|{COMPANIES})\b"
     r"|^ *(?:(?:and|but|or) )?(?:in|at|near|around|from|for|with|without|only|just|not|no|non"
-    r"|except|excluding|minus)\b"
+    r"|except|excluding|minus)\b|\bonly\b"
 )
 _TWO_PHRASES = r"\b(?:or|nor|not|without|except|excluding|minus)\b"
 _RUNG = (
@@ -183,19 +183,31 @@ async def _is_known(session: AsyncSession, word: str) -> bool:
 async def names_left_out(session: AsyncSession, form: CountForm, question: str) -> tuple[str, ...]:
     """Words of the question that no field holds, though a skill, a title, a place or an
     employer here is called that."""
-    skills = {skill.key for skill in find_skills(question)}
-    return tuple(
-        [
+    named, unused = find_skills(question), unused_words(form, question)
+    held = " ".join(
+        value for side in _sides(form) for value in (*values_of(side), *form.cannot_hold)
+    )
+    skills = {skill.key for skill in named}
+    # "Machine learning": each word may be a title's, and the two together are a skill.
+    phrases = [
+        skill.label
+        for skill in named
+        if len(skill.label.split()) > 1 and not skill.pattern.search(held)
+    ]
+    return (
+        *phrases,
+        *[
             word
-            for word in unused_words(form, question)
+            for word in unused
             if normalize_skill(word) in skills or await _is_known(session, word)
-        ]
+        ],
     )
 
 
 def limits_an_own_count(question: str) -> bool:
     """A word that narrows or turns round a count of the owner's applications."""
-    return bool(re.search(rf"\b(?:{REMOTE}|{NOT_REMOTE})\b|{_RUNG}|{_LEFT_OUT}", plain(question)))
+    limit = rf"\b(?:{REMOTE}|{NOT_REMOTE}|never)\b|{_RUNG}|{_LEFT_OUT}|{_CLOSED}"
+    return bool(re.search(limit, plain(question)))
 
 
 async def problems_with(

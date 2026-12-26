@@ -135,12 +135,9 @@ from packages.matching.retrieve import (
     retrieve,
 )
 from packages.matching.roles import display_name
+from packages.matching.search_count import search_count
 from packages.matching.sponsored import SponsorshipCount
-from packages.matching.stat_question import (
-    QuestionKind,
-    parse_stat_question,
-    search_count,
-)
+from packages.matching.stat_question import QuestionKind, parse_stat_question
 from packages.matching.tiers import RELATED_PREFIX
 
 router = APIRouter(prefix="/chat", tags=["chat"])

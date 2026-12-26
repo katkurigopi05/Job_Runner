@@ -527,7 +527,8 @@ def without_idle_whole(form: CountForm, question: str) -> CountForm:
 
 
 _COUNTS_EMPLOYERS = (
-    r"\b(?:how many|(?:percent|percentage|share|fraction|proportion|portion|ratio|number|half) of)"
+    r"\b(?:how many"
+    r"|(?:percent|percentage|share|fraction|proportion|portion|ratio|number|half) of|of)"
     rf"(?: (?:the|all|our|different|distinct|unique))* ({COMPANIES})\b"
 )
 
@@ -554,8 +555,13 @@ def plan_of(form: CountForm, question: str, earlier: list[str]) -> StatPlan | No
     jobs = _as_said(form.jobs, question, earlier)
     other = form.compared_with and _as_said(form.compared_with, question, earlier)
     first = _side(jobs, sure | _read_by_rules(form, question))
-    of_employers = form.unit == "employers" and re.search(_COUNTS_EMPLOYERS, plain(question))
-    if of_employers and (form.asks in ("percentage", "ratio") or form.by == "work_mode"):
+    said = plain(question)
+    of_employers = re.search(_COUNTS_EMPLOYERS, said)
+    without = re.sub(rf"\b(?:{NOT_REMOTE})\b", " ", said)
+    # "Employers with remote and on-site jobs" have both, which is not counted here.
+    has_both = without != said and " and " in said and re.search(rf"\b(?:{REMOTE})\b", without)
+    is_uncounted = form.asks in ("percentage", "ratio") or form.by == "work_mode" or has_both
+    if of_employers and is_uncounted:
         # A share of the employers is not a share of their postings.
         raise NotRead((of_employers[1],))
     if form.asks == "percentage":

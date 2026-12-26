@@ -18,15 +18,14 @@ from pydantic import ValidationError
 from packages.matching.question_vocab import (
     COMPANIES,
     DATES,
+    HIRING,
     NOT_REMOTE,
     POSTINGS,
     REMOTE,
     UNGROUPED,
-    USES,
 )
 from packages.matching.question_words import Asks, Reading, plain, read
 from packages.matching.roles import ROLE_ALIASES
-from packages.matching.skill_vocab import normalize_skill
 from packages.matching.stats_schema import (
     GroupBy,
     ListingState,
@@ -44,12 +43,6 @@ _ASK_FOR = r"(?:ask for|need|want|require|look for|call for)"
 _LEAD = re.compile(
     r"^(?:(?:please|can you|could you|hey|hi|ok|okay|so|and) )*"
     r"(?:(?:show|tell|give) (?:me |us )?)?(?:what (?:is|are) )?(?:the )?"
-)
-
-
-_ASKED_POLITELY = (
-    r"^(?:(?:do you know|any idea|can you (?:tell me|say)|could you (?:tell me|say)|i wonder"
-    r"|i want to know|tell me|please) )+"
 )
 
 
@@ -315,7 +308,9 @@ def against(first: Named, second: Named | None) -> StatPlan | None:
     )
 
 
-_NEXT_JOB = r"(?: \||,)? (?:and|or) (?:how many )?| \| (?:how many )?"
+_VERSUS = r"(?:versus|vs|against|compared (?:to|with))"
+_NEXT_JOB = rf"(?: \||,)? (?:and|or|{_VERSUS}) (?:how many )?| \| (?:how many )?"
+_JOINS = frozenset({"|", "and", "or", "versus", "vs"})
 
 
 def _limits(named: Named) -> dict[str, object]:
@@ -351,6 +346,47 @@ def two_counts(text: str) -> StatPlan | None:
         return None
     unread = StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=(halves[1],), settled=True)
     return against(first, second) or unread
+
+
+def _two_questions(text: str) -> StatPlan | None:
+    """ "How many A and how many B": two questions, each with only what is said in it.
+
+    The second may lean on the job of the first: "how many are on-site in Boston?".
+    """
+    if not text.startswith("how many ") or re.search(rf"\b{_PART}\b", text):
+        return None
+    first, *others = text.removeprefix("how many ").split(" how many ")
+    said = first.split()
+    while said and said[-1] in _JOINS:
+        said.pop()
+    if not others or said == first.split() or re.match(r"of\b|(?:for|in) each\b", others[0]):
+        return None
+    first, second = " ".join(said), others[0]
+    one, other = (_subject(re.sub(r"\b(?:are|is|there)\b ?", "", half)) for half in (first, second))
+    if one and not _job_of(one) and not re.search(rf"\b{POSTINGS}\b", first):
+        return None  # "How many remote and how many on-site nurse jobs": the job is said last.
+    if one and not (other and (_job_of(other) or re.search(rf"\b{POSTINGS}\b", second))):
+        leaning, base = read(second), _subject(re.split(r" (?:are|is) ", first)[0])
+        is_read = base and not (leaning.rest or leaning.asks or leaning.group_by)
+        other = named_from(leaning, base) if is_read else None
+    is_two = len(others) == 1 and not re.search(rf"\b{COMPANIES}\b", text)
+    if not (one and other and is_two) or one.request == other.request:
+        unread = (second,)
+        return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=unread, settled=not is_two)
+    return against(one, other) or StatPlan(
+        QuestionKind.COUNTS,
+        (one.request, other.request),
+        _joined(one.request, other.request),
+        titles=(one.title, other.title),
+    )
+
+
+def _after_employers(text: str) -> str:
+    """ "How many employers have nurse or driver jobs", without who has them."""
+    said = re.split(rf"\b{COMPANIES}\b", text, maxsplit=1)[-1].split()
+    while said and said[0] in HIRING | {"are", "have", "has", "that", "with"}:
+        said.pop(0)
+    return " ".join(said)
 
 
 def _job_of(named: Named) -> bool:
@@ -421,7 +457,7 @@ def _both_modes(text: str) -> StatPlan | None:
     if both is None or re.search(rf"\b(?:{_PART}|{COMPANIES})\b", text):
         return None
     between, around = (
-        " ".join(re.sub(r"\b(?:how many|are|is|jobs|postings|roles)\b|\|", " ", said).split())
+        " ".join(re.sub(rf"\b(?:how many|are|is|{POSTINGS})\b|\|", " ", said).split())
         for said in (both[1] or both[2] or "", f"{text[: both.start()]} {text[both.end() :]}")
     )
     if between and around and between != around:
@@ -462,6 +498,8 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
     ):
         part_of, whole_of = _subject(made[1]), _subject(_ALL.sub("jobs", made[2]))
         return share(part_of, whole_of) if part_of and whole_of else None
+    if two := _two_questions(text):
+        return two
     if modes := _both_modes(text):
         return modes
     if more_than := re.fullmatch(r"(?:is|are) (?:that|those|there) more than (.+)", text):
@@ -562,20 +600,6 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         return grouped(Named(StatsRequest()), GroupBy.COMPANY, top=max(shown, 1))
     if not most and listed and (named := _subject(listed[1])):
         return grouped(named, GroupBy.COMPANY, top=COMPANIES_SHOWN)
-    if pair := re.fullmatch(r"how many (.+?) are (.+?) and how many (?:are )?(.+)", text):
-        base = _subject(pair[1])
-        parts = [read(pair[2]), read(pair[3])]
-        if base is None or any(part.rest or part.names_postings for part in parts):
-            return None
-        counted = [named_from(part, base) for part in parts]
-        if any(side is None or side.request == base.request for side in counted):
-            return None
-        return StatPlan(
-            QuestionKind.COUNTS,
-            tuple(side.request for side in counted if side is not None),
-            base.request,
-            base.title,
-        )
     return None
 
 
@@ -703,7 +727,16 @@ def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
     if reading.either:
         if reading.asks is not Asks.COUNT:
             return None
-        return (None if reading.companies else two_counts(text)) or together(reading, named)
+        apart = two_counts(_after_employers(text) if reading.companies else text)
+        if reading.companies and (apart or " and " in text):
+            # Employers with both, or with either under its own limits, are not counted here.
+            both = tuple(title for _, title in reading.either)
+            return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=both, settled=True)
+        return apart or together(reading, named)
+    if reading.companies and reading.group_by not in (None, GroupBy.COMPANY):
+        return StatPlan(
+            QuestionKind.UNREAD, (), StatsRequest(), unread=("employers",), settled=True
+        )
     if reading.group_by is not None:
         plan = grouped(named, reading.group_by, top=COMPANIES_SHOWN)
     elif reading.asks is Asks.COUNT or reading.first_seen or reading.published:
@@ -738,40 +771,3 @@ def parse_stat_question(
             previous = None
     plan = _read_plan(question, previous)
     return None if plan is None or plan.kind is QuestionKind.LISTED else plan
-
-
-#: "How many jobs with …", "how many jobs build …": one thing, said straight after the noun.
-#: What the owner would like or could do is not in a posting's words.
-_COUNTS_WHAT_FOLLOWS = re.compile(
-    rf"how many (?:open )?(?:job )?{POSTINGS} "
-    r"(?!.*\b(?:would|could|should|might|may|can|i|i'd|me|my|we|us|our)\b)\w"
-)
-
-
-def _is_plainly_asked(said: str, rest: tuple[str, ...]) -> bool:
-    """One thing asked about, named as such: a skill, a benefit, what a job "needs"."""
-    named = [words for words in rest if words != "percentage"]
-    if len(named) != 1:
-        return False
-    return bool(
-        re.match(USES, f"{named[0]} ")
-        or normalize_skill(named[0])
-        or _COUNTS_WHAT_FOLLOWS.match(said)
-    )
-
-
-def search_count(question: str, *, is_plain: bool = False) -> str | None:
-    """A count the search has to answer (a skill, a benefit), in the words it reads.
-
-    `is_plain` leaves out a question with more in it than that one thing, which the
-    search would look for word by word: "I might move to Denver. How many jobs?".
-    """
-    reading = read(question)
-    if reading.asks is not Asks.COUNT or not reading.rest or reading.refers_back:
-        return None
-    if not reading.names_postings or reading.narrows:
-        return None
-    said = f"how many {re.sub(_ASKED_POLITELY, '', reading.said)}"
-    if is_plain and not _is_plainly_asked(said, tuple(reading.rest)):
-        return None
-    return said

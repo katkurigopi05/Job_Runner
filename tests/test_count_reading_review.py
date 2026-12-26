@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from apps.api.chat_stats import stat_reply
 from apps.api.count_reading import read_with_model
 from packages.core.models import Company, Posting
 from packages.matching.form_check import names_left_out
@@ -177,3 +178,114 @@ def test_a_long_run_of_one_sign_is_read_quickly(sign):
     started = time.perf_counter()
     parse_stat_question(("how many " + sign * 4000)[:4000] + " top x")
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize(
+    ("question", "first", "second"),
+    [
+        (
+            "how many on-site painter jobs and how many remote welder jobs?",
+            {"title": "painter", "work_mode": "not_remote"},
+            {"title": "welder", "work_mode": "remote"},
+        ),
+        (
+            "how many remote painter openings versus on-site welder openings?",
+            {"title": "painter", "work_mode": "remote"},
+            {"title": "welder", "work_mode": "not_remote"},
+        ),
+        (
+            "how many remote painter gigs and on-site painter gigs?",
+            {"title": "painter", "work_mode": "remote"},
+            {"title": "painter", "work_mode": "not_remote"},
+        ),
+        (
+            "how many senior painters and how many welders?",
+            {"title": "painter", "ranks": ("senior",)},
+            {"title": "welder", "ranks": ()},
+        ),
+        (
+            "how many painter jobs except engineers and how many welder jobs?",
+            {"title": "painter", "without_titles": ("engineer",)},
+            {"title": "welder", "without_titles": ()},
+        ),
+        (
+            "how many painter jobs and how many welder jobs in Boston?",
+            {"title": "painter", "located": None},
+            {"title": "welder", "located": "Boston"},
+        ),
+        (
+            "how many painter jobs are remote and how many are on-site in Seattle?",
+            {"title": "painter", "work_mode": "remote", "located": None},
+            {"title": "painter", "work_mode": "not_remote", "located": "Seattle"},
+        ),
+        (
+            "how many remote jobs and how many jobs?",
+            {"title": None, "work_mode": "remote"},
+            {"title": None, "work_mode": "any"},
+        ),
+    ],
+)
+def test_two_questions_in_one_are_two_counts(question, first, second):
+    read = parse_stat_question(question)
+    assert [
+        {field: getattr(request, field) for field in side}
+        for request, side in zip(read.requests, (first, second), strict=True)
+    ] == [first, second]
+
+
+async def test_two_counts_in_two_places_each_name_their_own(held):
+    asked = "how many welder jobs in Oakland and how many engineer jobs in Boston?"
+    reply = await stat_reply(held, parse_stat_question(asked))
+    counted, other = [line for line in reply.reply.splitlines() if "open posting" in line][:2]
+    assert counted.startswith("1 ") and "Oakland" in counted and "welder" in counted
+    assert other.startswith("0 ") and "Boston" in other and "engineer" in other
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "how many employers have remote painter jobs or on-site welder jobs?",
+        "how many employers hire painters and welders?",
+        "how many employers hire painters and how many hire welders?",
+        "break down the number of employers by title",
+        "how many painter jobs, how many welder jobs and how many driver jobs?",
+    ],
+)
+def test_what_is_not_counted_here_is_refused(question):
+    read = parse_stat_question(question)
+    assert read.kind is QuestionKind.UNREAD and read.settled
+
+
+@pytest.mark.parametrize(
+    ("question", "form"),
+    [
+        (
+            "How many employers offer remote and on-site jobs?",
+            {**counts(), "unit": "employers"},
+        ),
+        (
+            "Of the employers, what percentage offer remote jobs?",
+            {"asks": "percentage", "jobs": {"work_mode": "remote"}},
+        ),
+        ("How many welder gigs, Acorn only?", {**counts(title="welder"), "chatter": ["acorn"]}),
+        ("How many engineer gigs need machine learning?", counts(title="engineer")),
+    ],
+)
+async def test_a_form_that_leaves_a_limit_out_is_never_counted(held, question, form):
+    read = await read_with_model(Answers(form), question, [], held)
+    assert not read.requests
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How many applications of mine were never rejected?",
+        "How many of my applications for closed jobs were rejected?",
+    ],
+)
+async def test_a_turned_round_count_of_applications_goes_to_their_list(question):
+    assert await plan(question, {"asks": "applications", "status": "rejected"}) is None
+
+
+def test_an_employers_letters_are_not_the_limit_beside_them():
+    assert parse_stat_question("how many jobs at RO (remote only)").requests[0].company == "ro"

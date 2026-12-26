@@ -232,7 +232,8 @@ async def _together(session: AsyncSession, plan: StatPlan) -> Answer:
 async def _count(session: AsyncSession, plan: StatPlan) -> Answer:
     if plan.either:
         return await _together(session, plan)
-    pairs = [_Pair(request, plan.title) for request in plan.requests]
+    titles = plan.titles or (plan.title,) * len(plan.requests)
+    pairs = [_Pair(request, title) for request, title in zip(plan.requests, titles, strict=True)]
     asked: list[StatsRequest] = []
     for pair in pairs:
         asked += [pair.lead, *([pair.wide] if pair.wide else [])]

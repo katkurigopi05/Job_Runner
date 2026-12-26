@@ -182,7 +182,8 @@ def _said_once(text: str) -> str:
 def _words_of(one: str, other: str) -> str | None:
     for short, long in ((one, other), (other, one)):
         first = "".join(word[0] for word in long.split())
-        if len(first) > 1 and short.rstrip("s") == first:
+        is_limit = re.search(rf"\b(?:only|{REMOTE}|{NOT_REMOTE})\b", long)
+        if len(first) > 1 and short.rstrip("s") == first and not is_limit:
             return long
     return None
 

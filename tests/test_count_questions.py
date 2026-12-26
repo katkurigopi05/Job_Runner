@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import select
 
 from packages.core.models import Company, Posting
-from packages.matching.stat_question import search_count
+from packages.matching.search_count import search_count
 
 SF, OAK, SJ, LA, SD = (
     "San Francisco, CA",
