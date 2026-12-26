@@ -56,6 +56,9 @@ class FilterResult:
     passed: bool
     #: Why it was excluded — one reason per failing filter.
     reasons: list[str] = field(default_factory=list)
+    #: What the posting stated about authorization, for a caller that needs it
+    #: too: reading it again costs a pass over the whole description.
+    eligibility: PostingEligibility | None = None
 
     def __bool__(self) -> bool:
         return self.passed
@@ -409,4 +412,4 @@ def apply_filters(
             f"above the {max_required_experience_years}-year limit"
         )
 
-    return FilterResult(passed=not reasons, reasons=reasons)
+    return FilterResult(passed=not reasons, reasons=reasons, eligibility=authorization)

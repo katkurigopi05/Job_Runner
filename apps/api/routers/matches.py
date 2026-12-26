@@ -455,7 +455,9 @@ async def _match_candidates(
         select(Match.id, Posting.location)
         .join(Posting, Posting.id == Match.posting_id)
         .where(*conditions)
-        .order_by(Match.score.desc(), Match.id)
+        # Equal scores by posting, as `score_and_store` orders them, so a match
+        # written again keeps its place. The id parts one posting's profiles.
+        .order_by(Match.score.desc(), Match.posting_id, Match.id)
     )
     candidates = (await session.execute(ranking)).tuples().all()
 
@@ -466,7 +468,7 @@ async def _match_candidates(
         return [match_id for match_id, _ in rows]
 
     ids = await run_in_threadpool(ordered_ids)
-    applied = set() if include_applied else set(await session.scalars(select(Application.url)))
+    applied = set() if include_applied else await _applied_urls(session)
     details = (
         select(Match, Posting)
         .join(Posting, Posting.id == Match.posting_id)
@@ -511,6 +513,17 @@ async def _match_candidates(
         # Narrow searches should not need hundreds of database round trips.
         batch_size = min(1024, batch_size * 2)
     return kept, sources
+
+
+async def _applied_urls(session: SessionDep) -> set[str]:
+    """Every link applied to, and the link of each posting applied to by a copy's."""
+    applied = set(await session.scalars(select(Application.url)))
+    through_copies = await session.scalars(
+        select(Posting.url)
+        .join(PostingCopy, PostingCopy.posting_id == Posting.id)
+        .where(PostingCopy.url.in_(select(Application.url)))
+    )
+    return applied | set(through_copies)
 
 
 async def _personalize(

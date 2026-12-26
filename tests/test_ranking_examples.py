@@ -374,13 +374,6 @@ def test_unknown_pay_is_shown_as_unknown() -> None:
 
 
 # Check 5b (no existing test in the three suites proves this)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "rubric eligibility reports unstated sponsorship as a 5.0 pass instead of unknown "
-        "(packages/matching/score.py:286)"
-    ),
-)
 def test_unknown_sponsorship_is_shown_as_unknown_not_pass() -> None:
     _, results = _score_all()
     unknown = results["strong_fit_unknowns"]
@@ -388,6 +381,10 @@ def test_unknown_sponsorship_is_shown_as_unknown_not_pass() -> None:
     eligibility = dims["eligibility"]
     assert eligibility["score"] != 5.0
     assert "passes" not in str(eligibility["finding"]).lower()
+    assert "sponsorship not stated" in str(eligibility["finding"])
+    stated = {d["name"]: d for d in results["exact_fit"].rubric["dimensions"]}["eligibility"]
+    assert stated["score"] == 5.0
+    assert "sponsorship available" in str(stated["finding"])
 
 
 # Check 6a (no existing test in the three suites proves this)
@@ -399,13 +396,6 @@ async def test_same_input_gives_same_order_twice(db_session: AsyncSession) -> No
 
 
 # Check 6b (no existing test in the three suites proves this)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "score_and_store sorts only by score with no tie-breaker so tied order depends on "
-        "input order (packages/matching/score.py:440)"
-    ),
-)
 async def test_tied_scores_have_a_fixed_order_regardless_of_input_order(
     db_session: AsyncSession,
 ) -> None:

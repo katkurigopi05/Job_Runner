@@ -6,9 +6,11 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import event, select
 
 from packages.core.models import (
+    Application,
     Candidate,
     Company,
     Match,
@@ -17,7 +19,7 @@ from packages.core.models import (
     Profile,
     User,
 )
-from packages.core.models_jobs import PostingCopy, PostingVersion
+from packages.core.models_jobs import CanonicalJob, PostingCopy, PostingVersion
 from packages.crawler.crawl import _close_missing, _store
 from packages.crawler.extract import ExtractedPosting
 from packages.matching.posting_stats import posting_stats
@@ -340,3 +342,74 @@ async def test_copies_of_a_page_are_read_once_and_listed_on_the_posting_page(
         (postings[0].url, "greenhouse|boards.greenhouse.io", False),
         (f"https://jobs.lever.co/lantern/{postings[0].id}", "lever|jobs.lever.co", True),
     ]
+
+
+@pytest.mark.parametrize("is_grouped", [False, True])
+async def test_a_job_applied_to_through_a_copys_link_counts_as_applied(
+    client, worker_session, is_grouped
+) -> None:
+    company = Company(name=f"Harbor Kiln {uuid.uuid4().hex[:6]}")
+    worker_session.add(company)
+    await worker_session.flush()
+    profile = await _owner_profile(worker_session)
+    group = CanonicalJob(company_id=company.id, title_key="kiln engineer")
+    worker_session.add(group)
+    await worker_session.flush()
+    postings = [
+        Posting(
+            company_id=company.id,
+            ats_type="greenhouse",
+            external_id=f"hk-{number}",
+            url=f"https://boards.greenhouse.io/harborkiln/jobs/{number}",
+            title="Kiln Engineer",
+            description_raw=BODY,
+            canonical_job_id=group.id if is_grouped else None,
+        )
+        for number in range(2)
+    ]
+    worker_session.add_all(postings)
+    await worker_session.flush()
+    copied, other = postings
+    link = "https://jobs.lever.co/harborkiln/77"
+    worker_session.add_all(
+        [
+            *(Match(profile_id=profile.id, posting_id=p.id, score=0.8) for p in postings),
+            PostingCopy(posting_id=copied.id, external_id="hk-copy", url=link),
+            Application(candidate_id=profile.candidate_id, profile_id=profile.id, url=link),
+        ]
+    )
+    await worker_session.commit()
+
+    async def shown(include_applied: str) -> set[str]:
+        rows = (await client.get("/matches", params={"include_applied": include_applied})).json()
+        return {row["posting_id"] for row in rows}
+
+    # Grouped, the other listing is the same job, so it goes too.
+    assert await shown("false") == (set() if is_grouped else {str(other.id)})
+    assert await shown("true")
+
+
+async def test_equal_scores_are_listed_by_posting_whatever_order_they_were_written(
+    client, worker_session
+) -> None:
+    profile = await _owner_profile(worker_session)
+    ids = [uuid.UUID(int=number) for number in range(1, 7)]
+    worker_session.add_all(
+        Posting(
+            id=posting_id,
+            url=f"https://jobs.example.test/tie/{posting_id}",
+            title="Engineer",
+            description_raw=BODY,
+        )
+        for posting_id in ids
+    )
+    await worker_session.flush()
+    # Match ids run the other way, so an order by them would be this reversed.
+    worker_session.add_all(
+        Match(id=uuid.UUID(int=100 - n), profile_id=profile.id, posting_id=posting_id, score=0.5)
+        for n, posting_id in enumerate(ids)
+    )
+    await worker_session.commit()
+
+    rows = (await client.get("/matches")).json()
+    assert [row["posting_id"] for row in rows] == [str(posting_id) for posting_id in ids]
