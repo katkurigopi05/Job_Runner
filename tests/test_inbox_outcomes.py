@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.enums import ApplicationStatus, Classification
 from packages.core.models import Application, Candidate, Company, Posting, Profile, User
 from packages.core.models_tracking import ApplicationTask
-from packages.inbox.classify import LLMClassifier, classify_message
+from packages.inbox.classify import LLMClassifier, RuleClassifier, classify_message
 from packages.inbox.route import InboundEmail, route_message
 from packages.tracking.ics import render
 from packages.tracking.reminders import Reminder, ring_due
@@ -181,9 +181,11 @@ async def test_ny_nine_am_invitation_is_six_am_la_in_ics_and_reminder(
     assert match is not None
     assert match.group(1) == expected_utc_stamp
 
-    ics_la = datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(
-        tzinfo=ZoneInfo("UTC")
-    ).astimezone(LA)
+    ics_la = (
+        datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ")
+        .replace(tzinfo=ZoneInfo("UTC"))
+        .astimezone(LA)
+    )
     assert (ics_la.year, ics_la.month, ics_la.day, ics_la.hour, ics_la.minute) == (
         ny_dt.year,
         ny_dt.month,
@@ -276,3 +278,50 @@ async def test_verification_code_never_appears_in_logs_or_model_prompt(
     all_logs = caplog.text + "\n" + "\n".join(str(entry) for entry in struct_logs)
     assert routed_code not in all_logs
     assert fallback_code not in all_logs
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Unfortunately, we cannot invite you to interview at this time.",
+        "Thank you for taking the online assessment. Unfortunately, your score was below the bar.",
+        "Unfortunately this role is no longer available. We would like to schedule time to talk.",
+        "We enjoyed meeting you at the interview. Unfortunately we went a different way.",
+        "Unfortunately the office could not offer you the position.",
+    ],
+)
+def test_a_rejection_that_mentions_good_news_is_still_a_rejection(body: str) -> None:
+    read = RuleClassifier().classify("Your application at Kestrel Robotics", body)
+    assert read.classification is Classification.REJECTION
+
+
+@pytest.mark.parametrize(
+    ("body", "label"),
+    [
+        ("We invite you to an interview. Unfortunately the office is closed Monday.", "interview"),
+        ("Please schedule your interview. Unfortunately, parking is limited.", "interview"),
+        ("Unfortunately your interviewer is ill. Can we reschedule your interview?", "interview"),
+        ("We are pleased to offer you the job. Unfortunately our portal is down.", "offer"),
+    ],
+)
+def test_bad_news_about_something_practical_is_not_a_rejection(body: str, label: str) -> None:
+    read = RuleClassifier().classify("Your application at Kestrel Robotics", body)
+    assert read.classification.value == label
+
+
+@pytest.mark.parametrize("code", ["847291", "847 291", "847-291", "7F3K9Q"])
+async def test_no_shape_of_code_reaches_a_model(code: str) -> None:
+    seen: list[str] = []
+
+    class _Recording:
+        async def complete(self, system: str, prompt: str, **kwargs: object) -> str:
+            seen.append(prompt)
+            return "other"
+
+    await LLMClassifier(_Recording()).classify(f"Kestrel notice {code}", f"{code} is ready.")
+    assert seen and code not in seen[0]
+
+
+def test_an_invitation_that_is_withheld_is_not_an_interview() -> None:
+    read = RuleClassifier().classify("Kestrel Robotics", "We cannot invite you to an interview.")
+    assert read.classification is not Classification.INTERVIEW
