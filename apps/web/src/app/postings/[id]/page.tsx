@@ -4,6 +4,7 @@ import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
 import { SplitButton } from "./split-button";
 import { POSTING_LINK } from "@/lib/external";
+import { lastSeenNote } from "@/lib/last-seen";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,11 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
     throw error;
   }
 
-  const grouped = history.sources.length > 1;
+  // A copy is this same post under another link: listed, but not a grouped posting.
+  const grouped = history.sources.filter((source) => !source.is_copy).length > 1;
+  const places = history.sources.length.toLocaleString("en-US");
+  const closed = history.sources.some((source) => source.posting_id === id && source.closed);
+  const seenNote = lastSeenNote({ last_seen_at: history.last_seen_at, closed }, new Date());
   const versions = [...history.versions].reverse();
 
   return (
@@ -89,11 +94,14 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
           </h1>
           <p className="mt-3 max-w-prose text-sm text-ink-soft">
             {grouped
-              ? `Listed in ${history.sources.length} places, grouped because the evidence below says they are one requisition.`
+              ? `Listed in ${places} places, grouped because the evidence below says they are one requisition.`
               : history.locked
                 ? "Kept separate: you split this listing out of a group, and it will not be grouped again."
-                : "Listed in one place."}
+                : history.sources.length > 1
+                  ? `Listed in ${places} places, with the same title, location and text.`
+                  : "Listed in one place."}
           </p>
+          {seenNote ? <p className="mt-1.5 text-sm text-ink">{seenNote}</p> : null}
         </div>
         <RefreshButton />
       </header>
@@ -105,7 +113,7 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
         <ul className="mt-4 space-y-3">
           {history.sources.map((source) => (
             <li
-              key={source.posting_id}
+              key={`${source.posting_id} ${source.url}`}
               className="rounded-[var(--radius)] border border-rule bg-paper-raised px-4 py-3"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -133,7 +141,7 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
               {source.evidence ? (
                 <p className="mt-1 text-xs text-ink-faint">grouped because: {source.evidence}</p>
               ) : null}
-              {grouped ? (
+              {grouped && !source.is_copy ? (
                 <div className="mt-2">
                   <SplitButton postingId={source.posting_id} viewing={id} />
                 </div>

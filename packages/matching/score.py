@@ -28,6 +28,7 @@ from packages.core.models import Match, MatchCheck, Posting, Profile, Project, R
 from packages.core.models_evidence import Certification, Internship
 
 if TYPE_CHECKING:
+    from packages.matching.eligibility import PostingEligibility
     from packages.matching.experience import PostingExperience
     from packages.matching.legitimacy import Assessment, SiblingIndex
 
@@ -183,13 +184,19 @@ def _rubric(
     *,
     target_seniority: str | None,
     experience: PostingExperience,
+    eligibility: PostingEligibility | None,
 ) -> dict[str, object]:
     """Lazy for the same reason `_assess` is: rubric reads this module's
     ScoredPosting, so a top-level import would be a cycle."""
     from packages.matching.rubric import evaluate
 
     return evaluate(
-        posting, profile, scored, target_seniority=target_seniority, experience=experience
+        posting,
+        profile,
+        scored,
+        target_seniority=target_seniority,
+        experience=experience,
+        eligibility=eligibility,
     ).as_dict()
 
 
@@ -247,7 +254,12 @@ def score_posting(
             experience=demanded.as_dict(),
         )
         excluded.rubric = _rubric(
-            posting, profile, excluded, target_seniority=target_seniority, experience=demanded
+            posting,
+            profile,
+            excluded,
+            target_seniority=target_seniority,
+            experience=demanded,
+            eligibility=verdict.eligibility,
         )
         return excluded
 
@@ -288,7 +300,12 @@ def score_posting(
     # Built from the result rather than inside it: every dimension reads
     # fields the scoring above has already filled in.
     result.rubric = _rubric(
-        posting, profile, result, target_seniority=target_seniority, experience=demanded
+        posting,
+        profile,
+        result,
+        target_seniority=target_seniority,
+        experience=demanded,
+        eligibility=verdict.eligibility,
     )
     result.salary = compare(posting.description_raw or "", profile.salary_expectation).as_dict()
     return result
@@ -434,7 +451,8 @@ async def score_and_store(
             match.content_hash = posting.content_hash
 
     await session.flush()
-    scored.sort(key=lambda s: s.score, reverse=True)
+    # The posting id second, or equal scores come out in the order they went in.
+    scored.sort(key=lambda s: (-s.score, s.posting_id))
     log.info(
         "scored_postings",
         profile_id=str(profile.id),

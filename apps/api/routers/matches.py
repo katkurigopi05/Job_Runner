@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
@@ -30,6 +30,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ErrorCode, QueueTaskStatus
 from packages.core.heartbeat import WorkerState
 from packages.core.models import Application, CompanyCrawlState, Match, Posting, Profile, QueueTask
+from packages.core.models_jobs import PostingCopy
 from packages.core.schemas import (
     CalibrationOut,
     CrawlStartOut,
@@ -61,6 +62,9 @@ from packages.matching.search import matches as filter_matches
 from packages.matching.skill_vocab import normalize_skill
 
 router = APIRouter(prefix="/matches", tags=["matches"])
+
+#: Every listing of a job, by the profile whose card shows it and the job's group.
+GroupSources = dict[tuple[uuid.UUID, uuid.UUID | None], list[dict[str, object]]]
 
 
 class RescoreStatusOut(BaseModel):
@@ -329,6 +333,7 @@ async def list_matches(
 
     unanswered = await _boards_unanswered(session, page)
     coverage = await project_coverage.for_page(session, page)
+    listings = await _with_copies(session, page, sources)
 
     feed: list[MatchOut] = []
     for (match, posting), reading in zip(page, readings, strict=True):
@@ -348,6 +353,7 @@ async def list_matches(
                 ats_type=posting.ats_type,
                 first_seen_at=posting.first_seen_at,
                 published_at=posting.published_at,
+                last_seen_at=posting.last_seen_at,
                 lag_hours=_lag_hours(posting),
                 closes_on=closes_on,
                 closed=posting.closed_at is not None,
@@ -380,7 +386,7 @@ async def list_matches(
                 experience=demanded.as_dict() if demanded.stated else None,
                 compensation=_compensation(posting),
                 requirements=posting.requirements_json,
-                sources=sources.get(posting.canonical_job_id, []),
+                sources=listings[match.id],
                 personalized_score=personal[match.id][0] if personal else None,
                 adjustments=[item.as_dict() for item in personal[match.id][1]] if personal else [],
                 keyword_hits=hits,
@@ -431,7 +437,7 @@ async def _match_candidates(
     undecided_only: bool,
     leads: bool,
     page_size: int | None,
-) -> tuple[list[tuple[Match, Posting]], dict[uuid.UUID | None, list[dict[str, object]]]]:
+) -> tuple[list[tuple[Match, Posting]], GroupSources]:
     """Rank lightweight rows first. Read full postings only until the page is filled."""
     conditions = [Match.score >= min_score, is_lead() if leads else ~is_unread()]
     if profile_id is not None:
@@ -449,7 +455,9 @@ async def _match_candidates(
         select(Match.id, Posting.location)
         .join(Posting, Posting.id == Match.posting_id)
         .where(*conditions)
-        .order_by(Match.score.desc(), Match.id)
+        # Equal scores by posting, as `score_and_store` orders them, so a match
+        # written again keeps its place. The id parts one posting's profiles.
+        .order_by(Match.score.desc(), Match.posting_id, Match.id)
     )
     candidates = (await session.execute(ranking)).tuples().all()
 
@@ -460,7 +468,7 @@ async def _match_candidates(
         return [match_id for match_id, _ in rows]
 
     ids = await run_in_threadpool(ordered_ids)
-    applied = set() if include_applied else set(await session.scalars(select(Application.url)))
+    applied = set() if include_applied else await _applied_urls(session)
     details = (
         select(Match, Posting)
         .join(Posting, Posting.id == Match.posting_id)
@@ -468,14 +476,14 @@ async def _match_candidates(
         .where(*conditions)
     )
     kept: list[tuple[Match, Posting]] = []
-    sources: dict[uuid.UUID | None, list[dict[str, object]]] = {}
+    sources: GroupSources = {}
 
     def select_batch(rows: list[tuple[Match, Posting]]) -> list[tuple[Match, Posting]]:
         return [
             (match, posting)
             for match, posting in rows
             if posting.url not in applied
-            and posting.canonical_job_id not in sources
+            and (match.profile_id, posting.canonical_job_id) not in sources
             and filter_matches(posting, filters).kept
         ]
 
@@ -507,6 +515,17 @@ async def _match_candidates(
     return kept, sources
 
 
+async def _applied_urls(session: SessionDep) -> set[str]:
+    """Every link applied to, and the link of each posting applied to by a copy's."""
+    applied = set(await session.scalars(select(Application.url)))
+    through_copies = await session.scalars(
+        select(Posting.url)
+        .join(PostingCopy, PostingCopy.posting_id == Posting.id)
+        .where(PostingCopy.url.in_(select(Application.url)))
+    )
+    return applied | set(through_copies)
+
+
 async def _personalize(
     session: SessionDep, kept: list[tuple[Match, Posting]], profile_id: uuid.UUID | None
 ) -> dict[uuid.UUID, tuple[float, list[Applied]]]:
@@ -532,6 +551,57 @@ async def _personalize(
     }
 
 
+async def _with_copies(
+    session: SessionDep, page: list[tuple[Match, Posting]], sources: GroupSources
+) -> dict[uuid.UUID, list[dict[str, object]]]:
+    """Each card's listings, with the links kept in `posting_copies`, by match id.
+
+    A copy is the same post under another link and not a posting, so it carries
+    the id of the one it copies and no decision of its own. A card that stands
+    alone and has no copy lists nothing.
+    """
+    from packages.matching.canonical import copy_source_key, source_key
+
+    grouped = {
+        match.id: sources.get((match.profile_id, posting.canonical_job_id), [])
+        for match, posting in page
+    }
+    posting_ids = {posting.id for _, posting in page} | {
+        uuid.UUID(str(entry["posting_id"])) for listed in grouped.values() for entry in listed
+    }
+    if not posting_ids:
+        return grouped
+
+    urls: dict[str, list[str]] = {}
+    for posting_id, url in (
+        await session.execute(
+            select(PostingCopy.posting_id, PostingCopy.url)
+            .where(PostingCopy.posting_id.in_(posting_ids))
+            .order_by(PostingCopy.first_seen_at, PostingCopy.url)
+        )
+    ).all():
+        urls.setdefault(str(posting_id), []).append(url)
+
+    listings: dict[uuid.UUID, list[dict[str, object]]] = {}
+    for match, posting in page:
+        own = grouped[match.id] or [
+            {
+                "posting_id": str(posting.id),
+                "url": posting.url,
+                "source": source_key(posting),
+                "closed": posting.closed_at is not None,
+                "decision": match.decision,
+            }
+        ]
+        copies = [
+            {**entry, "url": url, "source": copy_source_key(url), "decision": None}
+            for entry in own
+            for url in urls.get(str(entry["posting_id"]), [])
+        ]
+        listings[match.id] = [*own, *copies] if copies else grouped[match.id]
+    return listings
+
+
 async def _collapse_groups(
     session: SessionDep,
     kept: list[tuple[Match, Posting]],
@@ -539,8 +609,8 @@ async def _collapse_groups(
     profile_id: uuid.UUID | None,
     applied_urls: set[str] | None,
     undecided_only: bool,
-) -> tuple[list[tuple[Match, Posting]], dict[uuid.UUID | None, list[dict[str, object]]]]:
-    """One card per requisition, carrying every source listing it.
+) -> tuple[list[tuple[Match, Posting]], GroupSources]:
+    """One card per requisition and profile, carrying every source listing it.
 
     The best-ranked copy is the card; the others are listed on it, each with
     its own decision. Nothing is dropped from the database and no decision is
@@ -551,8 +621,14 @@ async def _collapse_groups(
       applied postings are, or the same job would be offered again;
     - **decided** — the undecided feed hides a group any copy of which was
       already decided, or a skipped job would come back through its twin.
+      Only the card's own profile counts: a skip under one is not the other's.
     """
-    group_ids = {posting.canonical_job_id for _, posting in kept if posting.canonical_job_id}
+    group_keys = {
+        (match.profile_id, posting.canonical_job_id)
+        for match, posting in kept
+        if posting.canonical_job_id
+    }
+    group_ids = {group for _, group in group_keys}
     if not group_ids:
         return kept, {}
 
@@ -569,35 +645,41 @@ async def _collapse_groups(
             .order_by(Posting.first_seen_at)
         )
     ).all()
-    decision_query = select(Match.posting_id, Match.decision).where(
+    decision_query = select(Match.profile_id, Match.posting_id, Match.decision).where(
         Match.posting_id.in_([member.id for member in members]), Match.decision.is_not(None)
     )
     if profile_id is not None:
         decision_query = decision_query.where(Match.profile_id == profile_id)
     decisions = {
-        posting_id: decision
-        for posting_id, decision in (await session.execute(decision_query)).all()
+        (owner_id, posting_id): decision
+        for owner_id, posting_id, decision in (await session.execute(decision_query)).all()
     }
 
     from packages.matching.canonical import source_key
 
-    sources: dict[uuid.UUID | None, list[dict[str, object]]] = {}
+    listings: dict[uuid.UUID | None, list[Any]] = {}
     for member in members:
-        sources.setdefault(member.canonical_job_id, []).append(
+        listings.setdefault(member.canonical_job_id, []).append(member)
+
+    sources: GroupSources = {
+        (owner_id, group): [
             {
                 "posting_id": str(member.id),
                 "url": member.url,
-                "source": source_key(member),  # type: ignore[arg-type]
+                "source": source_key(member),
                 "closed": member.closed_at is not None,
-                "decision": decisions.get(member.id),
+                "decision": decisions.get((owner_id, member.id)),
             }
-        )
+            for member in listings.get(group, [])
+        ]
+        for owner_id, group in group_keys
+    }
 
-    seen: set[uuid.UUID] = set()
+    seen: set[tuple[uuid.UUID, uuid.UUID | None]] = set()
     collapsed: list[tuple[Match, Posting]] = []
     for match, posting in kept:
-        group = posting.canonical_job_id
-        if group is not None:
+        group = (match.profile_id, posting.canonical_job_id)
+        if posting.canonical_job_id is not None:
             if group in seen:
                 continue
             seen.add(group)

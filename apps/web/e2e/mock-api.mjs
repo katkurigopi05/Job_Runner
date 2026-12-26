@@ -29,7 +29,7 @@ const match = {
   id: "synthetic-match", profile_id: profileId, posting_id: "synthetic-posting", score: 0.3,
   decision: null, decided_at: null, title: "Software Engineer, Agent Tools",
   location: "Remote, US", url: "https://careers.example.com/jobs/agent-tools", ats_type: "greenhouse",
-  first_seen_at: now, published_at: null, lag_hours: null, closed: false,
+  first_seen_at: now, published_at: null, last_seen_at: now, lag_hours: null, closed: false,
   board_unanswered: false, board_last_answered_at: null, title_similarity: 0.3, body_similarity: 0.3,
   matched_terms: ["Python"], missing_terms: [], legitimacy: null, rubric: null, excluded_by: [],
   eligibility: { summary: "Unknown — verify with employer", sponsorship: "unstated", citizenship: "unstated", evidence: [] },
@@ -46,6 +46,7 @@ let crawlPaused = false;
 const defaultWorkerKinds = ["rescore", "apply", "crawl", "crawl_company", "discover_company", "deep_dive_company", "discover", "inbox"];
 let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
 let calls = [];
+let matchFields = {};
 let savedMatchFilters = {};
 let weekActions = [];
 const noContributions = { contributions: [], found: 0, complete: true };
@@ -165,9 +166,10 @@ const server = createServer(async (req, res) => {
     calls = [];
     failures.length = 0;
     hiddenJobs = emptyHiddenJobs;
-    savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false };
+    matchFields = {}; savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false };
     return json({ ok: true });
   }
+  if (key === "POST /__match-fields") { matchFields = body; return json({ ok: true }); }
   if (key === "POST /__hidden-jobs") {
     hiddenJobs = body;
     return json({ ok: true });
@@ -235,7 +237,7 @@ const server = createServer(async (req, res) => {
     if (url.searchParams.get("leads") === "true") {
       return json([{ ...match, id: "synthetic-lead", title: "Synthetic Lead Engineer", is_lead: true }]);
     }
-    return json(excluded ? [] : [match]);
+    return json(excluded ? [] : [{ ...match, ...matchFields }]);
   }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
