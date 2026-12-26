@@ -528,7 +528,7 @@ async def select_tailoring(
     return application
 
 
-def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any] | None:
+def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any]:
     """The stored tailoring diff, marked as no longer describing the attached file.
 
     Kept rather than cleared. It is still the honest account of what tailoring
@@ -536,10 +536,11 @@ def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any] | None:
     would lose the guard's refusal count — the one number that says whether the
     model kept trying to invent. What it must not do is go on looking like a
     description of the file about to be uploaded.
+
+    Marked with no diff stored too, as the resumed run marks it: the mark is
+    what has the screen compare the attached file with the original.
     """
-    if not review.get("resume_diff"):
-        return review.get("resume_diff")
-    return {**review["resume_diff"], "owner_pinned": source}
+    return {**(review.get("resume_diff") or {}), "owner_pinned": source}
 
 
 async def _attached_resume(session: AsyncSession, application: Application) -> Resume | None:

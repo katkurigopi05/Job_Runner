@@ -101,7 +101,7 @@ test("defaults to Local on every open, hides share tick until Kaggle is chosen, 
   // Drafting with Local sends provider=local and share_mail=false.
   await panel.getByRole("button", { name: "Draft follow-up", exact: true }).click();
   const draftBox = panel.getByRole("textbox", { name: /Draft text/ });
-  await expect(draftBox).toHaveAttribute("readonly", "");
+  await expect(draftBox).toBeEditable();
   await expect(draftBox).toHaveValue(
     "Hi Maya, following up on my Software Engineer, Agent Tools application.",
   );
@@ -151,7 +151,7 @@ test("shows the server error message when a follow-up draft is refused", async (
   runtimeErrors.length = 0;
 });
 
-test("copies the read-only follow-up draft to the clipboard", async ({
+test("edits the follow-up draft and copies the edited text", async ({
   context,
   page,
 }) => {
@@ -162,16 +162,19 @@ test("copies the read-only follow-up draft to the clipboard", async ({
   const expected =
     "Hi Maya, following up on my Software Engineer, Agent Tools application.";
   const draftBox = panel.getByRole("textbox", { name: /Draft text/ });
-  await expect(draftBox).toHaveAttribute("readonly", "");
+  await expect(draftBox).toBeEditable();
   await expect(draftBox).toHaveValue(expected);
   // Owner, 2026-12-21: every draft carries this warning.
   await expect(draftBox).toHaveAccessibleDescription(
     /Check before sending: never state your work authorization, work history or pay/,
   );
 
+  const edited = `${expected} Is Tuesday still good?`;
+  await draftBox.fill(edited);
+  await expect(panel.getByRole("button", { name: /send/i })).toHaveCount(0);
   await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(panel.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
 
   const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboardText).toBe(expected);
+  expect(clipboardText).toBe(edited);
 });

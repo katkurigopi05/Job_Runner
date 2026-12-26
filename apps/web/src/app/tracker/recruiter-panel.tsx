@@ -30,6 +30,8 @@ export function RecruiterPanel({
   const [thread, setThread] = useState<ThreadOut | null>(null);
   const [drafts, setDrafts] = useState<FollowupOut[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+  // The owner's wording, by draft. Kept while the panel is open, not saved.
+  const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -76,6 +78,7 @@ export function RecruiterPanel({
 
   const activeDraft =
     drafts.find((item) => item.id === activeDraftId) ?? drafts[0] ?? null;
+  const draftText = activeDraft ? (edits[activeDraft.id] ?? activeDraft.text) : "";
 
   const handleProviderChange = useCallback((next: DraftProvider) => {
     setProvider(next);
@@ -110,14 +113,14 @@ export function RecruiterPanel({
   }, [applicationId, provider, shareMail]);
 
   const handleCopy = useCallback(async () => {
-    if (!activeDraft) return;
+    if (!draftText) return;
     try {
-      await navigator.clipboard.writeText(activeDraft.text);
+      await navigator.clipboard.writeText(draftText);
       setCopyStatus("copied");
     } catch {
       setCopyStatus("failed");
     }
-  }, [activeDraft]);
+  }, [draftText]);
 
   return (
     <section
@@ -302,9 +305,13 @@ export function RecruiterPanel({
                 <textarea
                   id={`followup-draft-${applicationId}`}
                   aria-describedby={`followup-warning-${applicationId}`}
-                  readOnly
                   rows={5}
-                  value={activeDraft.text}
+                  value={draftText}
+                  onChange={(event) => {
+                    const text = event.target.value;
+                    setEdits((current) => ({ ...current, [activeDraft.id]: text }));
+                    setCopyStatus("idle");
+                  }}
                   className="w-full rounded border border-rule bg-paper-high/30 p-3 text-sm text-ink"
                 />
               </div>
