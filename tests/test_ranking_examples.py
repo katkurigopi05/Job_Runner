@@ -353,8 +353,9 @@ async def test_excluded_postings_are_not_shown_whatever_their_score(
         assert item.excluded_by
 
     stored_ids = set(
-        (await db_session.scalars(select(Match.posting_id).where(Match.profile_id == profile.id)))
-        .all()
+        (
+            await db_session.scalars(select(Match.posting_id).where(Match.profile_id == profile.id))
+        ).all()
     )
     assert by_key["refuses_sponsorship"].id not in stored_ids
     assert by_key["outside_search_area"].id not in stored_ids
@@ -415,8 +416,9 @@ async def test_far_levels_principal_and_intern_are_still_shown(
     scored = await score_and_store(db_session, profile, postings)
     by_id = {item.posting_id: item for item in scored}
     stored_ids = set(
-        (await db_session.scalars(select(Match.posting_id).where(Match.profile_id == profile.id)))
-        .all()
+        (
+            await db_session.scalars(select(Match.posting_id).where(Match.profile_id == profile.id))
+        ).all()
     )
 
     for key in ("principal_far_level", "intern_far_level"):
