@@ -44,6 +44,8 @@ let evidence = emptyEvidence();
 let rescorePending = false;
 let crawlPending = false;
 let crawlPaused = false;
+let matchDecision = null;
+let controlsUnreadable = false;
 const defaultWorkerKinds = ["rescore", "apply", "crawl", "crawl_company", "discover_company", "deep_dive_company", "discover", "inbox"];
 let workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
 let calls = [];
@@ -155,7 +157,7 @@ const server = createServer(async (req, res) => {
   if (key === "POST /__reset") {
     matchCompany = null;
     applications = []; evidence = emptyEvidence();
-    rescorePending = false; crawlPending = false; crawlPaused = false;
+    rescorePending = false; crawlPending = false; crawlPaused = false; matchDecision = null; controlsUnreadable = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
     liveInterview.reset();
     companion.reset();
@@ -181,6 +183,7 @@ const server = createServer(async (req, res) => {
     return json({ ok: true });
   }
   if (key === "GET /__calls") return json(calls);
+  if (key === "POST /__controls-unreadable") { controlsUnreadable = true; return json({ ok: true }); }
   if (key === "GET /__failures") return json(failures);
   if (key === "POST /__table-fixtures") {
     applications = [
@@ -243,7 +246,12 @@ const server = createServer(async (req, res) => {
     if (url.searchParams.get("leads") === "true") {
       return json([{ ...match, id: "synthetic-lead", title: "Synthetic Lead Engineer", is_lead: true }]);
     }
-    return json(excluded ? [] : [{ ...match, company: matchCompany, ...matchFields }]);
+    const isDecided = url.searchParams.get("undecided_only") === "true" && matchDecision !== null;
+    return json(excluded || isDecided ? [] : [{ ...match, company: matchCompany, ...matchFields, decision: matchDecision }]);
+  }
+  if (url.pathname === `/matches/${match.id}/decision` && ["POST", "DELETE"].includes(req.method)) {
+    matchDecision = req.method === "DELETE" ? null : body.decision;
+    return json({ id: match.id, decision: matchDecision, decided_at: matchDecision && now, skip_reason: null, decision_note: null });
   }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
@@ -294,16 +302,22 @@ const server = createServer(async (req, res) => {
   if (key === "POST /crawl/pause") { crawlPaused = true; workerControls.crawler_paused = true; return json({ paused: true, cancelled: 0, worker_alive: true }); }
   if (key === "POST /crawl/resume") { crawlPaused = false; crawlPending = true; workerControls.crawler_paused = false; return json({ queued: true, already_waiting: 0, worker_alive: true, paused: false }); }
   if (key === "POST /crawl/stop") { const cancelled = crawlPending ? 2 : 0; crawlPending = false; crawlPaused = true; workerControls.crawler_paused = true; return json({ paused: true, cancelled, worker_alive: true }); }
-  if (key === "GET /crawl/controls") return json(workerControls);
+  const sendingPaused = () => controlsUnreadable || !workerControls.enabled_kinds.includes("apply");
+  if (key === "GET /crawl/controls") return json({ ...workerControls, sending_paused: sendingPaused(), settings_unreadable: controlsUnreadable });
   if (key === "PUT /crawl/controls") {
+    controlsUnreadable = false;
     workerControls = {
       ...workerControls,
       ...(body.crawler_paused !== undefined ? { crawler_paused: body.crawler_paused } : {}),
       ...(body.enabled_kinds !== undefined ? { enabled_kinds: body.enabled_kinds } : {}),
       ...(body.max_workers !== undefined ? { max_workers: body.max_workers } : {}),
     };
+    if (body.sending_paused !== undefined) {
+      const others = workerControls.enabled_kinds.filter((kind) => kind !== "apply");
+      workerControls = { ...workerControls, enabled_kinds: body.sending_paused ? others : ["apply", ...others] };
+    }
     crawlPaused = workerControls.crawler_paused;
-    return json(workerControls);
+    return json({ ...workerControls, sending_paused: sendingPaused(), settings_unreadable: false });
   }
   if (key === "POST /matches/rescore") { rescorePending = true; return json({ queued: true, already_waiting: 0, worker_alive: true }, 202); }
   if (key === "GET /matches/rescore") {

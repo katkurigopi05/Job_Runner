@@ -6,8 +6,10 @@ import {
   type Application,
   type Profile,
   type ResumeParsed,
+  type WorkerControls,
 } from "@/lib/api";
 import type { ResumeInsights } from "@/lib/resume-insights";
+import { PauseSending } from "./pause-sending";
 import { ReviewCard } from "./review-card";
 import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
@@ -33,9 +35,10 @@ export default async function ReviewPage() {
   let applications: Application[];
   let profiles: Profile[];
   let defaultProvider: "ollama" | "kaggle";
+  let controls: WorkerControls;
   try {
-    [applications, profiles, defaultProvider] = await Promise.all([
-      api.applications(), api.profiles(), assistantDefault(),
+    [applications, profiles, defaultProvider, controls] = await Promise.all([
+      api.applications(), api.profiles(), assistantDefault(), api.workerControls(),
     ]);
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
@@ -50,6 +53,10 @@ export default async function ReviewPage() {
   const queued = applications.filter(
     (application) => application.status === "running" && application.review?.owner_approved,
   ).length;
+
+  const paused = controls.sending_paused;
+  // While paused, nothing that has started or is queued goes any further.
+  const heldBack = applications.filter(({ status }) => status === "queued" || status === "running").length;
 
   // One fetch per distinct résumé, not one per application — several parked
   // applications usually share the same base.
@@ -94,12 +101,16 @@ export default async function ReviewPage() {
           </p>
           <p role="status" className="mt-2 max-w-prose text-sm text-ink-soft">
             {queued > 0
-              ? `${queued} approved application${queued === 1 ? " is" : "s are"} queued to be sent. If something has changed, it comes back here instead.`
+              ? paused
+                ? `${queued} approved application${queued === 1 ? "" : "s"} will be sent when sending continues. If something has changed, it comes back here instead.`
+                : `${queued} approved application${queued === 1 ? " is" : "s are"} queued to be sent. If something has changed, it comes back here instead.`
               : null}
           </p>
         </div>
         <RefreshButton />
       </header>
+
+      <PauseSending paused={paused} unreadable={controls.settings_unreadable} waiting={heldBack} />
 
       {waiting.length === 0 ? (
         <p className="border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-faint">

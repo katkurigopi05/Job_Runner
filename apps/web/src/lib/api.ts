@@ -1365,6 +1365,10 @@ export interface FabricationGuardState {
 
 export interface WorkerControls {
   crawler_paused: boolean;
+  /** Nothing starts, and nothing being filled is sent. */
+  sending_paused: boolean;
+  /** Paused because the stored settings could not be read. */
+  settings_unreadable: boolean;
   enabled_kinds: string[];
   available_kinds: string[];
   max_workers: number;
@@ -1387,6 +1391,7 @@ export const api = {
   workerControls: () => request<WorkerControls>("/crawl/controls"),
   updateWorkerControls: (body: {
     crawler_paused?: boolean;
+    sending_paused?: boolean;
     enabled_kinds?: string[];
     max_workers?: number;
   }) =>
@@ -1587,6 +1592,10 @@ export const api = {
         body: JSON.stringify({ decision, reason: reason ?? null, note: note ?? null }),
       },
     ),
+  undoDecision: (matchId: string) =>
+    request<{ id: string; decision: Decision | null }>(`/matches/${matchId}/decision`, {
+      method: "DELETE",
+    }),
   rankingPreferences: () => request<RankingPreference[]>("/ranking/preferences"),
   saveRankingPreference: (body: {
     kind: RankingKind;

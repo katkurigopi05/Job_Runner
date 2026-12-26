@@ -765,6 +765,10 @@ class WorkerControlsOut(BaseModel):
     """Runtime crawler pause state and worker task-kind / concurrency settings."""
 
     crawler_paused: bool
+    #: The `apply` kind is off: nothing starts, and nothing being filled is sent.
+    sending_paused: bool
+    #: Paused because the stored controls could not be read, not by the owner.
+    settings_unreadable: bool = False
     enabled_kinds: list[str]
     available_kinds: list[str]
     max_workers: int
@@ -775,6 +779,7 @@ class WorkerControlsUpdate(BaseModel):
     """Update runtime crawler pause state, enabled worker kinds, or worker cap."""
 
     crawler_paused: bool | None = None
+    sending_paused: bool | None = None
     enabled_kinds: list[str] | None = None
     max_workers: int | None = Field(default=None, ge=1, le=8)
 

@@ -94,7 +94,7 @@ class ApprovedResume(_Frozen):
     resume_id: UUID | None = None
     #: False when it was sent unattended, which no owner approved.
     is_approved: bool = True
-    text: str = Field(repr=False)
+    text: str | None = Field(repr=False)
     cover_letter: str | None = Field(default=None, repr=False)
     originals: tuple[ApprovedFile, ...] = ()
 
@@ -156,8 +156,9 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
             if is_saved_answer(answer)
         ]
         history["private_details"] = details
-    approval = "Approved résumé included." if approved else "No approved résumé."
-    if is_unattended:
+    has_resume = approved is not None and approved.text is not None
+    approval = "Approved résumé included." if has_resume else "No approved résumé."
+    if has_resume and is_unattended:
         approval = "The résumé that was sent without a review is included."
     packet_origin = "Submission sent without a review" if is_unattended else _APPROVED_ORIGIN
     files = {
@@ -176,7 +177,8 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
         folder, decisions, job_sha256=sha256(files["job.md"]), include_private=include_private
     ).encode()
     if approved:
-        files["resume.txt"] = resume.text(approved.text).encode()
+        if approved.text is not None:
+            files["resume.txt"] = resume.text(approved.text).encode()
         if approved.cover_letter is not None:
             files["cover-letter.txt"] = letter.text(approved.cover_letter).encode()
         if include_private:
@@ -286,49 +288,53 @@ def _approved(
     approved = _digests(application)
     packet = _mapping(review.get("packet"))
     resume_fields = packet.get("resume_fields")
-    if not isinstance(resume_fields, list):
-        return None, None
-    resume_hashes = {value for key in resume_fields if isinstance(value := approved.get(key), str)}
-    if not resume_hashes:
-        return None, None
+    resume_hashes = (
+        {value for key in resume_fields if isinstance(value := approved.get(key), str)}
+        if isinstance(resume_fields, list)
+        else set()
+    )
 
-    for resume in resumes:
-        data = _read_artifact(resume.storage_ref)
-        if data is None or sha256(data) not in resume_hashes:
-            continue
-        originals = []
-        suffix = Path(resume.storage_ref).suffix.lower()
-        if suffix == ".pdf":
-            originals.append(ApprovedFile(name="resume.pdf", data=data))
-        elif suffix == ".docx":
-            originals.append(ApprovedFile(name="resume.docx", data=data))
-        text = extract_text(data, resume.storage_ref)
+    matched_resume = None
+    resume_text = None
+    originals: list[ApprovedFile] = []
+    if resume_hashes:
+        for resume in resumes:
+            data = _read_artifact(resume.storage_ref)
+            if data is None or sha256(data) not in resume_hashes:
+                continue
+            matched_resume = resume
+            suffix = Path(resume.storage_ref).suffix.lower()
+            if suffix in {".pdf", ".docx"}:
+                originals.append(ApprovedFile(name=f"resume{suffix}", data=data))
+            resume_text = extract_text(data, resume.storage_ref)
+            break
 
-        letter = _mapping(review.get("cover_letter")).get("text")
-        letter_text = (
-            letter if isinstance(letter, str) and fingerprint(letter) in approved.values() else None
-        )
-        file_fields = packet.get("file_fields")
-        if application.cover_letter_ref and isinstance(file_fields, list):
-            letter_data = _read_artifact(application.cover_letter_ref)
-            if letter_data is not None:
-                letter_hash = sha256(letter_data)
-                if any(approved.get(key) == letter_hash for key in file_fields):
-                    suffix = Path(application.cover_letter_ref).suffix.lower()
-                    if suffix == ".pdf":
-                        originals.append(ApprovedFile(name="cover-letter.pdf", data=letter_data))
-                    elif suffix == ".docx":
-                        originals.append(ApprovedFile(name="cover-letter.docx", data=letter_data))
-                    if letter_text is None:
-                        letter_text = extract_text(letter_data, application.cover_letter_ref)
-        return ApprovedResume(
-            resume_id=resume.id,
-            is_approved=review.get("owner_approved") is True,
-            text=text,
-            cover_letter=letter_text,
-            originals=tuple(originals),
-        ), resume
-    return None, None
+    letter = _mapping(review.get("cover_letter")).get("text")
+    letter_text = (
+        letter if isinstance(letter, str) and fingerprint(letter) in approved.values() else None
+    )
+    file_fields = packet.get("file_fields")
+    letter_ref = application.cover_letter_ref
+    if approved and letter_ref and isinstance(file_fields, list):
+        letter_data = _read_artifact(letter_ref)
+        if letter_data is not None:
+            letter_hash = sha256(letter_data)
+            if any(approved.get(key) == letter_hash for key in file_fields):
+                suffix = Path(letter_ref).suffix.lower()
+                if suffix in {".pdf", ".docx"}:
+                    originals.append(ApprovedFile(name=f"cover-letter{suffix}", data=letter_data))
+                if letter_text is None:
+                    letter_text = extract_text(letter_data, letter_ref)
+
+    if matched_resume is None and letter_text is None and not originals:
+        return None, None
+    return ApprovedResume(
+        resume_id=matched_resume.id if matched_resume else None,
+        is_approved=review.get("owner_approved") is True,
+        text=resume_text,
+        cover_letter=letter_text,
+        originals=tuple(originals),
+    ), matched_resume
 
 
 def _parsed(resume: Resume | None) -> ParsedResume | None:
@@ -454,6 +460,12 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
     saved_text = (posting.description_raw or "") if posting else ""
     # What was applied to, when it was sent: the saved posting can change or go.
     sent_posting = _mapping(sources.get("posting"))
+    title = _text(sent_posting.get("role")) or (posting.title if posting else None)
+    company_name = (
+        _text(sent_posting["company"])
+        if "company" in sent_posting
+        else (company.name if company else None)
+    )
     posting_text = str(sent_posting.get("description") or saved_text)
     is_saved_text = posting_text == saved_text
     plan = None
@@ -468,18 +480,17 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
             resume_id=base.id,
             track=RoleTrack.SWE,
             posting_id=posting.id if posting else None,
-            title=posting.title if posting else None,
+            title=title,
         )
     approved, approved_version = _approved(application, reversed(resumes))
     contacts = [parsed for resume in resumes if (parsed := _parsed(resume)) is not None]
-    if approved is not None:
+    if approved is not None and approved.text is not None:
         contacts.append(parse_text(approved.text))
     return JobFolder(
         application_id=application.id,
         posting_id=application.posting_id,
-        title=str((posting.title if posting else None) or sent_posting.get("role") or "")
-        or "Untitled job",
-        company=company.name if company else _text(sent_posting.get("company")),
+        title=title or "Untitled job",
+        company=company_name,
         url=posting.url if posting else application.url,
         posting_text=posting_text,
         # Both are about the saved text, so neither is told of another one.
