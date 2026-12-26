@@ -263,7 +263,7 @@ model you pulled, the Docker images, and your backups in `~/jobrunner-backups`.
 |---|---|
 | `jobrunner: command not found` | Run `make install`, then use `.venv/bin/jobrunner`. |
 | The database does not answer | Run `make up`. If Docker is running, check the `DATABASE_URL` syntax, credentials and published port. The port defaults to 5432 unless `docker-compose.override.yml` changes it. |
-| Docker says port 5432 is already in use | Another database has it. Publish another port in `docker-compose.override.yml`, keep `127.0.0.1:` in front of it, and put the same port in `DATABASE_URL`. |
+| Docker says port 5432 is already in use | Another database has it. Publish another port: see [Another database port](#another-database-port). |
 | Port 3001 is already in use | Stop the other program, or use the web port line near the end of `.env.example`. Type it in front of `make web`: in `.env` it does nothing. |
 | Port 8000 is already in use | Stop the other program. `make api`, `jobrunner status` and `jobrunner shortlist` use only port 8000. |
 | The migrations are behind | Run `make migrate`. |
@@ -275,3 +275,18 @@ model you pulled, the Docker images, and your backups in `~/jobrunner-backups`.
 | `next: command not found` | Run `make web-install`. |
 | A search was asked for and nothing arrives | `make worker` has to be running. `jobrunner status` shows whether it is. |
 | A tailored résumé has no real wording in it | `LLM_PROVIDER` is still `stub`, which returns sample text. Set it to `ollama`. |
+
+### Another database port
+
+Create `docker-compose.override.yml` in the project folder. Git ignores it. Keep
+`!override`: without it Compose publishes 5432 as well, and still fails.
+
+```yaml
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:5433:5432"
+```
+
+Then put the same port in `DATABASE_URL` in `.env`, and in the README's
+`make demo-story` command. `make demo` finds the port by itself.
