@@ -109,8 +109,10 @@ this and must not be undone:
 9. Post-click networkidle timeouts must NOT be caught in `packages/ats/form.py`
    to invent success: an unknown outcome after the click is genuinely uncertain
    and must stop for human review.
-10. Approval of an application with an uncertain fence sets the fence to `released`,
-    allowing exactly one retry attempt. `_run_pipeline` clears `submission_uncertain`
+10. Approval is refused while the application's own fence is `uncertain` (owner,
+    2026-12-25): the owner says "It was sent" or "It was not sent" first, and the
+    second removes the fence. Approving used to set it to `released`, one more try;
+    only rows from before then are in that state. `_run_pipeline` clears `submission_uncertain`
     and earlier attempt keys on retry so later parks (e.g. questions) do not retain
     stale uncertainty.
 11. Manual submission confirms the application's own fence if it has one, and

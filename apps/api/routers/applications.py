@@ -70,6 +70,12 @@ router = APIRouter(prefix="/applications", tags=["applications"])
 
 APPLY_TASK_KIND = "apply"
 
+#: The Finish page lists every such attempt, whatever its application's status.
+UNCERTAIN_SEND = (
+    "cannot approve: the last attempt to send this may have reached the employer, so check with "
+    "them and choose “It was sent” or “It was not sent” on the Finish page first"
+)
+
 
 def _announce() -> None:
     """Tell any connected dashboard to look now rather than at the next tick.
@@ -279,18 +285,17 @@ async def review_application(
                 ErrorCode.INVALID_STATE, await _cannot_approve(session, application, blocker)
             )
 
+        # "Approve" does not say whether the last attempt arrived, and if it did
+        # another run sends it twice. Only the owner's answer settles that.
+        fence = await session.get(AppliedPosting, application.id)
+        if fence is not None and fence.state == "uncertain":
+            raise ApiError(ErrorCode.INVALID_STATE, UNCERTAIN_SEND)
+
         await require_no_insight_hold(session, application)
 
         payload: dict[str, Any] = {"decision": "approve"}
         if body.note:
             payload["note"] = body.note
-
-        # Approval releases an uncertain fence (defect #16):
-        # A released fence allows exactly one more attempt. Fences of other
-        # applications for the same job still block.
-        fence = await session.get(AppliedPosting, application.id)
-        if fence is not None and fence.state == "uncertain":
-            fence.state = "released"
 
         # The approval has to be recorded on the application, not only as an
         # event: the resumed run re-enters the submit gate, and without this it
@@ -1013,7 +1018,7 @@ async def mark_not_submitted(
     application's ledger row, which otherwise blocks the job for good, and
     keeps it in a `note` event (`submissions.forget_unsent`). The status is
     left as it is: a failed application stays failed, a parked one stays
-    parked and can be approved without the uncertainty warning.
+    parked and can then be approved, which is refused until this is said.
 
     Not an MCP tool, and refused while a run is in progress: the click it
     would be undoing may be happening.
@@ -1043,7 +1048,9 @@ async def mark_not_submitted(
     await submissions.forget_unsent(session, row, note=body.note)
     if application.review_json:
         review = dict(application.review_json)
-        review.pop("submission_uncertain", None)
+        if review.pop("submission_uncertain", None):
+            # The reason asked the question that has just been answered.
+            review.pop("reason", None)
         review.pop("attempted_at", None)
         application.review_json = review
     await session.commit()

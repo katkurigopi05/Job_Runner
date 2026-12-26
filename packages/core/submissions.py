@@ -79,9 +79,10 @@ async def blocking(session: AsyncSession, application: Application) -> AppliedPo
 
     Another application's row in any state, or this one's own once it is
     `submitted`. Its own `attempting`, `uncertain` or `released` row does not
-    count here: approving is how an uncertain one is released. Approval asks
-    this rather than trusting what a park saved, which only a new run clears.
-    The caller holds `lock_candidate`.
+    count here: it is no other application's, and the owner settles an
+    uncertain one before approving. Approval asks this rather than trusting
+    what a park saved, which only a new run clears. The caller holds
+    `lock_candidate`.
     """
     row = await find_existing(
         session,

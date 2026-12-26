@@ -28,6 +28,7 @@ export async function recordSubmitted(applicationId: string): Promise<SubmitResu
   }
 
   revalidatePath("/finish");
+  revalidatePath("/review");
   revalidatePath("/");
   return { ok: true, message: "recorded" };
 }

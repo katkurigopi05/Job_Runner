@@ -47,10 +47,10 @@ from packages.ats.screen import ScreenReport, screen
 from packages.career.contracts import CALENDAR_TZ
 from packages.core import submissions
 from packages.core.application_review import (
-    changes_since_approval,
     file_fingerprint,
     fingerprint,
     job_text_fingerprint,
+    why_approve_again,
 )
 from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, FailureReason, TailorMode
@@ -1274,24 +1274,20 @@ async def _decide(
     }
 
     review = application.review_json
-    changes = (
-        changes_since_approval(
+    ask_again = (
+        why_approve_again(
             packet,
             review.get("approved_packet") or {},
             _field_labels(report),
         )
         if review.get("owner_approved") and packet is not None
-        else []
+        else None
     )
-    if changes:
+    if ask_again:
         review = {**review, "owner_approved": False, "approved_packet": None}
 
-    if changes or not report.is_complete:
-        reason = (
-            f"changed since approval: {', '.join(changes)}; review it again"
-            if changes
-            else "required questions could not be answered"
-        )
+    if ask_again or not report.is_complete:
+        reason = ask_again or "required questions could not be answered"
         application.review_json = {**review, "reason": reason}
         await transition(
             session,
@@ -1381,6 +1377,15 @@ async def _decide(
         return
 
     await _submit(session, application, adapter, page, submission_sources=submission_sources)
+
+
+def _uncertain_message(attempt_time: str) -> str:
+    return (
+        f"A previous submission was attempted at {attempt_time}. "
+        "The employer may already have received it. "
+        "Check the employer's site and your email, then choose "
+        "“It was sent” or “It was not sent”."
+    )
 
 
 async def _submit(
@@ -1475,11 +1480,7 @@ async def _submit(
                 if fence.attempted_at
                 else datetime.now(UTC).isoformat()
             )
-            msg = (
-                f"A previous submission was attempted at {attempt_time}. "
-                "The employer may already have received it. "
-                "Please check the employer's site and your email before approving again."
-            )
+            msg = _uncertain_message(attempt_time)
             review = dict(application.review_json or {})
             review["submission_uncertain"] = True
             review["attempted_at"] = attempt_time
@@ -1634,11 +1635,7 @@ async def _submit(
     attempt_time = (
         fence.attempted_at.isoformat() if fence.attempted_at else datetime.now(UTC).isoformat()
     )
-    msg = (
-        f"A previous submission was attempted at {attempt_time}. "
-        "The employer may already have received it. "
-        "Please check the employer's site and your email before approving again."
-    )
+    msg = _uncertain_message(attempt_time)
     review = dict(application.review_json or {})
     review["submission_uncertain"] = True
     review["attempted_at"] = attempt_time

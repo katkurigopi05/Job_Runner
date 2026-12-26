@@ -269,10 +269,14 @@ async def test_real_worker_path_base_exception_retry(committing_sessionmaker, mo
         assert "earlier attempt" in reason or "previous submission" in reason
 
 
-async def test_approval_after_uncertain_park_releases_and_submits(
+async def test_an_uncertain_send_is_settled_before_it_can_be_approved_again(
     client: AsyncClient, committing_sessionmaker
 ):
-    """Approval after uncertain park: approve through API route releases fence."""
+    """Approving used to release an uncertain fence, on the reading that the
+    owner had seen the warning and so had checked. One click on Approve is not
+    an answer to "did it arrive?", and when it had arrived that click sent the
+    application twice. The owner's rule (2026-12-25) is that an uncertain send
+    is reconciled before a retry, so approval waits for their answer."""
     maker = committing_sessionmaker
     app_id = await _application(maker)
     employer = Employer()
@@ -285,20 +289,54 @@ async def test_approval_after_uncertain_park_releases_and_submits(
         fence = await session.get(AppliedPosting, app_id)
         assert fence is not None and fence.state == "uncertain"
 
-    resp = await client.post(f"/applications/{app_id}/review", json={"approve": True})
-    assert resp.status_code == 200
-
+    refused = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "invalid_state"
+    assert "“It was sent” or “It was not sent”" in refused.json()["error"]["message"]
     async with maker() as session:
         fence = await session.get(AppliedPosting, app_id)
-        assert fence is not None and fence.state == "released"
+        assert fence is not None and fence.state == "uncertain"
+        app = await session.get(Application, app_id)
+        assert app.status == "needs_review"
+        assert not (app.review_json or {}).get("owner_approved")
+        assert (await session.scalars(select(QueueTask))).all() == []
+
+    settled = await client.post(f"/applications/{app_id}/not-submitted", json={})
+    assert settled.status_code == 200, settled.text
+    assert "reason" not in settled.json()["review"]
+    resp = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    assert resp.status_code == 200, resp.text
+
+    async with maker() as session:
         app = await session.get(Application, app_id)
         assert app.status == "running"
 
         await apply_job._submit(session, app, employer, None)
         await session.commit()
         assert app.status == "submitted"
-        assert fence.state == "submitted"
+        fence = await session.get(AppliedPosting, app_id)
+        assert fence is not None and fence.state == "submitted"
     assert employer.clicks == 1
+
+
+async def test_an_uncertain_send_that_arrived_is_recorded_and_not_sent_again(
+    client: AsyncClient, committing_sessionmaker
+):
+    maker = committing_sessionmaker
+    app_id = await _application(maker)
+    async with maker() as session:
+        app = await session.get(Application, app_id)
+        await apply_job._submit(session, app, Employer(confirmed=False), None)
+        await session.commit()
+
+    sent = await client.post(f"/applications/{app_id}/submitted", json={})
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["status"] == "submitted"
+
+    again = await client.post(f"/applications/{app_id}/review", json={"approve": True})
+    assert again.json()["error"]["code"] == "invalid_state"
+    async with maker() as session:
+        assert (await session.scalars(select(QueueTask))).all() == []
 
 
 async def test_second_application_same_job_parks_and_names_first(committing_sessionmaker):
@@ -775,7 +813,9 @@ async def test_uncertain_keys_cleared_on_retry_parking_for_required_question(
     assert polled["review"]["submission_uncertain"] is True
     stale_reason = polled["review"]["reason"]
 
-    # 2. Approve via API
+    # 2. Say it did not arrive, then approve via API
+    settled = await client.post(f"/applications/{app_id}/not-submitted", json={})
+    assert settled.status_code == 200
     approved = await client.post(f"/applications/{app_id}/review", json={"approve": True})
     assert approved.status_code == 200
 

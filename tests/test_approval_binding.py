@@ -139,6 +139,21 @@ async def test_the_same_job_text_laid_out_differently_is_not_a_change(
     assert (await _run(client, endpoint))["status"] == "submitted"
 
 
+async def test_a_page_that_only_counts_up_does_not_park_again(
+    client,
+    complete_candidate,
+    employer,  # noqa: F811
+):
+    employer.question = WORK_AUTH_QUESTION
+    employer.parse_posting = _job("Posted 3 days ago · 127 applicants\nBuild the billing service.")
+    endpoint = await _parked(client, complete_candidate)
+    await _approve(client, endpoint)
+    employer.parse_posting = _job("Posted 4 days ago · 131 applicants\nBuild the billing service.")
+
+    assert (await _run(client, endpoint))["status"] == "submitted"
+    assert employer.clicks == 1
+
+
 async def test_a_review_that_never_recorded_the_job_is_asked_for_again(
     client,
     complete_candidate,
@@ -159,9 +174,15 @@ async def test_a_review_that_never_recorded_the_job_is_asked_for_again(
         await session.commit()
     await _approve(client, endpoint)
 
-    _assert_parked_again(
-        await _run(client, endpoint), employer, "the job's text (not recorded at that review)"
-    )
+    again = await _run(client, endpoint)
+
+    _assert_parked_again(again, employer, "approve it again")
+    assert "only once" in again["review"]["reason"]
+    assert "changed" not in again["review"]["reason"]
+
+    await _approve(client, endpoint)
+    assert (await _run(client, endpoint))["status"] == "submitted"
+    assert employer.clicks == 1
 
 
 async def test_an_approval_for_one_profile_does_not_send_another(

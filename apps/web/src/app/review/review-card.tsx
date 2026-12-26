@@ -21,6 +21,7 @@ import {
   submitOtp,
   type ReviewResult,
 } from "./actions";
+import { SettleSend } from "./settle-send";
 
 function Submitting({
   children,
@@ -430,24 +431,28 @@ export function ReviewCard({
 
         <FilledSummary review={review} />
 
-        <footer className="flex flex-wrap items-center gap-4 px-5 py-5">
-          {hold ? <p id={holdId} className="w-full text-sm text-stop">{hold}</p> : null}
-          {/* Both belong to the approve form above by id, not by nesting. */}
-          <Submitting
-            tone="go"
-            form={approveFormId}
-            pending={approving}
-            heldBy={hold ? holdId : undefined}
-          >
-            Approve &amp; submit
-          </Submitting>
-          <input
-            form={approveFormId}
-            name="note"
-            placeholder="note to self (optional)"
-            className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
-          />
-        </footer>
+        {review.submission_uncertain ? (
+          <SettleSend applicationId={application.id} />
+        ) : (
+          <footer className="flex flex-wrap items-center gap-4 px-5 py-5">
+            {hold ? <p id={holdId} className="w-full text-sm text-stop">{hold}</p> : null}
+            {/* Both belong to the approve form above by id, not by nesting. */}
+            <Submitting
+              tone="go"
+              form={approveFormId}
+              pending={approving}
+              heldBy={hold ? holdId : undefined}
+            >
+              Approve &amp; submit
+            </Submitting>
+            <input
+              form={approveFormId}
+              name="note"
+              placeholder="note to self (optional)"
+              className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
+            />
+          </footer>
+        )}
 
       <form action={runReject} className="border-t border-rule px-6 py-4">
         <div className="flex items-center gap-4">
