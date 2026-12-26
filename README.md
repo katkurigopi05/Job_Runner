@@ -167,6 +167,8 @@ This installs missing dependencies, starts loopback-only PostgreSQL, migrates a 
 
 Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes`, and `/tracker` (interview, assessment, awaiting and rejected outcomes). All job links use the reserved `demo.invalid` domain, so nothing is sent. The demo starts no worker and needs no model or GitHub credentials. `DEMO_INTERVIEW=1 make demo` adds an interview round: see [Interview prep](docs/INTERVIEW_PREP.md).
 
+`make demo-story` runs one made-up application from start to finish and checks each step: the match, the tailored documents, a reviewed send to a local form, an interview invitation, and a Companion session that is saved and then deleted. It empties the database `TEST_DATABASE_URL` names, so it refuses one that is not marked as a test database.
+
 ## Running it on your own profile
 
 Copy `.env.example` to `.env`, then:
