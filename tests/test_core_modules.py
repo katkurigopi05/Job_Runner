@@ -5,6 +5,8 @@ None of these need a database.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 from pydantic import BaseModel
 
@@ -22,6 +24,23 @@ def test_put_and_get(tmp_path) -> None:
     storage.put("receipts/app-1/shot.png", b"binary")
     assert storage.get("receipts/app-1/shot.png") == b"binary"
     assert storage.exists("receipts/app-1/shot.png")
+
+
+def test_put_new_retries_an_occupied_suffix(tmp_path, monkeypatch) -> None:
+    storage = LocalStorage(tmp_path)
+    storage.put("resume.pdf", b"original")
+    storage.put("resume-aaaaaaaa.pdf", b"first collision")
+    storage.put("resume-bbbbbbbb.pdf", b"second collision")
+    suffixes = (UUID(hex=prefix + "0" * 24) for prefix in ("aaaaaaaa", "bbbbbbbb", "cccccccc"))
+    monkeypatch.setattr("packages.core.storage.uuid4", lambda: next(suffixes))
+
+    saved = storage.put_new("resume.pdf", b"new")
+
+    assert storage.get("resume.pdf") == b"original"
+    assert storage.get("resume-aaaaaaaa.pdf") == b"first collision"
+    assert storage.get("resume-bbbbbbbb.pdf") == b"second collision"
+    assert saved == "resume-cccccccc.pdf"
+    assert storage.get(saved) == b"new"
 
 
 def test_put_file_and_delete(tmp_path) -> None:

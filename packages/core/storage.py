@@ -103,15 +103,18 @@ class LocalStorage:
         The second must not replace a file that may already have been sent.
         """
         self._check_size(key, len(data))
-        target = self._resolve(key)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with target.open("xb") as new:
+        path = PurePosixPath(key)
+        while True:
+            target = self._resolve(key)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                new = target.open("xb")
+            except FileExistsError:
+                key = str(path.with_stem(f"{path.stem}-{uuid4().hex[:8]}"))
+                continue
+            with new:
                 new.write(data)
-        except FileExistsError:
-            path = PurePosixPath(key)
-            return self.put(str(path.with_stem(f"{path.stem}-{uuid4().hex[:8]}")), data)
-        return key
+            return key
 
     def put_file(self, key: str, source: Path) -> str:
         target = self._resolve(key)

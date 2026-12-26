@@ -2,7 +2,9 @@
 
 import json
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -192,6 +194,75 @@ async def test_two_resumes_saved_at_once_keep_a_file_each(committing_sessionmake
     files = [get_storage().get(resume.storage_ref) for resume in saved]
     assert "Rust" in extract_text(files[0], "resume.pdf")
     assert "Go" in extract_text(files[1], "resume.pdf")
+
+
+@pytest.fixture
+def sent_snapshot():
+    company = Company(id=uuid.uuid4(), name="Current Company")
+    posting = Posting(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        title="Current Title",
+        description_raw="Current description",
+        url="https://jobs.example.test/Alder",
+    )
+    candidate = Candidate(id=uuid.uuid4(), name="Avery Fiction", email="avery@example.test")
+    profile = Profile(id=uuid.uuid4(), candidate_id=candidate.id)
+    application = Application(
+        id=uuid.uuid4(),
+        candidate_id=candidate.id,
+        profile_id=profile.id,
+        posting_id=posting.id,
+        status="submitted",
+        url=posting.url,
+        submission_sources={
+            "posting": {
+                "role": "Sent Title",
+                "company": "Sent Company",
+                "description": "Sent description",
+            }
+        },
+    )
+    records = {
+        type(record): record for record in (application, candidate, profile, posting, company)
+    }
+    session = AsyncMock()
+    session.no_autoflush = nullcontext()
+    session.get.side_effect = lambda model, _: records.get(model)
+    session.scalars.return_value = []
+    session.scalar.return_value = None
+    return session, application
+
+
+async def test_the_kit_uses_the_sent_title_and_company(sent_snapshot) -> None:
+    session, application = sent_snapshot
+    files = render(await load(session, application.id))
+    assert files["job.md"].startswith(b"# Sent Title at Sent Company\n")
+    assert b"Sent description" in files["job.md"]
+    assert b"Sent Title at Sent Company" in files["README.md"]
+
+
+async def test_a_sent_cover_letter_survives_without_a_resume_field(
+    sent_snapshot, monkeypatch
+) -> None:
+    session, application = sent_snapshot
+    letter = "I build made-up plants."
+    original = b"%PDF cover letter"
+    application.cover_letter_ref = "cover-letter.pdf"
+    application.review_json = {
+        "packet": {
+            "answers": {"letter_text": fingerprint(letter), "letter_file": sha256(original)},
+            "file_fields": ["letter_file"],
+            "resume_fields": [],
+        },
+        "cover_letter": {"text": letter},
+    }
+    monkeypatch.setattr("packages.export.job_folder._read_artifact", lambda _: original)
+
+    files = render(await load(session, application.id), include_private=True)
+    assert files["cover-letter.txt"] == letter.encode()
+    assert files["cover-letter.pdf"] == original
+    assert "resume.txt" not in files
 
 
 async def test_the_job_text_is_the_one_applied_to(worker_session) -> None:
