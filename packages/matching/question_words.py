@@ -153,7 +153,7 @@ def plain(question: str) -> str:
     text = re.sub(r"[“”\"`]", " ", text)
     # "B.I." is BI, and "TPM (technical program manager)" says one thing twice.
     text = re.sub(r"\b([a-z])\.([a-z])\b\.?", r"\1\2", text)
-    text = re.sub(r"(?<!\S)(\S+) \(([^()]+)\)", _one_spelling, text)
+    text = _said_once(text)
     text = re.sub(r"[()\[\]{}?!;:—–,…]|\.(?!\w)|\s-+\s", " | ", text)
     text = re.sub(r"(?<=\w)[-/](?=\w)|\s/\s", " ", text)
     for typed, meant in SHORTHAND:
@@ -165,13 +165,26 @@ def plain(question: str) -> str:
     return re.sub(r"^(?:\| ?)+|(?: ?\|)+$", "", text)
 
 
-def _one_spelling(match: re.Match[str]) -> str:
-    """The words, when the other half is only their first letters."""
-    for short, long in ((match[1], match[2]), (match[2], match[1])):
+def _said_once(text: str) -> str:
+    """The words alone, when the brackets beside them hold only their first letters.
+
+    Split at each bracket: a pattern for it slows down on a long run of signs.
+    """
+    said, *rest = text.split("(")
+    for part in rest:
+        inside, closed, after = part.partition(")")
+        before, space, word = said.removesuffix(" ").rpartition(" ")
+        words = _words_of(word, inside) if closed and said.endswith(" ") else None
+        said = f"{before}{space}{words}{after}" if words else f"{said}({part}"
+    return said
+
+
+def _words_of(one: str, other: str) -> str | None:
+    for short, long in ((one, other), (other, one)):
         first = "".join(word[0] for word in long.split())
         if len(first) > 1 and short.rstrip("s") == first:
             return long
-    return match[0]
+    return None
 
 
 def spelled(question: str) -> str:

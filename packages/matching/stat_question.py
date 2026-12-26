@@ -662,7 +662,9 @@ def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
     if (meant := _MEANT.match(question)) and previous:
         question = f"what about {question[meant.end() :]}"
     # "…per company, top 5": how many to show, which every list here already limits.
-    question = re.sub(r"(?<![\s,])[\s,]+(?:the )?top \d+\s*[?.!]*$", "", question, flags=re.I)
+    typed = question.rstrip(" \t\n?.!")
+    at_most = re.search(r"[ ,](?:the )?top \d{1,3}$", typed, flags=re.I)
+    question = typed[: at_most.start()].rstrip(" \t\n,") if at_most else question
     text = _LEAD.sub("", plain(question))
     if (form := _form(text, previous)) is not None:
         return form

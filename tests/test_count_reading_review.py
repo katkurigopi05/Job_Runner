@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from apps.api.count_reading import read_with_model
 from packages.core.models import Company, Posting
 from packages.matching.form_check import names_left_out
 from packages.matching.question_form import CountForm
+from packages.matching.question_words import plain
 from packages.matching.stat_question import QuestionKind, parse_stat_question
 from packages.matching.stats_schema import WorkMode
 from packages.matching.title_spelling import title_corrections
@@ -150,3 +153,27 @@ async def test_spelling_is_read_from_words_counted_in_the_database(db_session):
     await db_session.flush()
     asked = parse_stat_question("how many prosthetst jobs")
     assert await title_corrections(db_session, asked.requests) == {"prosthetst": "prosthetist"}
+
+
+@pytest.mark.parametrize(
+    ("typed", "read_as"),
+    [
+        ("how many TPM (technical program manager) jobs", "technical program manager"),
+        ("how many TPM (technical program manager) jobs (open)", "technical program manager"),
+    ],
+)
+def test_a_name_and_its_first_letters_are_one_name(typed, read_as):
+    assert read_as in plain(typed) and "tpm" not in plain(typed)
+
+
+@pytest.mark.parametrize("ending", [", top 5", " top 10?", ",  the top 3 !"])
+def test_how_many_to_show_is_not_part_of_the_question(ending):
+    whole = parse_stat_question("which companies have the most welder jobs")
+    assert parse_stat_question(f"which companies have the most welder jobs{ending}") == whole
+
+
+@pytest.mark.parametrize("sign", ["!", "\t", "(", " (", ",", "of a", "a (", "is there more a "])
+def test_a_long_run_of_one_sign_is_read_quickly(sign):
+    started = time.perf_counter()
+    parse_stat_question(("how many " + sign * 4000)[:4000] + " top x")
+    assert time.perf_counter() - started < 2
