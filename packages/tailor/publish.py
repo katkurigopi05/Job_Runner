@@ -389,8 +389,7 @@ async def publish_tailored(
     key = resume_key(str(candidate_id), version, "tailored.pdf")
 
     try:
-        storage = get_storage()
-        storage.put(key, pdf)
+        key = get_storage().put_new(key, pdf)
     except Exception as exc:  # noqa: BLE001 - same reasoning as the render
         log.warning("tailored_store_failed", error=type(exc).__name__)
         return None

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Protocol
+from uuid import uuid4
 
 from packages.core.config import get_settings
 
@@ -27,6 +28,10 @@ class StorageBackend(Protocol):
 
     def put(self, key: str, data: bytes) -> str:
         """Write bytes to storage at the given key."""
+        ...
+
+    def put_new(self, key: str, data: bytes) -> str:
+        """Write bytes without replacing a file, and return the key they are under."""
         ...
 
     def put_file(self, key: str, source: Path) -> str:
@@ -89,6 +94,23 @@ class LocalStorage:
         self._check_size(key, len(data))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        return key
+
+    def put_new(self, key: str, data: bytes) -> str:
+        """`put`, under a name of its own when `key` is taken.
+
+        Two résumés saved at once are given the same version, so the same key.
+        The second must not replace a file that may already have been sent.
+        """
+        self._check_size(key, len(data))
+        target = self._resolve(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with target.open("xb") as new:
+                new.write(data)
+        except FileExistsError:
+            path = PurePosixPath(key)
+            return self.put(str(path.with_stem(f"{path.stem}-{uuid4().hex[:8]}")), data)
         return key
 
     def put_file(self, key: str, source: Path) -> str:

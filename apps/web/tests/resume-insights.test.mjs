@@ -10,7 +10,7 @@ import {
   isHolding,
   sourceLabel,
   unverifiedIn,
-  unverifiedLines,
+  comparedLines,
 } from "../src/lib/resume-insights.ts";
 
 const finding = (overrides = {}) => ({
@@ -93,11 +93,10 @@ describe("unverified lines", () => {
     assert.deepEqual(unverifiedIn(null, change), []);
   });
 
-  test("a reused résumé lists only the lines with something unbacked", () => {
-    assert.deepEqual(unverifiedLines(explained(python, kafka)), [
-      { line: change.tailored, reasons: ["names Kafka"] },
-    ]);
-    assert.deepEqual(unverifiedLines(explained(python)), []);
-    assert.deepEqual(unverifiedLines(null), []);
+  test("a résumé with no diff of its own lists every changed line beside the original", () => {
+    const line = { before: change.original, line: change.tailored };
+    assert.deepEqual(comparedLines(explained(python, kafka)), [{ ...line, reasons: ["names Kafka"] }]);
+    assert.deepEqual(comparedLines(explained(python)), [{ ...line, reasons: [] }]);
+    assert.deepEqual(comparedLines(null), []);
   });
 });

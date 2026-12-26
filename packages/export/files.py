@@ -17,7 +17,7 @@ from uuid import uuid4
 
 REQUIRED = frozenset({"README.md", "job.md", "decision.md", "history.json"})
 DOCUMENTS = frozenset({"resume.pdf", "resume.docx", "cover-letter.pdf", "cover-letter.docx"})
-OPTIONAL = DOCUMENTS | {"resume.txt", "cover-letter.txt"}
+OPTIONAL = DOCUMENTS | {"resume.txt", "cover-letter.txt", "answers.json"}
 MANIFEST = "sources.json"
 
 #: What an unfinished write is called, beside the place it is meant for.
