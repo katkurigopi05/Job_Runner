@@ -39,7 +39,7 @@ from functools import lru_cache
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, func, null, select
+from sqlalchemy import ColumnElement, and_, case, func, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
@@ -141,6 +141,14 @@ def _says(words: str, title: str) -> bool:
 
 def _one_line(text: str | None) -> str:
     return " ".join((text or "").split()).casefold()
+
+
+def _is_exactly(asked: str, title: str | None) -> bool:
+    """The same words. Punctuation counts only when the owner typed some."""
+    asked, title = _one_line(asked), _one_line(title)
+    if re.fullmatch(r"[\w ]+", asked):
+        title = _one_line(re.sub(r"[^\w+#.]+", " ", title))
+    return asked == title
 
 
 @lru_cache(maxsize=256)
@@ -259,7 +267,7 @@ class _Classifier:
             return (False, False)
         if request.company and row.company_id not in self.company_ids:
             return (False, False)
-        if request.exact_title and _one_line(row.title) != _one_line(request.exact_title):
+        if request.exact_title and not _is_exactly(request.exact_title, row.title):
             return (False, False)
         if row.company_id in self.not_company:
             return (False, False)
@@ -432,22 +440,29 @@ def _fitting(
     return sum(1 for verdict in verdicts if verdict is not None and verdict[0])
 
 
+def _says_in_text(phrase: str) -> ColumnElement[bool]:
+    spelled = "|".join(re.escape(part) for part in spellings(phrase)).replace(r"\ ", "[ -]+")
+    whole = rf"(^|[^[:alnum:]])({spelled})s?([^[:alnum:]]|$)"
+    return Posting.description_raw.op("~*")(whole)
+
+
 async def _look_up(session: AsyncSession, requests: Sequence[StatsRequest]) -> _Known:
     skills: dict[str, frozenset[uuid.UUID]] = {}
     for skill in {skill for request in requests for skill in request.skills}:
         rows = await session.scalars(
             select(PostingSkill.posting_id).where(PostingSkill.skill == skill)
         )
-        skills[skill] = frozenset(rows)
+        # Skills are read after a posting is stored. Until then its text answers.
+        unread = await session.scalars(
+            select(Posting.id)
+            .outerjoin(PostingSkillRead, PostingSkillRead.posting_id == Posting.id)
+            .where(PostingSkillRead.posting_id.is_(None), _says_in_text(skill_label(skill)))
+        )
+        skills[skill] = frozenset(rows) | frozenset(unread)
     mentions: dict[str, frozenset[uuid.UUID]] = {}
     for phrase in {request.mentions for request in requests if request.mentions}:
-        spelled = "|".join(re.escape(part) for part in spellings(phrase)).replace(r"\ ", "[ -]+")
-        rows = await session.scalars(
-            select(Posting.id).where(
-                Posting.description_raw.op("~*")(rf"(^|[^[:alnum:]])({spelled})s?([^[:alnum:]]|$)")
-            )
-        )
-        mentions[phrase] = frozenset(rows)
+        found = await session.scalars(select(Posting.id).where(_says_in_text(phrase)))
+        mentions[phrase] = frozenset(found)
     return _Known(
         employers={
             name: await _company_ids(session, name)

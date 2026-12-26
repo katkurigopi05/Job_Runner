@@ -18,6 +18,7 @@ from packages.core.enums import ApplicationStatus, Outcome
 from packages.core.models import Application, ApplicationEvent
 from packages.core.notify import needs_owner
 from packages.matching.posting_stats import window_bounds
+from packages.matching.question_form import CountForm, Jobs
 from packages.matching.question_vocab import PERIOD, words
 from packages.matching.question_words import period, plain
 
@@ -27,7 +28,7 @@ class Counted(StrEnum):
     SUBMITTED = "submitted"
     FAILED = "failed"
     IN_PROGRESS = "in progress"
-    WAITING = "waiting on you"
+    WAITING = "waiting"
     REJECTED = "rejected"
     INTERVIEW = "interview"
     OFFER = "offer"
@@ -68,7 +69,7 @@ _REST = words(
 )
 _ASKS = re.compile(r"\b(?:how many|number|total|count)\b")
 #: The owner speaking of their own: without it, "how many offers" is about postings.
-_OWN = re.compile(r"\b(?:my|have i|did i|do i|i have|i've|i did|i|applications?)\b")
+_OWN = re.compile(r"\b(?:my|have i|did i|do i|i have|i've|i did|i|applications?|rejections?)\b")
 
 
 def read_own_count(question: str) -> OwnCount | None:
@@ -76,7 +77,9 @@ def read_own_count(question: str) -> OwnCount | None:
     text = plain(question)
     if not _ASKS.search(text) or not _OWN.search(text):
         return None
-    if not re.search(r"\b(?:applications?|appl(?:y|ied)|submitted|sent)\b", text):
+    text = re.sub(r"\bapps\b", "applications", text)
+    about = r"applications?|appl(?:y|ied)|submitted|sent|rejections?|did i get|have i (?:had|got)"
+    if not re.search(rf"\b(?:{about})\b", text):
         return None
     window = None
     if match := re.search(rf"\b(?:{PERIOD})\b", text):
@@ -93,6 +96,20 @@ def read_own_count(question: str) -> OwnCount | None:
     if set(re.findall(r"[a-z0-9']+", text)) - _REST:
         return None
     return OwnCount(counted, window)
+
+
+def own_count_of(form: CountForm, question: str) -> OwnCount | None:
+    """The same count, from the status the chat's model chose for wording not read above.
+
+    The period comes from the owner's words. A job, an employer or any other limit is
+    not applied here, so a form that holds one is not counted.
+    """
+    text = plain(question)
+    is_narrower = form.cannot_hold or form.jobs != Jobs() or form.compared_with
+    if is_narrower or not _OWN.search(text) or form.status not in set(Counted):
+        return None
+    match = re.search(rf"\b(?:{PERIOD})\b", text)
+    return OwnCount(Counted(form.status), period(match[0]) if match else None)
 
 
 _OUTCOMES = {

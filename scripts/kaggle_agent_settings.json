@@ -12,10 +12,11 @@
         "contextWindowSize": 98304,
         "timeout": 330000,
         "streamIdleTimeoutMs": 325000,
-        "maxRetries": 0
+        "maxRetries": 2
       }
     }]
   },
+  "context": { "autoCompactThreshold": 0.5 },
   "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
   "telemetry": { "enabled": false, "logPrompts": false },
   "tools": {
