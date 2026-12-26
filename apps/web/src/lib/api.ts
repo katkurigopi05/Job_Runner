@@ -613,6 +613,8 @@ export interface Match {
   first_seen_at: string;
   /** When the source says it went up. Null when the board does not say. */
   published_at: string | null;
+  /** When its board last listed it. Null when no board was read for it. */
+  last_seen_at: string | null;
   /** Hours from publication to us noticing. Null means unmeasurable, not zero. */
   lag_hours: number | null;
   /** The day (YYYY-MM-DD) the posting's own text says applications end. */
@@ -658,7 +660,7 @@ export interface Match {
   compensation: Compensation | null;
   /** Skills and education with the line each was read from. Null until extracted. */
   requirements: PostingRequirements | null;
-  /** Every listing of this requisition when grouped; empty when it stands alone. */
+  /** Every listing and every copy of it elsewhere; empty when it stands alone. */
   sources: MatchSource[];
   /** Base score adjusted by explicit ranking preferences; null when there are none. */
   personalized_score: number | null;
@@ -803,6 +805,8 @@ export interface PostingSource {
   decisions: string[];
   application_statuses: string[];
   evidence: string | null;
+  /** The same post under another link. It has no posting of its own to split. */
+  is_copy: boolean;
 }
 
 export interface PostingHistory {
@@ -810,6 +814,7 @@ export interface PostingHistory {
   title: string | null;
   canonical_job_id: string | null;
   locked: boolean;
+  last_seen_at: string | null;
   sources: PostingSource[];
   versions: PostingVersionEntry[];
 }

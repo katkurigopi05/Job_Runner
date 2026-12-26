@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from packages.ats.registry import detect_ats
 from packages.core.enums import ErrorCode
 from packages.core.models import Posting, Profile, Resume
 from packages.core.schemas import (
@@ -181,8 +182,8 @@ async def split_posting(posting_id: uuid.UUID, session: SessionDep) -> PostingHi
 
 async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut:
     from packages.core.models import Application, Match
-    from packages.core.models_jobs import CanonicalJob
-    from packages.matching.canonical import source_key
+    from packages.core.models_jobs import CanonicalJob, PostingCopy
+    from packages.matching.canonical import copy_source_key, source_key
     from packages.matching.versions import describe_pay, diff, history, snapshot
 
     members = [posting]
@@ -219,6 +220,26 @@ async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut
         )
         statuses[member.id] = list(rows.all())
 
+    by_id = {member.id: member for member in members}
+    copies = await session.execute(
+        select(PostingCopy.posting_id, PostingCopy.url)
+        .where(PostingCopy.posting_id.in_(ids))
+        .order_by(PostingCopy.first_seen_at, PostingCopy.url)
+    )
+    copied = [
+        PostingSourceOut(
+            posting_id=posting_id,
+            url=url,
+            ats_type=detect_ats(url),
+            source=copy_source_key(url),
+            title=by_id[posting_id].title,
+            location=by_id[posting_id].location,
+            closed=by_id[posting_id].closed_at is not None,
+            is_copy=True,
+        )
+        for posting_id, url in copies.all()
+    ]
+
     versions = await history(session, posting.id)
     rendered = [
         PostingVersionOut(
@@ -239,6 +260,7 @@ async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut
         title=posting.title,
         canonical_job_id=posting.canonical_job_id,
         locked=posting.canonical_locked,
+        last_seen_at=posting.last_seen_at,
         sources=[
             PostingSourceOut(
                 posting_id=member.id,
@@ -253,7 +275,8 @@ async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut
                 evidence=evidence.get(str(member.id)),
             )
             for member in members
-        ],
+        ]
+        + copied,
         versions=rendered,
     )
 

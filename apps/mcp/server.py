@@ -269,6 +269,7 @@ _MATCH_FIELDS = (
     "decision",
     "closed",
     "first_seen_at",
+    "last_seen_at",
     "matched_terms",
     "missing_terms",
     "excluded_by",
@@ -314,7 +315,8 @@ async def my_matches(
     `score` is a similarity and is low by construction: a strong match can be
     under 0.1. Say where a posting ranks, not a percentage. `eligibility` is
     what the posting itself states about sponsorship and citizenship;
-    "unstated" means it said nothing, not that it is available.
+    "unstated" means it said nothing, not that it is available. `last_seen_at`
+    is when the job board last listed it: one not seen for weeks may be closed.
     """
     asked: dict[str, Any] = {"limit": limit}
     # Only what was given. Several of the feed's defaults are the owner's

@@ -30,6 +30,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ErrorCode, QueueTaskStatus
 from packages.core.heartbeat import WorkerState
 from packages.core.models import Application, CompanyCrawlState, Match, Posting, Profile, QueueTask
+from packages.core.models_jobs import PostingCopy
 from packages.core.schemas import (
     CalibrationOut,
     CrawlStartOut,
@@ -332,6 +333,7 @@ async def list_matches(
 
     unanswered = await _boards_unanswered(session, page)
     coverage = await project_coverage.for_page(session, page)
+    listings = await _with_copies(session, page, sources)
 
     feed: list[MatchOut] = []
     for (match, posting), reading in zip(page, readings, strict=True):
@@ -351,6 +353,7 @@ async def list_matches(
                 ats_type=posting.ats_type,
                 first_seen_at=posting.first_seen_at,
                 published_at=posting.published_at,
+                last_seen_at=posting.last_seen_at,
                 lag_hours=_lag_hours(posting),
                 closes_on=closes_on,
                 closed=posting.closed_at is not None,
@@ -383,7 +386,7 @@ async def list_matches(
                 experience=demanded.as_dict() if demanded.stated else None,
                 compensation=_compensation(posting),
                 requirements=posting.requirements_json,
-                sources=sources.get((match.profile_id, posting.canonical_job_id), []),
+                sources=listings[match.id],
                 personalized_score=personal[match.id][0] if personal else None,
                 adjustments=[item.as_dict() for item in personal[match.id][1]] if personal else [],
                 keyword_hits=hits,
@@ -533,6 +536,57 @@ async def _personalize(
         match.id: adjust(match.score, posting, names.get(posting.company_id), preferences)
         for match, posting in kept
     }
+
+
+async def _with_copies(
+    session: SessionDep, page: list[tuple[Match, Posting]], sources: GroupSources
+) -> dict[uuid.UUID, list[dict[str, object]]]:
+    """Each card's listings, with the links kept in `posting_copies`, by match id.
+
+    A copy is the same post under another link and not a posting, so it carries
+    the id of the one it copies and no decision of its own. A card that stands
+    alone and has no copy lists nothing.
+    """
+    from packages.matching.canonical import copy_source_key, source_key
+
+    grouped = {
+        match.id: sources.get((match.profile_id, posting.canonical_job_id), [])
+        for match, posting in page
+    }
+    posting_ids = {posting.id for _, posting in page} | {
+        uuid.UUID(str(entry["posting_id"])) for listed in grouped.values() for entry in listed
+    }
+    if not posting_ids:
+        return grouped
+
+    urls: dict[str, list[str]] = {}
+    for posting_id, url in (
+        await session.execute(
+            select(PostingCopy.posting_id, PostingCopy.url)
+            .where(PostingCopy.posting_id.in_(posting_ids))
+            .order_by(PostingCopy.first_seen_at, PostingCopy.url)
+        )
+    ).all():
+        urls.setdefault(str(posting_id), []).append(url)
+
+    listings: dict[uuid.UUID, list[dict[str, object]]] = {}
+    for match, posting in page:
+        own = grouped[match.id] or [
+            {
+                "posting_id": str(posting.id),
+                "url": posting.url,
+                "source": source_key(posting),
+                "closed": posting.closed_at is not None,
+                "decision": match.decision,
+            }
+        ]
+        copies = [
+            {**entry, "url": url, "source": copy_source_key(url), "decision": None}
+            for entry in own
+            for url in urls.get(str(entry["posting_id"]), [])
+        ]
+        listings[match.id] = [*own, *copies] if copies else grouped[match.id]
+    return listings
 
 
 async def _collapse_groups(

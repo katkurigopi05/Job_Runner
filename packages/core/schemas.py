@@ -1088,6 +1088,9 @@ class MatchOut(BaseModel):
     ats_type: str | None
     first_seen_at: datetime
     published_at: datetime | None = None
+    #: When its board last listed it. Shown only: nothing is hidden, closed or
+    #: ranked by it. None when no board was ever read for it.
+    last_seen_at: datetime | None = None
     #: Hours between the source publishing and the crawler seeing it. None when
     #: the board reports no date — an unmeasurable lag, not a lag of zero.
     lag_hours: float | None = None
@@ -1152,8 +1155,9 @@ class MatchOut(BaseModel):
     #: `unknown` list, each with evidence. None until extracted.
     requirements: dict[str, Any] | None = None
     #: Every listing of this requisition when it is grouped with copies on
-    #: other sources — url, source, closed, and that listing's own decision.
-    #: Empty for a posting that stands alone.
+    #: other sources — url, source, closed, and that listing's own decision —
+    #: and every other link its copies were seen at. Empty for a posting that
+    #: stands alone.
     sources: list[dict[str, Any]] = Field(default_factory=list)
     #: The base score adjusted by the owner's explicit ranking preferences.
     #: None when there are no preferences; `score` is always the base.

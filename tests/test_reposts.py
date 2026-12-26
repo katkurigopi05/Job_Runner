@@ -6,8 +6,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from packages.core.models import (
     Candidate,
@@ -18,7 +17,7 @@ from packages.core.models import (
     Profile,
     User,
 )
-from packages.core.models_jobs import PostingVersion
+from packages.core.models_jobs import PostingCopy, PostingVersion
 from packages.crawler.crawl import _close_missing, _store
 from packages.crawler.extract import ExtractedPosting
 from packages.matching.posting_stats import posting_stats
@@ -74,13 +73,6 @@ async def _owner_profile(session) -> Profile:
 # --- Case 1: same job on two sites is one card in the feed, and says where else it is listed ---
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "GET /matches collapses folded copies into one card but does not expose "
-        "posting_copies (sources stays empty)"
-    ),
-)
 async def test_same_job_on_two_sites_is_one_card_that_lists_other_site(
     client, worker_session
 ) -> None:
@@ -227,13 +219,6 @@ async def test_relisted_job_reopens_as_same_posting_with_history(db_session) -> 
 # --- Case 6: a job last seen long ago is not shown as fresh ---
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "GET /matches returns postings with old last_seen_at without excluding them "
-        "or marking staleness"
-    ),
-)
 async def test_job_last_seen_long_ago_is_not_shown_as_fresh(client, worker_session) -> None:
     company = Company(name=f"Sundial Foundry {uuid.uuid4().hex[:6]}")
     worker_session.add(company)
@@ -285,11 +270,73 @@ async def test_job_last_seen_long_ago_is_not_shown_as_fresh(client, worker_sessi
     wanted = {str(stale.id), str(fresh.id)}
     response = await client.get("/matches", params={"include_applied": "false"})
     assert response.status_code == 200, response.text
-    cards = {
-        row["posting_id"]: row for row in response.json() if row.get("posting_id") in wanted
-    }
+    cards = {row["posting_id"]: row for row in response.json() if row.get("posting_id") in wanted}
     assert str(fresh.id) in cards
     stale_card = cards.get(str(stale.id))
     assert stale_card is None or any(
         "stale" in key or "fresh" in key or "last_seen" in key for key in stale_card
     )
+
+
+async def test_copies_of_a_page_are_read_once_and_listed_on_the_posting_page(
+    client, worker_session, engine
+) -> None:
+    company = Company(name=f"Lantern Works {uuid.uuid4().hex[:6]}")
+    worker_session.add(company)
+    await worker_session.flush()
+    profile = await _owner_profile(worker_session)
+    seen_at = datetime.now(UTC) - timedelta(days=23)
+    postings = [
+        Posting(
+            company_id=company.id,
+            ats_type="greenhouse",
+            external_id=f"lw-{number}",
+            url=f"https://boards.greenhouse.io/lantern/jobs/{number}",
+            title=f"Engineer {number}",
+            description_raw=BODY,
+            last_seen_at=seen_at,
+        )
+        for number in range(3)
+    ]
+    worker_session.add_all(postings)
+    await worker_session.flush()
+    worker_session.add_all(
+        Match(profile_id=profile.id, posting_id=posting.id, score=0.8, reasons_json={})
+        for posting in postings
+    )
+    # The last has no copy, so it lists nothing.
+    worker_session.add_all(
+        PostingCopy(
+            posting_id=p.id, external_id="copy", url=f"https://jobs.lever.co/lantern/{p.id}"
+        )
+        for p in postings[:2]
+    )
+    await worker_session.commit()
+    asked: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        if "FROM posting_copies" in statement:
+            asked.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        rows = (await client.get("/matches")).json()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    cards = {row["posting_id"]: row for row in rows}
+    listed = [[s["url"] for s in cards[str(p.id)]["sources"]] for p in postings]
+    assert listed == [
+        [postings[0].url, f"https://jobs.lever.co/lantern/{postings[0].id}"],
+        [postings[1].url, f"https://jobs.lever.co/lantern/{postings[1].id}"],
+        [],
+    ]
+    assert len(asked) == 1
+    assert datetime.fromisoformat(cards[str(postings[0].id)]["last_seen_at"]) == seen_at
+
+    page = (await client.get(f"/postings/{postings[0].id}/history")).json()
+    assert datetime.fromisoformat(page["last_seen_at"]) == seen_at
+    assert [(s["url"], s["source"], s["is_copy"]) for s in page["sources"]] == [
+        (postings[0].url, "greenhouse|boards.greenhouse.io", False),
+        (f"https://jobs.lever.co/lantern/{postings[0].id}", "lever|jobs.lever.co", True),
+    ]

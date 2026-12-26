@@ -479,6 +479,7 @@ FEED_ROW = {
     "url": "https://example.test/jobs/1",
     "ats_type": "greenhouse",
     "first_seen_at": "2026-10-06T10:00:00Z",
+    "last_seen_at": "2026-10-09T10:00:00Z",
     "published_at": None,
     "lag_hours": None,
     "closed": False,
@@ -560,6 +561,7 @@ async def test_a_match_is_trimmed_to_what_a_list_needs(feed) -> None:
     [match] = listed["matches"]
     assert match["title"] == "Staff Platform Engineer"
     assert match["matched_terms"] == ["python", "aws"]
+    assert match["last_seen_at"] == "2026-10-09T10:00:00Z"
     assert match["eligibility"] == {"sponsorship": "unstated"}
     assert not {"rubric", "legitimacy", "requirements", "adjustments"} & set(match)
     assert len(json.dumps(match)) < 700, "one posting should not cost a model a page"

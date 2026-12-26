@@ -24,8 +24,14 @@ import { RequirementsPanel } from "./requirements-panel";
 import { KeywordHits } from "./keyword-hits";
 import { Suspense } from "react";
 import { POSTING_LINK } from "@/lib/external";
+import { lastSeenNote } from "@/lib/last-seen";
 
 export const dynamic = "force-dynamic";
+
+function LastSeen({ match }: { match: Match }) {
+  const note = lastSeenNote(match, new Date());
+  return note ? <p className="mt-1.5 text-xs text-ink">{note}</p> : null;
+}
 
 /** Where a score sits relative to the profile's own threshold. */
 /**
@@ -225,6 +231,7 @@ export default async function MatchesPage({
                         ? ` · ${closesText(match.closes_on, new Date())}`
                         : ""}
                     </p>
+                    <LastSeen match={match} />
                     {match.is_lead ? (
                       <p className="mt-1.5 text-xs text-ink">
                         From the career-ops Map, not checked with the employer
