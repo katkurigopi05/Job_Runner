@@ -36,7 +36,7 @@ from packages.matching.question_vocab import (
 from packages.matching.question_words import plain, singular
 from packages.matching.skill_vocab import find_skills, normalize_skill
 from packages.matching.slips import one_edit_apart
-from packages.matching.stat_question import StatPlan
+from packages.matching.stat_plan import StatPlan
 from packages.matching.stats_schema import ListingState, Place, WorkMode
 from packages.matching.title_spelling import title_corrections, unknown_names
 

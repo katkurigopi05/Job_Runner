@@ -265,7 +265,8 @@ EVERYWHERE = (
     r"(?:no|without (?:a|any)) (?:location|place|area|geographic\w*) "
     r"(?:limits?|filters?|restrictions?|constraints?|preferences?)(?: whatsoever| at all)?",
     rf"(?:in|across|over) (?:our|my|the|your) {WHOLE} (?:db|database|data base)",
-    r"(?:and |, )?(?:not just|not only|including|even|also|and) (?:in |those |ones |jobs )?"
+    r"(?:and |, )?(?:not just|not only|including|even|also|and) "
+    r"(?:(?:the )?(?:ones|those|jobs) )?(?:in |within |inside )?"
     r"(?:outside )?(?:of )?my (?:search )?area(?: too| as well)?",
     r"(?:ignoring|without|regardless of|no matter) (?:my |the |any )?(?:search area|location"
     r"|place|area)(?: filter| limit| rule)?",
@@ -301,6 +302,13 @@ NOT_REMOTE = (
     r"(?:not|non) remote|(?:on site(?! reliability)|onsite|in office|office only|office based"
     r"|in person)(?: or hybrid| and hybrid)?"
     r"|hybrid (?:or|and) (?:on site|onsite)"
+)
+#: The owner wants the number and not the postings, which narrows nothing.
+NOT_THE_LIST = (
+    rf"\b(?:and )?not the (?:whole |full )?(?:list|names|{POSTINGS})"
+    r"(?: (?:itself|themselves))?(?= \||$)"
+    r"|\bi do not (?:need|want|have) (?:you )?to (?:see|read|list|open|show) "
+    r"(?:them|those|the list)(?: all)?(?= \||$)"
 )
 #: Said to take a work mode off, not to set one.
 ANY_MODE = (

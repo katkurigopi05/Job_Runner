@@ -12,7 +12,8 @@ from apps.api.count_reading import needs_reading, read_with_model
 from packages.core.models import Company, Posting
 from packages.matching.question_form import leans_back
 from packages.matching.slips import abbreviates
-from packages.matching.stat_question import QuestionKind, parse_stat_question
+from packages.matching.stat_plan import QuestionKind
+from packages.matching.stat_question import parse_stat_question
 from packages.matching.stats_schema import Place, WorkMode
 from packages.matching.title_spelling import title_corrections, unknown_names
 from tests.test_count_reading import Answers, plan

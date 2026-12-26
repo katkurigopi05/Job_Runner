@@ -15,17 +15,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import ApplicationStatus, Outcome
-from packages.core.models import Application, ApplicationEvent
+from packages.core.models import Application, ApplicationEvent, Posting
 from packages.core.notify import needs_owner
-from packages.matching.posting_stats import window_bounds
+from packages.matching.posting_stats import says_title, window_bounds
 from packages.matching.question_form import CountForm, Jobs
 from packages.matching.question_vocab import PERIOD, words
-from packages.matching.question_words import period, plain
+from packages.matching.question_words import is_title, period, plain, singular
+from packages.matching.roles import exact_role
 
 
 class Counted(StrEnum):
     ALL = "all"
     SUBMITTED = "submitted"
+    NOT_SENT = "not sent"
     FAILED = "failed"
     IN_PROGRESS = "in progress"
     WAITING = "waiting"
@@ -40,6 +42,8 @@ class Counted(StrEnum):
 class OwnCount:
     counted: Counted
     window: str | None = None
+    #: Words the job's title has to say.
+    title: str | None = None
 
 
 #: The first that matches decides, so "waiting to be submitted" is not "submitted".
@@ -54,7 +58,15 @@ _KINDS: tuple[tuple[str, Counted], ...] = (
     (r"offers?", Counted.OFFER),
     (r"assessments?|coding (?:tests?|challenges?)", Counted.ASSESSMENT),
     (r"heard back|repl(?:y|ies|ied)|responded|responses?|answered", Counted.HEARD_BACK),
-    (r"failed|failing|errored", Counted.FAILED),
+    (
+        r"(?:failed|failing|errored|went wrong)(?: (?:and|or) (?:did not go|never went) through)?",
+        Counted.FAILED,
+    ),
+    (
+        r"(?:not|never)(?: yet)?(?: been| actually)? (?:submit(?:ted)?|sent|send|gone out)"
+        r"(?: (?:out|off|in))?(?: yet)?|unsent",
+        Counted.NOT_SENT,
+    ),
     (r"in progress|running|queued|in the queue|under ?way", Counted.IN_PROGRESS),
     (r"appl(?:y|ied)|submit(?:ted)?|sent(?: (?:out|off|in))?|send", Counted.SUBMITTED),
 )
@@ -93,9 +105,13 @@ def read_own_count(question: str) -> OwnCount | None:
             break
     # "Submitted applications that failed" says two things; the first one decided.
     text = re.sub(rf"\b(?:{_KINDS[-1][0]})\b", " ", text)
-    if set(re.findall(r"[a-z0-9']+", text)) - _REST:
+    left = [word for word in re.findall(r"[a-z0-9'+#.]+", text) if word not in _REST]
+    title = " ".join(left)
+    # The words have to stand together, and to be a job: "for data analyst jobs".
+    is_job = title in " ".join(text.split()) and (exact_role(title) or is_title(title))
+    if title and not (is_job and {"and", "or"}.isdisjoint(left)):
         return None
-    return OwnCount(counted, window)
+    return OwnCount(counted, window, singular(title) if title else None)
 
 
 def own_count_of(form: CountForm, question: str) -> OwnCount | None:
@@ -121,6 +137,7 @@ _OUTCOMES = {
 _SAID = {
     Counted.ALL: "",
     Counted.SUBMITTED: " submitted",
+    Counted.NOT_SENT: " not sent",
     Counted.FAILED: " failed",
     Counted.IN_PROGRESS: " in progress",
     Counted.WAITING: " waiting on you",
@@ -139,6 +156,8 @@ def _is_counted(kind: Counted, status: str, reason: str | None, outcome: str | N
         return needs_owner(status, reason) is not None
     if kind is Counted.IN_PROGRESS:
         return status in {ApplicationStatus.QUEUED, ApplicationStatus.RUNNING}
+    if kind is Counted.NOT_SENT:
+        return status != ApplicationStatus.SUBMITTED
     if kind in {Counted.SUBMITTED, Counted.FAILED}:
         return status == kind.value
     if kind is Counted.HEARD_BACK:
@@ -157,7 +176,8 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
                 Application.outcome,
                 Application.outcome_at,
                 Application.created_at,
-            )
+                Posting.title,
+            ).outerjoin(Posting, Posting.id == Application.posting_id)
         )
     ).all()
     sent_at: dict[object, datetime] = {}
@@ -171,7 +191,7 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
     start, end = window_bounds(asked.window, datetime.now(UTC)) if asked.window else (None, None)
 
     def when(row: tuple[object, ...]) -> datetime | None:
-        application, _, _, _, outcome_at, created_at = row
+        application, _, _, _, outcome_at, created_at, _ = row
         if asked.counted is Counted.SUBMITTED:
             return sent_at.get(application)
         if asked.counted in _OUTCOMES or asked.counted is Counted.HEARD_BACK:
@@ -179,6 +199,9 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
         return created_at if isinstance(created_at, datetime) else None
 
     fitting = [row for row in rows if _is_counted(asked.counted, row[1], row[2], row[3])]
+    untitled = sum(1 for row in fitting if row[6] is None) if asked.title else 0
+    if asked.title:
+        fitting = [row for row in fitting if row[6] and says_title(asked.title, row[6])]
     undated = 0
     if start is not None and end is not None:
         dated = [(row, when(tuple(row))) for row in fitting]
@@ -190,7 +213,10 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
     if asked.window and asked.window[0].isdigit():
         span = f" in the last {asked.window}"
     started = " started" if asked.window and asked.counted is Counted.ALL else ""
-    lines = [f"{number:,} {noun}{_SAID[asked.counted]}{started}{span}."]
+    job = f" for jobs with “{asked.title}” in the title" if asked.title else ""
+    lines = [f"{number:,} {noun}{job}{_SAID[asked.counted]}{started}{span}."]
+    if untitled:
+        lines.append(f"{untitled:,} more are for a job whose title is not stored.")
     if undated:
         lines.append(f"{undated:,} more have no date to place them by.")
     statuses: dict[str, int] = {}

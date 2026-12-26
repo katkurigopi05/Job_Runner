@@ -40,6 +40,7 @@ from packages.matching.question_vocab import (
     MY_AREA,
     NOT_A_JOB,
     NOT_REMOTE,
+    NOT_THE_LIST,
     OPEN,
     OPINION,
     OTHER_UNITS,
@@ -263,7 +264,7 @@ def _names_a_job(word: str) -> bool:
     )
 
 
-def _is_title(words: str) -> bool:
+def is_title(words: str) -> bool:
     return bool(words) and _names_a_job(singular(words).split()[-1])
 
 
@@ -275,7 +276,7 @@ def _is_free_title(words: str) -> bool:
         return False
     if len(said) > 2 and said[1] == "of" and _names_a_job(said[0]):
         return not set(said[2:]) & STRUCTURE
-    return _is_title(words) and not set(said) & (STRUCTURE | CONTROL)
+    return is_title(words) and not set(said) & (STRUCTURE | CONTROL)
 
 
 def period(words: str) -> str:
@@ -310,6 +311,20 @@ def _place(words: str) -> tuple[Place | None, tuple[str, ...], str | None] | Non
     return None, (), known
 
 
+def _with_next_city(cities: tuple[str, ...], after: str) -> tuple[tuple[str, ...], str]:
+    """ "In Berkeley or Palo Alto": an office in either of two Bay Area cities."""
+    joined = re.match(r" (?:or|and) (?:in )?([^|]+)", after)
+    if not cities or joined is None:
+        return cities, after
+    said = joined[1].split()
+    for size in range(min(len(said), 3), 0, -1):
+        other = _place(" ".join(said[:size]))
+        if other is not None and other[1] and other[1] != cities:
+            rest = " ".join(said[size:])
+            return (*cities, *other[1]), f" {rest}{after[joined.end() :]}"
+    return cities, after
+
+
 def _read_place(found: Reading, text: str) -> tuple[Reading, str]:
     for match in re.finditer(r"(?<!\S)(?:based |located |only )?(?:in|near|around) ", text):
         words = re.split(r" \||$", text[match.end() :], maxsplit=1)[0].split()
@@ -317,8 +332,9 @@ def _read_place(found: Reading, text: str) -> tuple[Reading, str]:
             name = " ".join(words[:size])
             if (place := _place(name)) is not None:
                 after = re.sub(r"^ [a-z]{2}(?= \||$)", "", text[match.end() + len(name) :])
+                cities, after = _with_next_city(place[1], after)
                 left = f"{text[: match.start()]} | {after}"
-                return replace(found, place=place[0], cities=place[1], located=place[2]), left
+                return replace(found, place=place[0], cities=cities, located=place[2]), left
     return found, text
 
 
@@ -388,7 +404,7 @@ def _read_mention(found: Reading, text: str) -> tuple[Reading, str]:
     )
     if match is None:
         named, rest = _take(r"(?:that |which )?mention(?:s|ing|ed)? (?:the words? )?([^|]+)", text)
-        if named is None or not _is_title(_bare(named[1])):
+        if named is None or not is_title(_bare(named[1])):
             return found, text
         match, left = named, rest
     phrase = re.sub(rf"^.*\bhow many (?:{POSTINGS} )?", "", _bare(match[1]))
@@ -426,13 +442,15 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
         if name in {"california", "ca"} or (_place(name) or (None, (), None))[2]:
             return replace(found, without_place=name), left
     match, left = _take(rf"{EXCEPT} ([^|]+)", text)
-    if match is None:
+    if match is None or re.search(rf"\b(?:{NOT_REMOTE})\b", match[1]):
+        # Without the on-site jobs are the remote ones and those that do not say.
         return found, text
     run = re.split(r" (?:in|at) ", match[1])[0]
     kept = match[1][len(run) :]
     run = _bare(re.sub(rf" {POSTINGS}$|^{POSTINGS} (?:for )?", "", run))
     titles = tuple(singular(_bare(part)) for part in re.split(r" (?:and|or|nor) ", run))
-    if not all(exact_role(words) or _is_title(words) for words in titles):
+    is_a_choice = " or " in run and all(_is_left_out_title(words) for words in titles)
+    if not is_a_choice and not all(exact_role(words) or is_title(words) for words in titles):
         # "Research and development engineers" is one title.
         titles = (singular(run),)
     if not all(_is_left_out_title(words) for words in titles):
@@ -443,8 +461,8 @@ def _read_exclusion(found: Reading, text: str) -> tuple[Reading, str]:
 def _is_left_out_title(words: str) -> bool:
     if not words or len(words.split()) > 4 or asked_level(words) or _place(words) or words in RANKS:
         return False
-    named = exact_role(words) or _is_title(words)
-    return bool(named) or set(words.split()) <= FIELDS | {"frontend"}
+    named = exact_role(words) or is_title(words)
+    return bool(named) or set(words.split()) <= FIELDS | {"frontend", "platform"}
 
 
 def _read_window(found: Reading, text: str) -> tuple[Reading, str]:
@@ -501,7 +519,8 @@ def _read_company(found: Reading, text: str) -> tuple[Reading, str]:
     if re.search(rf"(?:^| ){COMPANIES}$", name):
         # "At publicly traded companies" describes employers and names none.
         return found, text
-    if re.search(r" (?:or|nor|not) ", name):
+    two = rf" (?:or|nor|not|versus|vs|against|compared) | and {POSTINGS}\b| (?:combined|together)$"
+    if re.search(two, name):
         # "At Acorn or Birch" is two employers, and a count holds one.
         return found, text
     return replace(found, company=name), f"{left} {match[1][len(words) :]}"
@@ -671,7 +690,7 @@ def _role_at_end(words: str) -> tuple[str, str, str] | None:
 
 def read(question: str) -> Reading:
     """Every part of a question, and the words none of them explains."""
-    text, corrected = corrected_words(plain(question))
+    text, corrected = corrected_words(re.sub(NOT_THE_LIST, " | ", plain(question)))
     found = Reading(corrected=corrected)
     if OTHER_UNITS.search(text):
         return replace(found, rest=(text,))

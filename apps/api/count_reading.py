@@ -35,7 +35,7 @@ from packages.matching.question_form import (
 )
 from packages.matching.question_vocab import COMPANIES, FIELDS, POSTINGS, TITLE_NOUNS
 from packages.matching.question_words import plain, singular, spelled
-from packages.matching.stat_question import QuestionKind, StatPlan
+from packages.matching.stat_plan import QuestionKind, StatPlan, summed
 from packages.matching.stats_schema import StatsRequest
 
 log = structlog.get_logger(__name__)
@@ -120,7 +120,7 @@ async def _attempt(
             return None if is_wider else own_count_of(form, question), ()
         if form.asks != "not_a_count" and form.jobs == Jobs() and _ABOUT_THEIRS.search(question):
             return None, ('It asks about the owner\'s own applications: "asks" is "applications".',)
-        plan = plan_of(form, question, earlier)
+        plan = summed(plan_of(form, question, earlier), question)
     except Invented as made_up:
         return None, tuple(f'The owner never said "{value}".' for value in made_up.values)
     except (ValidationError, ValueError):

@@ -43,19 +43,10 @@ from packages.matching.question_words import (
 from packages.matching.roles import exact_role
 from packages.matching.skill_vocab import normalize_skill
 from packages.matching.slips import abbreviates, one_edit_apart
-from packages.matching.stat_question import (
-    COMPANIES_SHOWN,
-    Named,
-    QuestionKind,
-    StatPlan,
-    against,
-    grouped,
-    named_from,
-    share,
-    together,
-    two_counts,
-)
+from packages.matching.stat_plan import Named, QuestionKind, StatPlan, against, named_from, share
+from packages.matching.stat_question import COMPANIES_SHOWN, grouped, together
 from packages.matching.stats_schema import GroupBy, ListingState, WorkMode
+from packages.matching.two_counts import two_counts
 
 #: What the rules read the same way in any sentence.
 _SURE = ("place", "cities", "state", "first_seen", "published")
@@ -465,7 +456,10 @@ _ANY_JOB = r"(?<!\bof )\b(?:everything|anything|something)\b(?! (?:else|like|sim
 
 def leans_back(question: str) -> bool:
     """It means nothing without the question before it: "only the remote ones?"."""
-    text = plain(question)
+    # "Is it worth checking for nurse jobs": this "it" stands for nothing said before.
+    text = re.sub(
+        r"\bis it (?=(?:worth|true|right|likely|possible|fair)\b)", "is ", plain(question)
+    )
     # "Security guard, and how many of those": a job named before any pointer is its own.
     # So are the postings themselves: "search the ad text for Tableau".
     before = text[: min(_pointers(text), default=len(text))]
