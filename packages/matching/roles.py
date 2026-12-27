@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 
 from packages.core.models import Posting
 
@@ -219,6 +220,11 @@ def _lookup(text: str) -> str | None:
     return None
 
 
+#: More titles than the database holds: 59,688 on 2026-12-26.
+TITLES_KEPT = 65_536
+
+
+@lru_cache(maxsize=TITLES_KEPT)
 def canonical(title: str) -> str | None:
     """The canonical role a title names, or None when no alias is recognized.
 

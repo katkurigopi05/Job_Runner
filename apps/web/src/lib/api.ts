@@ -1393,6 +1393,7 @@ export const api = {
     crawler_paused?: boolean;
     sending_paused?: boolean;
     enabled_kinds?: string[];
+    kind_updates?: Record<string, boolean>;
     max_workers?: number;
   }) =>
     request<WorkerControls>("/crawl/controls", {

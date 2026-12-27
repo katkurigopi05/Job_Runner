@@ -1,5 +1,5 @@
 .PHONY: regression worktree install rust lock up down migrate revision test lint fmt typecheck check kaggle-bridge \
-        check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-install validate-seeds discover rescore fit-topics import-portals \
+        check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-dev web-install validate-seeds discover rescore fit-topics import-portals \
         bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings check-titles export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write wer vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
@@ -102,7 +102,14 @@ web-install:
 
 # The dashboard. Talks to the API through a Next rewrite rather than from the
 # browser, so the API keeps refusing non-loopback callers and needs no CORS.
+#
+# Built first, then served. The development server sent 2.7 MB of scripts a page
+# where this sends 0.2 MB, and compiled each page again after it sat unused.
+# Run it again after pulling changes. `make web-dev` reloads as files are edited.
 web:
+	cd apps/web && npm run build && npm run start
+
+web-dev:
 	cd apps/web && npm run dev
 
 mcp:

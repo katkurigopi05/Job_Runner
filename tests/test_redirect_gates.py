@@ -16,6 +16,17 @@ ALLOW_ALL = "User-agent: *\nAllow: /\n"
 DISALLOW_ALL = "User-agent: *\nDisallow: /\n"
 
 
+@pytest.fixture(autouse=True)
+def unmetered(monkeypatch) -> None:
+    """These fetches are not counted: a row left in the test database would be
+    counted again by whichever test next uses the same host."""
+
+    async def not_recorded(host: str, *, waited: float, network: float) -> None:
+        return None
+
+    monkeypatch.setattr("packages.crawler.fetch.record_request", not_recorded)
+
+
 def _fetcher(handler) -> PoliteFetcher:
     return PoliteFetcher(
         transport=httpx.MockTransport(handler),

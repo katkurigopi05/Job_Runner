@@ -15,11 +15,27 @@ from enum import StrEnum
 
 from pydantic import ValidationError
 
+from packages.matching.question_vocab import (
+    COMPANIES,
+    DATES,
+    HIRING,
+    NOT_REMOTE,
+    POSTINGS,
+    REMOTE,
+    UNGROUPED,
+)
 from packages.matching.question_words import Asks, Reading, plain, read
 from packages.matching.roles import ROLE_ALIASES
-from packages.matching.stats_schema import GroupBy, Place, StatMetric, StatsRequest, WorkMode
+from packages.matching.stats_schema import (
+    GroupBy,
+    ListingState,
+    Place,
+    StatMetric,
+    StatsRequest,
+    WorkMode,
+)
 
-_COMPANIES_SHOWN = 10
+COMPANIES_SHOWN = 10
 #: The longest follow-up read as a filter on the count before it: "and hybrid?".
 _SHORT = 6
 _PAY = r"(?:salary|salaries|pay|compensation|wages?)"
@@ -30,9 +46,15 @@ _LEAD = re.compile(
 )
 
 
-_ASKED_POLITELY = (
-    r"^(?:(?:do you know|any idea|can you (?:tell me|say)|could you (?:tell me|say)|i wonder"
-    r"|i want to know|tell me|please) )+"
+#: "Forget that. How many …" starts again; "Sorry, I meant …" swaps what was asked.
+_FORGET = re.compile(
+    r"^\W*(?:(?:ok|okay|no|actually|please)\W+)*(?:forget|ignore|scratch|never ?mind|drop)"
+    r"(?: (?:that|it|this|about (?:that|it)|the last (?:one|question)))?\b\W*",
+    re.I,
+)
+_MEANT = re.compile(
+    r"^\W*(?:(?:sorry|oops|no|wait|actually|my bad)\W+)*i (?:meant|mean|was asking about)\b\W*",
+    re.I,
 )
 
 
@@ -54,6 +76,11 @@ class QuestionKind(StrEnum):
     LISTED = "listed"
 
 
+#: "Everything open", "the whole database": every posting, said without the word.
+_ALL = re.compile(
+    r"^(?:the )?(?:whole |entire )?(?:everything|all of (?:it|them)|lot|total|database|db|list)"
+    r"(?: (?:that is |that's )?(?:open|there|we have))?$"
+)
 _THEM = r"(?:them|those|these|that|it)(?: (?:jobs|postings|ones))?"
 _THEM_SAID = "them"
 #: One question over one set of postings, so another set can be put in its place.
@@ -93,6 +120,8 @@ class StatPlan:
     within: Named | None = None
     #: The words an UNREAD plan could not read.
     unread: tuple[str, ...] = ()
+    #: No count here can do it, however it is worded, so nobody else need read it.
+    settled: bool = False
     corrected: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -100,7 +129,7 @@ class StatPlan:
         return Named(self.subject, self.title)
 
 
-def _named(reading: Reading, base: Named | None = None) -> Named | None:
+def named_from(reading: Reading, base: Named | None = None) -> Named | None:
     """The parts a question names, laid over the ones an earlier question did."""
     before = base or Named(StatsRequest())
     update: dict[str, object] = {}
@@ -153,7 +182,7 @@ def _subject(words: str) -> Named | None:
         return None
     if reading.either or not (reading.names_postings or reading.narrows):
         return None
-    return _named(reading)
+    return named_from(reading)
 
 
 def _everything(request: StatsRequest) -> StatsRequest:
@@ -163,7 +192,7 @@ def _everything(request: StatsRequest) -> StatsRequest:
     )
 
 
-def _share(part: Named, whole: Named | None = None) -> StatPlan | None:
+def share(part: Named, whole: Named | None = None) -> StatPlan | None:
     of = whole or Named(_everything(part.request))
     if part.request == of.request and whole is None:
         # "What percent of jobs are in California": the place is the part.
@@ -221,6 +250,19 @@ def _measured(text: str) -> StatPlan | None:
     return None
 
 
+def _halves(text: str, opening: str, between: str) -> tuple[str, str] | None:
+    """What stands on each side of `between`, once `opening` has been taken off the front.
+
+    Searched for, not matched as ".+? between .+", which slows down on a long question.
+    """
+    opened = re.match(opening, text)
+    said = text[opened.end() :] if opened else ""
+    middle = re.search(between, said)
+    if middle is None or not said[: middle.start()] or not said[middle.end() :]:
+        return None
+    return said[: middle.start()], said[middle.end() :]
+
+
 def _ratio(words: str) -> StatPlan | None:
     separator = " to " if " to " in words else " vs " if " vs " in words else " and "
     left, found, right = words.partition(separator)
@@ -228,8 +270,32 @@ def _ratio(words: str) -> StatPlan | None:
     if first is None:
         return None
     if not found:
-        return _share(first)
+        return share(first)
     second = _subject(right)
+    return against(_with_shared_end(first, second), second) if second else None
+
+
+#: What the end of "A to B at Acorn" says of both.
+_SAID_OF_BOTH = ("company", "place", "cities", "located", "first_seen", "published")
+_JOB = ("title", "exact_title", "any_titles", "roles", "skills", "mentions")
+_RUNGS = ("level", "ranks", "without_ranks")
+
+
+def _with_shared_end(first: Named, second: Named) -> Named:
+    """ "Remote to on-site accountant jobs": the job named last is the job of both."""
+    unset = StatsRequest()
+    fields = _SAID_OF_BOTH if _job_of(first) else (*_SAID_OF_BOTH, *_JOB)
+    shared = {
+        field: getattr(second.request, field)
+        for field in fields
+        if getattr(first.request, field) == getattr(unset, field)
+    }
+    return Named(
+        first.request.model_copy(update=shared), first.title if _job_of(first) else second.title
+    )
+
+
+def against(first: Named, second: Named | None) -> StatPlan | None:
     if second is None or first.request == second.request:
         return None
     if _everything(first.request) != _everything(second.request):
@@ -242,22 +308,107 @@ def _ratio(words: str) -> StatPlan | None:
     )
 
 
+_VERSUS = r"(?:versus|vs|against|compared (?:to|with))"
+_NEXT_JOB = rf"(?: \||,)? (?:and|or|{_VERSUS}) (?:how many )?| \| (?:how many )?"
+_JOINS = frozenset({"|", "and", "or", "versus", "vs"})
+
+
+def _limits(named: Named) -> dict[str, object]:
+    said = named.request.model_dump(exclude=set(_JOB) | {"without_titles"})
+    return {
+        field: tuple(value) if isinstance(value, list) else value for field, value in said.items()
+    }
+
+
+def two_counts(text: str) -> StatPlan | None:
+    """ "Nurse jobs and remote driver jobs": each with its own limits, or None when they share.
+
+    A limit said once, before two jobs that share their noun, is a limit of both:
+    "remote nurse and driver jobs". So is a place, an employer or a date said at the end.
+    """
+    halves = _halves(re.sub(r"\b(?:are|is)\b ?", "", text), r"(?:how many )?", _NEXT_JOB)
+    if halves is None:
+        return None
+    first, second = (_subject(half) for half in halves)
+    if not (first and second and _job_of(first) and _job_of(second)):
+        return None
+    first = _with_shared_end(first, second)
+    if not re.search(rf"\b{POSTINGS}\b", halves[0]):
+        unset = _limits(Named(StatsRequest()))
+        has_a_rung = any(getattr(second.request, field) for field in _RUNGS)
+        shared = {
+            field: getattr(first.request, field)
+            for field, value in _limits(second).items()
+            if value == unset[field] and not (field in _RUNGS and has_a_rung)
+        }
+        second = replace(second, request=second.request.model_copy(update=shared))
+    if _limits(first) == _limits(second):
+        return None
+    unread = StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=(halves[1],), settled=True)
+    return against(first, second) or unread
+
+
+def _two_questions(text: str) -> StatPlan | None:
+    """ "How many A and how many B": two questions, each with only what is said in it.
+
+    The second may lean on the job of the first: "how many are on-site in Boston?".
+    """
+    if not text.startswith("how many ") or re.search(rf"\b{_PART}\b", text):
+        return None
+    first, *others = text.removeprefix("how many ").split(" how many ")
+    said = first.split()
+    while said and said[-1] in _JOINS:
+        said.pop()
+    if not others or said == first.split() or re.match(r"of\b|(?:for|in) each\b", others[0]):
+        return None
+    first, second = " ".join(said), others[0]
+    one, other = (_subject(re.sub(r"\b(?:are|is|there)\b ?", "", half)) for half in (first, second))
+    if one and not _job_of(one) and not re.search(rf"\b{POSTINGS}\b", first):
+        return None  # "How many remote and how many on-site nurse jobs": the job is said last.
+    if one and not (other and (_job_of(other) or re.search(rf"\b{POSTINGS}\b", second))):
+        leaning, base = read(second), _subject(re.split(r" (?:are|is) ", first)[0])
+        is_read = base and not (leaning.rest or leaning.asks or leaning.group_by)
+        other = named_from(leaning, base) if is_read else None
+    is_two = len(others) == 1 and not re.search(rf"\b{COMPANIES}\b", text)
+    if not (one and other and is_two) or one.request == other.request:
+        unread = (second,)
+        return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=unread, settled=not is_two)
+    return against(one, other) or StatPlan(
+        QuestionKind.COUNTS,
+        (one.request, other.request),
+        _joined(one.request, other.request),
+        titles=(one.title, other.title),
+    )
+
+
+def _after_employers(text: str) -> str:
+    """ "How many employers have nurse or driver jobs", without who has them."""
+    said = re.split(rf"\b{COMPANIES}\b", text, maxsplit=1)[-1].split()
+    while said and said[0] in HIRING | {"are", "have", "has", "that", "with"}:
+        said.pop(0)
+    return " ".join(said)
+
+
+def _job_of(named: Named) -> bool:
+    return any(getattr(named.request, field) for field in _JOB)
+
+
 def _portion(words: str, previous: StatPlan | None) -> StatPlan | None:
     """ "What percent of A are B", or of all postings when it names only A."""
-    base, *predicate = re.split(r" (?:that are|are|is) ", words, maxsplit=1)
+    base, *predicate = re.split(r" (?:that are|are|is|can be|would be) ", words, maxsplit=1)
     said_before = previous.named if previous else None
     whole = said_before if re.fullmatch(_THEM, base) else _subject(base)
     if whole is None:
         return None
     if not predicate:
-        return _share(whole)
+        return share(whole)
     asked = read(predicate[0])
     if asked.rest or asked.asks or asked.refers_back or asked == Reading(said=asked.said):
         return None
     if (asked.roles or asked.title) and (whole.request.roles or whole.request.title):
         return None
-    part = _named(asked, whole)
-    return _share(part, whole) if part is not None else None
+    part = named_from(asked, whole)
+    return share(part, whole) if part is not None else None
 
 
 def _comparison(left: str, right: str) -> StatPlan | None:
@@ -283,7 +434,7 @@ def _comparison(left: str, right: str) -> StatPlan | None:
     )
 
 
-def _group(
+def grouped(
     named: Named, group: GroupBy, *, kind: QuestionKind = QuestionKind.GROUP, top: int = 4
 ) -> StatPlan:
     shown = len(ROLE_ALIASES) if group is GroupBy.ROLE else top
@@ -291,13 +442,85 @@ def _group(
     return StatPlan(kind, (request,), named.request, named.title)
 
 
+_REMOTE_AND = re.compile(
+    rf"(?<!not )\b(?:{REMOTE}) (.*?)(?:\| |and |or |to |vs |versus |, )+(?:how many )?"
+    rf"(?:(?:are|is) )?(?:{NOT_REMOTE})\b"
+    rf"|\b(?:{NOT_REMOTE}) (.*?)(?:\| |and |or |to |vs |versus |, )+(?:how many )?"
+    rf"(?:(?:are|is) )?(?:{REMOTE})\b"
+)
+
+
+def _both_modes(text: str) -> StatPlan | None:
+    """ "How many remote, how many on-site": each, because one alone is half an answer."""
+    text = re.sub(r" by (?:work mode|remote status|work ?place type)$", " remote and on site", text)
+    both = _REMOTE_AND.search(text)
+    if both is None or re.search(rf"\b(?:{_PART}|{COMPANIES})\b", text):
+        return None
+    between, around = (
+        " ".join(re.sub(rf"\b(?:how many|are|is|{POSTINGS})\b|\|", " ", said).split())
+        for said in (both[1] or both[2] or "", f"{text[: both.start()]} {text[both.end() :]}")
+    )
+    if between and around and between != around:
+        # "Remote engineer jobs and on-site nurse jobs" are two different counts.
+        return None
+    named = _subject(f"{around or between} jobs".strip())
+    if named is None:
+        return None
+    remote, on_site = (
+        replace(named, request=named.request.model_copy(update={"work_mode": mode}))
+        for mode in (WorkMode.REMOTE, WorkMode.NOT_REMOTE)
+    )
+    return against(remote, on_site)
+
+
+_PART = r"(?:percent(?:age)?|share|fraction|proportion|portion)"
+_EACH = r"(?: \||,)? (?:how many|the count|count) (?:of|for|in) each"
+
+
 def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
     """The questions whose two halves mean different things, split where they divide."""
+    as_share = rf"(?: \|)? (?:as an? {_PART}|in {_PART}(?: terms)?|{_PART} wise)$"
+    is_share = re.search(as_share, text) is not None
+    text = re.sub(as_share, "", text)
+    # "Out of 100 open jobs, how many are on-site, as a percentage?"
+    if is_share and (
+        out_of := _halves(
+            text,
+            r"(?:out )?of (?:all |every |the )?(?:[1-9]\d* )?",
+            r"(?: \|)? how many (?:of them )?(?:are|is|would be|can be) ",
+        )
+    ):
+        return _portion(f"{out_of[0]} are {out_of[1]}", previous)
+    if made := re.fullmatch(
+        rf"(.+?) (?:(?:make up|makes up|represent|represents|account for|accounts for|are|is) "
+        rf"what|as an?) {_PART} of (.+)",
+        text,
+    ):
+        part_of, whole_of = _subject(made[1]), _subject(_ALL.sub("jobs", made[2]))
+        return share(part_of, whole_of) if part_of and whole_of else None
+    if two := _two_questions(text):
+        return two
+    if modes := _both_modes(text):
+        return modes
+    if more_than := re.fullmatch(r"(?:is|are) (?:that|those|there) more than (.+)", text):
+        return against(previous.named, _subject(more_than[1])) if previous else None
+    if larger := _halves(
+        text, r"(?:do|does|are|is) ", r" (?:outnumber|more common than|bigger than) "
+    ) or _halves(
+        text,
+        r"(?:which|what) (?:one )?(?:is|has|are) (?:the )?(?:bigger|larger|more)"
+        r"(?: common| jobs| postings)?(?: \|)? ",
+        r" or ",
+    ):
+        return _ratio(" to ".join(larger))
+    each = re.fullmatch(rf"(.+?) (?:versus|vs|or|and|to) (.+?){_EACH}", text)
+    if each and (two := _ratio(f"{each[1]} to {each[2]}")):
+        return two
     if measured := _measured(text):
         return measured
     if ratio := re.fullmatch(r"ratio (?:of|between) (.+)", text):
         return _ratio(ratio[1])
-    part = r"(?:percent(?:age)?|share|fraction|proportion)"
+    part = _PART
     if held := re.fullmatch(
         r"how much of (?:(?:our|the|my|your) )?(?:db|database|data base|list|index) "
         r"(?:is|are) (.+)",
@@ -319,8 +542,12 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         text,
     ):
         return _portion(f"{usual[1]} are {usual[2]}", previous)
-    if more := re.fullmatch(r"(?:are|is) there more (.+?) (?:or|than) (.+)", text):
-        return _ratio(f"{more[1]} to {more[2]}")
+    if more := _halves(
+        text,
+        r"(?:(?:are|is) there|do we (?:have|hold|see|get)|have we got) more ",
+        r" (?:or|than) ",
+    ):
+        return _ratio(" to ".join(more))
     bare = re.fullmatch(rf"(?:what )?{part} (?:(?:is|are) )?(?:for )?(.+)", text)
     if bare and not re.match(rf"{_THEM}(?: |$)", bare[1]):
         return _portion(f"{_THEM_SAID if previous else 'jobs'} are {bare[1]}", previous)
@@ -339,7 +566,7 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         text,
     )
     if most and (named := _subject(next(filter(None, most.groups())))):
-        return _group(named, GroupBy.COMPANY, kind=QuestionKind.MOST, top=_COMPANIES_SHOWN)
+        return grouped(named, GroupBy.COMPANY, kind=QuestionKind.MOST, top=COMPANIES_SHOWN)
     if spread := re.fullmatch(
         r"how (?:are|is) (.+?) (?:spread|split|divided|distributed)(?: out)? "
         r"(?:across|among|between|by|over) (?:the |all )?(companies|employers|roles|titles)",
@@ -347,35 +574,32 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
     ):
         by = {"roles": GroupBy.ROLE, "titles": GroupBy.TITLE}.get(spread[2], GroupBy.COMPANY)
         if named := _subject(spread[1]):
-            return _group(named, by, top=_COMPANIES_SHOWN)
+            return grouped(named, by, top=COMPANIES_SHOWN)
     if re.fullmatch(
-        r"(?:which|what) (?:roles|kinds of jobs|jobs) are (?:the )?most common"
+        r"(?:which|what)(?: job)? titles? (?:is|are) (?:the )?most common"
+        r"|(?:the )?most common(?: job)? titles?",
+        text,
+    ):
+        return grouped(Named(StatsRequest()), GroupBy.TITLE, top=COMPANIES_SHOWN)
+    if re.fullmatch(
+        r"(?:which|what) (?:roles?|kinds? of jobs?|jobs?) (?:is|are) (?:the )?most common"
         r"|(?:the )?most common (?:roles|jobs)",
         text,
     ):
-        return _group(Named(StatsRequest()), GroupBy.ROLE)
-    if re.fullmatch(
-        r"(?:list |show |rank )?(?:the )?(?:companies|employers) by (?:the )?"
-        r"(?:number|count) of (?:open )?(?:jobs|postings|openings|roles)",
+        return grouped(Named(StatsRequest()), GroupBy.ROLE)
+    ranked = re.fullmatch(
+        r"(?:(?:who|which|what) (?:are|is) )?(?:list |show |rank |name )?(?:the |our )?"
+        r"(?:(?:top|biggest|largest)(?: (\d+))? )?(?:companies|employers) "
+        r"(?:(?:by|with) (?:the )?(?:most )?(?:(?:number|count) of )?(?:open )?"
+        r"(?:jobs|postings|openings|roles)|(?:in|on) (?:the |our |my )?"
+        r"(?:db|database|data base|list))",
         text,
-    ):
-        return _group(Named(StatsRequest()), GroupBy.COMPANY, top=_COMPANIES_SHOWN)
+    )
+    if ranked:
+        shown = min(int(ranked[1] or COMPANIES_SHOWN), COMPANIES_SHOWN)
+        return grouped(Named(StatsRequest()), GroupBy.COMPANY, top=max(shown, 1))
     if not most and listed and (named := _subject(listed[1])):
-        return _group(named, GroupBy.COMPANY, top=_COMPANIES_SHOWN)
-    if pair := re.fullmatch(r"how many (.+?) are (.+?) and how many (?:are )?(.+)", text):
-        base = _subject(pair[1])
-        parts = [read(pair[2]), read(pair[3])]
-        if base is None or any(part.rest or part.names_postings for part in parts):
-            return None
-        counted = [_named(part, base) for part in parts]
-        if any(side is None or side.request == base.request for side in counted):
-            return None
-        return StatPlan(
-            QuestionKind.COUNTS,
-            tuple(side.request for side in counted if side is not None),
-            base.request,
-            base.title,
-        )
+        return grouped(named, GroupBy.COMPANY, top=COMPANIES_SHOWN)
     return None
 
 
@@ -390,14 +614,14 @@ def _follow(question: str, reading: Reading, text: str, previous: StatPlan) -> S
     if re.fullmatch(rf"(?:and )?(?:which|what) (?:companies|employers|firms) .*{_THEM}", text) or (
         re.fullmatch(r"(?:and )?(?:at |from )?(?:which|what) (?:companies|employers|firms)", text)
     ):
-        return _group(previous.named, GroupBy.COMPANY, top=_COMPANIES_SHOWN)
+        return grouped(previous.named, GroupBy.COMPANY, top=COMPANIES_SHOWN)
     if of_all := re.fullmatch(
-        r"what (?:percent(?:age)?|share|fraction|proportion) of (.+) (?:is|are) "
-        r"(?:that|those|these|this|they|it)",
-        text,
+        rf"what {_PART} of (.+) (?:is|are|does|do) (?:that|those|these|this|they|it)"
+        r"(?: (?:represent|make up|come to|make))?",
+        re.sub(rf"(?: \|)? (?:as an? {_PART}|in {_PART})$", "", text),
     ):
-        whole = _subject(of_all[1])
-        return _share(previous.named, whole) if whole else None
+        whole = _subject(_ALL.sub("jobs", of_all[1]))
+        return share(previous.named, whole) if whole else None
     if re.fullmatch(
         r"(?:only |just )?(?:with )?(?:the |that )?exact(?:ly)? (?:that )?titles?", text
     ):
@@ -420,7 +644,7 @@ def _again(previous: StatPlan, named: Named) -> StatPlan:
     """The question before, asked of other postings: "what about data engineer"."""
     if previous.kind is QuestionKind.SHARE:
         whole = previous.requests[1]
-        again = _share(named, Named(whole, previous.titles[1]) if previous.within else None)
+        again = share(named, Named(whole, previous.titles[1]) if previous.within else None)
         if again is not None:
             return again
     if len(previous.requests) == 1 and previous.kind in _KEPT:
@@ -438,7 +662,7 @@ def _again(previous: StatPlan, named: Named) -> StatPlan:
     )
 
 
-def _together(reading: Reading, named: Named) -> StatPlan:
+def together(reading: Reading, named: Named) -> StatPlan:
     """ "AI engineers and data engineers": one count over both, and each."""
     apart = tuple(
         Named(named.request.model_copy(update={"roles": (role,)}), title)
@@ -448,21 +672,45 @@ def _together(reading: Reading, named: Named) -> StatPlan:
     )
     titles = tuple(title for _, title in reading.either)
     both = StatsRequest.model_validate({**named.request.model_dump(), "any_titles": titles})
+    if reading.companies:
+        # One employer may post both, so each one's number does not add up to the whole.
+        return StatPlan(
+            QuestionKind.COUNTS, (both,), both, companies=True, corrected=reading.corrected
+        )
     return StatPlan(QuestionKind.COUNTS, (both,), both, either=apart, corrected=reading.corrected)
 
 
 def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
+    if started_over := _FORGET.match(question):
+        question, previous = question[started_over.end() :], None
+    if (meant := _MEANT.match(question)) and previous:
+        question = f"what about {question[meant.end() :]}"
+    # "…per company, top 5": how many to show, which every list here already limits.
+    typed = question.rstrip(" \t\n?.!")
+    at_most = re.search(r"[ ,](?:the )?top \d{1,3}$", typed, flags=re.I)
+    question = typed[: at_most.start()].rstrip(" \t\n,") if at_most else question
     text = _LEAD.sub("", plain(question))
     if (form := _form(text, previous)) is not None:
         return form
     reading = read(question)
     if previous and (followed := _follow(question, reading, text, previous)):
         return followed
+    if (split := UNGROUPED.search(text)) and (reading.names_postings or previous):
+        return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=(split[0],), settled=True)
     if reading.rest:
         about_these = previous is not None and reading.refers_back
-        if reading.asks is Asks.COUNT and (reading.narrows or about_these):
+        lacks = re.search(r"\b(?:no|without|missing|lacks?)\b", " ".join(reading.rest))
+        left_out = lacks is not None and "description" not in question.casefold()
+        left_out = left_out or bool(set(" ".join(reading.rest).split()) & DATES)
+        if reading.asks is Asks.COUNT and (reading.narrows or about_these or left_out):
             return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=reading.rest)
         return None
+    # "Closed this week" is when it closed, which is not when it was first seen.
+    dated = r"\b(?:first seen|added|found|posted|published|new)\b"
+    is_when_closed = reading.state is ListingState.CLOSED and not re.search(dated, text)
+    if is_when_closed and (reading.first_seen or reading.published):
+        unread = ("closed within a period",)
+        return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=unread, settled=True)
     if reading == Reading(said=reading.said):
         return previous if previous else None
     points_back = reading.refers_back or not reading.names_postings
@@ -471,15 +719,26 @@ def _read_plan(question: str, previous: StatPlan | None) -> StatPlan | None:
         return StatPlan(QuestionKind.UNCLEAR, (), StatsRequest()) if asked else None
     if reading.asks is Asks.SHARE:
         # Of what it was narrowed from; of every posting there when it was not.
-        return _share(previous.named, previous.within) if previous else None
+        return share(previous.named, previous.within) if previous else None
     base = previous.named if previous and points_back else None
-    named = _named(reading, base)
+    named = named_from(reading, base)
     if named is None:
         return None
     if reading.either:
-        return _together(reading, named) if reading.asks is Asks.COUNT else None
+        if reading.asks is not Asks.COUNT:
+            return None
+        apart = two_counts(_after_employers(text) if reading.companies else text)
+        if reading.companies and (apart or " and " in text):
+            # Employers with both, or with either under its own limits, are not counted here.
+            both = tuple(title for _, title in reading.either)
+            return StatPlan(QuestionKind.UNREAD, (), StatsRequest(), unread=both, settled=True)
+        return apart or together(reading, named)
+    if reading.companies and reading.group_by not in (None, GroupBy.COMPANY):
+        return StatPlan(
+            QuestionKind.UNREAD, (), StatsRequest(), unread=("employers",), settled=True
+        )
     if reading.group_by is not None:
-        plan = _group(named, reading.group_by)
+        plan = grouped(named, reading.group_by, top=COMPANIES_SHOWN)
     elif reading.asks is Asks.COUNT or reading.first_seen or reading.published:
         plan = StatPlan(
             QuestionKind.COUNTS,
@@ -512,13 +771,3 @@ def parse_stat_question(
             previous = None
     plan = _read_plan(question, previous)
     return None if plan is None or plan.kind is QuestionKind.LISTED else plan
-
-
-def search_count(question: str) -> str | None:
-    """A count the search has to answer (a skill, a benefit), in the words it reads."""
-    reading = read(question)
-    if reading.asks is not Asks.COUNT or not reading.rest or reading.refers_back:
-        return None
-    if not reading.names_postings or reading.narrows:
-        return None
-    return f"how many {re.sub(_ASKED_POLITELY, '', reading.said)}"

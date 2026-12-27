@@ -98,6 +98,7 @@ class ProblemSummary(_Strict):
     title: str
     difficulty: Difficulty
     topics: list[str]
+    category: str | None = None
 
 
 class ProblemOut(ProblemSummary):

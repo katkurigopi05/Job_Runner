@@ -38,6 +38,7 @@ export interface ProblemSummary {
   id: string;
   title: string;
   difficulty: ProblemDifficulty;
+  category?: string | null;
   topics: string[];
 }
 

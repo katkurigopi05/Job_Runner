@@ -316,6 +316,11 @@ def _location_mentions(location: str, wanted: str) -> bool:
     return True
 
 
+def title_names_role(title: str | None, *, role: str) -> bool:
+    """The role filter's reading of a title, for a caller that has only the title."""
+    return canonical(title or "") == role
+
+
 def _role_label(role: str) -> str:
     return display_name(role)
 

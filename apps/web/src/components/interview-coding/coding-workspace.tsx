@@ -13,8 +13,6 @@ import {
   LANGUAGES,
   LANGUAGE_LABELS,
   MAX_CODE_BYTES,
-  PROBLEM_DIFFICULTIES,
-  PROBLEM_DIFFICULTY_LABELS,
   codeFor,
   draftKey,
   fetchProblem,
@@ -85,11 +83,43 @@ export function CodingWorkspace() {
   );
 }
 
+const PROBLEM_CATEGORIES = [
+  "Arrays & Hashing",
+  "Two Pointers",
+  "Sliding Window",
+  "Stack",
+  "Binary Search",
+  "Linked List",
+  "Trees",
+  "Tries",
+  "Heap / Priority Queue",
+  "Backtracking",
+  "Graphs",
+  "Advanced Graphs",
+  "1-D Dynamic Programming",
+  "2-D Dynamic Programming",
+  "Greedy",
+  "Intervals",
+  "Math & Geometry",
+  "Bit Manipulation",
+];
+
+const MORE_PRACTICE = "More practice";
+
 function ProblemPicker({ problems, value, onChange }: {
   problems: ProblemSummary[];
   value: string;
   onChange: (id: string) => void;
 }) {
+  const groups = new Map<string, ProblemSummary[]>(
+    PROBLEM_CATEGORIES.map((category) => [category, []]),
+  );
+  const morePractice: ProblemSummary[] = [];
+  for (const problem of problems) {
+    (groups.get(problem.category ?? "") ?? morePractice).push(problem);
+  }
+  groups.set(MORE_PRACTICE, morePractice);
+
   return (
     <div className="flex max-w-md flex-col gap-1">
       <label htmlFor="coding-problem" className="text-xs text-ink-soft">Problem</label>
@@ -99,14 +129,15 @@ function ProblemPicker({ problems, value, onChange }: {
         onChange={(event) => onChange(event.target.value)}
         className="rounded-lg border border-rule bg-paper px-3 py-2 text-sm text-ink"
       >
-        {PROBLEM_DIFFICULTIES.map((difficulty) => {
-          const group = problems.filter((problem) => problem.difficulty === difficulty);
-          return group.length === 0 ? null : (
-            <optgroup key={difficulty} label={PROBLEM_DIFFICULTY_LABELS[difficulty]}>
-              {group.map((problem) => <option key={problem.id} value={problem.id}>{problem.title}</option>)}
-            </optgroup>
-          );
-        })}
+        {Array.from(groups, ([category, group]) => group.length === 0 ? null : (
+          <optgroup key={category} label={category}>
+            {group.map((problem) => (
+              <option key={problem.id} value={problem.id}>
+                {`${problem.title} (${problem.difficulty})`}
+              </option>
+            ))}
+          </optgroup>
+        ))}
       </select>
     </div>
   );

@@ -246,6 +246,13 @@ _WHITESPACE = "E' \\t\\n\\r\\f\\v'"
 _DOCUMENT_TEXT = (
     f"btrim(coalesce(title, '') || E'\\n' || coalesce(description_raw, ''), {_WHITESPACE})"
 )
+#: Whether that text is blank, asked without building it. The title first: the
+#: two joined are blank only when both are, and a title that is not blank
+#: answers it without reading a stored description.
+_HAS_TEXT = (
+    f"(btrim(coalesce(title, ''), {_WHITESPACE}) <> ''"
+    f" OR btrim(coalesce(description_raw, ''), {_WHITESPACE}) <> '')"
+)
 
 
 async def open_document_count(session: AsyncSession) -> int:
@@ -256,7 +263,7 @@ async def open_document_count(session: AsyncSession) -> int:
     """
     return int(
         await session.scalar(
-            sql(f"SELECT count(*) FROM postings WHERE closed_at IS NULL AND {_DOCUMENT_TEXT} <> ''")  # noqa: S608, E501
+            sql(f"SELECT count(*) FROM postings WHERE closed_at IS NULL AND {_HAS_TEXT}")  # noqa: S608
         )
         or 0
     )

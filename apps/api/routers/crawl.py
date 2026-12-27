@@ -231,6 +231,7 @@ async def update_controls(body: WorkerControlsUpdate, session: SessionDep) -> Wo
     save_worker_controls(
         crawler_paused=body.crawler_paused,
         enabled_kinds=body.enabled_kinds,
+        kind_updates=body.kind_updates,
         max_workers=body.max_workers,
         sending_paused=body.sending_paused,
     )

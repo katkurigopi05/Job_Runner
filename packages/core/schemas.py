@@ -781,6 +781,7 @@ class WorkerControlsUpdate(BaseModel):
     crawler_paused: bool | None = None
     sending_paused: bool | None = None
     enabled_kinds: list[str] | None = None
+    kind_updates: dict[str, bool] | None = None
     max_workers: int | None = Field(default=None, ge=1, le=8)
 
 

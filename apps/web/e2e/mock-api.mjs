@@ -25,6 +25,8 @@ const profile = {
   max_required_experience_years: null,
 };
 const resume = { id: resumeId, candidate_id: candidateId, version: 1, storage_ref: "synthetic", is_default: true, created_at: now };
+let resumesList = [resume];
+let parsedByResumeId = {};
 const match = {
   id: "synthetic-match", profile_id: profileId, posting_id: "synthetic-posting", score: 0.3,
   decision: null, decided_at: null, title: "Software Engineer, Agent Tools",
@@ -175,6 +177,7 @@ const server = createServer(async (req, res) => {
     failures.length = 0;
     hiddenJobs = emptyHiddenJobs;
     matchFields = {}; savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false };
+    resumesList = [resume]; parsedByResumeId = {};
     return json({ ok: true });
   }
   if (key === "POST /__match-fields") { matchFields = body; return json({ ok: true }); }
@@ -205,6 +208,11 @@ const server = createServer(async (req, res) => {
   }
   if (key === "POST /__week-actions") { weekActions = body; return json({ ok: true }); }
   if (key === "POST /__guard") { fabricationGuard = body; return json({ ok: true }); }
+  if (key === "POST /__resumes") {
+    resumesList = body.resumes ?? [resume];
+    parsedByResumeId = body.parsed ?? {};
+    return json({ ok: true });
+  }
   if (key === "POST /__contributions") { contributions = body; return json({ ok: true }); }
   if (key === "POST /__studio-projects") { studioProjects = body; return json({ ok: true }); }
   if (key === "POST /__coding-mode") return json(coding.setMode(body));
@@ -220,8 +228,19 @@ const server = createServer(async (req, res) => {
   if (key === "GET /candidates") return json([{ id: candidateId, full_name: "Alex Rivera", email: "alex@example.com" }]);
   if (key === "GET /profiles") return json([profile]);
   if (key === `PATCH /profiles/${profileId}`) return json({ ...profile, ...body });
-  if (key === "GET /resumes") return json([resume]);
-  if (key === `GET /resumes/${resumeId}/parsed`) return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
+  if (key === "GET /resumes") return json(resumesList);
+  const parsedMatch = req.method === "GET" ? /^\/resumes\/([^/]+)\/parsed$/.exec(url.pathname) : null;
+  if (parsedMatch) {
+    const id = parsedMatch[1];
+    if (id in parsedByResumeId) {
+      const custom = parsedByResumeId[id];
+      if (!custom) return json({ detail: "Could not parse résumé" }, 422);
+      return json(custom);
+    }
+    if (id === resumeId) {
+      return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
+    }
+  }
   if (key === "GET /projects") return json(studioProjects);
   if (key === "GET /tailoring/guard") return json(fabricationGuard);
   if (key === "PUT /tailoring/guard") { fabricationGuard = { ...fabricationGuard, on: body.on }; return json(fabricationGuard); }
@@ -312,6 +331,14 @@ const server = createServer(async (req, res) => {
       ...(body.enabled_kinds !== undefined ? { enabled_kinds: body.enabled_kinds } : {}),
       ...(body.max_workers !== undefined ? { max_workers: body.max_workers } : {}),
     };
+    if (body.kind_updates) {
+      const enabled = new Set(workerControls.enabled_kinds);
+      for (const kind of workerControls.available_kinds) {
+        if (body.kind_updates[kind] === true) enabled.add(kind);
+        if (body.kind_updates[kind] === false) enabled.delete(kind);
+      }
+      workerControls = { ...workerControls, enabled_kinds: [...enabled] };
+    }
     if (body.sending_paused !== undefined) {
       const others = workerControls.enabled_kinds.filter((kind) => kind !== "apply");
       workerControls = { ...workerControls, enabled_kinds: body.sending_paused ? others : ["apply", ...others] };

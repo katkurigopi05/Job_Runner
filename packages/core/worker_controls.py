@@ -133,18 +133,21 @@ def load_worker_controls() -> WorkerControlsState:
     A missing file means they were never set, so the defaults hold. One that is
     there and cannot be read counts as sending paused.
     """
-    path = _controls_path()
     with _LOCK:
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return WorkerControlsState()
-        except (OSError, ValueError, TypeError):
-            return _unreadable_controls()
+        return _load_worker_controls(_controls_path())
+
+
+def _load_worker_controls(path: Path) -> WorkerControlsState:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return WorkerControlsState()
+    except (OSError, ValueError, TypeError):
+        return _unreadable_controls()
     if not isinstance(raw, dict):
         return _unreadable_controls()
     raw_kinds = raw.get("enabled_kinds")
-    if raw_kinds is not None and not isinstance(raw_kinds, list):
+    if not isinstance(raw_kinds, list):
         return _unreadable_controls()
     try:
         max_workers = _sanitize_max_workers(int(raw.get("max_workers", 1)))
@@ -161,32 +164,41 @@ def save_worker_controls(
     *,
     crawler_paused: bool | None = None,
     enabled_kinds: list[str] | None = None,
+    kind_updates: dict[str, bool] | None = None,
     max_workers: int | None = None,
     sending_paused: bool | None = None,
 ) -> WorkerControlsState:
     """Atomically update and persist worker controls on disk.
 
-    `sending_paused` changes only the sending kind, whatever else is enabled.
+    `kind_updates` applies to the stored kinds or the supplied replacement list.
+    `sending_paused` takes precedence for the sending kind.
     """
-    current = load_worker_controls()
-    kinds = current.enabled_kinds if enabled_kinds is None else _sanitize_kinds(enabled_kinds)
-    if sending_paused is not None:
-        others = [kind for kind in kinds if kind != SENDING_KIND]
-        kinds = others if sending_paused else [SENDING_KIND, *others]
-    updated = WorkerControlsState(
-        crawler_paused=current.crawler_paused if crawler_paused is None else bool(crawler_paused),
-        enabled_kinds=kinds,
-        max_workers=(
-            current.max_workers if max_workers is None else _sanitize_max_workers(max_workers)
-        ),
-    )
     path = _controls_path()
-    payload = {
-        "crawler_paused": updated.crawler_paused,
-        "enabled_kinds": updated.enabled_kinds,
-        "max_workers": updated.max_workers,
-    }
     with _LOCK:
+        current = _load_worker_controls(path)
+        kinds = current.enabled_kinds if enabled_kinds is None else _sanitize_kinds(enabled_kinds)
+        if kind_updates:
+            kinds = [kind for kind in kinds if kind_updates.get(kind, True)]
+            kinds.extend(
+                kind for kind in ALL_WORKER_KINDS if kind_updates.get(kind) and kind not in kinds
+            )
+        if sending_paused is not None:
+            others = [kind for kind in kinds if kind != SENDING_KIND]
+            kinds = others if sending_paused else [SENDING_KIND, *others]
+        updated = WorkerControlsState(
+            crawler_paused=(
+                current.crawler_paused if crawler_paused is None else bool(crawler_paused)
+            ),
+            enabled_kinds=kinds,
+            max_workers=(
+                current.max_workers if max_workers is None else _sanitize_max_workers(max_workers)
+            ),
+        )
+        payload = {
+            "crawler_paused": updated.crawler_paused,
+            "enabled_kinds": updated.enabled_kinds,
+            "max_workers": updated.max_workers,
+        }
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")

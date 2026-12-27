@@ -12,8 +12,11 @@ the score decides what gets applied to.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
+from functools import partial
+from heapq import nlargest
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -24,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
+from apps.api.routers.ranking import preferences_for
 from apps.worker.rescore_job import RESCORE_TASK_KIND, request_rescore
 from packages.core import heartbeat
 from packages.core.config import get_settings
@@ -45,25 +49,29 @@ from packages.core.schemas_search import MatchFeedFilterQuery
 from packages.crawler.leads import is_lead, is_unread
 from packages.matching import project_coverage
 from packages.matching.closing import closing_date
+from packages.matching.feed_order import NEAREST, Ranked, in_feed_order
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.keywords import find as find_keyword
 from packages.matching.keywords import parse as parse_keyword
 from packages.matching.locality import locality_of
 from packages.matching.locality import rank as locality_rank
 from packages.matching.manual_import import typed_companies
-from packages.matching.personalize import SKIP_REASONS, Applied, adjust
+from packages.matching.personalize import SKIP_REASONS, Applied, adjust, headroom
 from packages.matching.requirements import EDUCATION_LEVELS, PERIODS
 from packages.matching.search import (
     ROLE_FILTERS,
     SENIORITY_ORDER,
     SPONSORSHIP_FILTERS,
     SearchFilters,
+    title_names_role,
 )
 from packages.matching.search import matches as filter_matches
 from packages.matching.skill_vocab import normalize_skill
 
 router = APIRouter(prefix="/matches", tags=["matches"])
 
+#: Whether the cards kept so far already hold the page, given the last match read.
+PageCheck = Callable[[list[tuple[Match, Posting]], Ranked], Awaitable[bool]]
 #: Every listing of a job, by the profile whose card shows it and the job's group.
 GroupSources = dict[tuple[uuid.UUID, uuid.UUID | None], list[dict[str, object]]]
 
@@ -285,6 +293,10 @@ async def list_matches(
     if rank not in ("base", "personalized"):
         raise ApiError(ErrorCode.INVALID_REQUEST, "rank must be base or personalized")
 
+    is_full = _page_of(limit)
+    if rank == "personalized" and (preferences := await preferences_for(session, profile_id)):
+        # Personalized adjustments can promote a match from outside the base page.
+        is_full = _personalized_page_of(limit, session, profile_id, headroom(preferences))
     kept, sources = await _match_candidates(
         session,
         filters,
@@ -294,8 +306,8 @@ async def list_matches(
         include_applied=include_applied,
         undecided_only=undecided_only,
         leads=leads,
-        # Personalized adjustments can promote a match from outside the base page.
-        page_size=limit if rank == "base" else None,
+        first_batch=limit,
+        is_full=is_full,
     )
     personal = await _personalize(session, kept, profile_id)
     if rank == "personalized" and personal:
@@ -439,9 +451,13 @@ async def _match_candidates(
     include_applied: bool,
     undecided_only: bool,
     leads: bool,
-    page_size: int | None,
+    first_batch: int = 1024,
+    is_full: PageCheck | None = None,
 ) -> tuple[list[tuple[Match, Posting]], GroupSources]:
-    """Rank lightweight rows first. Read full postings only until the page is filled."""
+    """Rank lightweight rows first. Read full postings only until `is_full` says so.
+
+    Without `is_full` every candidate is read, which is what a count needs.
+    """
     conditions = [Match.score >= min_score, is_lead() if leads else ~is_unread()]
     if profile_id is not None:
         conditions.append(Match.profile_id == profile_id)
@@ -452,25 +468,6 @@ async def _match_candidates(
     if not filters.include_closed:
         conditions.append(Posting.closed_at.is_(None))
 
-    # Locality outranks score, so a SQL LIMIT here could lose a Bay Area job.
-    # A stable sort preserves score order within each locality.
-    ranking = (
-        select(Match.id, Posting.location)
-        .join(Posting, Posting.id == Match.posting_id)
-        .where(*conditions)
-        # Equal scores by posting, as `score_and_store` orders them, so a match
-        # written again keeps its place. The id parts one posting's profiles.
-        .order_by(Match.score.desc(), Match.posting_id, Match.id)
-    )
-    candidates = (await session.execute(ranking)).tuples().all()
-
-    def ordered_ids() -> list[uuid.UUID]:
-        rows = candidates
-        if filters.us_only:
-            rows = sorted(rows, key=lambda row: locality_rank(locality_of(row[1])))
-        return [match_id for match_id, _ in rows]
-
-    ids = await run_in_threadpool(ordered_ids)
     applied = set() if include_applied else await _applied_urls(session)
     details = (
         select(Match, Posting)
@@ -490,32 +487,69 @@ async def _match_candidates(
             and filter_matches(posting, filters).kept
         ]
 
-    offset = 0
-    batch_size = max(32, page_size or 1024)
-    while offset < len(ids):
-        batch = ids[offset : offset + batch_size]
-        rows = await session.execute(details.where(Match.id.in_(batch)))
-        by_id = {match.id: (match, posting) for match, posting in rows}
-        # IN does not preserve rank. Restore it before choosing a group's best copy.
-        ordered = [by_id[key] for key in batch if key in by_id]
-        selected = await run_in_threadpool(select_batch, ordered)
-        # This checks all copies, including those outside this batch. Remember
-        # processed groups so a later copy cannot fill a second slot.
-        unique, groups = await _collapse_groups(
-            session,
-            selected,
-            profile_id=profile_id,
-            applied_urls=None if include_applied else applied,
-            undecided_only=undecided_only,
-        )
-        sources.update(groups)
-        kept.extend(unique)
-        if page_size is not None and len(kept) >= page_size:
-            return kept[:page_size], sources
-        offset += batch_size
-        # Narrow searches should not need hundreds of database round trips.
-        batch_size = min(1024, batch_size * 2)
+    batch_size = max(32, first_batch)
+    runs = in_feed_order(
+        session,
+        conditions,
+        by_place=filters.us_only,
+        title_fits=partial(title_names_role, role=filters.role) if filters.role else None,
+    )
+    async for ranked in runs:
+        offset = 0
+        while offset < len(ranked):
+            batch = ranked[offset : offset + batch_size]
+            rows = await session.execute(
+                details.where(Match.id.in_([row.match_id for row in batch]))
+            )
+            by_id = {match.id: (match, posting) for match, posting in rows}
+            # IN does not preserve rank. Restore it before choosing a group's best copy.
+            ordered = [by_id[row.match_id] for row in batch if row.match_id in by_id]
+            selected = await run_in_threadpool(select_batch, ordered)
+            # This checks all copies, including those outside this batch. Remember
+            # processed groups so a later copy cannot fill a second slot.
+            unique, groups = await _collapse_groups(
+                session,
+                selected,
+                profile_id=profile_id,
+                applied_urls=None if include_applied else applied,
+                undecided_only=undecided_only,
+            )
+            sources.update(groups)
+            kept.extend(unique)
+            if is_full is not None and await is_full(kept, batch[-1]):
+                return kept, sources
+            offset += batch_size
+            # Narrow searches should not need hundreds of database round trips.
+            batch_size = min(1024, batch_size * 2)
     return kept, sources
+
+
+def _page_of(size: int) -> PageCheck:
+    """Full once it holds `size` cards: they arrive in the order they are shown."""
+
+    async def is_full(kept: list[tuple[Match, Posting]], last: Ranked) -> bool:
+        return len(kept) >= size
+
+    return is_full
+
+
+def _personalized_page_of(
+    size: int, session: SessionDep, profile_id: uuid.UUID | None, most_added: float
+) -> PageCheck:
+    """Full once no unread match could be adjusted past the last card.
+
+    Unread matches score no more than `last`, and gain at most `most_added`.
+    Only within the nearest place, which is shown whole before any other.
+    """
+
+    async def is_full(kept: list[tuple[Match, Posting]], last: Ranked) -> bool:
+        if last.place != NEAREST or len(kept) < size:
+            return False
+        personal = await _personalize(session, kept, profile_id)
+        lowest = nlargest(size, (score for score, _ in personal.values()))[-1]
+        return last.score + most_added < lowest
+
+    return is_full
 
 
 async def _applied_urls(session: SessionDep) -> set[str]:
@@ -533,7 +567,6 @@ async def _personalize(
     session: SessionDep, kept: list[tuple[Match, Posting]], profile_id: uuid.UUID | None
 ) -> dict[uuid.UUID, tuple[float, list[Applied]]]:
     """Personalized score per match, or empty when the owner has no preferences."""
-    from apps.api.routers.ranking import preferences_for
     from packages.core.models import Company
 
     preferences = await preferences_for(session, profile_id)
@@ -751,7 +784,11 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     come from a count.
     """
     scoped = (
-        select(func.count())
+        select(
+            func.count(),
+            func.count().filter(Match.decision.is_(None)),
+            func.count().filter(Match.decision == "interested"),
+        )
         .select_from(Match)
         .join(Posting, Posting.id == Match.posting_id)
         .where(~is_unread())
@@ -759,9 +796,7 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
     if profile_id is not None:
         scoped = scoped.where(Match.profile_id == profile_id)
 
-    total = await session.scalar(scoped) or 0
-    undecided = await session.scalar(scoped.where(Match.decision.is_(None))) or 0
-    interested = await session.scalar(scoped.where(Match.decision == "interested")) or 0
+    total, undecided, interested = (await session.execute(scoped)).one()
 
     settings = get_settings()
     leads, _ = await _match_candidates(
@@ -776,7 +811,6 @@ async def summary(session: SessionDep, profile_id: uuid.UUID | None = None) -> M
         include_applied=False,
         undecided_only=False,
         leads=True,
-        page_size=None,
     )
     return MatchSummaryOut(
         total=total, undecided=undecided, interested=interested, leads=len(leads)

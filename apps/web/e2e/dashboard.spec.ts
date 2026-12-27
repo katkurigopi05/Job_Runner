@@ -83,7 +83,11 @@ test("crawl and rescore show worker feedback and completion", async ({ page, req
   const applyQueue = region.getByRole("checkbox", { name: "Apply", exact: true });
   await expect(applyQueue).toBeChecked();
   // The box follows the saved controls, so it clears only after the save returns.
+  const savingControls = page.waitForRequest(
+    (request) => request.method() === "PUT" && request.url().endsWith("/crawl/controls"),
+  );
   await applyQueue.click();
+  expect((await savingControls).postDataJSON()).toEqual({ kind_updates: { apply: false } });
   await expect(page.getByRole("status").filter({ hasText: "Worker controls saved" })).toHaveText(
     "Worker controls saved (7 task kinds active).",
   );
