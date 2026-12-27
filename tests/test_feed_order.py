@@ -10,7 +10,8 @@ from httpx import AsyncClient
 from sqlalchemy import event
 
 from apps.api.routers import resumes
-from packages.core.models import Match, Posting
+from packages.core.models import Company, Match, Posting
+from packages.core.models_jobs import CanonicalJob
 from packages.core.models_ranking import RankingPreference
 from packages.matching import feed_order
 from packages.matching.feed_order import in_feed_order
@@ -123,6 +124,33 @@ async def test_a_page_is_the_top_of_the_whole_order(
     shown = {card["id"] for card in whole}
     expected = [str(match.id) for match, _ in sorted_whole(scored) if str(match.id) in shown]
     assert [card["id"] for card in whole] == expected
+
+
+async def test_copies_of_one_job_are_one_card_across_reads(
+    client: AsyncClient, worker_session, scored
+) -> None:
+    """Three copies each, spread over the reads. The best-placed copy is the card."""
+    company = Company(name="Acorn", careers_url="https://acorn.example/jobs")
+    worker_session.add(company)
+    await worker_session.flush()
+    jobs = [CanonicalJob(company_id=company.id, title_key="engineer") for _ in range(20)]
+    worker_session.add_all(jobs)
+    await worker_session.flush()
+    for i, (_, posting) in enumerate(scored):
+        posting.canonical_job_id = jobs[i % 20].id
+    await worker_session.commit()
+
+    everything = "allow_unknown_location=true&remote_outside_california=false"
+    seen: set[uuid.UUID] = set()
+    expected: list[str] = []
+    for match, posting in sorted_whole(scored):
+        if posting.canonical_job_id not in seen:
+            seen.add(posting.canonical_job_id)
+            expected.append(str(match.id))
+    whole = (await client.get(f"/matches?limit=200&{everything}")).json()
+    assert [card["id"] for card in whole] == expected
+    page = (await client.get(f"/matches?limit=8&{everything}")).json()
+    assert [card["id"] for card in page] == expected[:8]
 
 
 @pytest.mark.parametrize(
