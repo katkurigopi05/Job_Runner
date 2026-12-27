@@ -607,6 +607,8 @@ export interface Match {
   decision: Decision | null;
   decided_at: string | null;
   title: string | null;
+  /** The company the owner typed when adding the job by hand. Null otherwise. */
+  company?: string | null;
   location: string | null;
   url: string;
   ats_type: string | null;
@@ -808,6 +810,8 @@ export interface PostingSource {
 export interface PostingHistory {
   posting_id: string;
   title: string | null;
+  /** The company the owner typed when adding the job by hand. Null otherwise. */
+  company?: string | null;
   canonical_job_id: string | null;
   locked: boolean;
   sources: PostingSource[];

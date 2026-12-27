@@ -10,8 +10,9 @@ edit — the upsert overwrote it, so "the salary went down" was unanswerable.
   is only ever an extra link. See `matching/canonical.py` for what counts as
   confident and what is refused.
 - `PostingVersion` is an append-only snapshot of the fields a person compares:
-  title, location, pay, and the structured requirements. Never the full text,
-  which the posting row already holds once.
+  title, location, pay, and the structured requirements. Not the full text,
+  which the posting row already holds once; the exception is the text the owner
+  pasted, which the board's text replaces (`versions.PASTED_TEXT_KEY`).
 """
 
 from __future__ import annotations

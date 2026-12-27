@@ -10,10 +10,12 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.career.analytics import EmployerReply, employer_replies
 from packages.core.enums import ApplicationStatus, Outcome
 from packages.core.models import Application, ApplicationEvent, Posting
 from packages.core.notify import needs_owner
@@ -151,7 +153,20 @@ _SAID = {
 }
 
 
-def _is_counted(kind: Counted, status: str, reason: str | None, outcome: str | None) -> bool:
+#: Counted from what the employer answered, by the analytics page's own rule.
+_FROM_REPLIES = frozenset({*_OUTCOMES, Counted.HEARD_BACK})
+
+
+def _asked_for(kind: Counted, replies: list[EmployerReply]) -> list[EmployerReply]:
+    """The replies that make an application one of this kind."""
+    if kind is Counted.HEARD_BACK:
+        return replies
+    return [reply for reply in replies if reply.outcome == _OUTCOMES[kind].value]
+
+
+def _is_counted(
+    kind: Counted, status: str, reason: str | None, replies: list[EmployerReply]
+) -> bool:
     if kind is Counted.ALL:
         return True
     if kind is Counted.WAITING:
@@ -162,9 +177,7 @@ def _is_counted(kind: Counted, status: str, reason: str | None, outcome: str | N
         return status != ApplicationStatus.SUBMITTED
     if kind in {Counted.SUBMITTED, Counted.FAILED}:
         return status == kind.value
-    if kind is Counted.HEARD_BACK:
-        return outcome not in {None, Outcome.AWAITING.value}
-    return outcome == _OUTCOMES[kind].value
+    return bool(_asked_for(kind, replies))
 
 
 async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
@@ -175,14 +188,13 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
                 Application.id,
                 Application.status,
                 Application.failure_reason,
-                Application.outcome,
-                Application.outcome_at,
                 Application.created_at,
                 Posting.title,
             ).outerjoin(Posting, Posting.id == Application.posting_id)
         )
     ).all()
-    sent_at: dict[object, datetime] = {}
+    replies = await employer_replies(session) if asked.counted in _FROM_REPLIES else {}
+    sent_at: dict[UUID, datetime] = {}
     if asked.window and asked.counted is Counted.SUBMITTED:
         events = await session.execute(
             select(ApplicationEvent.application_id, ApplicationEvent.at).where(
@@ -192,23 +204,25 @@ async def own_count_answer(session: AsyncSession, asked: OwnCount) -> str:
         sent_at = {application: at for application, at in events}
     start, end = window_bounds(asked.window, datetime.now(UTC)) if asked.window else (None, None)
 
-    def when(row: tuple[object, ...]) -> datetime | None:
-        application, _, _, _, outcome_at, created_at, _ = row
+    def dates(application: UUID, created_at: datetime) -> list[datetime]:
         if asked.counted is Counted.SUBMITTED:
-            return sent_at.get(application)
-        if asked.counted in _OUTCOMES or asked.counted is Counted.HEARD_BACK:
-            return outcome_at if isinstance(outcome_at, datetime) else None
-        return created_at if isinstance(created_at, datetime) else None
+            return [sent_at[application]] if application in sent_at else []
+        if asked.counted in _FROM_REPLIES:
+            answers = _asked_for(asked.counted, replies.get(application, []))
+            return [answer.at for answer in answers if answer.at is not None]
+        return [created_at]
 
-    fitting = [row for row in rows if _is_counted(asked.counted, row[1], row[2], row[3])]
-    untitled = sum(1 for row in fitting if row[6] is None) if asked.title else 0
+    fitting = [
+        row for row in rows if _is_counted(asked.counted, row[1], row[2], replies.get(row[0], []))
+    ]
+    untitled = sum(1 for row in fitting if row[4] is None) if asked.title else 0
     if asked.title:
-        fitting = [row for row in fitting if row[6] and says_title(asked.title, row[6])]
+        fitting = [row for row in fitting if row[4] and says_title(asked.title, row[4])]
     undated = 0
     if start is not None and end is not None:
-        dated = [(row, when(tuple(row))) for row in fitting]
-        undated = sum(1 for _, at in dated if at is None)
-        fitting = [row for row, at in dated if at is not None and start <= at < end]
+        dated = [(row, dates(row[0], row[3])) for row in fitting]
+        undated = sum(1 for _, found in dated if not found)
+        fitting = [row for row, found in dated if any(start <= at < end for at in found)]
     number = len(fitting)
     noun = "application" if number == 1 else "applications"
     span = f" {asked.window}" if asked.window else ""

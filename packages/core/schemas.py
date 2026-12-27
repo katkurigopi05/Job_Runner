@@ -1083,6 +1083,8 @@ class MatchOut(BaseModel):
     decision: str | None = None
     decided_at: datetime | None = None
     title: str | None
+    #: The company the owner typed when adding the job by hand; None otherwise.
+    company: str | None = None
     location: str | None
     url: str
     ats_type: str | None

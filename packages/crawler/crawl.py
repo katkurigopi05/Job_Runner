@@ -27,9 +27,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting, company_board_identity
 from packages.core.posting_identity import (
-    DICE_SOURCE,
+    ADOPTABLE_SOURCES,
+    MANUAL_SOURCE,
     dice_detail_key,
     employer_job_key,
+    hand_added_by_link,
     lock_posting_identities,
     postings_by_dice_detail_key,
     postings_by_employer_key,
@@ -350,8 +352,16 @@ async def _store(
         external_id: employer_keys[external_id] or dice_key
         for external_id, dice_key in dice_keys.items()
     }
-    if any(identity_keys.values()):
+    urls = {item.external_id: item.url for item in extracted}
+    has_identity_key = any(identity_keys.values())
+    if has_identity_key:
         await lock_posting_identities(session)
+    by_link = await hand_added_by_link(session, urls)
+    if by_link and not has_identity_key:
+        # Locked only on a hit, so boards whose links carry no key do not queue
+        # behind each other; read again, as another crawl may have taken it.
+        await lock_posting_identities(session)
+        by_link = await hand_added_by_link(session, urls)
     from packages.crawler import leads
 
     await leads.adopt(session, company, extracted)
@@ -360,8 +370,8 @@ async def _store(
         await postings_by_dice_detail_key(session, {key for key in dice_keys.values() if key})
     )
 
-    # Adopt Dice-first rows before the normal upsert reads the board's rows.
-    # The employer identity takes over the board bookkeeping and the Dice
+    # Adopt Dice-first and hand-added rows before the normal upsert reads the
+    # board's rows. The employer identity takes over the board bookkeeping; the source
     # reference and ats_type continue to identify where the job first arrived.
     existing_ids = (
         set(
@@ -372,13 +382,13 @@ async def _store(
                         [
                             external_id
                             for external_id, key in identity_keys.items()
-                            if key is not None
+                            if key is not None or external_id in by_link
                         ]
                     ),
                 )
             )
         )
-        if any(identity_keys.values())
+        if has_identity_key or by_link
         else set()
     )
     accepted = []
@@ -390,12 +400,15 @@ async def _store(
     for item in extracted:
         key = identity_keys[item.external_id]
         owner = owners.get(key) if key is not None else None
-        if item.external_id in existing_ids or key is None:
+        linked = by_link.get(item.external_id)
+        if owner is None and linked is not None and linked.company_id is None:
+            owner = linked
+        if item.external_id in existing_ids or (key is None and owner is None):
             accepted.append(item)
-        elif owner is None and key not in key_writers:
+        elif owner is None and key is not None and key not in key_writers:
             accepted.append(item)
             key_writers[key] = item.external_id
-        elif owner is not None and owner.ats_type == DICE_SOURCE and owner.company_id is None:
+        elif owner is not None and owner.ats_type in ADOPTABLE_SOURCES and owner.company_id is None:
             owner.company_id = company.id
             owner.external_id = item.external_id
             accepted.append(item)
@@ -819,11 +832,14 @@ async def _unversioned_baselines(
     first time it changes, its current row *is* that record, so it is kept as
     version 1 before the edit becomes version 2 — otherwise the first change a
     person would want to see is the one change with nothing to compare against.
+
+    A hand-added job's text is the owner's and is stored nowhere else, so its
+    version keeps it, with the pay and skills read from it.
     """
     if not posting_ids:
         return {}
     from packages.core.models_jobs import PostingVersion
-    from packages.matching.versions import SNAPSHOT_FIELDS
+    from packages.matching.versions import PASTED_TEXT_KEY, SNAPSHOT_FIELDS
 
     versioned = set(
         (
@@ -839,12 +855,27 @@ async def _unversioned_baselines(
         return {}
     columns = [getattr(Posting, name) for name in SNAPSHOT_FIELDS]
     rows = await session.execute(
-        select(Posting.id, Posting.first_seen_at, *columns).where(Posting.id.in_(pending))
+        select(
+            Posting.id,
+            Posting.first_seen_at,
+            # Only the owner's own text is read; a board's is large and unused.
+            case((Posting.ats_type == MANUAL_SOURCE, Posting.description_raw)).label("pasted"),
+            *columns,
+        ).where(Posting.id.in_(pending))
     )
-    return {
-        row.id: ({name: getattr(row, name) for name in SNAPSHOT_FIELDS}, row.first_seen_at)
-        for row in rows
-    }
+    baselines: dict[uuid.UUID, tuple[dict[str, object], datetime]] = {}
+    for row in rows:
+        state: dict[str, object] = {name: getattr(row, name) for name in SNAPSHOT_FIELDS}
+        if row.pasted:
+            reading = _requirement_columns(row.pasted, row.first_seen_at, needed=True)
+            requirements = cast("dict[str, Any]", reading["requirements_json"])
+            state = {
+                **state,
+                **{name: reading[name] for name in SNAPSHOT_FIELDS if name in reading},
+                "requirements_json": {**requirements, PASTED_TEXT_KEY: row.pasted},
+            }
+        baselines[row.id] = (state, row.first_seen_at)
+    return baselines
 
 
 async def _record_versions(
