@@ -289,4 +289,4 @@ services:
 ```
 
 Then put the same port in `DATABASE_URL` in `.env`, and in the README's
-`make demo-story` command. `make demo` finds the port by itself.
+`make demo-story` and `make demo-question` commands. `make demo` finds the port by itself.

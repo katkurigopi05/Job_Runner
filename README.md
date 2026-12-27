@@ -178,6 +178,14 @@ TEST_DATABASE_URL=postgresql+asyncpg://jobrunner:jobrunner@localhost:5432/jobrun
 
 It empties the database `TEST_DATABASE_URL` names, so it refuses one that is not marked as a test database. PostgreSQL's first start creates and marks `jobrunner_test`.
 
+`make demo-question` asks the assistant how many jobs are stored, in the real chat page, and holds each answer to the database: the same count in two wordings, a follow-up, a count after a job closes, and a question it refuses to guess at. No model is used. It takes the same setting in front, and also needs `make web-install`:
+
+```bash
+TEST_DATABASE_URL=postgresql+asyncpg://jobrunner:jobrunner@localhost:5432/jobrunner_test make demo-question
+```
+
+It works in a new database beside the one named, and drops it at the end.
+
 To stop, restart or remove everything, follow [Stop, Restart and Uninstall](docs/SETUP.md#stop).
 
 ## Running it on your own profile
