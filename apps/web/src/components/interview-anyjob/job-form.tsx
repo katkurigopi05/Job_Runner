@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { MAX_DESCRIPTION_CHARS, type JobChoice } from "@/lib/anyjob-api";
 import { LANGUAGES } from "@/lib/anyjob-voice";
 import { fetchApplicationOptions, type ApplicationOption } from "@/lib/companion";
+import { VoicePicker } from "./voice-picker";
 
 const FIELD =
   "mt-1 w-full rounded-lg border border-rule bg-paper px-3 py-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45";
@@ -47,9 +48,10 @@ function useApplications(isWanted: boolean) {
   return { options, error };
 }
 
-export function JobForm({ isStarting, isChange, onStart }: {
+export function JobForm({ isStarting, isChange, canListen, onStart }: {
   isStarting: boolean;
   isChange: boolean;
+  canListen: boolean;
   onStart: (job: JobChoice) => void;
 }) {
   const [source, setSource] = useState<Source>("described");
@@ -140,6 +142,7 @@ export function JobForm({ isStarting, isChange, onStart }: {
             {LANGUAGES.map(({ name }) => <option key={name}>{name}</option>)}
           </select>
         </label>
+        <VoicePicker className={FIELD} language={fields.language} canListen={canListen} />
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

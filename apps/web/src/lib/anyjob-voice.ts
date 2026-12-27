@@ -1,5 +1,8 @@
 /** Speaks clauses one after another with a voice on this machine, or not at all. */
 
+import { anyJobApi } from "./anyjob-api.ts";
+import { createKokoroVoice } from "./anyjob-kokoro.ts";
+import { getVoiceChoice } from "./anyjob-voice-choice.ts";
 import { cancelLocalSpeech, getLocalVoices, speakLocalQuestion } from "./interview-live-tts.ts";
 
 /** Languages the form offers, with the code a system voice is found by. */
@@ -16,6 +19,8 @@ export const LANGUAGES = [
 // Chrome sometimes never reports the end of an utterance, which would leave the floor taken.
 const SLOWEST_MS_PER_CHAR = 150;
 const SLOWEST_START_MS = 5_000;
+
+const SAMPLE = "Hello, I'll be your interviewer today. Shall we start?";
 
 export interface Voice {
   say: (clause: string) => void;
@@ -38,7 +43,7 @@ function findVoice(language: string) {
   return getLocalVoices().find(({ lang }) => code !== undefined && lang.toLowerCase().startsWith(code));
 }
 
-export function createVoice(language: string, events: VoiceEvents): Voice {
+function createSystemVoice(language: string, events: VoiceEvents): Voice {
   let waiting: string[] = [];
   let isBusy = false;
   let playing = 0;
@@ -86,5 +91,52 @@ export function createVoice(language: string, events: VoiceEvents): Voice {
       isBusy = false;
       cancelLocalSpeech();
     },
+  };
+}
+
+let sound: AudioContext | null = null;
+
+/** The page's one `AudioContext`. A browser lets it play once the owner has pressed something. */
+export function openSound(): AudioContext {
+  sound ??= new AudioContext();
+  return sound;
+}
+
+function createEnglishVoice(events: VoiceEvents, fallback: (events: VoiceEvents) => Voice): Voice {
+  const voiceId = () => {
+    const { isReady, chosen } = getVoiceChoice();
+    return isReady ? chosen : null;
+  };
+  return createKokoroVoice({ voiceId, ask: anyJobApi.speech, openSound, fallback }, events);
+}
+
+let sample: Voice | null = null;
+
+export function stopSample(): void {
+  sample?.cancel();
+  sample = null;
+}
+
+/** Says hello in the chosen voice. Another voice in its place would mislead, so a failure is reported. */
+export function playSample(onError: () => void): void {
+  stopSample();
+  const reportInstead = ({ onIdle }: VoiceEvents): Voice => ({
+    say: () => { onError(); onIdle(); },
+    cancel: () => undefined,
+  });
+  sample = createEnglishVoice({ onStart: () => undefined, onIdle: () => undefined }, reportInstead);
+  sample.say(SAMPLE);
+}
+
+/** Kokoro for English while the server has it, and the system's voice otherwise. */
+export function createVoice(language: string, events: VoiceEvents): Voice {
+  const system = (its: VoiceEvents) => createSystemVoice(language, its);
+  const voice = language === "English" ? createEnglishVoice(events, system) : system(events);
+  return {
+    say(clause) {
+      stopSample();
+      voice.say(clause);
+    },
+    cancel: voice.cancel,
   };
 }

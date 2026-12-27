@@ -1,7 +1,34 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+test.use({ launchOptions: { args: ["--mute-audio"] } });
+
 const ANSWER = "I moved the stock counts to a scanner because people kept misreading the labels.";
-const SESSIONS = "**/api/interview/any-job/sessions";
+const ANY_JOB = "**/api/interview/any-job";
+const SESSIONS = `${ANY_JOB}/sessions`;
+const VOICES = [
+  { id: "af_heart", name: "Heart", about: "American, warm" },
+  { id: "bm_george", name: "George", about: "British, steady" },
+];
+
+/** A tenth of a second of silence. */
+function silentWav(): Buffer {
+  const rate = 24_000;
+  const size = (rate / 10) * 2;
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + size, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(size, 40);
+  return Buffer.concat([head, Buffer.alloc(size)]);
+}
 
 function view(id: string, choice: Record<string, unknown>) {
   return {
@@ -17,11 +44,19 @@ function view(id: string, choice: Record<string, unknown>) {
 }
 
 /** A stand-in for the API. It proves the page, not Qwen4, a real voice or a real microphone. */
-async function mockApi(page: Page) {
-  const seen = { choices: [] as Record<string, unknown>[], ended: [] as string[], commits: [] as string[], heard: 0 };
+async function mockApi(page: Page, { isReady = true } = {}) {
+  const seen = { choices: [] as Record<string, unknown>[], ended: [] as string[], commits: [] as string[], heard: 0,
+    spoken: [] as { voice: string; text: string }[] };
   const held: { release: () => Promise<void> }[] = [];
   let holdNext = false;
 
+  await page.route(`${ANY_JOB}/voices`, (route) => route.fulfill({
+    json: { is_ready: isReady, detail: isReady ? "" : "The voices are not installed.", default: "af_heart", voices: VOICES },
+  }));
+  await page.route(`${ANY_JOB}/speech`, (route) => {
+    seen.spoken.push(route.request().postDataJSON() as { voice: string; text: string });
+    return route.fulfill({ contentType: "audio/wav", body: silentWav() });
+  });
   await page.route(SESSIONS, (route) => {
     const choice = route.request().postDataJSON() as Record<string, unknown>;
     seen.choices.push(choice);
@@ -139,4 +174,35 @@ test("a spoken answer is asked about once the talking stops", async ({ page }) =
   await expect(transcript).toContainText(/\d+ ms from your last sound/);
   console.log((await transcript.innerText()).match(/[\d,]+ ms from your last sound.*/)?.[0]);
   await page.screenshot({ path: process.env.ANYJOB_SHOT ?? "test-results/any-job.png", fullPage: true });
+});
+
+test("the picked voice is kept after a reload and speaks the interview", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/interview/any-job");
+  const picker = page.getByLabel("Interviewer's voice");
+  await expect(picker).toHaveValue("af_heart");
+  await picker.selectOption("bm_george");
+  await page.reload();
+  await expect(picker).toHaveValue("bm_george");
+
+  await page.getByRole("button", { name: "Listen to this voice" }).click();
+  await expect.poll(() => api.seen.spoken).toEqual([
+    { voice: "bm_george", text: "Hello, I'll be your interviewer today. Shall we start?" },
+  ]);
+  await describeJob(page, "Stock clerk", "Start practice");
+  await expect(page.getByRole("status").filter({ hasText: "Your turn" })).toBeVisible();
+  expect(api.seen.spoken[1]).toMatchObject({ voice: "bm_george", text: expect.stringContaining("Hello") });
+
+  await page.getByRole("button", { name: "Change the job" }).click();
+  await picker.selectOption("af_heart");
+  await page.getByLabel("Your answer").fill(ANSWER);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => api.seen.spoken.at(-1)?.voice).toBe("af_heart");
+});
+
+test("without the voices, the form says why and offers no choice", async ({ page }) => {
+  await mockApi(page, { isReady: false });
+  await page.goto("/interview/any-job");
+  await expect(page.getByText("The voices are not installed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Listen to this voice" })).toHaveCount(0);
 });
