@@ -62,8 +62,8 @@ def _whisper(samples: NDArray[np.float32], offset: float) -> tuple[str, tuple[Wo
 
 
 def _pauses(samples: NDArray[np.float32], start: int) -> list[int]:
-    frames = samples[:len(samples) // _FRAME * _FRAME].reshape(-1, _FRAME)
-    quiet = np.mean(frames ** 2, axis=1) < 0.01 ** 2
+    frames = samples[: len(samples) // _FRAME * _FRAME].reshape(-1, _FRAME)
+    quiet = np.mean(frames**2, axis=1) < 0.01**2
     edges = np.flatnonzero(np.diff(np.r_[False, quiet, False]))
     return [
         start + int(left + right) * _FRAME
@@ -77,10 +77,9 @@ def _agreement_end(answer: _Answer, words: tuple[Word, ...], end: int) -> int:
     agreed = 0
     limit = min(answer.decoded, end)
     for previous, current in zip(answer.tentative, words, strict=False):
-        if (
-            abs(previous.start - current.start) > 0.5
-            or previous.word.casefold().strip(".,!?;:") != current.word.casefold().strip(".,!?;:")
-        ):
+        if abs(previous.start - current.start) > 0.5 or previous.word.casefold().strip(
+            ".,!?;:"
+        ) != current.word.casefold().strip(".,!?;:"):
             break
         agreed += 1
 
@@ -209,9 +208,9 @@ class Hearing:
                 boundary = cut / _BYTES_PER_SECOND
                 prefix = tuple(word for word in words if (word.start + word.end) / 2 < boundary)
                 answer.stable = _join(answer.stable, " ".join(word.word for word in prefix))
-                words = words[len(prefix):]
+                words = words[len(prefix) :]
                 text = " ".join(word.word for word in words)
-                del answer.pcm[:cut - start]
+                del answer.pcm[: cut - start]
                 self._buffered -= cut - start
                 answer.start = cut
             answer.tentative = words

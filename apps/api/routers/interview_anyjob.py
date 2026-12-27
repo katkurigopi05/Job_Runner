@@ -30,6 +30,7 @@ from packages.interview.anyjob.contracts import (
     SessionView,
 )
 from packages.interview.anyjob.hearing import Hearing, Words
+from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
     NoSuchSession,
@@ -133,6 +134,39 @@ async def read(session: FoundDep) -> SessionView:
     return session.view()
 
 
+@router.post("/sessions/{session_id}/finish")
+async def finish(session: FoundDep, sessions: SessionsDep, response: Response) -> Report:
+    response.headers["Cache-Control"] = "no-store"
+    if session.report is None:
+        _require_talking(session)
+        _hearing.discard(session.id)
+    return sessions.finish(session)
+
+
+@router.get("/sessions/{session_id}/report")
+async def report(session: FoundDep, response: Response) -> Report:
+    if session.report is None:
+        raise ApiError(ErrorCode.INVALID_STATE, "Finish the practice before requesting a report.")
+    response.headers["Cache-Control"] = "no-store"
+    return session.report
+
+
+@router.post("/sessions/{session_id}/report")
+async def retry_report(session: FoundDep, sessions: SessionsDep, response: Response) -> Report:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return sessions.retry_report(session)
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
+def _require_talking(session: Session) -> None:
+    try:
+        session.require_talking()
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
     await sessions.end(session_id)
@@ -156,6 +190,7 @@ async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
 
 @router.post("/sessions/{session_id}/replies")
 async def reply(session: FoundDep, asked: ReplyRequest) -> StreamingResponse:
+    _require_talking(session)
     if asked.seq and not asked.text.strip():
         raise ApiError(ErrorCode.INVALID_REQUEST, "There is no answer to reply to yet.")
     return StreamingResponse(
@@ -184,7 +219,9 @@ async def hear(
     seq: Annotated[int, Query(ge=0)],
 ) -> HeardAnswer:
     """Store PCM and return the latest available transcript."""
+    _require_talking(session)
     pcm = await read_pcm(request)
+    _require_talking(session)
     session.keep_ready()
     try:
         heard = _hearing.append(session.id, answer_id, seq, pcm)
@@ -200,5 +237,8 @@ async def heard_words(
     wait_ms: Annotated[int, Query(ge=0, le=5_000)] = 250,
 ) -> Words:
     """Wait for PCM already stored for this answer to be decoded."""
+    _require_talking(session)
     session.keep_ready()
-    return await run_in_threadpool(_hearing.words, session.id, answer_id, wait_ms / 1000)
+    words = await run_in_threadpool(_hearing.words, session.id, answer_id, wait_ms / 1000)
+    _require_talking(session)
+    return words
