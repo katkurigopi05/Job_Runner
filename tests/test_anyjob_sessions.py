@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from apps.api.main import app
+from packages.core.db import get_session
 from packages.interview.anyjob import sessions as rules
 from packages.interview.anyjob.contracts import CandidateTurn, JobChoice
 from packages.interview.anyjob.snapshot import freeze
@@ -146,8 +147,6 @@ async def test_an_answer_cannot_skip_ahead(open_sessions):
 
 @pytest.fixture
 async def client(open_sessions):
-    from apps.api.deps import get_session
-
     app.dependency_overrides[rules.get_sessions] = lambda: open_sessions
     app.dependency_overrides[get_session] = lambda: None
     transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1))
@@ -179,5 +178,5 @@ async def test_the_whole_route_from_a_pasted_job_to_a_follow_up(client):
 
 async def test_a_job_with_no_source_or_two_is_refused(client):
     two = {"title": "x", "application_id": str(rules.uuid.uuid4()), "description": "pasted too"}
-    assert (await client.post(BASE, json={})).status_code == 422
-    assert (await client.post(BASE, json=two)).status_code == 422
+    assert (await client.post(BASE, json={})).status_code == 400
+    assert (await client.post(BASE, json=two)).status_code == 400
