@@ -1,9 +1,9 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import type { Application, Match } from "./api";
+import type { ApplicationListItem } from "./api";
 
 export interface ApplicationRow {
   id: string;
-  application: Application;
+  application: ApplicationListItem;
   company: string;
   role: string;
   status: string;
@@ -13,17 +13,10 @@ export interface ApplicationRow {
 }
 
 export function applicationRows(
-  applications: Application[],
-  matches: Match[] = [],
+  applications: ApplicationListItem[],
   outcomes = false,
 ): ApplicationRow[] {
-  // Match URLs alone are not unique across profiles. Never show a different
-  // profile's score just because it applied to the same posting.
-  const lookup = new Map(
-    matches.map((match) => [`${match.profile_id}:${match.url}`, match]),
-  );
   return applications.map((application) => {
-    const match = lookup.get(`${application.profile_id}:${application.url}`);
     let company = "Unknown company";
     try {
       company = new URL(application.url).hostname;
@@ -34,14 +27,14 @@ export function applicationRows(
       id: application.id,
       application,
       company,
-      role: match?.title ?? application.url,
+      role: application.match?.title ?? application.url,
       status: outcomes
         ? (application.outcome ??
           (application.status === "submitted"
             ? "awaiting"
             : application.status))
         : application.status,
-      score: match?.score,
+      score: application.match?.score,
       created: Date.parse(application.created_at),
       updated: Date.parse(application.updated_at),
     };

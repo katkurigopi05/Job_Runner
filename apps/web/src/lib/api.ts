@@ -1,3 +1,4 @@
+import { API, apiUrl } from "@/lib/api-url";
 import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
 
 /**
@@ -6,8 +7,6 @@ import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
  * Server calls use the loopback API; browser calls use the same-origin Next
  * proxy. The API refuses non-loopback callers.
  */
-
-const API = process.env.JOBRUNNER_API ?? "http://127.0.0.1:8000";
 
 /**
  * Where the API lives, for the one case the browser must call it directly.
@@ -356,6 +355,12 @@ export interface Application {
   updated_at: string;
   /** What an approval sends back, to say what the owner was shown. Null unless it awaits review. */
   review_fingerprint: string | null;
+}
+
+/** An application as the list returns it, with its job's title and score. */
+export interface ApplicationListItem extends Application {
+  /** Null when the job was never scored for this profile: unknown, not zero. */
+  match: { title: string | null; score: number } | null;
 }
 
 export interface ApplicationEvent {
@@ -1195,7 +1200,7 @@ function companyPath(id: string) {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${typeof window === "undefined" ? API : "/api"}${path}`, {
+    response = await fetch(apiUrl(path), {
       ...init,
       headers: { "content-type": "application/json", ...init?.headers },
       cache: "no-store",
@@ -1429,7 +1434,7 @@ export const api = {
       body: JSON.stringify({ dry_run: dryRun }),
     }),
 
-  applications: () => request<Application[]>("/applications"),
+  applications: () => request<ApplicationListItem[]>("/applications"),
   createApplication: (body: {
     candidate_id: string;
     profile_id: string;
@@ -1543,8 +1548,6 @@ export const api = {
     }),
   profiles: () => request<Profile[]>("/profiles"),
   inbox: () => request<InboundMessage[]>("/inbox"),
-  matches: (includeApplied = false) =>
-    request<Match[]>(`/matches?include_applied=${includeApplied}`),
   /** Filters are the owner's search, passed straight through as query params. */
   matchesFiltered: (query: URLSearchParams) =>
     request<Match[]>(`/matches?${query}`),

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { deleteCompanion, listCompanions, type CompanionList, type CompanionSummary } from "@/lib/companion";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { deskDateTime } from "@/lib/text";
 import { DeleteButton } from "./delete-button";
 
@@ -42,9 +43,12 @@ function Rows({ title, items, onOpen, onDelete }: {
   );
 }
 
-export function CompanionSessions({ onOpen }: { onOpen: (id: string) => void }) {
-  const [list, setList] = useState<CompanionList | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function CompanionSessions({ initial, onOpen }: {
+  initial?: InitialRead<CompanionList>;
+  onOpen: (id: string) => void;
+}) {
+  const [list, setList] = useState<CompanionList | null>(initial?.data ?? null);
+  const [error, setError] = useState<string | null>(initial?.error ?? null);
 
   const load = useCallback(async () => {
     try {
@@ -56,8 +60,8 @@ export function CompanionSessions({ onOpen }: { onOpen: (id: string) => void }) 
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!initial) void load();
+  }, [initial, load]);
 
   async function remove(id: string) {
     try {

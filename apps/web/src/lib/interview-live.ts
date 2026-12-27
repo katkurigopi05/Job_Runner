@@ -5,7 +5,7 @@
  * Privacy: raw audio bytes exist only in memory while being streamed to the
  * local API and are never persisted or logged.
  */
-
+import { apiUrl } from "./api-url.ts";
 import type { LiveDelivery } from "@/lib/interview-live-insights";
 import type { ReviewPreview, ReviewRequest, ReviewResult } from "@/lib/interview-live-review";
 
@@ -395,7 +395,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
 }
 
 async function liveFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${PREFIX}${path}`, {
+  const res = await fetch(apiUrl(`/interview/live${path}`), {
     cache: "no-store",
     ...init,
   });

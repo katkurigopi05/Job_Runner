@@ -198,6 +198,21 @@ class ApplicationOut(BaseModel):
         return shown_fingerprint(self.review, self.tailored_resume_id)
 
 
+class ApplicationMatch(BaseModel):
+    """What the application tables show from the job's match."""
+
+    title: str | None
+    score: float
+
+
+class ApplicationListItem(ApplicationOut):
+    """An application as `GET /applications` lists it."""
+
+    #: Under the application's own profile. None when the job was never scored
+    #: for it, which is unknown and not a score of zero.
+    match: ApplicationMatch | None = None
+
+
 class ReviewDecision(BaseModel):
     """Approve or reject a parked application. CLAUDE.md §2.3 — this is the
     gate that stands between a filled form and a real submission."""

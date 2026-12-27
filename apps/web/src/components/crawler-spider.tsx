@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { CrawlStatus } from "@/lib/api";
 import { backlogView, crawlerView } from "@/lib/crawler-state";
+import { repeatWhileVisible } from "@/lib/while-visible";
 
 /** Slow: this is a local queue, and a crawl runs for minutes, not milliseconds. */
 const POLL_MS = 10_000;
@@ -33,11 +34,10 @@ export function CrawlerSpider() {
       }
     };
 
-    void check();
-    const timer = setInterval(check, POLL_MS);
+    const stop = repeatWhileVisible(() => void check(), POLL_MS);
     return () => {
       mounted = false;
-      clearInterval(timer);
+      stop();
     };
   }, []);
 

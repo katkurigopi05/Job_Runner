@@ -364,7 +364,10 @@ describe("Per-answer Kaggle review helpers and revision binding", () => {
     }
   });
 
-  it("fetchReviewPreview uses GET and requestSessionReview posts {consent: true, answers} and returns ReviewResult", async () => {
+  it("fetchReviewPreview uses GET and requestSessionReview posts {consent: true, answers} and returns ReviewResult", async (t) => {
+    // These are the browser's calls: it goes through the same-origin proxy.
+    globalThis.window = globalThis;
+    t.after(() => { delete globalThis.window; });
     const originalFetch = globalThis.fetch;
     const requests = [];
     globalThis.fetch = async (url, init) => {

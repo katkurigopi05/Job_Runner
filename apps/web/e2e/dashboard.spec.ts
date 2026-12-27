@@ -190,6 +190,17 @@ test("profile accepts fractional scores and rejects out-of-range input", async (
 });
 
 
+test("the application and tracker pages never load the match feed for a score", async ({ page, request }) => {
+  expect((await request.post(`${apiOrigin}/__table-fixtures`)).ok()).toBeTruthy();
+  for (const path of ["/applications", "/tracker"]) {
+    await page.goto(path);
+    await expect(page.getByRole("table").getByRole("link", { name: "Software Engineer, Agent Tools", exact: true })).toBeVisible();
+  }
+  const calls: { path: string }[] = await (await request.get(`${apiOrigin}/__calls`)).json();
+  expect(calls.filter((call) => call.path === "/applications").length).toBeGreaterThanOrEqual(2);
+  expect(calls.filter((call) => call.path === "/matches")).toEqual([]);
+});
+
 test("application and tracker tables sort and filter without losing detail links or outcomes", async ({ page, request }) => {
   expect((await request.post(`${apiOrigin}/__table-fixtures`)).ok()).toBeTruthy();
   await page.goto("/applications");

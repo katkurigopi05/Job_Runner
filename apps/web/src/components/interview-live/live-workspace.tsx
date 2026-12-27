@@ -10,7 +10,6 @@ import {
   clearAudioSentFlag,
   markAudioSent,
   useLiveMedia,
-  useSetupData,
 } from "@/components/interview-live/use-live-media";
 import {
   upsertTurn,
@@ -47,8 +46,9 @@ import {
   shouldCaptureAudio,
   type InterviewMachineState,
 } from "@/lib/interview-live-machine";
+import type { LivePageData } from "@/lib/interview-page-data";
 
-export function LiveInterviewWorkspace() {
+export function LiveInterviewWorkspace({ initial }: { initial: LivePageData }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlSessionId = searchParams.get("session")?.trim() || null;
@@ -76,7 +76,9 @@ export function LiveInterviewWorkspace() {
     stopMicTest,
   } = media;
 
-  const { readiness, readinessLoading, readinessError, applications, resumes } = useSetupData();
+  const { applications, resumes } = initial;
+  const readiness = initial.readiness.data ?? null;
+  const readinessError = initial.readiness.error ?? null;
 
   const [session, setSession] = useState<SessionView | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState<InterviewerTurn | null>(null);
@@ -691,7 +693,6 @@ export function LiveInterviewWorkspace() {
     return (
       <SetupPanel
         readiness={readiness}
-        readinessLoading={readinessLoading}
         readinessError={readinessError}
         applications={applications}
         resumes={resumes}
@@ -728,7 +729,6 @@ export function LiveInterviewWorkspace() {
         session={session}
         report={report}
         readiness={readiness}
-        readinessLoading={readinessLoading}
         loading={reportLoading}
         error={reportError}
         onReportUpdated={setReport}

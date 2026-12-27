@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "@/components/icon";
+import { LinkOpening, PageOpening } from "@/components/page-opening";
 import { useStatusCounts, type StatusCounts } from "@/components/status-stream";
 
 type Layout = "sidebar" | "top";
@@ -49,6 +50,7 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
   const pathname = usePathname();
   const [layout, setLayout] = useState<Layout>("sidebar");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const { counts, live } = useStatusCounts(initial);
   const waiting = (counts.needs_review ?? 0) + (counts.needs_otp ?? 0);
@@ -71,6 +73,11 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
     return () => document.removeEventListener("keydown", close);
   }, [menuOpen]);
 
+  // Each link clears only its own page, so a second click is not undone by the first.
+  const showOpening = useCallback((href: string, isOpening: boolean) => {
+    setOpening((current) => isOpening ? href : current === href ? null : current);
+  }, []);
+
   function choose(next: Layout) {
     setLayout(next);
     try { localStorage.setItem(KEY, next); } catch { /* Keep this session's choice. */ }
@@ -80,7 +87,7 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
     <div className="app-shell" data-layout={layout} data-menu-open={menuOpen}>
       <aside className="app-sidebar">
         <div className="sidebar-brand">
-          <Link href="/" onClick={() => setMenuOpen(false)}>jobrunner</Link>
+          <Link href="/" onClick={() => setMenuOpen(false)}>jobrunner<LinkOpening href="/" onChange={showOpening} /></Link>
           <button ref={menuButton} type="button" className="mobile-menu-button"
             aria-label={menuOpen ? "Close navigation" : "Open navigation"}
             aria-expanded={menuOpen} aria-controls="dashboard-navigation"
@@ -96,6 +103,7 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
               <Link href={item.href} className="nav-link" onClick={() => setMenuOpen(false)}
                 aria-current={(item.href === "/" ? pathname === "/" : item.href === "/interview/live" ? pathname === "/interview/live" || pathname === "/interview/history" : pathname.startsWith(item.href)) ? "page" : undefined}>
                 <Icon name={item.icon} />{item.label}
+                <LinkOpening href={item.href} onChange={showOpening} />
                 {item.href === "/review" && (countsKnown || live) && waiting > 0 ? (
                   <span className="ml-auto inline-flex items-center gap-2 font-mono text-xs text-attn-text tabular-nums">
                     <span aria-hidden="true" className="status-dot bg-attn" />{waiting.toLocaleString("en-US")}
@@ -122,7 +130,10 @@ export function DashboardShell({ children, services, theme, notes, footer, initi
         </div>
       </aside>
       <div className="content-column">
-        <main className="content-width">{children}</main>
+        <main className="content-width" aria-busy={opening !== null} data-opening={opening !== null}>
+          {opening !== null ? <PageOpening href={opening} /> : null}
+          {children}
+        </main>
         <footer className="content-width app-footer">{footer}</footer>
       </div>
     </div>

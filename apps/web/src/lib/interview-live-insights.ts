@@ -9,7 +9,7 @@
  * Kept free of runtime imports so Node's native test runner (`node --test`)
  * executes it directly with type stripping.
  */
-
+import { apiUrl } from "./api-url.ts";
 import type { ActiveDifficulty, Difficulty, InterviewType, SessionView } from "@/lib/interview-live";
 
 export const MIN_ANSWERS_FOR_WEAKNESS = 5;
@@ -259,7 +259,7 @@ export function practiceErrorMessage(error: unknown): string {
 }
 
 async function insightsFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/interview${path}`, {
+  const res = await fetch(apiUrl(`/interview${path}`), {
     cache: "no-store",
     ...init,
   });

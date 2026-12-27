@@ -32,7 +32,6 @@ const fieldClass =
 
 export interface SetupPanelProps {
   readiness: Readiness | null;
-  readinessLoading: boolean;
   readinessError: string | null;
   applications: SetupApplicationOption[];
   resumes: SetupResumeOption[];
@@ -63,7 +62,6 @@ export interface SetupPanelProps {
 
 export function SetupPanel({
   readiness,
-  readinessLoading,
   readinessError,
   applications,
   resumes,
@@ -424,12 +422,12 @@ export function SetupPanel({
               </select>
             </label>
 
-            {localVoices.length === 0 ? (
-              <p role="status" className="aside aside-attn text-xs text-ink-soft">
-                No local system voices were found in this browser. Questions will display as text
-                only — remote speech voices are never used.
-              </p>
-            ) : null}
+            {/* One line either way, so the form stays where it is when the voices arrive. */}
+            <p role="status" className="text-xs text-ink-soft">
+              {localVoices.length === 0
+                ? "No local voices found. Questions show as text; remote voices are never used."
+                : "Questions also show as text. Only this computer’s own voices are used."}
+            </p>
 
             <label className="block text-sm text-ink">
               Speaking rate{" "}
@@ -488,9 +486,7 @@ export function SetupPanel({
               opt-in per session for posting questions only.
             </p>
           </div>
-          {readinessLoading ? (
-            <Badge variant="wait">Checking readiness…</Badge>
-          ) : readiness ? (
+          {readiness ? (
             <Badge variant="go">Local engine ready</Badge>
           ) : (
             <Badge variant="stop">Readiness unavailable</Badge>
