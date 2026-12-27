@@ -1,0 +1,142 @@
+import { expect, test, type Page, type Route } from "@playwright/test";
+
+const ANSWER = "I moved the stock counts to a scanner because people kept misreading the labels.";
+const SESSIONS = "**/api/interview/any-job/sessions";
+
+function view(id: string, choice: Record<string, unknown>) {
+  return {
+    id,
+    snapshot_id: `job-${id}`,
+    snapshot: {
+      version: 1, basis: choice.description ? "pasted" : "title_only", title: choice.title, level: choice.level,
+      employer: choice.employer, location: "", language: choice.language, round: choice.round,
+      minutes: choice.minutes, passages: [], facts: [], unknowns: ["the shift"],
+    },
+    role_map: null, detail: "Reading what this job needs.", turns: [], is_finished: false,
+  };
+}
+
+/** A stand-in for the API. It proves the page, not Qwen4, a real voice or a real microphone. */
+async function mockApi(page: Page) {
+  const seen = { choices: [] as Record<string, unknown>[], ended: [] as string[], commits: [] as string[], heard: 0 };
+  const held: { release: () => Promise<void> }[] = [];
+  let holdNext = false;
+
+  await page.route(SESSIONS, (route) => {
+    const choice = route.request().postDataJSON() as Record<string, unknown>;
+    seen.choices.push(choice);
+    return route.fulfill({ status: 201, json: view(String(seen.choices.length), choice) });
+  });
+  await page.route(`${SESSIONS}/*`, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    if (route.request().method() === "DELETE") {
+      seen.ended.push(id);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: view(id, seen.choices[Number(id) - 1]) });
+  });
+  await page.route(`${SESSIONS}/*/replies/*/*/commit`, (route) => {
+    seen.commits.push(new URL(route.request().url()).pathname.split("/sessions/")[1]);
+    return route.fulfill({ json: null });
+  });
+  await page.route(`${SESSIONS}/*/audio/*`, (route) => {
+    seen.heard += 1;
+    return route.fulfill({ json: { seq: seen.heard, text: ANSWER } });
+  });
+  await page.route(`${SESSIONS}/*/replies`, async (route: Route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    const { seq, revision, text } = route.request().postDataJSON() as { seq: number; revision: number; text: string };
+    const words = seq === 0 ? `Hello, this is interview ${id}.` : `Reply ${seq} of interview ${id}: how did you check the scanner?`;
+    const turn = {
+      snapshot_id: `job-${id}`, seq, move: seq ? "probe" : "open", text: words,
+      because: text ? "people kept misreading the labels" : "", skill_id: null,
+    };
+    const body = [{ type: "words", seq, revision, text: words }, { type: "done", seq, revision, turn }]
+      .map((line) => `${JSON.stringify(line)}\n`).join("");
+    const release = () => route.fulfill({ contentType: "application/x-ndjson", body }).catch(() => undefined);
+    if (!holdNext) return release();
+    holdNext = false;
+    held.push({ release });
+  });
+  return { seen, held, holdNextReply: () => { holdNext = true; } };
+}
+
+async function describeJob(page: Page, title: string, button: string) {
+  await page.getByLabel("Job title").fill(title);
+  await page.getByRole("button", { name: button }).click();
+}
+
+test("a typed answer gets a follow-up with its reason, and a job change drops a late reply", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const api = await mockApi(page);
+  await page.goto("/setup");
+  await page.getByRole("link", { name: "Any job" }).click();
+  await page.getByLabel("Job description").fill("Count stock. Keep the shelves right.");
+  await describeJob(page, "Stock clerk", "Start practice");
+
+  const transcript = page.getByRole("list", { name: "Transcript" });
+  await expect(transcript).toContainText("Hello, this is interview 1.");
+  await expect(page.getByText("Practice only", { exact: true })).toBeVisible();
+  expect(api.seen.choices[0]).toMatchObject({ title: "Stock clerk", minutes: 15, language: "English" });
+
+  await page.getByLabel("Your answer").fill(ANSWER);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(transcript).toContainText("Reply 1 of interview 1");
+  await expect(transcript).toContainText("Because you said: “people kept misreading the labels”");
+  await expect(transcript).toContainText(/\d+ ms from Send/);
+  await expect.poll(() => api.seen.commits).toEqual(["1/replies/0/0/commit", "1/replies/1/1/commit"]);
+
+  await expect(page.getByRole("status").filter({ hasText: "Your turn" })).toBeVisible({ timeout: 20_000 });
+  api.holdNextReply();
+  await page.getByLabel("Your answer").fill("Then I trained the evening team on it.");
+  await page.getByLabel("Your answer").press("Enter");
+  await expect.poll(() => api.held.length).toBe(1);
+
+  await page.getByRole("button", { name: "Change the job" }).click();
+  await describeJob(page, "Night nurse", "Start with this job");
+  await expect(transcript).toContainText("Hello, this is interview 2.");
+  expect(api.seen.ended).toEqual(["1"]);
+  await api.held[0].release();
+  await page.waitForTimeout(300);
+  await expect(transcript).not.toContainText("interview 1");
+  await expect(page.getByRole("heading", { name: /Night nurse/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a spoken answer is asked about once the talking stops", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const tone = context.createOscillator();
+      const volume = context.createGain();
+      const out = context.createMediaStreamDestination();
+      volume.gain.value = 0;
+      tone.connect(volume).connect(out);
+      tone.start();
+      (window as Window & { talk?: (on: boolean) => void }).talk = (on) => { volume.gain.value = on ? 0.4 : 0; };
+      return out.stream;
+    };
+  });
+  const talk = (on: boolean) =>
+    page.evaluate((value) => (window as Window & { talk?: (on: boolean) => void }).talk?.(value), on);
+
+  await page.goto("/interview/any-job");
+  await describeJob(page, "Stock clerk", "Start practice");
+  await expect(page.getByRole("status").filter({ hasText: "Your turn" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Turn the microphone on" }).click();
+  await expect(page.getByRole("button", { name: "Turn the microphone off" })).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(api.seen.heard).toBe(0);
+  await talk(true);
+  await page.waitForTimeout(1_200);
+  await talk(false);
+
+  const transcript = page.getByRole("list", { name: "Transcript" });
+  await expect(transcript).toContainText(ANSWER);
+  await expect(transcript).toContainText("Reply 1 of interview 1");
+  await expect(transcript).toContainText(/\d+ ms from your last sound/);
+  console.log((await transcript.innerText()).match(/[\d,]+ ms from your last sound.*/)?.[0]);
+  await page.screenshot({ path: process.env.ANYJOB_SHOT ?? "test-results/any-job.png", fullPage: true });
+});
