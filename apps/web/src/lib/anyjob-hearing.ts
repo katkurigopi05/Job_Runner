@@ -5,6 +5,8 @@ type Pcm = Uint8Array<ArrayBuffer>;
 export interface HearingPorts {
   newId: () => string;
   send: (answerId: string, seq: number, pcm: Pcm) => Promise<{ text: string }>;
+  /** The answer once all the sound sent so far is written down, or what there is after `ms`. */
+  words?: (answerId: string, ms: number) => Promise<{ text: string }>;
   onText: (answerId: string, text: string) => void;
   onError: (error: unknown) => void;
 }
@@ -42,9 +44,21 @@ export class AnswerHearing {
 
   /** Resolves once every chunk sent so far has its transcript, or after `ms`. */
   async settled(ms: number): Promise<void> {
+    const { answerId } = this;
+    const started = Date.now();
+    const finished = this.tail.then(async () => {
+      const left = Math.max(0, ms - (Date.now() - started));
+      if (!this.ports.words || this.seq === 0) return;
+      try {
+        const { text } = await this.ports.words(answerId, left);
+        this.ports.onText(answerId, text);
+      } catch (error) {
+        this.ports.onError(error);
+      }
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
-    await Promise.race([this.tail, limit]);
+    await Promise.race([finished, limit]);
     clearTimeout(timer);
   }
 

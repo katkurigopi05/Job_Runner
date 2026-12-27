@@ -152,6 +152,10 @@ export const anyJobApi = {
         signal,
       })
     ).json(),
+
+  /** Waits up to `ms` for all the sound sent so far to be written down. */
+  heard: async (id: string, answerId: string, ms: number): Promise<{ text: string }> =>
+    (await send(`${at(id)}/audio/${encodeURIComponent(answerId)}?wait_ms=${Math.round(ms)}`)).json(),
 };
 
 export type AnyJobApi = typeof anyJobApi;

@@ -24,7 +24,10 @@ function setup({ commit = async () => undefined } = {}) {
     read: async () => JOB,
     end: async (id) => { env.ended.push(id); },
     commit: async (id, seq, revision) => { env.commits.push([seq, revision]); await commit(seq); },
-    hear: (_id, answerId, seq) => new Promise((resolve, reject) => env.heard.push({ answerId, seq, resolve, reject })),
+    hear: (_id, answerId, seq) => new Promise((resolve, reject) => env.heard.push({
+      answerId, seq, reject, resolve: (said) => { env.words = said.text; resolve(said); },
+    })),
+    heard: async () => ({ text: env.words }),
     async *reply(_id, asked, signal) {
       const lines = [];
       let wake = () => {};
@@ -140,7 +143,7 @@ test("a pause sends the unfinished chunk and asks with the newest transcript", a
   assert.equal(env.flushes, 1);
 });
 
-test("a transcript that never comes holds the reply for 250 ms at most", async () => {
+test("a transcript that never comes holds the reply for 700 ms at most", async () => {
   const env = setup();
   await env.open();
   await env.talk.startMicrophone();
@@ -155,7 +158,7 @@ test("a transcript that never comes holds the reply for 250 ms at most", async (
   env.frame(false, 2350);
   while (env.asked.length < 2 && performance.now() - began < 1000) await tick(1);
   assert.equal(env.asked.length, 2);
-  assert.ok(performance.now() - began >= 240 && performance.now() - began < 450);
+  assert.ok(performance.now() - began >= 690 && performance.now() - began < 950);
 });
 
 test("talking on before the pause holds aborts the draft and keeps the same seq", async () => {

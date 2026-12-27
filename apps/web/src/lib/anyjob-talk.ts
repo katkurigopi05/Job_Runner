@@ -13,7 +13,7 @@ import type { Voice, VoiceEvents } from "./anyjob-voice.ts";
 import type { AudioControllerOptions, WorkletMode } from "./interview-live-audio.ts";
 
 /** The longest a reply waits for the newest transcript. */
-export const TRANSCRIPT_WAIT_MS = 250;
+export const TRANSCRIPT_WAIT_MS = 700;
 /** Sound is sent this long after the last word, in case the pause is only a pause. */
 const TRAILING_MS = 2_000;
 const NO_TURN_WORDS = { connecting: [], fillers: [] };
@@ -119,6 +119,7 @@ export class AnyJobTalk {
     this.hearing = new AnswerHearing({
       newId: ports.newId,
       send: (id, seq, pcm) => ports.api.hear(session.id, id, seq, pcm, this.closing.signal),
+      words: (id, ms) => ports.api.heard(session.id, id, ms),
       onText: (id, text) => this.onHeard(id, text),
       onError: (error) => this.onHearingFailed(error),
     });
