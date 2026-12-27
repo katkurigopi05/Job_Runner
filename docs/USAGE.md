@@ -59,18 +59,16 @@ What each command does:
 - `make migrate` creates or updates the database schema.
 - `make doctor` checks the database, migrations, browser, PDF libraries, vault key, and optional local services. It prints the command needed to fix each failed check.
 
-### Database port on this checkout
+### Database port
 
-The committed `docker-compose.yml` publishes Postgres on `127.0.0.1:5432`, this machine only. This checkout also contains `docker-compose.override.yml`, which changes the host port to `127.0.0.1:5433` because another local database uses `5432`. Keep the `127.0.0.1:` prefix in both: without it Docker publishes on every interface.
+The committed `docker-compose.yml` publishes Postgres on `127.0.0.1:5432`, this machine only. If another database already uses `5432`, publish a different port as [the setup guide shows](SETUP.md#another-database-port). Keep the `127.0.0.1:` prefix: without it Docker publishes on every interface.
 
-Make the URLs in `.env` match the active Compose port:
+The URLs in `.env` must match the published port. `.env.example` already names `5432`; for `5433` they are:
 
 ```dotenv
 DATABASE_URL=postgresql://jobrunner:jobrunner@localhost:5433/jobrunner
 TEST_DATABASE_URL=postgresql://jobrunner:jobrunner@localhost:5433/jobrunner_test
 ```
-
-If you remove or do not use the override, use port `5432` instead.
 
 ### Create the vault key
 
@@ -1212,7 +1210,7 @@ Then restart `make api`, `make worker`, and `make web` in separate terminals.
 
 ### `make doctor` reports Postgres unavailable
 
-Run `make up`, then check that `.env` uses the same host port as Compose. This checkout's override expects `5433`.
+Run `make up`, then check that `.env` uses the same host port as Compose. The port is `5432` unless you made a `docker-compose.override.yml`.
 
 ### The API works, but an application stays `queued`
 

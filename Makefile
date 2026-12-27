@@ -787,6 +787,21 @@ nltk-data:
 demo:
 	bash scripts/demo.sh
 
+# make demo-story — one made-up application, start to finish, checked at each step:
+# the match, the tailored documents, a reviewed send to a local form, an
+# invitation, a Companion session and its deletion. It empties the database
+# TEST_DATABASE_URL names, and refuses one without the jobrunner:test mark.
+.PHONY: demo-story
+demo-story:
+	$(PY)/python -m scripts.demo_application
+
+# make demo-question — a count asked in the real /chat page, held to plain SQL.
+# Its database is a new one beside the marked test one TEST_DATABASE_URL names,
+# dropped at the end. Needs `make web-install` and Chromium.
+.PHONY: demo-question
+demo-question:
+	$(PY)/python -m scripts.demo_question
+
 .PHONY: coding-images
 coding-images:
 	@images="$$(PYTHONPATH="$(CURDIR)" $(PY)/python -m packages.interview.coding.runner)" || exit; \
