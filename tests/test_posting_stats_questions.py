@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from packages.matching.search_count import search_count
-from packages.matching.stat_question import QuestionKind, parse_stat_question
+from packages.matching.stat_plan import QuestionKind
+from packages.matching.stat_question import parse_stat_question
 from packages.matching.stats_schema import GroupBy, Place, StatsRequest, WorkMode
 from tests.test_posting_stats import posting
 

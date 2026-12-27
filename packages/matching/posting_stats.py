@@ -130,10 +130,10 @@ def _kind_matches(
         return False
     if level is not None and _level_of(title) != level:
         return False
-    return not title_words or _says(title_words, title)
+    return not title_words or says_title(title_words, title)
 
 
-def _says(words: str, title: str) -> bool:
+def says_title(words: str, title: str) -> bool:
     """Whether a title's role words include these, in either spelling of ML."""
     padded = f" {_words_of(title)} "
     return any(f" {spelling} " in padded for spelling in spellings(words))
@@ -274,7 +274,7 @@ class _Classifier:
         if request.without_place and self._in_named_place(request.without_place, row):
             return (False, False)
         title = row.title or ""
-        if request.any_titles and not any(_says(words, title) for words in request.any_titles):
+        if request.any_titles and not any(says_title(words, title) for words in request.any_titles):
             return (False, False)
         if request.ranks and not _rank_pattern(request.ranks).search(title):
             return (False, False)
@@ -282,7 +282,7 @@ class _Classifier:
             return (False, False)
         if any(row.id not in ids for ids in self.held):
             return (False, False)
-        if any(_says(words, title) for words in request.without_titles):
+        if any(says_title(words, title) for words in request.without_titles):
             return (False, False)
         if request.located and not _located_in(request.located, row):
             return (False, False)

@@ -15,7 +15,8 @@ from apps.api.count_reading import needs_reading, read_with_model, sounds_like_a
 from packages.core.models import Posting
 from packages.llm.provider import LLMError
 from packages.matching.question_form import leans_back
-from packages.matching.stat_question import QuestionKind, parse_stat_question
+from packages.matching.stat_plan import QuestionKind
+from packages.matching.stat_question import parse_stat_question
 from packages.matching.stats_schema import GroupBy, ListingState, Place, WorkMode
 from tests.test_chat_company_applications import _setup as own_applications
 
