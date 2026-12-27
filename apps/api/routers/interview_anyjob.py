@@ -16,10 +16,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
-from apps.api.routers.interview_live_audio import PCM_BODY, TranscriberDep, read_pcm, transcribe
+from apps.api.routers.interview_live_audio import PCM_BODY, read_pcm
 from packages.core.enums import ErrorCode
 from packages.interview.anyjob.contracts import (
     MAX_ANSWER_CHARS,
@@ -27,6 +28,7 @@ from packages.interview.anyjob.contracts import (
     JobChoice,
     SessionView,
 )
+from packages.interview.anyjob.hearing import Hearing, Words
 from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
     NoSuchSession,
@@ -35,6 +37,7 @@ from packages.interview.anyjob.sessions import (
     Sessions,
     get_sessions,
 )
+from packages.interview.live.speech import AudioBufferError
 from packages.llm.provider import LLMError
 
 router = APIRouter(prefix="/interview/any-job/sessions", tags=["interview"])
@@ -87,6 +90,7 @@ async def read(session: FoundDep) -> SessionView:
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
     await sessions.end(session_id)
+    _hearing.discard(session_id)
 
 
 async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
@@ -121,15 +125,32 @@ async def commit(session: FoundDep, seq: int, revision: int) -> InterviewerTurn 
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
 
 
+_hearing = Hearing()
+
+
 @router.put("/{session_id}/audio/{answer_id}", openapi_extra=PCM_BODY)
 async def hear(
     request: Request,
     session: FoundDep,
     answer_id: uuid.UUID,
     seq: Annotated[int, Query(ge=0)],
-    transcriber: TranscriberDep,
 ) -> HeardAnswer:
-    """The whole answer so far, written down on this Mac. The sound is not kept."""
+    """Store PCM and return the latest available transcript."""
+    pcm = await read_pcm(request)
     session.keep_ready()
-    heard = await transcribe(transcriber, session.id, answer_id, seq, await read_pcm(request))
+    try:
+        heard = _hearing.append(session.id, answer_id, seq, pcm)
+    except AudioBufferError as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     return HeardAnswer(seq=heard.seq, text=heard.text)
+
+
+@router.get("/{session_id}/audio/{answer_id}")
+async def heard_words(
+    session: FoundDep,
+    answer_id: uuid.UUID,
+    wait_ms: Annotated[int, Query(ge=0, le=5_000)] = 250,
+) -> Words:
+    """Wait for PCM already stored for this answer to be decoded."""
+    session.keep_ready()
+    return await run_in_threadpool(_hearing.words, session.id, answer_id, wait_ms / 1000)
