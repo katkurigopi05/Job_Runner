@@ -34,10 +34,18 @@ from packages.interview.coding.contracts import (
 )
 from packages.interview.coding.design_prompts import load_design_prompts
 from packages.interview.coding.problems import load_problems
-from packages.interview.coding.runner import get_runner
+from packages.interview.coding.runner import RunnerStatusCache, get_runner
 
 router = APIRouter(prefix="/interview", tags=["interview-coding"])
 _RUNNERS: tuple[RunnerName, ...] = ("docker", "local")
+
+
+async def _probe_runners() -> dict[RunnerName, tuple[bool, str]]:
+    statuses = await asyncio.gather(*(get_runner(name).available() for name in _RUNNERS))
+    return dict(zip(_RUNNERS, statuses, strict=True))
+
+
+_RUNNER_STATUS_CACHE = RunnerStatusCache(_probe_runners)
 
 
 class _StoredRunResult(RunResult):
@@ -76,11 +84,18 @@ async def coding_runners() -> RunnersOut:
     except ValueError as exc:
         raise ApiError(ErrorCode.RUNNER_UNAVAILABLE, str(exc)) from exc
 
-    async def runner_status(name: RunnerName) -> RunnerStatus:
-        available, reason = await get_runner(name).available()
-        return RunnerStatus(name=name, available=available, reason=reason, default=name == default)
-
-    return RunnersOut(runners=await asyncio.gather(*(runner_status(name) for name in _RUNNERS)))
+    statuses = await _RUNNER_STATUS_CACHE.get()
+    return RunnersOut(
+        runners=[
+            RunnerStatus(
+                name=name,
+                available=statuses[name][0],
+                reason=statuses[name][1],
+                default=name == default,
+            )
+            for name in _RUNNERS
+        ]
+    )
 
 
 @router.post("/coding/run", response_model_exclude_unset=True)
@@ -100,6 +115,7 @@ async def run_code(payload: RunRequest, session: SessionDep) -> RunResult:
     try:
         result = await runner.run(payload.language, payload.code, payload.stdin, entrypoint, cases)
     except RunnerUnavailable as exc:
+        _RUNNER_STATUS_CACHE.clear()
         raise ApiError(ErrorCode.RUNNER_UNAVAILABLE, exc.reason) from exc
     except ValueError as exc:
         raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc

@@ -245,6 +245,7 @@ async def test_run_checks_language_and_utf8_byte_size(client: AsyncClient) -> No
 async def test_runner_status_shows_default_and_reason(
     client: AsyncClient, monkeypatch: MonkeyPatch
 ) -> None:
+    interview_coding._RUNNER_STATUS_CACHE.clear()
     monkeypatch.setenv("CODING_RUNNER", "local")
 
     class StatusRunner:
@@ -265,6 +266,47 @@ async def test_runner_status_shows_default_and_reason(
             {"name": "local", "available": True, "reason": "", "default": True},
         ]
     }
+    interview_coding._RUNNER_STATUS_CACHE.clear()
+
+
+async def test_run_checks_runner_live_even_when_status_cache_is_warm(
+    client: AsyncClient, monkeypatch: MonkeyPatch
+) -> None:
+    interview_coding._RUNNER_STATUS_CACHE.clear()
+    monkeypatch.setenv("CODING_RUNNER", "docker")
+    docker_up = True
+
+    class FlakyRunner:
+        def __init__(self, name: RunnerName) -> None:
+            self.name = name
+
+        async def available(self) -> tuple[bool, str]:
+            if self.name == "docker" and not docker_up:
+                return False, "Docker stopped"
+            return True, ""
+
+        async def run(self, *_args: object, **_kwargs: object) -> RunResult:
+            raise RunnerUnavailable("docker", "Docker stopped")
+
+    monkeypatch.setattr(
+        interview_coding, "get_runner", lambda name=None: FlakyRunner(name or "docker")
+    )
+    warm = await client.get("/interview/coding/runners")
+    assert warm.status_code == 200
+    assert warm.json()["runners"][0]["available"] is True
+
+    docker_up = False
+    run = await client.post(
+        "/interview/coding/run",
+        json={"language": "python", "code": "print(1)", "runner": "docker"},
+    )
+    assert run.status_code == 503
+    assert run.json()["error"]["message"] == "Docker stopped"
+
+    after = await client.get("/interview/coding/runners")
+    assert after.status_code == 200
+    assert after.json()["runners"][0]["available"] is False
+    interview_coding._RUNNER_STATUS_CACHE.clear()
 
 
 async def test_design_prompts_use_seed_order(client: AsyncClient, monkeypatch: MonkeyPatch) -> None:
