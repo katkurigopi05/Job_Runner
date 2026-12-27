@@ -231,7 +231,10 @@ const server = createServer(async (req, res) => {
   }
   if (key === "GET /projects/entries") return json({ resume_id: resumeId, entries: [], projects: [] });
   if (approval.handle(req, url, body, json)) return;
-  if (key === "GET /applications") return json(applications);
+  if (key === "GET /applications") {
+    const matchOf = (application) => application.url === match.url ? { title: match.title, score: match.score } : null;
+    return json(applications.map((application) => ({ ...application, match: matchOf(application) })));
+  }
   if (key === "GET /applications/queue/manual" || key === "GET /submissions/unsettled") return json([]);
   if (key === "POST /applications") {
     const app = { ...body, id: "synthetic-application", status: "queued", updated_at: now, created_at: now, outcome: null, questions_json: [], review_json: {}, failure_reason: null };

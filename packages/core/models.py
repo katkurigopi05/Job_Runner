@@ -475,6 +475,8 @@ class Posting(Base):
         Index("ix_postings_first_seen_at", text("first_seen_at DESC")),
         Index("ix_postings_published_at", text("published_at DESC")),
         Index("ix_postings_content_hash", "content_hash"),
+        # Hash, because a btree refuses an address longer than about 2,700 bytes.
+        Index("ix_postings_url", "url", postgresql_using="hash"),
         Index("ix_postings_location", "country_code", "state_code", "is_remote"),
         # Every crawl of every company runs two queries keyed on this column
         # — load the existing set, then load the open set — and neither had an

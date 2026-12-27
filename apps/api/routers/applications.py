@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.application_matches import matches_for
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.resume_insights import application_insights, require_no_insight_hold
@@ -41,6 +42,7 @@ from packages.core.queue import enqueue
 from packages.core.schemas import (
     ApplicationCreate,
     ApplicationEventOut,
+    ApplicationListItem,
     ApplicationOut,
     ApplicationPacketOut,
     ApplicationResumeEdit,
@@ -202,7 +204,7 @@ async def create_application(body: ApplicationCreate, session: SessionDep) -> Ap
     return application
 
 
-@router.get("", response_model=list[ApplicationOut])
+@router.get("", response_model=list[ApplicationListItem])
 async def list_applications(
     session: SessionDep,
     # `status` over the wire, `status_filter` in Python. The local name exists
@@ -216,12 +218,18 @@ async def list_applications(
     # fills with applications that were never parked for review, and the point
     # of the queue is that everything on it is waiting for a decision.
     status_filter: Annotated[ApplicationStatus | None, Query(alias="status")] = None,
-) -> list[Application]:
+) -> list[ApplicationListItem]:
     stmt = select(Application).order_by(Application.created_at.desc())
     if status_filter is not None:
         stmt = stmt.where(Application.status == status_filter.value)
-    result = await session.scalars(stmt)
-    return list(result.all())
+    applications = (await session.scalars(stmt)).all()
+    matches = await matches_for(session, [application.id for application in applications])
+    return [
+        ApplicationListItem.model_validate(application).model_copy(
+            update={"match": matches.get(application.id)}
+        )
+        for application in applications
+    ]
 
 
 @router.get("/{application_id}", response_model=ApplicationOut)

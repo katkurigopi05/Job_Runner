@@ -19,6 +19,7 @@ const applications = [
     url: "https://beta.example/jobs/1",
     status: "submitted",
     outcome: "interview",
+    match: { title: "Cloud Engineer", score: 0.75 },
     created_at: "2026-01-12T00:00:00Z",
     updated_at: "2026-01-14T00:00:00Z",
   },
@@ -28,6 +29,7 @@ const applications = [
     url: "https://alpha.example/jobs/2",
     status: "queued",
     outcome: null,
+    match: { title: "Agent Tools Engineer", score: 0.25 },
     created_at: "2026-01-10T00:00:00Z",
     updated_at: "2026-01-15T00:00:00Z",
   },
@@ -37,25 +39,12 @@ const applications = [
     url: "https://beta.example/jobs/1",
     status: "submitted",
     outcome: null,
+    match: null,
     created_at: "2026-01-11T00:00:00Z",
     updated_at: "2026-01-13T00:00:00Z",
   },
 ];
-const matches = [
-  {
-    profile_id: "p1",
-    url: applications[0].url,
-    title: "Cloud Engineer",
-    score: 0.75,
-  },
-  {
-    profile_id: "p1",
-    url: applications[1].url,
-    title: "Agent Tools Engineer",
-    score: 0.25,
-  },
-];
-const data = applicationRows(applications, matches, true);
+const data = applicationRows(applications, true);
 function rows(columns, sorting = [], globalFilter = "") {
   const table = createTable({
     data,
@@ -72,9 +61,11 @@ function rows(columns, sorting = [], globalFilter = "") {
   return table.getRowModel().rows.map((row) => row.id);
 }
 
-test("application rows join scores by profile and URL, preserve outcomes and never fabricate missing scores", () => {
+test("application rows carry their own match, preserve outcomes and never fabricate missing scores", () => {
   assert.equal(data[0].score, 0.75);
+  assert.equal(data[0].role, "Cloud Engineer");
   assert.equal(data[2].score, undefined);
+  assert.equal(data[2].role, applications[2].url);
   assert.equal(data[2].status, "awaiting");
   assert.equal(data[0].status, "interview");
   assert.equal(applicationRows(applications)[0].status, "submitted");

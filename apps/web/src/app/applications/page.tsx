@@ -1,4 +1,4 @@
-import { ApiError, api, type Application, type Match } from "@/lib/api";
+import { ApiError, api, type ApplicationListItem } from "@/lib/api";
 import { ApplicationsTable } from "./applications-table";
 import { ErrorPanel } from "@/components/error-panel";
 import { RefreshButton } from "@/components/refresh-button";
@@ -6,10 +6,9 @@ import { RefreshButton } from "@/components/refresh-button";
 export const dynamic = "force-dynamic";
 
 export default async function PipelinePage() {
-  let applications: Application[];
-  let matches: Match[];
+  let applications: ApplicationListItem[];
   try {
-    [applications, matches] = await Promise.all([api.applications(), api.matches(true).catch(() => [])]);
+    applications = await api.applications();
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
     throw error;
@@ -27,7 +26,7 @@ export default async function PipelinePage() {
         <RefreshButton />
       </header>
 
-      <ApplicationsTable applications={applications} matches={matches} />
+      <ApplicationsTable applications={applications} />
     </div>
   );
 }

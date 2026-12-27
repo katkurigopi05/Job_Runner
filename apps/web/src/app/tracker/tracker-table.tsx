@@ -8,26 +8,22 @@ import {
   useReactTable,
   type SortingState,
 } from "@tanstack/react-table";
-import type { Application, Match } from "@/lib/api";
+import type { ApplicationListItem } from "@/lib/api";
 import { applicationRows, trackerColumns } from "@/lib/application-table";
 import { ApplicationDataTable } from "@/components/application-data-table";
 import { RecruiterPanel } from "./recruiter-panel";
 
-const NO_MATCHES: Match[] = [];
-
 export function TrackerTable({
   applications,
-  matches = NO_MATCHES,
 }: {
-  applications: Application[];
-  matches?: Match[];
+  applications: ApplicationListItem[];
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
   const [openRecruiterId, setOpenRecruiterId] = useState<string | null>(null);
   const data = useMemo(
-    () => applicationRows(applications, matches, true),
-    [applications, matches],
+    () => applicationRows(applications, true),
+    [applications],
   );
   const table = useReactTable({
     data,
