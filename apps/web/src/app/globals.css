@@ -154,6 +154,8 @@ h1 { font-family: var(--font-display); font-size: var(--text-display); font-weig
 .side-notes-toggle:hover, .side-notes-toggle[aria-expanded="true"] { background: var(--color-paper-high); color: var(--color-ink); }
 .side-notes-toggle:focus-visible { outline: 2px solid var(--color-ink-soft); outline-offset: 2px; }
 [data-layout="top"] .side-notes-panel { position: absolute; left: auto; right: 0; bottom: auto; top: calc(100% + 12px); max-width: calc(100vw - 4rem); }
+/* The page being left, while the next one is read (page-opening.tsx). */
+main[data-opening="true"] > :not(.page-opening) { display: none; }
 .content-width { width: 100%; max-width: 1120px; margin-inline: auto; padding: 32px; min-width: 0; }
 .app-footer { padding-top: 0; }
 .app-footer p { border-top: 1px solid var(--color-rule); padding-top: 16px; font-size: 12px; line-height: 18px; color: var(--color-ink-faint); }
