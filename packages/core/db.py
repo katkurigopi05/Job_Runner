@@ -25,6 +25,9 @@ def get_engine() -> AsyncEngine:
         # A failed statement's error then never repeats its bound values:
         # transcripts, résumé text and answers stay out of tracebacks (§10).
         hide_parameters=True,
+        # Compiling a query takes longer than running any of ours: the counts on
+        # the matches page took 139 ms with it and 48 ms without (2026-12-26).
+        connect_args={"server_settings": {"jit": "off"}},
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
     )

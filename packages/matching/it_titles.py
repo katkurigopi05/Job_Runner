@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable
+from functools import lru_cache
 
 #: Not IT whatever else the title says: a guard, a typist, a health plan's network, sales.
 #: A store's "front end" is its checkout lanes and a can plant's is the start of the
@@ -267,6 +268,11 @@ IT_GROUPS: tuple[str, ...] = (*(name for name, _ in IT), ENGINEERING)
 ADJACENT_GROUPS: tuple[str, ...] = (*(name for name, _ in ADJACENT), HARDWARE[0])
 
 
+#: More titles than the database holds: 59,688 on 2026-12-26.
+TITLES_KEPT = 65_536
+
+
+@lru_cache(maxsize=TITLES_KEPT)
 def it_group(title: str | None) -> str | None:
     """The IT or IT-adjacent group a title belongs to, or None when neither."""
     if not title or not title.strip():

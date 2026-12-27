@@ -99,7 +99,7 @@ With the API still running, in another terminal:
 make web
 ```
 
-Open `http://localhost:3001/resumes` and upload a PDF, DOCX or TXT file with real
+It builds the dashboard first, which can take a minute. Then open `http://localhost:3001/resumes` and upload a PDF, DOCX or TXT file with real
 text in it, not a scan. A Markdown file is accepted too, but its `#` marks are
 kept as text and appear in the résumé.
 

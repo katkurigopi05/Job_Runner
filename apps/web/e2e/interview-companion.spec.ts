@@ -28,7 +28,7 @@ test("the typed path: consent, suggest, correct, pause, refresh, save and delete
   const start = page.getByRole("button", { name: "Start session" });
   await expect(session).toContainText("Not started");
   await expect(start).toBeDisabled();
-  await page.getByLabel("Application").selectOption({ label: "jobs.example.com / acme / platform" });
+  await page.getByRole("main").getByLabel("Application").selectOption({ label: "jobs.example.com / acme / platform" });
   const readiness = page.getByRole("list", { name: "Readiness check" });
   await expect(readiness.getByRole("listitem").filter({ hasText: "Submitted résumé" })).toContainText("Ready");
   await expect(readiness.getByRole("listitem").filter({ hasText: "Prep plan" })).toContainText("Missing");

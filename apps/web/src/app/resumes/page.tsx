@@ -16,6 +16,7 @@ import { ProjectLinks } from "@/components/project-links";
 import { RefreshButton } from "@/components/refresh-button";
 import { ResumeUpload } from "@/components/resume-upload";
 import { ResumeEditor } from "@/components/resume-editor";
+import { LazyResumeEditor } from "./lazy-resume-editor";
 
 /** The GitHub account a résumé links to in its contact line, if any. */
 function githubUserOf(document: ResumeParsed | undefined): string {
@@ -47,17 +48,8 @@ export default async function ResumesPage() {
     throw error;
   }
 
-  const parsed = new Map<string, ResumeParsed>();
-  await Promise.all(
-    resumes.map(async (resume) => {
-      try {
-        parsed.set(resume.id, await api.resumeParsed(resume.id));
-      } catch {
-        // Shown as unparseable below rather than taking the page down. A
-        // résumé that will not parse is exactly what this screen is for.
-      }
-    }),
-  );
+  const sortedResumes = [...resumes].sort((a, b) => b.version - a.version);
+  const newest = sortedResumes[0];
 
   const baseFor = (resumeId: string) =>
     profiles.filter((profile) => profile.base_resume_id === resumeId).map((p) => p.label);
@@ -67,7 +59,23 @@ export default async function ResumesPage() {
   const linkTarget =
     resumes.find((resume) => resume.id === profiles[0]?.base_resume_id) ??
     resumes.find((resume) => resume.is_default) ??
-    [...resumes].sort((a, b) => b.version - a.version)[0];
+    newest;
+
+  const eagerIds = new Set<string>();
+  if (linkTarget) eagerIds.add(linkTarget.id);
+  if (newest) eagerIds.add(newest.id);
+
+  const parsed = new Map<string, ResumeParsed>();
+  await Promise.all(
+    [...eagerIds].map(async (id) => {
+      try {
+        parsed.set(id, await api.resumeParsed(id));
+      } catch {
+        // Shown as unparseable below rather than taking the page down. A
+        // résumé that will not parse is exactly what this screen is for.
+      }
+    }),
+  );
   let projects: Project[] = [];
   let entries: ProjectEntries = { entries: [], suggestions: {} };
   if (candidateId && linkTarget) {
@@ -127,10 +135,9 @@ export default async function ResumesPage() {
         </p>
       ) : (
         <div className="space-y-12">
-          {[...resumes]
-            .sort((a, b) => b.version - a.version)
-            .map((resume) => {
+          {sortedResumes.map((resume) => {
               const usedBy = baseFor(resume.id);
+              const isEager = eagerIds.has(resume.id);
               const document = parsed.get(resume.id);
               return (
                 <section key={resume.id} aria-labelledby={`r-${resume.id}`}>
@@ -172,7 +179,9 @@ export default async function ResumesPage() {
                         sections to edit, and offering an editor over nothing
                         would suggest it is fixable here when it needs
                         re-uploading. */}
-                    {document ? (
+                    {!isEager ? (
+                      <LazyResumeEditor resumeId={resume.id} />
+                    ) : document ? (
                       <ResumeEditor parsed={document} />
                     ) : (
                       <p className="border border-stop/40 bg-stop-soft px-5 py-4 text-sm text-stop">

@@ -194,7 +194,12 @@ async def target_gaps(
     ]
 
     best = (
-        select(Match.posting_id, func.max(Match.score).label("score"))
+        select(
+            Match.posting_id,
+            func.max(Match.score).label("score"),
+            # Every group, before the limit: one read of the matches gives both.
+            func.count().over().label("matched"),
+        )
         .join(Posting, Posting.id == Match.posting_id)
         .where(*targets)
         .group_by(Match.posting_id)
@@ -204,19 +209,12 @@ async def target_gaps(
     )
     rows = (
         await session.execute(
-            select(Posting.title, Posting.requirements_json)
+            select(Posting.title, Posting.requirements_json, best.c.matched)
             .join(best, best.c.posting_id == Posting.id)
             .order_by(best.c.score.desc(), Posting.id)
         )
     ).all()
-    wanted = (
-        select(Match.posting_id)
-        .join(Posting, Posting.id == Match.posting_id)
-        .where(*targets)
-        .distinct()
-        .subquery()
-    )
-    matched = await session.scalar(select(func.count()).select_from(wanted)) or 0
+    matched = rows[0][2] if rows else 0
     open_postings = (
         await session.scalar(
             select(func.count()).select_from(Posting).where(Posting.closed_at.is_(None))
@@ -225,6 +223,6 @@ async def target_gaps(
     )
     report = gap_report(
         resumes,
-        [TargetPosting(title or "(untitled)", requirements) for title, requirements in rows],
+        [TargetPosting(title or "(untitled)", requirements) for title, requirements, _ in rows],
     )
     return replace(report, matched=matched, open_postings=open_postings)

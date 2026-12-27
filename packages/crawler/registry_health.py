@@ -16,13 +16,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import SourceStatus
 from packages.core.models import Company
 from packages.crawler.extract import CompanySeed, RetiredSeed
 from packages.crawler.registry import RETIRED_METHOD
+from packages.crawler.runs import fetchable
 
 #: How many names to show per problem. Enough to recognize, not a dump.
 EXAMPLES = 5
@@ -98,8 +99,18 @@ async def diagnose_registry(
     session: AsyncSession, seeds: list[CompanySeed], retired: list[RetiredSeed]
 ) -> RegistryHealth:
     """Compare the registry with the table, and say what `sync_registry` would repair."""
-    rows = list((await session.scalars(select(Company))).all())
-    by_name = {company.name: company for company in rows}
+    # Only the companies the registry names. Discovery adds rows by the thousand
+    # (22,633 on 2026-12-26), and loading them all took half of the setup page.
+    named = {seed.name for seed in seeds} | {entry.name for entry in retired if entry.name}
+    by_name = {
+        company.name: company
+        for company in await session.scalars(select(Company).where(Company.name.in_(named)))
+    }
+    total, readable = (
+        await session.execute(
+            select(func.count(), func.count().filter(fetchable())).select_from(Company)
+        )
+    ).one()
     live_names = {seed.name for seed in seeds}
 
     missing = [seed.name for seed in seeds if seed.name not in by_name]
@@ -183,8 +194,8 @@ async def diagnose_registry(
     return RegistryHealth(
         live_seeds=len(seeds),
         retired_seeds=len(retired),
-        rows=len(rows),
-        fetchable=sum(1 for company in rows if _is_fetchable(company)),
+        rows=total,
+        fetchable=readable,
         problems=problems,
     )
 

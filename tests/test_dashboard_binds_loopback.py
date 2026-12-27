@@ -91,11 +91,14 @@ def test_the_bind_address_is_overridable_without_editing_the_file(script: str) -
     assert ":-127.0.0.1}" in SCRIPTS[script], "the fallback must be loopback"
 
 
-def test_make_web_goes_through_the_npm_script() -> None:
+@pytest.mark.parametrize(
+    ("name", "command"), [("web", "npm run build && npm run start"), ("web-dev", "npm run dev")]
+)
+def test_make_web_goes_through_the_npm_script(name: str, command: str) -> None:
     """One definition of the bind address. A Makefile that passed its own `-H`
     would be a second, and the two would drift the way the docs already had."""
-    target = MAKEFILE.split("\nweb:", 1)[1].split("\n\n", 1)[0]
-    assert "npm run dev" in target
+    target = MAKEFILE.split(f"\n{name}:", 1)[1].split("\n\n", 1)[0]
+    assert command in target
     assert not any(wild in target for wild in WILDCARDS), target
 
 
