@@ -32,7 +32,6 @@ const fieldClass =
 
 export interface SetupPanelProps {
   readiness: Readiness | null;
-  readinessLoading: boolean;
   readinessError: string | null;
   applications: SetupApplicationOption[];
   resumes: SetupResumeOption[];
@@ -63,7 +62,6 @@ export interface SetupPanelProps {
 
 export function SetupPanel({
   readiness,
-  readinessLoading,
   readinessError,
   applications,
   resumes,
@@ -413,7 +411,7 @@ export function SetupPanel({
                 onChange={(e) => onSelectVoiceURI(e.target.value)}
               >
                 {localVoices.length === 0 ? (
-                  <option value="">Text-only mode (no local voices available)</option>
+                  <option value="">Text only</option>
                 ) : (
                   localVoices.map((voice) => (
                     <option key={voice.voiceURI} value={voice.voiceURI}>
@@ -424,12 +422,7 @@ export function SetupPanel({
               </select>
             </label>
 
-            {localVoices.length === 0 ? (
-              <p role="status" className="aside aside-attn text-xs text-ink-soft">
-                No local system voices were found in this browser. Questions will display as text
-                only — remote speech voices are never used.
-              </p>
-            ) : null}
+            <p className="text-xs text-ink-soft">Questions also appear as text. Audio uses local system voices.</p>
 
             <label className="block text-sm text-ink">
               Speaking rate{" "}
@@ -488,9 +481,7 @@ export function SetupPanel({
               opt-in per session for posting questions only.
             </p>
           </div>
-          {readinessLoading ? (
-            <Badge variant="wait">Checking readiness…</Badge>
-          ) : readiness ? (
+          {readiness ? (
             <Badge variant="go">Local engine ready</Badge>
           ) : (
             <Badge variant="stop">Readiness unavailable</Badge>

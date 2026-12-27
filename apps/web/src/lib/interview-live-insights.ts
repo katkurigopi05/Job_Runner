@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/api";
 /**
  * Client types, pure helpers, and fetch wrappers for Wave 2 live interview
  * insights (live delivery strip, analytics, question bank, learning plan, and
@@ -259,7 +260,7 @@ export function practiceErrorMessage(error: unknown): string {
 }
 
 async function insightsFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/interview${path}`, {
+  const res = await fetch(apiUrl(`/interview${path}`), {
     cache: "no-store",
     ...init,
   });

@@ -11,6 +11,7 @@ import {
   type CompanionCreate,
   type CompanionReadiness,
 } from "@/lib/companion";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { deskDateTime } from "@/lib/text";
 
 const FIELD =
@@ -19,10 +20,11 @@ const FIELD =
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
 
-function useApplications() {
-  const [options, setOptions] = useState<ApplicationOption[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function useApplications(initial?: InitialRead<ApplicationOption[]>) {
+  const [options, setOptions] = useState<ApplicationOption[] | null>(initial?.data ?? null);
+  const [error, setError] = useState<string | null>(initial?.error ?? null);
   useEffect(() => {
+    if (initial) return;
     const request = new AbortController();
     fetchApplicationOptions(request.signal)
       .then(setOptions)
@@ -30,16 +32,18 @@ function useApplications() {
         if (!request.signal.aborted) setError(messageOf(failure));
       });
     return () => request.abort();
-  }, []);
-  return { options, error };
+  }, [initial]);
+  return { options: initial ? initial.data ?? null : options, error: initial ? initial.error ?? null : error };
 }
 
 /** The readiness of the current choice. A changed choice drops the older reply. */
-function useReadiness(applicationId: string, planId: string, resumeId: string) {
+function useReadiness(applicationId: string, planId: string, resumeId: string, initialApplicationId: string,
+  initial?: InitialRead<CompanionReadiness>) {
+  const initialChoice = !planId && !resumeId && applicationId === initialApplicationId ? initial : undefined;
   const [readiness, setReadiness] = useState<CompanionReadiness | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!applicationId) return;
+    if (!applicationId || initialChoice) return;
     const request = new AbortController();
     fetchCompanionReadiness({ applicationId, planId, resumeId }, request.signal)
       .then((found) => {
@@ -52,7 +56,8 @@ function useReadiness(applicationId: string, planId: string, resumeId: string) {
         setError(messageOf(failure));
       });
     return () => request.abort();
-  }, [applicationId, planId, resumeId]);
+  }, [applicationId, planId, resumeId, initialChoice]);
+  if (initialChoice) return { readiness: initialChoice.data ?? null, error: initialChoice.error ?? null };
   const current = readiness?.application_id === applicationId ? readiness : null;
   return { readiness: current, error: applicationId ? error : null };
 }
@@ -73,18 +78,20 @@ function ReadinessList({ readiness }: { readiness: CompanionReadiness }) {
   );
 }
 
-export function CompanionSetup({ initialApplicationId, starting, onStart }: {
+export function CompanionSetup({ initialApplicationId, starting, onStart, applications: initialApplications, initialReadiness }: {
+  applications?: InitialRead<ApplicationOption[]>;
+  initialReadiness?: InitialRead<CompanionReadiness>;
   initialApplicationId: string;
   starting: boolean;
   onStart: (body: CompanionCreate) => void;
 }) {
-  const applications = useApplications();
+  const applications = useApplications(initialApplications);
   const [applicationId, setApplicationId] = useState(initialApplicationId);
   const [planId, setPlanId] = useState("");
   const [resumeId, setResumeId] = useState("");
   const [notes, setNotes] = useState("");
   const [consent, setConsent] = useState(false);
-  const { readiness, error } = useReadiness(applicationId, planId, resumeId);
+  const { readiness, error } = useReadiness(applicationId, planId, resumeId, initialApplicationId, initialReadiness);
   const ready = readiness !== null && consent && !starting;
 
   function chooseApplication(id: string) {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,9 +10,10 @@ import {
   deleteSession,
   formatClock,
   listSessions,
+  type SessionPage,
   type SessionState,
-  type SessionSummary,
 } from "@/lib/interview-live";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { deskDateTime } from "@/lib/text";
 
 const STATE_VARIANT: Record<SessionState, "go" | "attn" | "wait" | "default"> = {
@@ -22,32 +23,13 @@ const STATE_VARIANT: Record<SessionState, "go" | "attn" | "wait" | "default"> = 
   completed: "go",
 };
 
-export function InterviewHistoryList() {
-  const [items, setItems] = useState<SessionSummary[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+export function InterviewHistoryList({ initial }: { initial: InitialRead<SessionPage> }) {
+  const [items, setItems] = useState(initial.data?.items ?? []);
+  const [nextCursor, setNextCursor] = useState(initial.data?.next_cursor ?? null);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initial.error ?? null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  const loadInitial = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const page = await listSessions({ limit: 20 });
-      setItems(page.items);
-      setNextCursor(page.next_cursor);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load past sessions.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadInitial();
-  }, [loadInitial]);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return;
@@ -102,11 +84,7 @@ export function InterviewHistoryList() {
       ) : null}
 
       <section className="desk-card space-y-4">
-        {loading ? (
-          <p role="status" className="text-sm text-ink-soft">
-            Loading interview history…
-          </p>
-        ) : items.length === 0 ? (
+        {items.length === 0 && !error ? (
           <div className="space-y-3 py-4">
             <p className="text-sm text-ink-soft">
               No mock interview sessions saved yet. Start a live session to see transcripts and
@@ -119,7 +97,7 @@ export function InterviewHistoryList() {
               Start your first mock interview
             </Link>
           </div>
-        ) : (
+        ) : items.length > 0 ? (
           <div className="divide-y divide-rule">
             {items.map((item) => {
               const openLabel =
@@ -198,7 +176,7 @@ export function InterviewHistoryList() {
               );
             })}
           </div>
-        )}
+        ) : null}
 
         {nextCursor ? (
           <div className="border-t border-rule pt-4">

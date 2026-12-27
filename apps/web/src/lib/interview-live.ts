@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/api";
 /**
  * Client types mirrored from `packages/interview/live/contracts.py` and fetch
  * helpers for `/api/interview/live/*`.
@@ -395,7 +396,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
 }
 
 async function liveFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${PREFIX}${path}`, {
+  const res = await fetch(apiUrl(`/interview/live${path}`), {
     cache: "no-store",
     ...init,
   });

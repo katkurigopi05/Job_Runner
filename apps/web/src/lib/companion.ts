@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/api";
 /**
  * The Interview Companion's API, mirrored by hand from
  * `packages/interview/companion/contracts.py`. Nothing here is written to
@@ -117,10 +118,8 @@ export class CompanionApiError extends Error {
   }
 }
 
-const PREFIX = "/api/interview/companion";
-
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${PREFIX}${path}`, { cache: "no-store", ...init });
+  const response = await fetch(apiUrl(`/interview/companion${path}`), { cache: "no-store", ...init });
   if (response.status === 204) return undefined as T;
   const body = (await response.json().catch(() => null)) as
     | { error?: { code?: unknown; message?: unknown } }
@@ -145,7 +144,7 @@ const sessionPath = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
 export function fetchCompanionReadiness(
   choice: { applicationId: string; planId: string; resumeId: string },
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<CompanionReadiness> {
   const query = new URLSearchParams({ application_id: choice.applicationId });
   if (choice.planId) query.set("plan_id", choice.planId);
@@ -212,8 +211,8 @@ export const dropCompanionSound = (id: string, utterance: string): Promise<void>
   call(audioPath(id, utterance), { method: "DELETE", keepalive: true });
 
 /** The owner's applications, named by the page they were made on. */
-export async function fetchApplicationOptions(signal: AbortSignal): Promise<ApplicationOption[]> {
-  const response = await fetch("/api/applications", { cache: "no-store", signal });
+export async function fetchApplicationOptions(signal?: AbortSignal): Promise<ApplicationOption[]> {
+  const response = await fetch(apiUrl("/applications"), { cache: "no-store", signal });
   if (!response.ok) throw new Error("Could not load your applications.");
   const rows = (await response.json()) as { id: string; url: string }[];
   return rows.map((row) => ({ id: row.id, label: applicationLabel(row.url) }));
