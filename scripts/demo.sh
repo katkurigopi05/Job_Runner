@@ -40,7 +40,7 @@ export JOBRUNNER_WORKER_CONTROLS_FILE="$demo_root/worker-controls.json"
 .venv/bin/alembic upgrade head
 .venv/bin/python -m scripts.seed_demo
 printf '\nDemo database: jobrunner_demo (separate from your real profile).\n'
-printf 'Explore /matches, /review, and /tracker on the dashboard.\n'
+printf 'Explore /matches, /review, /resumes and /tracker on the dashboard.\n'
 if [ "${DEMO_INTERVIEW:-0}" = 1 ]; then
     .venv/bin/python -m scripts.seed_interview
     printf 'Only the interview prep worker is enabled. Ctrl-C stops the demo processes.\n'
