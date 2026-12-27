@@ -87,6 +87,7 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
           <h1 className="mt-3 text-display leading-tight tracking-tight">
             {history.title ?? "Untitled posting"}
           </h1>
+          {history.company ? <p className="mt-2 text-ink-soft">{history.company}</p> : null}
           <p className="mt-3 max-w-prose text-sm text-ink-soft">
             {grouped
               ? `Listed in ${history.sources.length} places, grouped because the evidence below says they are one requisition.`

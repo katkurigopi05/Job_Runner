@@ -54,6 +54,7 @@ from packages.matching.keywords import find as find_keyword
 from packages.matching.keywords import parse as parse_keyword
 from packages.matching.locality import locality_of
 from packages.matching.locality import rank as locality_rank
+from packages.matching.manual_import import typed_companies
 from packages.matching.personalize import SKIP_REASONS, Applied, adjust, headroom
 from packages.matching.requirements import EDUCATION_LEVELS, PERIODS
 from packages.matching.search import (
@@ -342,6 +343,7 @@ async def list_matches(
 
     unanswered = await _boards_unanswered(session, page)
     coverage = await project_coverage.for_page(session, page)
+    companies = await typed_companies(session, [posting.id for _, posting in page])
 
     feed: list[MatchOut] = []
     for (match, posting), reading in zip(page, readings, strict=True):
@@ -356,6 +358,7 @@ async def list_matches(
                 decision=match.decision,
                 decided_at=match.decided_at,
                 title=posting.title,
+                company=companies.get(posting.id),
                 location=posting.location,
                 url=posting.url,
                 ats_type=posting.ats_type,

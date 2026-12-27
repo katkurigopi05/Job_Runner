@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections import Counter
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, any_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.ats.ashby import AshbyAdapter
@@ -17,6 +20,11 @@ from packages.core.models import Posting, PostingSourceRef
 from packages.core.submission_identity import submission_key_v1
 
 DICE_SOURCE = "dice"
+#: A job the owner typed in (`matching/manual_import.py`).
+MANUAL_SOURCE = "manual"
+#: Sources that store a job before its employer's board has listed it here.
+#: The crawler takes such a row over instead of storing the job again.
+ADOPTABLE_SOURCES = frozenset({DICE_SOURCE, MANUAL_SOURCE})
 _IDENTITY_LOCK = 4_917_208
 _DICE_HOSTS = {"dice.com", "www.dice.com"}
 _DICE_DETAIL = re.compile(r"/job-detail/[a-zA-Z0-9_-]+/?")
@@ -92,6 +100,46 @@ def is_dice_url(url: str) -> bool:
         return host == "dice.com" or host.endswith(".dice.com")
     except ValueError:
         return False
+
+
+def link_key(url: str) -> str:
+    """One key for a link and the same link with other tracking tags.
+
+    `submission_key_v1`, except that it drops everything after the hash, and
+    on some boards that is where the job is named (`#/job/123`, `#job-123`).
+    """
+    key = submission_key_v1(url)
+    route = urlsplit(url).fragment.rstrip("/")
+    names_a_job = route.startswith(("/", "!")) or any(char.isdigit() for char in route)
+    if not names_a_job:
+        return key
+    return hashlib.sha256(f"{key}#{route}".encode()).hexdigest()
+
+
+async def hand_added_by_link(session: AsyncSession, urls: dict[str, str]) -> dict[str, Posting]:
+    """Listing id -> the hand-added posting, with no company yet, under the same link.
+
+    A link that several of these listings share names none of them, so it is
+    left out. One query, whatever the size of the batch.
+    """
+    keys = {listing: link_key(url) for listing, url in urls.items()}
+    uses = Counter(keys.values())
+    single = {key: listing for listing, key in keys.items() if uses[key] == 1}
+    if not single:
+        return {}
+    rows = await session.execute(
+        select(PostingSourceRef.external_id, Posting)
+        .join(Posting, Posting.id == PostingSourceRef.posting_id)
+        .where(
+            PostingSourceRef.source == MANUAL_SOURCE,
+            # One array: a big board's links pass asyncpg's 32,767 values.
+            PostingSourceRef.external_id == any_(literal(list(single), ARRAY(String))),
+            Posting.ats_type == MANUAL_SOURCE,
+            Posting.company_id.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    return {single[key]: posting for key, posting in rows}
 
 
 async def lock_posting_identities(session: AsyncSession) -> None:

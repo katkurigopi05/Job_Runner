@@ -25,6 +25,8 @@ from packages.core.schemas import (
     PostingSearchOut,
 )
 from packages.core.schemas_jobs import (
+    ManualPostingIn,
+    ManualPostingOut,
     PostingHistoryOut,
     PostingSourceOut,
     PostingVersionOut,
@@ -32,6 +34,7 @@ from packages.core.schemas_jobs import (
 )
 from packages.matching import dice
 from packages.matching.dice_import import persist_dice_jobs
+from packages.matching.manual_import import add_manual_posting, typed_companies
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
 from packages.matching.stats_schema import PostingStats, StatsRequest
@@ -70,6 +73,14 @@ async def import_dice(body: dice.DiceImportRequest, session: SessionDep) -> dice
         jobs = (await _dice_search(body.search)).jobs
 
     result = await persist_dice_jobs(session, jobs)
+    await session.commit()
+    return result
+
+
+@router.post("/manual", response_model=ManualPostingOut)
+async def add_posting(body: ManualPostingIn, session: SessionDep) -> ManualPostingOut:
+    """Store a job the owner typed in. The link is saved, never opened."""
+    result = await add_manual_posting(session, body)
     await session.commit()
     return result
 
@@ -237,6 +248,7 @@ async def _history(session: AsyncSession, posting: Posting) -> PostingHistoryOut
     return PostingHistoryOut(
         posting_id=posting.id,
         title=posting.title,
+        company=(await typed_companies(session, [posting.id])).get(posting.id),
         canonical_job_id=posting.canonical_job_id,
         locked=posting.canonical_locked,
         sources=[
