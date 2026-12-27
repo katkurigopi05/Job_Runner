@@ -82,13 +82,21 @@ results and scenes, never audio or video.
 
 ## C. Problem bank
 
-`seeds/coding_problems.json` holds 20 **original** problems (no wording
-copied from LeetCode, HackerRank or any book): 8 easy, 8 medium and 4 hard,
-covering arrays, strings, hashing, two pointers, stacks, trees, graphs and
-dynamic programming. Each has a statement, a function signature for each
-language, 3 visible tests and at least 5 hidden ones. A loader test checks
-that every reference solution passes its hidden tests in both runners.
-Hidden tests never reach the browser.
+`seeds/coding_problems.json` holds 154 problems: 31 easy, 102 medium and 21
+hard. 150 are the problems of the NeetCode 150 list, each with its
+`category` (18 in all); the other 4 have none and are shown under "More
+practice". The titles are the list's. The statements, tests and solutions are
+**our own** (no wording copied from LeetCode, NeetCode, HackerRank or any
+book). Each problem has a statement, starter code for each language, 3
+visible tests and at least 5 hidden ones. Where several answers would be
+right, the statement gives a rule that leaves one.
+
+`tests/test_coding_seeds.py` runs every reference solution on all its tests,
+in Python and in JavaScript, and checks that the starter code fails them.
+`tests/test_coding_seed_runners.py` puts a sample through both runners: the
+first 20 problems, a linked list, a tree, a class and the longest output.
+The list route sends no statement and no tests, and hidden tests never reach
+the browser.
 
 ## D. Coding page (`/interview/coding`)
 
