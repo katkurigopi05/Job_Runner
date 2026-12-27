@@ -502,7 +502,7 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         version = await _next_version(session, body.candidate_id)
     key = resume_key(str(body.candidate_id), version, "studio.pdf")
     try:
-        get_storage().put(key, pdf)
+        key = get_storage().put_new(key, pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ApiError(ErrorCode.INTERNAL_ERROR, f"could not store the draft: {exc}") from exc
 

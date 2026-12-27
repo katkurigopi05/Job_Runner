@@ -39,7 +39,7 @@ test("acknowledging the blocking finding enables approval and survives a reload"
   await expect(acknowledgeButtons(page)).toHaveCount(0);
 
   await approveButton(page).click();
-  await expect(page.getByText("Approved. The worker will resume and submit it.")).toBeVisible();
+  await expect(page.getByText("Approved and queued to be sent.", { exact: false })).toBeVisible();
 });
 
 test("a profile mismatch has no button and keeps approval disabled", async ({ page, request }) => {

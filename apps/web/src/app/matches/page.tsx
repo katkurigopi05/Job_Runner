@@ -17,6 +17,7 @@ import { leadAge } from "./lead-age";
 import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
 import { AddJob } from "./add-job";
+import { UndoDecision } from "./undo-decision";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
 import { DiscoveryStrip } from "./discovery-strip";
@@ -25,8 +26,14 @@ import { RequirementsPanel } from "./requirements-panel";
 import { KeywordHits } from "./keyword-hits";
 import { Suspense } from "react";
 import { POSTING_LINK } from "@/lib/external";
+import { lastSeenNote } from "@/lib/last-seen";
 
 export const dynamic = "force-dynamic";
+
+function LastSeen({ match }: { match: Match }) {
+  const note = lastSeenNote(match, new Date());
+  return note ? <p className="mt-1.5 text-xs text-ink">{note}</p> : null;
+}
 
 /** Where a score sits relative to the profile's own threshold. */
 /**
@@ -228,6 +235,7 @@ export default async function MatchesPage({
                         ? ` · ${closesText(match.closes_on, new Date())}`
                         : ""}
                     </p>
+                    <LastSeen match={match} />
                     {match.is_lead ? (
                       <p className="mt-1.5 text-xs text-ink">
                         From the career-ops Map, not checked with the employer
@@ -462,6 +470,8 @@ export default async function MatchesPage({
                     not a low score.
                   </p>
                 ) : null}
+
+                {match.decision === "skipped" ? <UndoDecision matchId={match.id} /> : null}
 
                 {/* Actions, set apart from the reasoning above them. */}
                 <div className="mt-6 flex flex-wrap items-center gap-5 border-t border-rule-soft pt-4">

@@ -192,12 +192,14 @@ def fakes(provider: FixedDelay, evidence_delay: float) -> Iterator[None]:
         await asyncio.sleep(evidence_delay)
         return projects, "Fake check.", "checked"
 
+    storage = MagicMock()
+    storage.return_value.put_new.side_effect = lambda key, _: key
     router = MagicMock()
     router.tailor_resume.return_value = router.build_provider.return_value = provider
     with (
         patch.object(resume_studio, "llm_router", router),
         patch.object(resume_studio, "refresh_projects", refresh),
-        patch.object(resume_studio, "get_storage", MagicMock()),
+        patch.object(resume_studio, "get_storage", storage),
     ):
         yield
 

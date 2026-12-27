@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 
 from apps.api.errors import ApiError
 from apps.api.routers.applications import APPLY_TASK_KIND, review_application, submit_otp
+from packages.core.application_review import shown_fingerprint
 from packages.core.enums import ErrorCode
 from packages.core.models import Application, ApplicationEvent, QueueTask
 from packages.core.schemas import OtpSubmission, ReviewDecision
@@ -62,6 +63,11 @@ async def _moves_to_running(maker, application: Application) -> int:
         return sum(1 for event in events.all() if (event.payload_json or {}).get("to") == "running")
 
 
+def _yes_to(application: Application) -> ReviewDecision:
+    shown = shown_fingerprint(application.review_json, application.tailored_resume_id)
+    return ReviewDecision(approve=True, review_fingerprint=shown)
+
+
 async def _decide(maker, decide) -> str:
     """One caller, on a session of its own. What it was told."""
     async with maker() as session:
@@ -76,7 +82,7 @@ async def test_two_approvals_at_once_release_one_run(committing_sessionmaker) ->
     application = await _parked(committing_sessionmaker, "needs_review")
 
     def approve(session):
-        return review_application(application.id, ReviewDecision(approve=True), session)
+        return review_application(application.id, _yes_to(application), session)
 
     told = await asyncio.gather(*(_decide(committing_sessionmaker, approve) for _ in range(3)))
 
@@ -91,7 +97,7 @@ async def test_an_approval_and_a_rejection_at_once_are_one_decision(
     application = await _parked(committing_sessionmaker, "needs_review")
 
     def approve(session):
-        return review_application(application.id, ReviewDecision(approve=True), session)
+        return review_application(application.id, _yes_to(application), session)
 
     def reject(session):
         return review_application(application.id, ReviewDecision(approve=False), session)
@@ -123,7 +129,11 @@ async def test_one_decision_on_its_own_is_as_it_was(committing_sessionmaker, app
     application = await _parked(committing_sessionmaker, "needs_review")
 
     async with committing_sessionmaker() as session:
-        decided = await review_application(application.id, ReviewDecision(approve=approve), session)
+        decided = await review_application(
+            application.id,
+            _yes_to(application) if approve else ReviewDecision(approve=False),
+            session,
+        )
 
     assert decided.status == ("running" if approve else "failed")
     assert await _runs_queued(committing_sessionmaker) == (1 if approve else 0)

@@ -16,7 +16,14 @@ from apps.api.errors import ApiError
 from apps.api.resume_insights import application_insights, require_no_insight_hold
 from apps.api.status_stream import stream
 from packages.core import submissions
-from packages.core.application_review import file_fingerprint, fingerprint, with_resume
+from packages.core.application_review import (
+    APPROVED_PARTS,
+    RERUN_KEY,
+    file_fingerprint,
+    fingerprint,
+    shown_fingerprint,
+    with_resume,
+)
 from packages.core.completeness import missing_requirements
 from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason
 from packages.core.models import (
@@ -64,6 +71,15 @@ from packages.tailor.insights import (
 router = APIRouter(prefix="/applications", tags=["applications"])
 
 APPLY_TASK_KIND = "apply"
+
+#: The Finish page lists every such attempt, whatever its application's status.
+UNCERTAIN_SEND = (
+    "the last attempt to send this may have reached the employer, so check with "
+    "them and choose “It was sent” or “It was not sent” on the Finish page first"
+)
+CHANGED_SINCE_SHOWN = (
+    "This application changed since you opened it. Look it over again, then approve it."
+)
 
 
 def _announce() -> None:
@@ -274,18 +290,24 @@ async def review_application(
                 ErrorCode.INVALID_STATE, await _cannot_approve(session, application, blocker)
             )
 
+        # "Approve" does not say whether the last attempt arrived, and if it did
+        # another run sends it twice. Only the owner's answer settles that.
+        if await _may_have_been_sent(session, application):
+            raise ApiError(ErrorCode.INVALID_STATE, f"cannot approve: {UNCERTAIN_SEND}")
+
+        # The yes is to what the owner was shown. A tab opened before another
+        # one changed the résumé, or before a run parked again, shows less than
+        # what would be sent, so it has to be looked at again.
+        if body.review_fingerprint != shown_fingerprint(
+            application.review_json, application.tailored_resume_id
+        ):
+            raise ApiError(ErrorCode.INVALID_STATE, CHANGED_SINCE_SHOWN)
+
         await require_no_insight_hold(session, application)
 
         payload: dict[str, Any] = {"decision": "approve"}
         if body.note:
             payload["note"] = body.note
-
-        # Approval releases an uncertain fence (defect #16):
-        # A released fence allows exactly one more attempt. Fences of other
-        # applications for the same job still block.
-        fence = await session.get(AppliedPosting, application.id)
-        if fence is not None and fence.state == "uncertain":
-            fence.state = "released"
 
         # The approval has to be recorded on the application, not only as an
         # event: the resumed run re-enters the submit gate, and without this it
@@ -294,6 +316,7 @@ async def review_application(
         # never submit anything.
         review = dict(application.review_json or {})
         review["owner_approved"] = True
+        review.pop(RERUN_KEY, None)
         packet = review.get("packet")
         answers = body.answers
         if packet is not None:
@@ -308,7 +331,7 @@ async def review_application(
                 if value not in (None, "")
             }
             review["approved_packet"] = {
-                "form": packet["form"],
+                **{part: packet[part] for part in APPROVED_PARTS if part in packet},
                 "answers": {**packet["answers"], **approved_answers},
             }
         # Answers the owner supplied get merged into the review record so the
@@ -321,6 +344,9 @@ async def review_application(
         await transition(session, application, ApplicationStatus.RUNNING, payload=payload)
         await enqueue(session, APPLY_TASK_KIND, {"application_id": str(application.id)})
     else:
+        # "Rejected" reads as "never sent", which nobody can say of this one yet.
+        if await _may_have_been_sent(session, application):
+            raise ApiError(ErrorCode.INVALID_STATE, f"cannot reject: {UNCERTAIN_SEND}")
         await transition(
             session,
             application,
@@ -333,6 +359,11 @@ async def review_application(
     _announce()
     await session.refresh(application)
     return application
+
+
+async def _may_have_been_sent(session: AsyncSession, application: Application) -> bool:
+    fence = await session.get(AppliedPosting, application.id)
+    return fence is not None and fence.state in ("attempting", "uncertain")
 
 
 async def _cannot_approve(
@@ -497,7 +528,7 @@ async def select_tailoring(
     return application
 
 
-def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any] | None:
+def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any]:
     """The stored tailoring diff, marked as no longer describing the attached file.
 
     Kept rather than cleared. It is still the honest account of what tailoring
@@ -505,10 +536,11 @@ def _stale_diff(review: dict[str, Any], source: str) -> dict[str, Any] | None:
     would lose the guard's refusal count — the one number that says whether the
     model kept trying to invent. What it must not do is go on looking like a
     description of the file about to be uploaded.
+
+    Marked with no diff stored too, as the resumed run marks it: the mark is
+    what has the screen compare the attached file with the original.
     """
-    if not review.get("resume_diff"):
-        return review.get("resume_diff")
-    return {**review["resume_diff"], "owner_pinned": source}
+    return {**(review.get("resume_diff") or {}), "owner_pinned": source}
 
 
 async def _attached_resume(session: AsyncSession, application: Application) -> Resume | None:
@@ -656,9 +688,8 @@ async def edit_application_resume(
     `tailored_resume_id`, not on the profile, because on this screen the subject
     is one employer: adopting one posting's phrasing as the base for every
     future application is not what "fix this line" means. `adopt` opts into the
-    wider change when the owner does mean it, and then only for profiles that
-    were using the *base* résumé — a tailored document is per-posting and is
-    never a sensible base.
+    wider change when the owner does mean it, and then only for this
+    application's profile — another profile on the same base keeps it.
 
     **The edit is pinned.** Approving resumes the pipeline, which re-enters
     `_tailor` from the top and would otherwise re-attach a machine-tailored
@@ -710,13 +741,9 @@ async def edit_application_resume(
 
     profile = await session.get(Profile, application.profile_id)
     if body.adopt and profile is not None and profile.base_resume_id is not None:
-        # Only profiles on the *base* move. Adopting from a tailored source
-        # would hand every future application a résumé written for one posting.
-        base_id = profile.base_resume_id
-        for other in (
-            await session.scalars(select(Profile).where(Profile.base_resume_id == base_id))
-        ).all():
-            other.base_resume_id = resume.id
+        # Only this application's profile moves. The edited document can be one
+        # tailored for this posting, so another profile on the same base keeps it.
+        profile.base_resume_id = resume.id
 
     basis_data = (source.parsed_json or {}).get(REVIEW_BASIS_KEY)
     previous_basis = ReviewBasis.model_validate(basis_data) if basis_data else None
@@ -1008,7 +1035,7 @@ async def mark_not_submitted(
     application's ledger row, which otherwise blocks the job for good, and
     keeps it in a `note` event (`submissions.forget_unsent`). The status is
     left as it is: a failed application stays failed, a parked one stays
-    parked and can be approved without the uncertainty warning.
+    parked and can then be approved, which is refused until this is said.
 
     Not an MCP tool, and refused while a run is in progress: the click it
     would be undoing may be happening.
@@ -1038,7 +1065,9 @@ async def mark_not_submitted(
     await submissions.forget_unsent(session, row, note=body.note)
     if application.review_json:
         review = dict(application.review_json)
-        review.pop("submission_uncertain", None)
+        if review.pop("submission_uncertain", None):
+            # The reason asked the question that has just been answered.
+            review.pop("reason", None)
         review.pop("attempted_at", None)
         application.review_json = review
     await session.commit()

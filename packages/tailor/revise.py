@@ -125,7 +125,7 @@ async def save_edit(
     storage = get_storage()
     key = resume_key(str(source.candidate_id), next_version, "resume.pdf")
     try:
-        storage.put(key, pdf)
+        key = storage.put_new(key, pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ReviseError(f"could not store the edit: {exc}", internal=True) from exc
 

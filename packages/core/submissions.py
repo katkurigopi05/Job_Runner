@@ -15,6 +15,7 @@ from typing import cast
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.ats.registry import ats_job
 from packages.core.enums import EventType
 from packages.core.models import Application, ApplicationEvent, AppliedPosting, Posting
 from packages.core.submission_identity import submission_key_v1
@@ -26,11 +27,50 @@ UNSETTLED = ("attempting", "uncertain", "released")
 AUTOMATIC_SOURCE = "worker_auto"
 
 
-async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None:
-    """Serialize job identity decisions, including known cross-source copies."""
+def _lock_key(candidate_id: uuid.UUID) -> int:
     digest = hashlib.sha256(f"submit:{candidate_id}".encode()).digest()[:8]
-    key = int.from_bytes(digest, signed=True)
-    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+    return int.from_bytes(digest, signed=True)
+
+
+async def lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> None:
+    """Serialize job identity decisions, including known cross-source copies.
+
+    Taken before any application row, never while holding one: the owner's
+    routes take them in this order, and the other order deadlocks with them.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(candidate_id)}
+    )
+
+
+async def try_lock_candidate(session: AsyncSession, candidate_id: uuid.UUID) -> bool:
+    """`lock_candidate` for a caller that can come back later: never waits."""
+    return bool(
+        await session.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _lock_key(candidate_id)}
+        )
+    )
+
+
+async def _rows_for_ats_job(
+    session: AsyncSession, candidate_id: uuid.UUID, url: str
+) -> list[uuid.UUID]:
+    """This candidate's rows for the job the ATS knows by the same id.
+
+    One job has many addresses: a referral source in the query, an embedded
+    form. `job_key` keeps every parameter it does not know, since one of them
+    may be the job's id, so it takes those for different jobs. Every row is
+    read by the parser: a link can spell the id in ways SQL would not find.
+    """
+    job = ats_job(url)
+    if job is None:
+        return []
+    rows = await session.execute(
+        select(AppliedPosting.application_id, AppliedPosting.url).where(
+            AppliedPosting.candidate_id == candidate_id
+        )
+    )
+    return [application_id for application_id, sent in rows if ats_job(sent) == job]
 
 
 async def find_existing(
@@ -54,6 +94,8 @@ async def find_existing(
         else await session.scalar(select(Posting).where(Posting.url == url).limit(1))
     )
     predicates = [AppliedPosting.job_key == submission_key_v1(url)]
+    if same_job := await _rows_for_ats_job(session, candidate_id, url):
+        predicates.append(AppliedPosting.application_id.in_(same_job))
     if application_id is not None:
         predicates.append(AppliedPosting.application_id == application_id)
     if posting is not None:
@@ -79,9 +121,10 @@ async def blocking(session: AsyncSession, application: Application) -> AppliedPo
 
     Another application's row in any state, or this one's own once it is
     `submitted`. Its own `attempting`, `uncertain` or `released` row does not
-    count here: approving is how an uncertain one is released. Approval asks
-    this rather than trusting what a park saved, which only a new run clears.
-    The caller holds `lock_candidate`.
+    count here: it is no other application's, and the owner settles an
+    uncertain one before approving. Approval asks this rather than trusting
+    what a park saved, which only a new run clears. The caller holds
+    `lock_candidate`.
     """
     row = await find_existing(
         session,
@@ -102,7 +145,10 @@ def through_group(row: AppliedPosting, url: str) -> bool:
 
     Then splitting the listing out of its group is a way out.
     """
-    return row.job_key != submission_key_v1(url)
+    if row.job_key == submission_key_v1(url):
+        return False
+    job = ats_job(url)
+    return job is None or ats_job(row.url) != job
 
 
 async def sent_through(session: AsyncSession, row: AppliedPosting) -> uuid.UUID:

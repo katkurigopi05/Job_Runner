@@ -6,6 +6,34 @@ import { ApiError, api } from "@/lib/api";
 export interface ReviewResult {
   ok: boolean;
   message: string;
+  /** What the owner had typed when an approval was refused: React empties the form. */
+  typed?: { answers: Record<string, string>; note: string };
+}
+
+/** Pause or continue sending. Returns what went wrong, or null. */
+export async function setSendingPaused(paused: boolean): Promise<string | null> {
+  try {
+    await api.updateWorkerControls({ sending_paused: paused });
+  } catch (error) {
+    if (error instanceof ApiError) return error.message;
+    throw error;
+  }
+  revalidatePath("/review");
+  return null;
+}
+
+const APPROVED = "Approved and queued to be sent. If something has changed, it comes back here instead.";
+const APPROVED_WHILE_PAUSED =
+  "Approved. Sending is paused, so it will be sent when sending continues.";
+
+/** What to say of a stored approval. It stands even if the controls cannot be read. */
+async function approvedMessage(): Promise<string> {
+  try {
+    return (await api.workerControls()).sending_paused ? APPROVED_WHILE_PAUSED : APPROVED;
+  } catch (error) {
+    if (error instanceof ApiError) return APPROVED;
+    throw error;
+  }
 }
 
 /**
@@ -15,9 +43,17 @@ export interface ReviewResult {
  * The answers are passed through exactly as entered. CLAUDE.md §2.2 — these go
  * onto a real application and some of them have legal weight, so nothing here
  * rewrites, expands, or "cleans up" what the owner wrote.
+ *
+ * `reviewFingerprint` names what this page showed. The API refuses an older one,
+ * and the page is read again so the owner looks at what would be sent now.
+ *
+ * `asked` is each question as shown, by its key. A refusal hands the answers back
+ * under those, so an answer never moves to a question that was worded differently.
  */
 export async function approve(
   applicationId: string,
+  reviewFingerprint: string | null,
+  asked: Record<string, string>,
   _prev: ReviewResult | null,
   form: FormData,
 ): Promise<ReviewResult> {
@@ -31,16 +67,24 @@ export async function approve(
   const note = String(form.get("note") ?? "").trim();
 
   try {
-    await api.review(applicationId, { approve: true, answers, note: note || undefined });
+    await api.review(applicationId, {
+      approve: true,
+      answers,
+      note: note || undefined,
+      review_fingerprint: reviewFingerprint,
+    });
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
-    throw error;
+    if (!(error instanceof ApiError)) throw error;
+    revalidatePath("/review");
+    const typed = Object.entries(answers).map(([key, text]) => [asked[key], text]);
+    return { ok: false, message: error.message, typed: { answers: Object.fromEntries(typed), note } };
   }
 
+  const message = await approvedMessage();
   revalidatePath("/review");
   revalidatePath("/applications");
   revalidatePath("/");
-  return { ok: true, message: "Approved. The worker will resume and submit it." };
+  return { ok: true, message };
 }
 
 export async function reject(
@@ -53,8 +97,10 @@ export async function reject(
   try {
     await api.review(applicationId, { approve: false, note: note || undefined });
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
-    throw error;
+    if (!(error instanceof ApiError)) throw error;
+    // Refused because this page is old: show what the application is now.
+    revalidatePath("/review");
+    return { ok: false, message: error.message };
   }
 
   revalidatePath("/review");

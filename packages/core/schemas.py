@@ -6,8 +6,9 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
+from packages.core.application_review import shown_fingerprint
 from packages.core.enums import (
     ApplicationStatus,
     CitizenshipStatus,
@@ -188,6 +189,14 @@ class ApplicationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def review_fingerprint(self) -> str | None:
+        """What an approval of this has to send back; null when none is awaited."""
+        if self.status is not ApplicationStatus.NEEDS_REVIEW:
+            return None
+        return shown_fingerprint(self.review, self.tailored_resume_id)
+
 
 class ReviewDecision(BaseModel):
     """Approve or reject a parked application. CLAUDE.md §2.3 — this is the
@@ -197,6 +206,9 @@ class ReviewDecision(BaseModel):
     #: Answers the owner supplied for questions the agent could not fill.
     answers: dict[str, Any] = Field(default_factory=dict)
     note: str | None = None
+    #: `ApplicationOut.review_fingerprint` as the owner was shown it. An
+    #: approval without it, or with an older one, is refused.
+    review_fingerprint: str | None = None
 
 
 class TailoringCompareRequest(BaseModel):
@@ -753,6 +765,10 @@ class WorkerControlsOut(BaseModel):
     """Runtime crawler pause state and worker task-kind / concurrency settings."""
 
     crawler_paused: bool
+    #: The `apply` kind is off: nothing starts, and nothing being filled is sent.
+    sending_paused: bool
+    #: Paused because the stored controls could not be read, not by the owner.
+    settings_unreadable: bool = False
     enabled_kinds: list[str]
     available_kinds: list[str]
     max_workers: int
@@ -763,7 +779,9 @@ class WorkerControlsUpdate(BaseModel):
     """Update runtime crawler pause state, enabled worker kinds, or worker cap."""
 
     crawler_paused: bool | None = None
+    sending_paused: bool | None = None
     enabled_kinds: list[str] | None = None
+    kind_updates: dict[str, bool] | None = None
     max_workers: int | None = Field(default=None, ge=1, le=8)
 
 
@@ -1090,6 +1108,9 @@ class MatchOut(BaseModel):
     ats_type: str | None
     first_seen_at: datetime
     published_at: datetime | None = None
+    #: When its board last listed it. Shown only: nothing is hidden, closed or
+    #: ranked by it. None when no board was ever read for it.
+    last_seen_at: datetime | None = None
     #: Hours between the source publishing and the crawler seeing it. None when
     #: the board reports no date — an unmeasurable lag, not a lag of zero.
     lag_hours: float | None = None
@@ -1154,8 +1175,9 @@ class MatchOut(BaseModel):
     #: `unknown` list, each with evidence. None until extracted.
     requirements: dict[str, Any] | None = None
     #: Every listing of this requisition when it is grouped with copies on
-    #: other sources — url, source, closed, and that listing's own decision.
-    #: Empty for a posting that stands alone.
+    #: other sources — url, source, closed, and that listing's own decision —
+    #: and every other link its copies were seen at. Empty for a posting that
+    #: stands alone.
     sources: list[dict[str, Any]] = Field(default_factory=list)
     #: The base score adjusted by the owner's explicit ranking preferences.
     #: None when there are no preferences; `score` is always the base.

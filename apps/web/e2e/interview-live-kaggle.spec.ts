@@ -160,7 +160,7 @@ test("setup checkbox covers posting questions only, shows readiness disclosure, 
   await expect(disclosure).toContainText(/job posting's title and description/i);
   await expect(disclosure).toContainText(/Your answers during the interview/i);
 
-  await page.getByLabel("Application (optional)").selectOption("synthetic-application");
+  await main.getByLabel("Application (optional)").selectOption("synthetic-application");
   await page.getByRole("checkbox", { name: /Enable remote AI \(Kaggle\)/i }).check();
 
   await page.getByRole("button", { name: "Start interview", exact: true }).click();

@@ -39,7 +39,7 @@ Two things to know about the tool surface:
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal, NamedTuple, cast
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple, cast
 
 from mcp.server import MCPServer
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
@@ -269,6 +269,7 @@ _MATCH_FIELDS = (
     "decision",
     "closed",
     "first_seen_at",
+    "last_seen_at",
     "matched_terms",
     "missing_terms",
     "excluded_by",
@@ -314,7 +315,8 @@ async def my_matches(
     `score` is a similarity and is low by construction: a strong match can be
     under 0.1. Say where a posting ranks, not a percentage. `eligibility` is
     what the posting itself states about sponsorship and citizenship;
-    "unstated" means it said nothing, not that it is available.
+    "unstated" means it said nothing, not that it is available. `last_seen_at`
+    is when the job board last listed it: one not seen for weeks may be closed.
     """
     asked: dict[str, Any] = {"limit": limit}
     # Only what was given. Several of the feed's defaults are the owner's
@@ -493,7 +495,13 @@ def _must_reach_the_owner(
     )
 
 
-def _form_for(questions: list[dict[str, Any]]) -> type[BaseModel]:
+class _Shown(BaseModel):
+    """A form that remembers which version of the application it was built from."""
+
+    review_fingerprint: ClassVar[str | None] = None
+
+
+def _form_for(questions: list[dict[str, Any]], fingerprint: str | None) -> type[BaseModel]:
     """One field to a question, titled with the employer's exact wording.
 
     A question with choices offers those choices and no others: §8's rule that
@@ -524,7 +532,9 @@ def _form_for(questions: list[dict[str, Any]]) -> type[BaseModel]:
                 serialization_alias=question["key"],
             ),
         )
-    return create_model("Answers", **fields)
+    form = create_model("Answers", __base__=_Shown, **fields)
+    form.review_fingerprint = fingerprint
+    return form
 
 
 async def _application(application_id: str) -> dict[str, Any]:
@@ -552,6 +562,7 @@ async def _owners_answers(application_id: str, ctx: Context) -> Elicit[BaseModel
     """Ask the owner to approve and, when needed, answer employer questions."""
     application = await _application(application_id)
     questions = (application.get("review") or {}).get("unanswered") or []
+    fingerprint = application.get("review_fingerprint")
     _must_reach_the_owner(ctx, "approval and any answers to employer questions")
     detail = (
         f" It also has {len(questions)} question(s); what you type goes on the employer's "
@@ -559,9 +570,13 @@ async def _owners_answers(application_id: str, ctx: Context) -> Elicit[BaseModel
         if questions
         else " It has no unanswered employer questions."
     )
+    # The version is in the words of the question for a reason beside the
+    # owner's: this runs again when their answer arrives, and an answer to a
+    # question worded differently is thrown away and asked for again.
+    version = f" You are approving version {fingerprint[:12]} of it." if fingerprint else ""
     return Elicit(
-        f"Approve application{_which(application)} to continue toward submission?{detail}",
-        _form_for(questions),
+        f"Approve application{_which(application)} to continue toward submission?{detail}{version}",
+        _form_for(questions, fingerprint),
     )
 
 
@@ -615,7 +630,8 @@ async def approve_application(
             ),
         }
     typed = answers.data.model_dump()
-    fields = type(answers.data).model_fields
+    form = type(answers.data)
+    fields = form.model_fields
     employer_answers = {
         str(fields[name].serialization_alias or name): value
         for name, value in typed.items()
@@ -631,13 +647,18 @@ async def approve_application(
                 key: value for key, value in employer_answers.items() if str(value).strip()
             },
             "note": note,
+            "review_fingerprint": form.review_fingerprint if issubclass(form, _Shown) else None,
         },
     )
 
 
 @server.tool()
 async def reject_application(application_id: str, note: str | None = None) -> dict[str, Any]:
-    """Reject a parked application. Terminal — it fails as rejected_at_review."""
+    """Reject a parked application. Terminal — it fails as rejected_at_review.
+
+    Refused while an attempt to send it may have reached the employer: the
+    owner says whether it did on the dashboard's Finish page first.
+    """
     return await _call(
         "POST",
         f"/applications/{_id(application_id)}/review",

@@ -155,6 +155,16 @@ class ATSAdapter(Protocol):
         ...
 
     @staticmethod
+    def external_id(url: str) -> str | None:
+        """The ATS's own id for the job in the URL, or None if it names none."""
+        ...
+
+    @staticmethod
+    def company_slug(url: str) -> str | None:
+        """The employer's name in the URL, or None if it names none."""
+        ...
+
+    @staticmethod
     def application_url(url: str) -> str:
         """Where the application form for this posting lives.
 

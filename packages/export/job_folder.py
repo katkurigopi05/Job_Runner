@@ -40,6 +40,7 @@ from packages.tailor.studio import RoleTrack
 from packages.tailor.targeted import classify
 
 _ArtifactName = Literal["resume.pdf", "resume.docx", "cover-letter.pdf", "cover-letter.docx"]
+_APPROVED_ORIGIN = "Owner-approved submission packet"
 
 
 class _Frozen(BaseModel):
@@ -83,9 +84,17 @@ class ApprovedFile(_Frozen):
     data: bytes = Field(repr=False)
 
 
+class FormAnswer(_Frozen):
+    question: str
+    #: None for an uploaded file.
+    answer: str | None = Field(default=None, repr=False)
+
+
 class ApprovedResume(_Frozen):
     resume_id: UUID | None = None
-    text: str = Field(repr=False)
+    #: False when it was sent unattended, which no owner approved.
+    is_approved: bool = True
+    text: str | None = Field(repr=False)
     cover_letter: str | None = Field(default=None, repr=False)
     originals: tuple[ApprovedFile, ...] = ()
 
@@ -106,6 +115,7 @@ class JobFolder(_Frozen):
     events: tuple[HistoryEvent, ...] = Field(default=(), repr=False)
     resume_versions: tuple[ResumeVersion, ...] = ()
     approved_resume: ApprovedResume | None = Field(default=None, repr=False)
+    answers: tuple[FormAnswer, ...] = Field(default=(), repr=False)
     private: PrivateDetails = Field(default_factory=PrivateDetails, repr=False)
 
     def write(self, path: Path, *, include_private: bool = False) -> Path:
@@ -130,8 +140,10 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
     fit = "\n\n".join(short_fit_lines(folder.match, folder.findings, summary_fields))
     posting_date = folder.read_at.isoformat() if folder.read_at else "Unavailable"
     approved = folder.approved_resume
+    is_unattended = approved is not None and not approved.is_approved
+    approved_id = approved.resume_id if approved and approved.is_approved else None
     history = {
-        "approved_resume_id": str(approved.resume_id) if approved and approved.resume_id else None,
+        "approved_resume_id": str(approved_id) if approved_id else None,
         "current_status": history_fields.text(folder.status),
         "events": history_fields.json([event.model_dump(mode="json") for event in folder.events]),
         "resume_versions": [version.model_dump(mode="json") for version in folder.resume_versions],
@@ -144,7 +156,11 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
             if is_saved_answer(answer)
         ]
         history["private_details"] = details
-    approval = "Approved résumé included." if folder.approved_resume else "No approved résumé."
+    has_resume = approved is not None and approved.text is not None
+    approval = "Approved résumé included." if has_resume else "No approved résumé."
+    if has_resume and is_unattended:
+        approval = "The résumé that was sent without a review is included."
+    packet_origin = "Submission sent without a review" if is_unattended else _APPROVED_ORIGIN
     files = {
         "README.md": (
             f"# Summary\n\n{title}\n\n"
@@ -161,11 +177,14 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
         folder, decisions, job_sha256=sha256(files["job.md"]), include_private=include_private
     ).encode()
     if approved:
-        files["resume.txt"] = resume.text(approved.text).encode()
+        if approved.text is not None:
+            files["resume.txt"] = resume.text(approved.text).encode()
         if approved.cover_letter is not None:
             files["cover-letter.txt"] = letter.text(approved.cover_letter).encode()
         if include_private:
             files.update((artifact.name, artifact.data) for artifact in approved.originals)
+    if include_private and folder.answers:
+        files["answers.json"] = canonical_json([item.model_dump() for item in folder.answers])
 
     checksums = {name: sha256(content) for name, content in files.items()}
     manifest = {
@@ -178,7 +197,7 @@ def render(folder: JobFolder, *, include_private: bool = False) -> dict[str, byt
             "job.md": "Saved posting",
             "decision.md": "Saved posting, saved match and source résumé",
             "history.json": "Saved application, application events and résumé records",
-            **{name: "Owner-approved submission packet" for name in files.keys() & OPTIONAL},
+            **dict.fromkeys(files.keys() & OPTIONAL, packet_origin),
         },
         "sha256": checksums,
         # The manifest hashes its canonical serialization before its own digest is inserted.
@@ -198,6 +217,10 @@ def write(folder: JobFolder, path: Path, *, include_private: bool = False) -> Pa
 
 def _mapping(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 def _uuid(value: object) -> UUID | None:
@@ -228,57 +251,90 @@ def _read_artifact(ref: str) -> bytes | None:
         return None
 
 
+def _digests(application: Application) -> dict[str, object]:
+    """The packet that was sent, or the one the owner approved. Empty when neither."""
+    review = application.review_json or {}
+    if application.submission_sources:
+        return _mapping(_mapping(review.get("packet")).get("answers"))
+    if review.get("owner_approved") is True:
+        return _mapping(_mapping(review.get("approved_packet")).get("answers"))
+    return {}
+
+
+def _answers(application: Application) -> tuple[FormAnswer, ...]:
+    """What was typed on the form, once it is what was approved or sent.
+
+    An answer given with the approval is not in `filled` until the next run
+    types it, and until then the two packets differ.
+    """
+    review = application.review_json or {}
+    digests = _digests(application)
+    filled = review.get("filled")
+    if not digests or not isinstance(filled, list):
+        return ()
+    if digests != _mapping(_mapping(review.get("packet")).get("answers")):
+        return ()
+    return tuple(
+        FormAnswer(question=str(field.get("label") or field.get("key")), answer=field.get("value"))
+        for field in map(_mapping, filled)
+        if field.get("key") in digests
+    )
+
+
 def _approved(
     application: Application, resumes: Iterable[Resume]
 ) -> tuple[ApprovedResume | None, Resume | None]:
     review = application.review_json or {}
-    if review.get("owner_approved") is not True:
-        return None, None
-    approved = _mapping(_mapping(review.get("approved_packet")).get("answers"))
+    approved = _digests(application)
     packet = _mapping(review.get("packet"))
     resume_fields = packet.get("resume_fields")
-    if not isinstance(resume_fields, list):
-        return None, None
-    resume_hashes = {value for key in resume_fields if isinstance(value := approved.get(key), str)}
-    if not resume_hashes:
-        return None, None
+    resume_hashes = (
+        {value for key in resume_fields if isinstance(value := approved.get(key), str)}
+        if isinstance(resume_fields, list)
+        else set()
+    )
 
-    for resume in resumes:
-        data = _read_artifact(resume.storage_ref)
-        if data is None or sha256(data) not in resume_hashes:
-            continue
-        originals = []
-        suffix = Path(resume.storage_ref).suffix.lower()
-        if suffix == ".pdf":
-            originals.append(ApprovedFile(name="resume.pdf", data=data))
-        elif suffix == ".docx":
-            originals.append(ApprovedFile(name="resume.docx", data=data))
-        text = extract_text(data, resume.storage_ref)
+    matched_resume = None
+    resume_text = None
+    originals: list[ApprovedFile] = []
+    if resume_hashes:
+        for resume in resumes:
+            data = _read_artifact(resume.storage_ref)
+            if data is None or sha256(data) not in resume_hashes:
+                continue
+            matched_resume = resume
+            suffix = Path(resume.storage_ref).suffix.lower()
+            if suffix in {".pdf", ".docx"}:
+                originals.append(ApprovedFile(name=f"resume{suffix}", data=data))
+            resume_text = extract_text(data, resume.storage_ref)
+            break
 
-        letter = _mapping(review.get("cover_letter")).get("text")
-        letter_text = (
-            letter if isinstance(letter, str) and fingerprint(letter) in approved.values() else None
-        )
-        file_fields = packet.get("file_fields")
-        if application.cover_letter_ref and isinstance(file_fields, list):
-            letter_data = _read_artifact(application.cover_letter_ref)
-            if letter_data is not None:
-                letter_hash = sha256(letter_data)
-                if any(approved.get(key) == letter_hash for key in file_fields):
-                    suffix = Path(application.cover_letter_ref).suffix.lower()
-                    if suffix == ".pdf":
-                        originals.append(ApprovedFile(name="cover-letter.pdf", data=letter_data))
-                    elif suffix == ".docx":
-                        originals.append(ApprovedFile(name="cover-letter.docx", data=letter_data))
-                    if letter_text is None:
-                        letter_text = extract_text(letter_data, application.cover_letter_ref)
-        return ApprovedResume(
-            resume_id=resume.id,
-            text=text,
-            cover_letter=letter_text,
-            originals=tuple(originals),
-        ), resume
-    return None, None
+    letter = _mapping(review.get("cover_letter")).get("text")
+    letter_text = (
+        letter if isinstance(letter, str) and fingerprint(letter) in approved.values() else None
+    )
+    file_fields = packet.get("file_fields")
+    letter_ref = application.cover_letter_ref
+    if approved and letter_ref and isinstance(file_fields, list):
+        letter_data = _read_artifact(letter_ref)
+        if letter_data is not None:
+            letter_hash = sha256(letter_data)
+            if any(approved.get(key) == letter_hash for key in file_fields):
+                suffix = Path(letter_ref).suffix.lower()
+                if suffix in {".pdf", ".docx"}:
+                    originals.append(ApprovedFile(name=f"cover-letter{suffix}", data=letter_data))
+                if letter_text is None:
+                    letter_text = extract_text(letter_data, letter_ref)
+
+    if matched_resume is None and letter_text is None and not originals:
+        return None, None
+    return ApprovedResume(
+        resume_id=matched_resume.id if matched_resume else None,
+        is_approved=review.get("owner_approved") is True,
+        text=resume_text,
+        cover_letter=letter_text,
+        originals=tuple(originals),
+    ), matched_resume
 
 
 def _parsed(resume: Resume | None) -> ParsedResume | None:
@@ -385,7 +441,8 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
             for key in ("previous_tailored_resume_id", "from_resume_id")
         ],
     }
-    submitted = _mapping(_mapping(application.submission_sources).get("resume"))
+    sources = _mapping(application.submission_sources)
+    submitted = _mapping(sources.get("resume"))
     resume_ids.add(_uuid(submitted.get("id")))
     resume_ids.discard(None)
     resumes = list(
@@ -400,7 +457,17 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
     )
     base = next((resume for resume in resumes if resume.id == profile.base_resume_id), None)
     parsed_base = _parsed(base)
-    posting_text = (posting.description_raw or "") if posting else ""
+    saved_text = (posting.description_raw or "") if posting else ""
+    # What was applied to, when it was sent: the saved posting can change or go.
+    sent_posting = _mapping(sources.get("posting"))
+    title = _text(sent_posting.get("role")) or (posting.title if posting else None)
+    company_name = (
+        _text(sent_posting["company"])
+        if "company" in sent_posting
+        else (company.name if company else None)
+    )
+    posting_text = str(sent_posting.get("description") or saved_text)
+    is_saved_text = posting_text == saved_text
     plan = None
     if base is not None and parsed_base is not None and posting_text:
         # As the Studio's: a linked repository backs its own entry here too.
@@ -413,25 +480,28 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
             resume_id=base.id,
             track=RoleTrack.SWE,
             posting_id=posting.id if posting else None,
-            title=posting.title if posting else None,
+            title=title,
         )
     approved, approved_version = _approved(application, reversed(resumes))
     contacts = [parsed for resume in resumes if (parsed := _parsed(resume)) is not None]
-    if approved is not None:
+    if approved is not None and approved.text is not None:
         contacts.append(parse_text(approved.text))
     return JobFolder(
         application_id=application.id,
         posting_id=application.posting_id,
-        title=(posting.title if posting else None) or "Untitled job",
-        company=company.name if company else None,
+        title=title or "Untitled job",
+        company=company_name,
         url=posting.url if posting else application.url,
         posting_text=posting_text,
-        read_at=(posting.last_seen_at or posting.first_seen_at) if posting else None,
+        # Both are about the saved text, so neither is told of another one.
+        read_at=(posting.last_seen_at or posting.first_seen_at)
+        if posting and is_saved_text
+        else None,
         status=application.status,
         next_action=_next_action(application.status),
         plan=plan,
         match=await _saved_match(session, profile, posting) if posting else None,
-        findings=posting_findings(posting) if posting else (),
+        findings=posting_findings(posting) if posting and is_saved_text else (),
         events=history,
         resume_versions=tuple(
             ResumeVersion(resume_id=resume.id, version=resume.version, created_at=resume.created_at)
@@ -439,6 +509,7 @@ async def _load(session: AsyncSession, application_id: UUID) -> JobFolder:
             if resume.id in resume_ids or (approved_version and resume.id == approved_version.id)
         ),
         approved_resume=approved,
+        answers=_answers(application),
         private=_private_details(
             application, candidate, profile, account.email if account else None, mail, contacts
         ),

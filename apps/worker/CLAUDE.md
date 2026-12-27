@@ -109,8 +109,10 @@ this and must not be undone:
 9. Post-click networkidle timeouts must NOT be caught in `packages/ats/form.py`
    to invent success: an unknown outcome after the click is genuinely uncertain
    and must stop for human review.
-10. Approval of an application with an uncertain fence sets the fence to `released`,
-    allowing exactly one retry attempt. `_run_pipeline` clears `submission_uncertain`
+10. Approval is refused while the application's own fence is `uncertain` (owner,
+    2026-12-25): the owner says "It was sent" or "It was not sent" first, and the
+    second removes the fence. Approving used to set it to `released`, one more try;
+    only rows from before then are in that state. `_run_pipeline` clears `submission_uncertain`
     and earlier attempt keys on retry so later parks (e.g. questions) do not retain
     stale uncertainty.
 11. Manual submission confirms the application's own fence if it has one, and
@@ -125,6 +127,26 @@ this and must not be undone:
     park saved, a split that ended a conflict was refused for ever, and an
     already-submitted park was approved, re-ran and parked again for ever.
     The route takes the candidate lock before the row lock, as the worker does.
+    An approval also sends back `review_fingerprint`, the application as the
+    owner was shown it, and an older one or none is refused. Rejecting is
+    refused while a send is uncertain: "rejected" reads as "never sent".
+    (These and the three below: 2026-12-25.)
+
+    - `find_existing` matches the ATS and its job id as well as the link
+      (`registry.ats_job`): one job has many addresses. The parser reads every
+      row; a SQL search for the id missed a percent-encoded one.
+    - A run nobody is left to finish is closed by `ended_runs.py`: uncertain if
+      an attempt was recorded, failed if none was. Its task fails in the same
+      transaction, never before it. The same rule closes an application left
+      `running` for longer than a lease with no run waiting or going.
+    - Locks go candidate, application, queue task, everywhere. `_submit`
+      commits before it asks for the candidate, since filling the form wrote to
+      the row. `close_abandoned_runs` never waits for a lock: it comes back.
+    - The work-authorization and salary answers are read again just before the
+      fence. If one changed, nothing is clicked: the run is queued again once
+      for each approval (`RERUN_KEY`), and after that it parks and names it.
+    - A task that finds its application waiting for the owner does nothing. The
+      owner's answer makes it `running` first, so such a task is an old one.
 
 13. **`submitted=True` means the site confirmed it** (2026-10-15). It was
     `True` for any click: `submit_form` clicked, waited for the network, and

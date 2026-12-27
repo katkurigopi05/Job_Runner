@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.enums import ApplicationStatus
 from packages.core.models import Application
 from packages.core.state import begin_work, transition
+from tests.approving import approve
 
 APPLY_URL = "https://boards.greenhouse.io/acme/jobs/4012345"
 
@@ -84,9 +85,10 @@ async def test_approving_resumes_the_application(
     AUTO_SUBMIT is off, so this proves approval alone moves the run — the
     failure this guards against left the owner unable to submit anything.
     """
-    approved = await client.post(
-        f"/applications/{parked['id']}/review",
-        json={"approve": True, "answers": {"q0": "Because of the payments team."}},
+    approved = await approve(
+        client,
+        f"/applications/{parked['id']}",
+        answers={"q0": "Because of the payments team."},
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "running"
@@ -112,7 +114,7 @@ async def test_a_queue_task_is_enqueued_on_approval(
     """Approval has to hand the run back to a worker, not just change a row."""
     from packages.core.models import QueueTask
 
-    await client.post(f"/applications/{parked['id']}/review", json={"approve": True})
+    await approve(client, f"/applications/{parked['id']}")
 
     kinds = list((await worker_session.scalars(select(QueueTask.kind))).all())
     assert "apply" in kinds

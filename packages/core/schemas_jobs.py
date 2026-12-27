@@ -99,6 +99,9 @@ class PostingSourceOut(BaseModel):
     application_statuses: list[str] = Field(default_factory=list)
     #: Why the grouping attached it, when it was attached rather than the first.
     evidence: str | None = None
+    #: The same post under another link (`PostingCopy`): not a posting of its
+    #: own, so `posting_id` is the one it is a copy of, and it cannot be split.
+    is_copy: bool = False
 
 
 class PostingHistoryOut(BaseModel):
@@ -109,6 +112,8 @@ class PostingHistoryOut(BaseModel):
     canonical_job_id: uuid.UUID | None
     #: The owner split this listing out; it will not be grouped again.
     locked: bool
+    #: When its board last listed it. None when no board was ever read for it.
+    last_seen_at: datetime | None = None
     sources: list[PostingSourceOut]
     versions: list[PostingVersionOut]
 

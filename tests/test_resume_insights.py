@@ -8,6 +8,7 @@ import pytest
 from packages.tailor.insights import build_insights
 from packages.tailor.parse import ParsedResume
 from packages.tailor.transferable import TRANSFERABLE_SKILLS
+from tests.approving import approve
 
 
 def build(source, candidate, **kwargs):
@@ -197,7 +198,7 @@ async def test_acknowledgment_and_approval_follow_current_version(
     assert read.json()["tailored_version_id"] == version
     findings = read.json()["contradictions"]
     finding = next(item for item in findings if item["kind"] == "summary_unbacked")
-    refused = await client.post(f"{path}/review", json={"approve": True})
+    refused = await approve(client, path)
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "invalid_state"
     endpoint = f"{path}/resume/insights/acknowledgments"
@@ -207,14 +208,14 @@ async def test_acknowledgment_and_approval_follow_current_version(
     assert first.status_code == 201
     assert second.status_code == 200
     assert first.json() == second.json()
-    assert (await client.post(f"{path}/review", json={"approve": True})).status_code == 200
+    assert (await approve(client, path)).status_code == 200
 
     newer = await attach(3, profile_mismatch=True)
     assert (await client.post(endpoint, json=body)).json()["error"]["code"] == "invalid_state"
     historical = await client.get(f"{path}/resume/insights", params={"version_id": version})
     assert historical.status_code == 200
     assert any(item["acknowledged_at"] for item in historical.json()["contradictions"])
-    assert (await client.post(f"{path}/review", json={"approve": True})).status_code == 409
+    assert (await approve(client, path)).status_code == 409
     findings = (await client.get(f"{path}/resume/insights")).json()["contradictions"]
     protected = next(item for item in findings if item["kind"] == "profile_mismatch")
     mismatch = await client.post(

@@ -241,6 +241,7 @@ class _Api:
             "id": "app-1",
             "status": "needs_review",
             "review": {"unanswered": unanswered},
+            "review_fingerprint": "f1a9" * 16,
         }
         self.posted: list[tuple[str, Any]] = []
 
@@ -318,6 +319,7 @@ async def test_open_questions_are_put_to_the_owner_in_the_employers_words(parked
                 "approve": True,
                 "answers": {"question_31": "I admire the work.", "question_32": "Yes"},
                 "note": None,
+                "review_fingerprint": "f1a9" * 16,
             },
         )
     ]
@@ -335,8 +337,38 @@ async def test_an_application_with_nothing_open_still_requires_owner_approval(pa
     assert list(form["properties"]) == ["owner_approval"]
     assert form["properties"]["owner_approval"]["type"] == "boolean"
     assert api.posted == [
-        ("/applications/app-1/review", {"approve": True, "answers": {}, "note": "go"})
+        (
+            "/applications/app-1/review",
+            {
+                "approve": True,
+                "answers": {},
+                "note": "go",
+                "review_fingerprint": "f1a9" * 16,
+            },
+        )
     ]
+
+
+@BOTH_PROTOCOLS
+async def test_an_answer_never_approves_what_the_form_did_not_show(parked, mode) -> None:
+    """The application changes while the form is open. One protocol keeps the
+    form it built; the other reads the application again when the answer comes
+    back, so the owner is asked again about the new one."""
+    api = parked()
+    shown: list[str] = []
+
+    def answer(schema: dict[str, Any]) -> dict[str, Any]:
+        shown.append(api.application["review_fingerprint"])
+        if len(shown) == 1:
+            api.application = {**api.application, "review_fingerprint": "0b7e" * 16}
+        return {"owner_approval": True}
+
+    owner = _Owner(answer, mode=mode)
+    await owner.calls("approve_application", application_id="app-1")
+
+    [(_, posted)] = api.posted
+    assert posted["review_fingerprint"] == shown[-1]
+    assert shown[-1][:12] in owner.messages[-1]
 
 
 @BOTH_PROTOCOLS
@@ -479,6 +511,7 @@ FEED_ROW = {
     "url": "https://example.test/jobs/1",
     "ats_type": "greenhouse",
     "first_seen_at": "2026-10-06T10:00:00Z",
+    "last_seen_at": "2026-10-09T10:00:00Z",
     "published_at": None,
     "lag_hours": None,
     "closed": False,
@@ -560,6 +593,7 @@ async def test_a_match_is_trimmed_to_what_a_list_needs(feed) -> None:
     [match] = listed["matches"]
     assert match["title"] == "Staff Platform Engineer"
     assert match["matched_terms"] == ["python", "aws"]
+    assert match["last_seen_at"] == "2026-10-09T10:00:00Z"
     assert match["eligibility"] == {"sponsorship": "unstated"}
     assert not {"rubric", "legitimacy", "requirements", "adjustments"} & set(match)
     assert len(json.dumps(match)) < 700, "one posting should not cost a model a page"

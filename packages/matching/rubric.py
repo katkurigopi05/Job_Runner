@@ -38,9 +38,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from packages.core.models import Posting, Profile
+from packages.matching.eligibility import PostingEligibility, Sponsorship
 from packages.matching.experience import PostingExperience
 from packages.matching.experience import read_posting as read_experience
-from packages.matching.filters import SENIORITY_LEVELS, detect_seniority
+from packages.matching.filters import SENIORITY_LEVELS, detect_seniority, eligibility_of
 from packages.matching.salary import Comparison, compare
 from packages.matching.score import ScoredPosting
 
@@ -166,8 +167,25 @@ def _seniority(posting: Posting, target: str | None) -> Dimension:
     )
 
 
-def _eligibility(scored: ScoredPosting) -> Dimension:
-    """The hard filters, restated. Excluded is 1 and means it, not 'low'."""
+_SPONSORSHIP_SAID = {
+    Sponsorship.AVAILABLE: "sponsorship available",
+    Sponsorship.UNAVAILABLE: "sponsorship not available",
+    Sponsorship.AMBIGUOUS: "sponsorship unclear",
+    Sponsorship.UNSTATED: "sponsorship not stated",
+}
+
+
+def _eligibility(
+    posting: Posting, profile: Profile, scored: ScoredPosting, stated: PostingEligibility
+) -> Dimension:
+    """The hard filters, restated. Excluded is 1 and means it, not 'low'.
+
+    The filters let silence through, and silence is not a pass (CLAUDE.md §18).
+    So the finding says what is known, and full marks need the location and the
+    sponsorship both known, unless the owner has said they need none. Clearance
+    is named without a cost: any mention excludes, so every posting that gets
+    here is silent on it.
+    """
     if scored.excluded_by:
         return Dimension(
             name="eligibility",
@@ -175,7 +193,20 @@ def _eligibility(scored: ScoredPosting) -> Dimension:
             weight=0.15,
             finding="; ".join(scored.excluded_by),
         )
-    return Dimension("eligibility", 5.0, 0.15, "passes location, sponsorship and clearance")
+    has_location = bool(posting.location or posting.country_code)
+    if not has_location:
+        location = "location not stated"
+    elif not profile.location:
+        location = "location not checked, the profile has none"
+    else:
+        location = "location in the search area"
+    is_known = (
+        has_location
+        and bool(profile.location)
+        and (stated.sponsorship is Sponsorship.AVAILABLE or profile.needs_sponsorship is False)
+    )
+    finding = f"{location}; {_SPONSORSHIP_SAID[stated.sponsorship]}; no clearance mentioned"
+    return Dimension("eligibility", 5.0 if is_known else NEUTRAL, 0.15, finding)
 
 
 def _salary(posting: Posting, profile: Profile) -> Dimension:
@@ -247,6 +278,7 @@ def evaluate(
     target_seniority: str | None = None,
     max_required_experience_years: int | None = None,
     experience: PostingExperience | None = None,
+    eligibility: PostingEligibility | None = None,
 ) -> Rubric:
     """Break a score down into dimensions the owner can act on.
 
@@ -265,7 +297,7 @@ def evaluate(
                 else profile.max_required_experience_years,
                 demanded=experience,
             ),
-            _eligibility(scored),
+            _eligibility(posting, profile, scored, eligibility or eligibility_of(posting)),
             _salary(posting, profile),
         ]
     )
