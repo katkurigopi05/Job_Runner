@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import unquote
@@ -486,6 +486,17 @@ class PrivacyProvider:
         redactor, system, user = await self._prepare(system, user)
         return await self.inner.complete_json(system, user, _guarded_schema(schema, redactor))
 
+    @staticmethod
+    def _masked(redactor: Redactor, text: str) -> str:
+        from packages.llm.provider import LLMError
+
+        try:
+            return redactor.mask(text)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+
     async def stream(
         self,
         system: str,
@@ -493,12 +504,24 @@ class PrivacyProvider:
         *,
         max_tokens: int = 1024,
         temperature: float = 0.2,
+        turns: Sequence[str] = (),
     ) -> AsyncGenerator[str, None]:
         from packages.llm.provider import stream_text
 
         redactor, system, user = await self._prepare(system, user)
+        if self.check:
+            for turn in turns:
+                self._check_approved(redactor, turn)
+        said = tuple(turns if self.check else (self._masked(redactor, turn) for turn in turns))
         pieces = redactor.restore_stream(
-            stream_text(self.inner, system, user, max_tokens=max_tokens, temperature=temperature)
+            stream_text(
+                self.inner,
+                system,
+                user,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                turns=said,
+            )
         )
         try:
             async for piece in pieces:

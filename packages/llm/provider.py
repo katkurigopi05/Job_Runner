@@ -27,7 +27,7 @@ import json
 import os
 import re
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any, Protocol, TypeVar
 
 import httpx
@@ -125,17 +125,20 @@ async def stream_text(
     *,
     max_tokens: int = 1024,
     temperature: float = DEFAULT_TEMPERATURE,
+    turns: Sequence[str] = (),
 ) -> AsyncGenerator[str, None]:
     """A provider's answer as it is written, or whole if it cannot say it that way.
 
-    Only the Ollama providers have a `stream`. The others answer in one piece,
-    which a caller that shows pieces as they come handles like any other.
+    The Ollama providers and Qwen4 on Kaggle have a `stream`. The others answer in
+    one piece, which a caller that shows pieces as they come handles like any other.
+    `turns` continue a conversation, and only Qwen4 on Kaggle takes them.
     """
     streamer = getattr(provider, "stream", None)
     if streamer is None:
         yield await provider.complete(system, user, max_tokens=max_tokens, temperature=temperature)
         return
-    pieces = streamer(system, user, max_tokens=max_tokens, temperature=temperature)
+    extra = {"turns": turns} if turns else {}
+    pieces = streamer(system, user, max_tokens=max_tokens, temperature=temperature, **extra)
     try:
         async for piece in pieces:
             yield piece

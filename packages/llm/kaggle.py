@@ -15,7 +15,7 @@ import os
 import re
 import ssl
 import stat
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from copy import copy
@@ -63,6 +63,8 @@ QWEN4_ENGRAM_SHA256 = str(IDENTITY[QWEN4_MODEL]["engram_sha256"])
 LONG_ANSWER_REVISION = 2
 #: The first one whose `poll` says what was written so far.
 STREAM_REVISION = 4
+#: The first one that takes a conversation as separate turns.
+TURNS_REVISION = 5
 OLDER_HELPER_ANSWER_TOKENS = 1024
 T = TypeVar("T", bound=BaseModel)
 
@@ -553,11 +555,16 @@ class KaggleProvider:
         *,
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
+        turns: Sequence[str] = (),
     ) -> AsyncGenerator[str, None]:
-        """The answer as Qwen4 writes it; whole from a helper that cannot say it that way."""
+        """The answer as Qwen4 writes it; whole from a helper that cannot say it that way.
+
+        `turns` follow `user`: the model's reply, then what was said to it, and so on.
+        A reply sent back exactly as it was written is not read again.
+        """
         self._usage.set(None)
         async with self.connected() as kernel:
-            payload, health = await kernel._request(system, user, max_tokens, temperature)
+            payload, health = await kernel._request(system, user, max_tokens, temperature, turns)
             started = monotonic()
             if (health.helper_revision or 0) < STREAM_REVISION:
                 result = await kernel._whole(payload, health)
@@ -583,7 +590,12 @@ class KaggleProvider:
                 await looks.aclose()
 
     async def _request(
-        self, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float,
+        turns: Sequence[str] = (),
     ) -> tuple[str, KaggleStatus]:
         """The payload for a verified model, recorded as leaving this machine."""
         out_of_range = "Kaggle answer budget or temperature is outside the supported range."
@@ -606,6 +618,8 @@ class KaggleProvider:
             and (health.helper_revision or 0) < LONG_ANSWER_REVISION
         ):
             raise HelperOutdated("The Qwen4 helper in the notebook is older than this request.")
+        if turns and (self.model != QWEN4_MODEL or (health.helper_revision or 0) < TURNS_REVISION):
+            raise HelperOutdated("This notebook cannot take a conversation as separate turns.")
         role = "resume" if task == "tailor_resume" else "assistant"
         payload = json.dumps(
             dict(
@@ -615,9 +629,12 @@ class KaggleProvider:
                 max_tokens=max_tokens,
                 temperature=temperature,
                 **({"role": role} if health.agent_slots else {}),
+                **({"turns": list(turns)} if turns else {}),
             )
         )
-        record(self.name, system, user, model=self.model, task=self._audit_task)
+        record(
+            self.name, system, "\n".join((user, *turns)), model=self.model, task=self._audit_task
+        )
         return payload, health
 
     def _answer(

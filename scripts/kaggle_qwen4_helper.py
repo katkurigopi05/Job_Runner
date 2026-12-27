@@ -12,7 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from http.client import HTTPConnection, HTTPResponse
@@ -37,7 +37,8 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
-HELPER_REVISION = 4
+END_OF_TURN = "<|im_end|>\n"
+HELPER_REVISION = 5
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
@@ -281,12 +282,15 @@ class Agents:
             or not isinstance(payload["user"], str)
         ):
             raise ValueError("Invalid request")
+        turns = payload.get("turns") or []
+        if len(turns) % 2 or not all(isinstance(turn, str) for turn in turns):
+            raise ValueError("Invalid request")
         messages = [
             {"role": "system", "content": payload["system"]},
             {"role": "user", "content": payload["user"]},
         ]
         tokens = self._tokens(
-            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}
+            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}, turns
         )
         return Request(role, tokens, budget, float(temperature))
 
@@ -304,8 +308,14 @@ class Agents:
         sent = json.dumps({**body, "max_tokens": budget}).encode()
         return Request("agent", tokens, budget, 0.0, body=sent)
 
-    def _tokens(self, template: dict[str, Any]) -> list[int]:
+    def _tokens(self, template: dict[str, Any], turns: Sequence[str] = ()) -> list[int]:
         prompt = self.server.post("/apply-template", template)["prompt"]
+        # Every earlier token stays as it was, so the server reads only the new turn.
+        # The model's own template drops the empty thinking block from past replies.
+        opening = prompt.rpartition(END_OF_TURN)[2]
+        for reply, answer in zip(turns[::2], turns[1::2], strict=True):
+            answer = answer.replace("<|", "< |")
+            prompt += f"{reply}{END_OF_TURN}<|im_start|>user\n{answer}{END_OF_TURN}{opening}"
         tokens = self.server.post(
             "/tokenize", {"content": prompt, "add_special": False, "parse_special": True}
         )["tokens"]
