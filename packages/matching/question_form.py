@@ -41,21 +41,12 @@ from packages.matching.question_words import (
     singular,
 )
 from packages.matching.roles import exact_role
-from packages.matching.skill_vocab import normalize_skill
+from packages.matching.skill_vocab import find_skills, normalize_skill
 from packages.matching.slips import abbreviates, one_edit_apart
-from packages.matching.stat_question import (
-    COMPANIES_SHOWN,
-    Named,
-    QuestionKind,
-    StatPlan,
-    against,
-    grouped,
-    named_from,
-    share,
-    together,
-    two_counts,
-)
+from packages.matching.stat_plan import Named, QuestionKind, StatPlan, against, named_from, share
+from packages.matching.stat_question import COMPANIES_SHOWN, grouped, together
 from packages.matching.stats_schema import GroupBy, ListingState, WorkMode
+from packages.matching.two_counts import two_counts
 
 #: What the rules read the same way in any sentence.
 _SURE = ("place", "cities", "state", "first_seen", "published")
@@ -68,6 +59,8 @@ _EXACT = (
     r"|(?:full|whole|complete)(?: job)? title|(?:that )?title only|only that title|title alone"
     r"|(?:no|without) (?:extra|other|more|further) words?|nothing (?:else|more)|full stop"
 )
+#: What joins skills that are all wanted. Not "or", which wants any one of them.
+_BESIDE_SKILLS = frozenset({"and", "with", "plus", "both", "together", "also", "as", "well", "|"})
 _FAMILY = r"family|families|group|groups|related|wider|broader|whole field|similar"
 
 
@@ -323,6 +316,36 @@ def _without_repeats(jobs: Jobs) -> Jobs:
     return jobs.model_copy(update={"title": kept[0], "more_titles": tuple(kept[1:])})
 
 
+def _with_first_title(jobs: Jobs) -> Jobs:
+    """A title listed only under "more_titles" is the title: nothing reads the list alone."""
+    if jobs.title or not jobs.more_titles:
+        return jobs
+    first, *others = jobs.more_titles
+    return jobs.model_copy(update={"title": first, "more_titles": tuple(others)})
+
+
+def _without_said_skills(jobs: Jobs, question: str) -> Jobs:
+    """ "Both Python and Docker": the two skills, not also those words side by side.
+
+    The words side by side are meant when the owner puts them in quotes or says so, and
+    "or" is a choice the skills do not make.
+    """
+    phrase = plain(jobs.description_says or "")
+    if not jobs.skills or not phrase:
+        return jobs
+    quoted = (plain(said) for said in re.findall(r"[\"“]([^\"“”]+)[\"”]", question))
+    if phrase in quoted or re.search(rf"\b(?:{_EXACT}|phrase|wording)\b", plain(question)):
+        return jobs
+    held = {normalize_skill(skill) for skill in jobs.skills}
+    rest = phrase
+    for skill in find_skills(phrase):
+        if skill.key in held:
+            rest = skill.pattern.sub(" ", rest)
+    if set(rest.split()) <= _BESIDE_SKILLS:
+        return jobs.model_copy(update={"description_says": None})
+    return jobs
+
+
 def _reading(jobs: Jobs) -> Reading:
     parts = _title(jobs)
     if jobs.level:
@@ -465,7 +488,10 @@ _ANY_JOB = r"(?<!\bof )\b(?:everything|anything|something)\b(?! (?:else|like|sim
 
 def leans_back(question: str) -> bool:
     """It means nothing without the question before it: "only the remote ones?"."""
-    text = plain(question)
+    # "Is it worth checking for nurse jobs": this "it" stands for nothing said before.
+    text = re.sub(
+        r"\bis it (?=(?:worth|true|right|likely|possible|fair)\b)", "is ", plain(question)
+    )
     # "Security guard, and how many of those": a job named before any pointer is its own.
     # So are the postings themselves: "search the ad text for Tableau".
     before = text[: min(_pointers(text), default=len(text))]
@@ -503,8 +529,9 @@ def swaps_the_job(question: str) -> bool:
 
 def _as_said(jobs: Jobs, question: str, earlier: list[str]) -> Jobs:
     texts = [plain(text) for text in (question, *earlier)]
-    said = dated_as_said(_with_said_choices(jobs, texts), question, earlier)
-    return _without_repeats(_in_titles_only(_with_level_in_title(said, question), question))
+    jobs = _with_said_choices(_with_first_title(jobs), texts)
+    said = _with_level_in_title(dated_as_said(jobs, question, earlier), question)
+    return _without_repeats(_without_said_skills(_in_titles_only(said, question), question))
 
 
 def without_idle_whole(form: CountForm, question: str) -> CountForm:

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Company, Posting
+from packages.matching.form_names import names_beside, names_written
 from packages.matching.question_form import CountForm, Jobs, values_of
 from packages.matching.question_vocab import (
     ANY_MODE,
@@ -36,7 +37,7 @@ from packages.matching.question_vocab import (
 from packages.matching.question_words import plain, singular
 from packages.matching.skill_vocab import find_skills, normalize_skill
 from packages.matching.slips import one_edit_apart
-from packages.matching.stat_question import StatPlan
+from packages.matching.stat_plan import StatPlan
 from packages.matching.stats_schema import ListingState, Place, WorkMode
 from packages.matching.title_spelling import title_corrections, unknown_names
 
@@ -104,8 +105,9 @@ def _idle_chatter(form: CountForm, question: str) -> tuple[str, ...]:
     """What the form calls chatter, where the owner said it apart from the jobs counted.
 
     "Driver jobs, cheers from Oakland" sets no limit. In "remote driver jobs at Acorn" no
-    word is chatter, whatever the model calls it.
+    word is chatter, whatever the model calls it. Nor is a name joined to an employer's.
     """
+    beside = names_beside(form, question)
     idle = [
         clause
         for clause in plain(question).split("|")
@@ -113,7 +115,9 @@ def _idle_chatter(form: CountForm, question: str) -> tuple[str, ...]:
         and not any(singular(word) in TITLE_NOUNS for word in clause.split())
     ]
     said = {word for clause in idle for word in clause.split()}
-    return tuple(word for value in form.chatter for word in plain(value).split() if word in said)
+    return tuple(
+        word for value in form.chatter for word in plain(value).split() if word in said - beside
+    )
 
 
 def unused_words(form: CountForm, question: str) -> tuple[str, ...]:
@@ -182,12 +186,13 @@ async def _is_known(session: AsyncSession, word: str) -> bool:
 
 async def names_left_out(session: AsyncSession, form: CountForm, question: str) -> tuple[str, ...]:
     """Words of the question that no field holds, though a skill, a title, a place or an
-    employer here is called that."""
+    employer here is called that, or the owner wrote it as a name."""
     named, unused = find_skills(question), unused_words(form, question)
     held = " ".join(
         value for side in _sides(form) for value in (*values_of(side), *form.cannot_hold)
     )
     skills = {skill.key for skill in named}
+    written = names_beside(form, question) | names_written(form, question)
     # "Machine learning": each word may be a title's, and the two together are a skill.
     phrases = [
         skill.label
@@ -199,7 +204,7 @@ async def names_left_out(session: AsyncSession, form: CountForm, question: str) 
         *[
             word
             for word in unused
-            if normalize_skill(word) in skills or await _is_known(session, word)
+            if word in written or normalize_skill(word) in skills or await _is_known(session, word)
         ],
     )
 

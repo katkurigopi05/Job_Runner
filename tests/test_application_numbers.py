@@ -46,6 +46,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.chat_applications import own_count_answer, read_own_count
@@ -367,6 +368,28 @@ async def test_assistant_interview_count_includes_rejected_after_interview(
     await _seed_twelve_applications(db_session)
     got = await _ask_assistant(db_session, "How many of my applications have interviews?")
     assert got == EXPECTED["interviews"]
+
+
+@pytest.mark.asyncio
+async def test_replies_are_counted_for_one_job_title(db_session: AsyncSession) -> None:
+    """#9 was interviewed and then rejected, and is the only one with this title."""
+    await _seed_twelve_applications(db_session)
+    interviewed = (
+        await db_session.scalars(
+            select(Posting)
+            .join(Application, Application.posting_id == Posting.id)
+            .join(InboundMessage, InboundMessage.application_id == Application.id)
+            .where(InboundMessage.classification == Classification.INTERVIEW.value)
+        )
+    ).one()
+    interviewed.title = "Data Analyst"
+    await db_session.flush()
+
+    ask = "How many interviews did I get for {} jobs?"
+    assert await _ask_assistant(db_session, ask.format("data analyst")) == 1
+    assert await _ask_assistant(db_session, ask.format("data engineer")) == 0
+    heard = "How many of my applications for data analyst jobs heard back?"
+    assert await _ask_assistant(db_session, heard) == 1
 
 
 @pytest.mark.asyncio
