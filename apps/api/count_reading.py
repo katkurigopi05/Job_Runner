@@ -21,6 +21,7 @@ from packages.llm.prompts import CHAT_COUNT_FORM_SYSTEM
 from packages.llm.provider import LLMProvider
 from packages.llm.structured import extract_json
 from packages.matching.form_check import limits_an_own_count, names_left_out, problems_with
+from packages.matching.form_names import with_second_employer
 from packages.matching.question_form import (
     CountForm,
     Invented,
@@ -120,6 +121,8 @@ async def _attempt(
             return None if is_wider else own_count_of(form, question), ()
         if form.asks != "not_a_count" and form.jobs == Jobs() and _ABOUT_THEIRS.search(question):
             return None, ('It asks about the owner\'s own applications: "asks" is "applications".',)
+        if session is not None and form.asks != "not_a_count":
+            form = await with_second_employer(session, form)
         plan = summed(plan_of(form, question, earlier), question)
     except Invented as made_up:
         return None, tuple(f'The owner never said "{value}".' for value in made_up.values)
