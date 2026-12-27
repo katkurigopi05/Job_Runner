@@ -52,7 +52,7 @@ async def in_feed_order(
     def read(rows: Sequence[Any]) -> list[Ranked]:
         return [
             Ranked(match_id, score, rank(locality_of(location)) if by_place else NEAREST)
-            for match_id, score, location, title in rows
+            for match_id, score, location, title, _ in rows
             if title_fits is None or title_fits(title)
         ]
 
@@ -62,10 +62,12 @@ async def in_feed_order(
     while True:
         rows = (
             await session.execute(
-                select(Match.id, Match.score, Posting.location, Posting.title)
+                select(Match.id, Match.score, Posting.location, Posting.title, Match.posting_id)
                 .join(Posting, Posting.id == Match.posting_id)
                 .where(*asked, *after)
-                .order_by(Match.score.desc(), Match.id)
+                # Equal scores by posting, as `score_and_store` orders them, so a match
+                # written again keeps its place. The id parts one posting's profiles.
+                .order_by(Match.score.desc(), Match.posting_id, Match.id)
                 .limit(size)
             )
         ).all()
@@ -75,12 +77,25 @@ async def in_feed_order(
             yield nearest
         if len(rows) < size:
             break
-        last_id, last_score = rows[-1][0], rows[-1][1]
-        after = [or_(Match.score < last_score, and_(Match.score == last_score, Match.id > last_id))]
+        after = [_past(rows[-1])]
         size *= GROWTH
     if farther:
         # Stable, so score order holds within each place.
         yield sorted(farther, key=lambda row: row.place)
+
+
+def _past(last: Any) -> ColumnElement[bool]:
+    """Everything the feed's order puts after this row."""
+    return or_(
+        Match.score < last.score,
+        and_(
+            Match.score == last.score,
+            or_(
+                Match.posting_id > last.posting_id,
+                and_(Match.posting_id == last.posting_id, Match.id > last.id),
+            ),
+        ),
+    )
 
 
 async def _the_only_profile(session: AsyncSession) -> list[ColumnElement[bool]]:

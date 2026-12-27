@@ -43,6 +43,7 @@ from packages.llm import router as llm_router
 from packages.llm.provider import StubProvider
 from packages.tailor.docx_export import render_docx
 from packages.tailor.parse import parse_text
+from tests.approving import approve
 
 AT = datetime(2026, 12, 1, tzinfo=UTC)
 LINE = "Built a Python telemetry pipeline that cut report time by 40%."
@@ -417,11 +418,8 @@ async def _exported(terminal: Any, job: Job, folder: Path, *extra: str) -> dict[
 
 async def _approve(client: AsyncClient, job: Job) -> None:
     """The review page's button."""
-    response = await client.post(f"/applications/{job.application_id}/review", json=APPROVED)
+    response = await approve(client, f"/applications/{job.application_id}", note=None, answers={})
     assert response.status_code == 200, response.text
-
-
-APPROVED = {"approve": True, "note": None, "answers": {}}
 
 
 async def test_the_exported_plan_finds_what_the_studios_does(

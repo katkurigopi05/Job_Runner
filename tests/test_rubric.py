@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from packages.core.models import Posting, Profile
 from packages.matching.rubric import NEUTRAL, evaluate
 from packages.matching.score import ScoredPosting
@@ -114,6 +116,27 @@ def test_an_excluded_posting_says_why() -> None:
     eligibility = next(d for d in rubric.dimensions if d.name == "eligibility")
     assert eligibility.score == 1.0
     assert "sponsor" in eligibility.finding
+
+
+@pytest.mark.parametrize(
+    ("said", "needs", "place", "mark", "finding"),
+    [
+        ("Visa sponsorship available.", True, "Remote - US", 5.0, "sponsorship available"),
+        ("Build services.", True, "Remote - US", 3.0, "sponsorship not stated"),
+        ("Build services.", None, "Remote - US", 3.0, "sponsorship not stated"),
+        ("Build services.", False, "Remote - US", 5.0, "sponsorship not stated"),
+        ("Visa sponsorship available.", True, None, 3.0, "location not stated"),
+    ],
+)
+def test_what_a_posting_does_not_state_is_named_and_is_not_a_pass(
+    said: str, needs: bool | None, place: str | None, mark: float, finding: str
+) -> None:
+    posting, profile = _posting(location=place), _profile()
+    posting.description_raw, profile.needs_sponsorship = said, needs
+    rubric = evaluate(posting, profile, _scored())
+    eligibility = next(d for d in rubric.dimensions if d.name == "eligibility")
+    assert eligibility.score == mark
+    assert finding in eligibility.finding
 
 
 def test_the_finding_names_the_missing_terms() -> None:

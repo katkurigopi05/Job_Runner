@@ -143,11 +143,17 @@ export function unverifiedIn(
   return explanation ? unbacked(explanation) : [];
 }
 
-/** The same for a reused résumé, whose run recorded no diff of its own. */
-export function unverifiedLines(
+/**
+ * Every line that differs from the original résumé, for one whose run recorded
+ * no diff of its own: a reused résumé, or one the owner edited or chose.
+ * `before` is empty on an added line and `line` on a removed one.
+ */
+export function comparedLines(
   insights: ResumeInsights | null,
-): { line: string; reasons: string[] }[] {
-  return (insights?.explanations ?? [])
-    .map((explanation) => ({ line: explanation.after, reasons: unbacked(explanation) }))
-    .filter(({ reasons }) => reasons.length > 0);
+): { before: string; line: string; reasons: string[] }[] {
+  return (insights?.explanations ?? []).map((explanation) => ({
+    before: explanation.before,
+    line: explanation.after,
+    reasons: unbacked(explanation),
+  }));
 }

@@ -84,6 +84,9 @@ export function UnsettledSubmissions({ initial }: { initial: UnsettledSubmission
               >
                 It was not sent
               </button>
+              <p className="self-center text-xs text-ink-faint">
+                Jobrunner cannot rule out that a slow request still reaches them after you say this.
+              </p>
             </div>
           </li>
         ))}

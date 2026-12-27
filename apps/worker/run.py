@@ -22,7 +22,7 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.worker.apply_job import TaskPayloadError, handle_apply
+from apps.worker.apply_job import APPLY_TASK_KIND, TaskPayloadError, handle_apply
 from apps.worker.careers_correction_job import (
     CareersTemporarilyUnavailable,
     CareersThrottled,
@@ -37,6 +37,7 @@ from apps.worker.discover_company_job import (
     handle_discover_company,
 )
 from apps.worker.discover_job import DISCOVER_TASK_KIND, handle_discover
+from apps.worker.ended_runs import application_id_of, close_abandoned_runs, settle_last_try
 from apps.worker.inbox_job import INBOX_TASK_KIND, ensure_inbox_poll, handle_inbox
 from apps.worker.interview_job import INTERVIEW_TASK_KIND, handle_interview
 from apps.worker.rescore_job import RESCORE_TASK_KIND, handle_rescore
@@ -44,10 +45,8 @@ from packages.core import db as core_db
 from packages.core import network
 from packages.core.careers import VERIFY_CAREERS_CORRECTION_TASK_KIND, VerifyCareersCorrectionTask
 from packages.core.config import get_settings
-from packages.core.enums import FailureReason
 from packages.core.heartbeat import Heartbeat
 from packages.core.metrics import get_metrics_registry
-from packages.core.models import Application
 from packages.core.queue import (
     DEFAULT_LEASE_SECONDS,
     DEFAULT_RETRY_POLICY,
@@ -74,8 +73,6 @@ IDLE_SLEEP_SECONDS = 1.0
 #: pass for startup and exhausted retries, so once a minute is enough.
 INBOX_SCHEDULE_TICK_SECONDS = 60.0
 
-
-APPLY_TASK_KIND = "apply"
 
 HANDLERS = {
     VERIFY_CAREERS_CORRECTION_TASK_KIND: handle_verify_careers_correction,
@@ -155,6 +152,11 @@ async def run_once(
     active_kinds = load_worker_controls().active_kinds(available, has_network=network.has_network())
     if not active_kinds:
         return False
+    closed = (
+        await close_abandoned_runs(lease_seconds=lease_seconds)
+        if APPLY_TASK_KIND in active_kinds
+        else []
+    )
     async with core_db.get_sessionmaker()() as session:
         claimed = await claim_task(
             session,
@@ -162,12 +164,14 @@ async def run_once(
             kinds=active_kinds,
             after_others=list(YIELDING_KINDS),
             lease_seconds=lease_seconds,
+            leave_exhausted=(APPLY_TASK_KIND,),
         )
         if claimed is None:
             # `claim_task` also parks expired work that exhausted its retry
             # budget. Keep that terminal transition even when no task remains
             # to return to this worker.
             await session.commit()
+            await _notify_all(session, closed)
             return False
 
         # Commit the claim before doing any work. If the handler raises, the
@@ -175,6 +179,7 @@ async def run_once(
         # that would leave the task retryable forever with attempts stuck at
         # zero.
         await session.commit()
+        await _notify_all(session, closed)
         if heartbeat is not None:
             # Forced: "which task is the worker on" is the question the setup
             # page is asked while a long browser run is in progress.
@@ -366,6 +371,9 @@ async def _process(session: AsyncSession, claimed: ClaimedTask) -> None:
                 if task_kind == VERIFY_CAREERS_CORRECTION_TASK_KIND
                 else None
             ),
+            application_id=(
+                application_id_of(task_payload) if task_kind == APPLY_TASK_KIND else None
+            ),
         )
         registry.record_worker_task(
             kind=task_kind,
@@ -375,8 +383,6 @@ async def _process(session: AsyncSession, claimed: ClaimedTask) -> None:
         if will_retry is None:
             raise ClaimOwnershipLost(str(task_id)) from exc
         if not will_retry:
-            await _mark_application_failed(session, claimed, message)
-            await session.commit()
             await _notify(session, claimed)
         log.error(
             "task_failed",
@@ -412,16 +418,19 @@ async def _notify(session: AsyncSession, claimed: ClaimedTask) -> None:
     Wrapped whole: the task has already committed and succeeded by the time
     this runs, and a notification problem must not turn that into a failure.
     """
-    payload = claimed.task.payload_json or {}
-    raw = payload.get("application_id")
-    if not raw:
-        return
-    try:
-        from packages.core.notify import notify_if_parked
+    application_id = application_id_of(claimed.task.payload_json)
+    if application_id is not None:
+        await _notify_all(session, [application_id])
 
-        await notify_if_parked(session, uuid.UUID(str(raw)))
-    except Exception as exc:  # noqa: BLE001 — the work is already done
-        log.warning("notify_failed", error=type(exc).__name__)
+
+async def _notify_all(session: AsyncSession, application_ids: list[uuid.UUID]) -> None:
+    from packages.core.notify import notify_if_parked
+
+    for application_id in application_ids:
+        try:
+            await notify_if_parked(session, application_id)
+        except Exception as exc:  # noqa: BLE001 — the work is already done
+            log.warning("notify_failed", error=type(exc).__name__)
 
 
 async def _fail(
@@ -434,17 +443,22 @@ async def _fail(
     throttle: CareersThrottled | None = None,
     temporary: bool = False,
     careers_task: VerifyCareersCorrectionTask | None = None,
+    application_id: uuid.UUID | None = None,
 ) -> bool | None:
-    """Record failure only while this exact claim generation is current."""
+    """Record failure only while this exact claim generation is current.
+
+    `application_id` is an apply task's. When this was its last try, the
+    application is closed in the same transaction: a worker killed between the
+    two left it `running` for ever.
+    """
     retry_in_s = None
     if throttle is not None and policy is not None:
         retry_in_s = max(throttle.delay, policy.delay_after(claimed.attempt or 1))
-    if (
-        careers_task
-        and claimed.attempt is not None
-        and policy
-        and claimed.attempt >= policy.max_attempts
-    ):
+    is_last_try = bool(policy and claimed.attempt and claimed.attempt >= policy.max_attempts)
+    if application_id is not None and claimed.task_id is not None and is_last_try:
+        # The candidate, the application, then the queue claim, as everywhere.
+        await settle_last_try(session, application_id, claimed.task_id, message)
+    if careers_task and is_last_try:
         # Match promotion's lock order: company first, then the queue claim.
         # If we lost the claim, both writes roll back below.
         await fail_careers_task(
@@ -458,21 +472,6 @@ async def _fail(
     else:
         await session.commit()
     return will_retry
-
-
-async def _mark_application_failed(
-    session: AsyncSession, claimed: ClaimedTask, message: str
-) -> None:
-    """Out of retries — the application must not sit in `running` forever."""
-    from apps.worker.apply_job import park_failed
-
-    raw_id = claimed.task.payload_json.get("application_id")
-    if not raw_id:
-        return
-    application = await session.get(Application, raw_id)
-    if application is None:
-        return
-    await park_failed(session, application, FailureReason.SITE_ERROR, message)
 
 
 def _stop_on_signals() -> asyncio.Event:

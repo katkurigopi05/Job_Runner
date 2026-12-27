@@ -252,3 +252,16 @@ def test_the_finish_page_offers_both_answers() -> None:
     assert "api.markNotSubmitted(" in actions
     assert "/not-submitted`" in client
     assert '"/submissions/unsettled"' in client
+
+
+def test_the_review_card_asks_before_it_offers_approve() -> None:
+    from pathlib import Path
+
+    review = Path(__file__).resolve().parent.parent / "apps/web/src/app/review"
+    card = (review / "review-card.tsx").read_text(encoding="utf-8")
+    settle = (review / "settle-send.tsx").read_text(encoding="utf-8")
+
+    asks = card.index("{review.submission_uncertain ? (\n          <SettleSend")
+    assert asks < card.index("Approve &amp; submit")
+    assert "It was sent" in settle and "settle(recordSubmitted)" in settle
+    assert "It was not sent" in settle and "settle(recordNotSubmitted)" in settle

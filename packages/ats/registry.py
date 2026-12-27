@@ -29,6 +29,16 @@ def detect_ats(url: str) -> str | None:
     return None
 
 
+def ats_job(url: str) -> tuple[str, str] | None:
+    """The ATS and its own id for the job at this URL, however the URL is written."""
+    url = url.strip()
+    for adapter in ADAPTERS:
+        if adapter.matches(url):
+            job_id = adapter.external_id(url)
+            return (adapter.name, job_id.lower()) if job_id else None
+    return None
+
+
 def adapter_for(url: str) -> ATSAdapter:
     """Instantiate the adapter for a URL.
 

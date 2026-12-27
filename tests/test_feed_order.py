@@ -71,6 +71,7 @@ def sorted_whole(scored, *, by_place: bool = True) -> list[tuple[Match, Posting]
         key=lambda row: (
             rank(locality_of(row[1].location)) if by_place else 0,
             -row[0].score,
+            row[0].posting_id,
             row[0].id,
         ),
     )

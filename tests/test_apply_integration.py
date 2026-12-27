@@ -23,6 +23,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ApplicationStatus, QueueTaskStatus
 from packages.core.models import QueueTask
 from packages.core.storage import LocalStorage, set_storage
+from tests.approving import approve
 
 FIXTURE = Path(__file__).parent / "fixtures" / "greenhouse_posting.html"
 APPLY_URL = "https://boards.greenhouse.io/acme/jobs/4012345"
@@ -227,9 +228,7 @@ async def test_approval_with_answers_resumes_and_submits(
         "job_application_answers_attributes_2_text_value": "I admire the work.",
     }
 
-    approved = await client.post(
-        f"/applications/{app_id}/review", json={"approve": True, "answers": answers}
-    )
+    approved = await approve(client, f"/applications/{app_id}", answers=answers)
     assert approved.status_code == 200
 
     monkeypatch.setenv("AUTO_SUBMIT", "true")

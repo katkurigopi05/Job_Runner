@@ -96,7 +96,7 @@ async def upload_resume(
     storage = get_storage()
     key = resume_key(str(candidate_id), next_version, Path(filename).name)
     try:
-        storage.put(key, data)
+        key = storage.put_new(key, data)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ApiError(ErrorCode.INVALID_REQUEST, f"could not store résumé: {exc}") from exc
 

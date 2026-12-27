@@ -200,6 +200,22 @@ async def base_resumes(session: AsyncSession, candidate_id: uuid.UUID) -> list[R
     return [row for row in rows if _resume_text(row).strip()]
 
 
+async def _bases_of_other_profiles(session: AsyncSession, profile: Profile) -> set[uuid.UUID]:
+    """The résumés the owner set as the base of another of their profiles.
+
+    Those were picked for that profile's applications. A base no profile holds,
+    such as one kept per role, stays open to all of them.
+    """
+    rows = await session.scalars(
+        select(Profile.base_resume_id).where(
+            Profile.candidate_id == profile.candidate_id,
+            Profile.id != profile.id,
+            Profile.base_resume_id.is_not(None),
+        )
+    )
+    return {resume_id for resume_id in rows if resume_id is not None}
+
+
 def _parse_score(resume: Resume) -> float:
     """How cleanly an ATS reads this document, ignoring any posting.
 
@@ -264,14 +280,21 @@ async def choose_base_resume(
     `title` is the posting's title, read for its role. It is in `posting_text`
     too, but there it is one line among the rest and cannot be told apart.
     """
-    resumes = await base_resumes(session, profile.candidate_id)
+    taken = await _bases_of_other_profiles(session, profile)
+    resumes = [
+        resume
+        for resume in await base_resumes(session, profile.candidate_id)
+        if resume.id == profile.base_resume_id or resume.id not in taken
+    ]
     if not resumes:
         return None
     required = direct_requirements(posting_text)
 
     if len(resumes) == 1:
         only = resumes[0]
-        return _choice(only, 0.0, "the only base résumé on file", [(0.0, only)], required)
+        return _choice(
+            only, 0.0, "the only base résumé on file for this profile", [(0.0, only)], required
+        )
 
     haystack = posting_text.strip()
     if not haystack:

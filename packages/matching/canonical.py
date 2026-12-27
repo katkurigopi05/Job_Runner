@@ -44,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
+from packages.ats.registry import detect_ats
 from packages.core.models import Posting
 from packages.core.models_jobs import CanonicalJob
 from packages.matching.titles import canonical as title_key
@@ -75,8 +76,17 @@ def requisition_id(text: str | None) -> str | None:
 
 def source_key(posting: Posting) -> str:
     """Which listing surface this came from: the ATS and the host serving it."""
-    host = urlparse(posting.url or "").netloc.lower().removeprefix("www.")
-    return f"{posting.ats_type or 'unknown'}|{host}"
+    return _surface(posting.ats_type, posting.url)
+
+
+def copy_source_key(url: str) -> str:
+    """The same for a `PostingCopy`, which keeps only its link."""
+    return _surface(detect_ats(url), url)
+
+
+def _surface(ats_type: str | None, url: str | None) -> str:
+    host = urlparse(url or "").netloc.lower().removeprefix("www.")
+    return f"{ats_type or 'unknown'}|{host}"
 
 
 def _location_key(location: str | None) -> str:

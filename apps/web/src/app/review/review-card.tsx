@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { BorderBeam } from "border-beam";
 import type { Application, Readiness, ResumeParsed, Screening } from "@/lib/api";
@@ -21,6 +21,7 @@ import {
   submitOtp,
   type ReviewResult,
 } from "./actions";
+import { SettleSend } from "./settle-send";
 
 function Submitting({
   children,
@@ -105,7 +106,8 @@ export function ReviewCard({
   const unanswered = review.unanswered ?? [];
   const required = unanswered.filter((q) => q.required !== false);
 
-  const approveAction = approve.bind(null, application.id);
+  const asked = Object.fromEntries(required.map((q, index) => [q.key ?? `q${index}`, JSON.stringify(q)]));
+  const approveAction = approve.bind(null, application.id, application.review_fingerprint, asked);
   const rejectAction = reject.bind(null, application.id);
   const otpAction = submitOtp.bind(null, application.id);
 
@@ -119,6 +121,11 @@ export function ReviewCard({
   const holdId = `hold-${application.id}`;
   const [rejectState, runReject] = useActionState<ReviewResult | null, FormData>(rejectAction, null);
   const [otpState, runOtp] = useActionState<ReviewResult | null, FormData>(otpAction, null);
+  // A refusal over an unsettled send stops being true once the owner settles it.
+  const [settled, setSettled] = useState<(ReviewResult | null)[]>([]);
+  const results = [approveState, rejectState].filter(
+    (result): result is ReviewResult => result !== null && !settled.includes(result),
+  );
 
   const host = (() => {
     try {
@@ -273,22 +280,25 @@ export function ReviewCard({
               {required.map((question, index) => {
                 const key = question.key ?? `q${index}`;
                 const id = `${application.id}-${key}`;
+                const typed = approveState?.typed?.answers[asked[key]] ?? "";
                 return (
-                  <li key={id}>
+                  <li key={asked[key]}>
                     <label htmlFor={id} className="quoted block">
                       {question.question}
                     </label>
                     {question.options?.length ? (
                       <select
+                        // React does not apply a new default to a select already on the page.
+                        key={typed}
                         id={id}
                         name={`answer:${key}`}
-                        defaultValue=""
+                        defaultValue={typed}
                         className="mt-3 w-full max-w-lg rounded-lg border border-rule bg-paper px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
                       >
                         <option value="">— choose —</option>
                         {question.options.map((option) => (
-                          <option key={option} value={option}>
-                            {option}
+                          <option key={option.value} value={option.value}>
+                            {option.label}
                           </option>
                         ))}
                       </select>
@@ -296,6 +306,7 @@ export function ReviewCard({
                       <textarea
                         id={id}
                         name={`answer:${key}`}
+                        defaultValue={typed}
                         rows={question.kind === "textarea" || question.kind === "cover_letter" ? 5 : 2}
                         className="mt-3 w-full rounded-lg border border-rule bg-paper px-3 py-2 leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
                       />
@@ -430,44 +441,55 @@ export function ReviewCard({
 
         <FilledSummary review={review} />
 
-        <footer className="flex flex-wrap items-center gap-4 px-5 py-5">
-          {hold ? <p id={holdId} className="w-full text-sm text-stop">{hold}</p> : null}
-          {/* Both belong to the approve form above by id, not by nesting. */}
-          <Submitting
-            tone="go"
-            form={approveFormId}
-            pending={approving}
-            heldBy={hold ? holdId : undefined}
+        {/* Above the buttons: below them it lands off the screen of whoever tabbed there. */}
+        {results.map((result) => (
+          <p
+            key={result.message}
+            role="status"
+            className={`px-5 pt-5 text-sm ${result.ok ? "text-go" : "text-stop"}`}
           >
-            Approve &amp; submit
-          </Submitting>
-          <input
-            form={approveFormId}
-            name="note"
-            placeholder="note to self (optional)"
-            className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
-          />
-        </footer>
-
-      <form action={runReject} className="border-t border-rule px-6 py-4">
-        <div className="flex items-center gap-4">
-          <Submitting tone="stop">Reject</Submitting>
-          <p className="text-xs text-ink-faint">
-            Marks it failed as rejected_at_review. Nothing is sent.
+            {result.message}
           </p>
-        </div>
-      </form>
+        ))}
 
-      {approveState || rejectState ? (
-        <p
-          role="status"
-          className={`px-6 pb-5 text-xs ${
-            (approveState ?? rejectState)?.ok ? "text-go" : "text-stop"
-          }`}
-        >
-          {(approveState ?? rejectState)?.message}
-        </p>
-      ) : null}
+        {review.submission_uncertain ? (
+          <SettleSend
+            applicationId={application.id}
+            onSettled={() => setSettled([approveState, rejectState])}
+          />
+        ) : (
+          <footer className="flex flex-wrap items-center gap-4 px-5 py-5">
+            {hold ? <p id={holdId} className="w-full text-sm text-stop">{hold}</p> : null}
+            {/* Both belong to the approve form above by id, not by nesting. */}
+            <Submitting
+              tone="go"
+              form={approveFormId}
+              pending={approving}
+              heldBy={hold ? holdId : undefined}
+            >
+              Approve &amp; submit
+            </Submitting>
+            <input
+              form={approveFormId}
+              name="note"
+              defaultValue={approveState?.typed?.note ?? ""}
+              placeholder="note to self (optional)"
+              className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink-soft"
+            />
+          </footer>
+        )}
+
+      {/* Not while a send may have arrived: rejecting says it was never sent. */}
+      {review.submission_uncertain ? null : (
+        <form action={runReject} className="border-t border-rule px-6 py-4">
+          <div className="flex items-center gap-4">
+            <Submitting tone="stop">Reject</Submitting>
+            <p className="text-xs text-ink-faint">
+              Marks it failed as rejected_at_review. Nothing is sent.
+            </p>
+          </div>
+        </form>
+      )}
     </article>
   );
 }
@@ -484,7 +506,7 @@ function FilledSummary({ review }: { review: NonNullable<Application["review"]> 
       <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
         {filled.map((field, index) => (
           <div key={`${field.key ?? index}`} className="contents">
-            <dt className="text-xs text-ink-faint">{field.question ?? field.key}</dt>
+            <dt className="text-xs text-ink-faint">{field.label ?? field.key}</dt>
             <dd className="text-sm break-words">{String(field.value ?? "")}</dd>
           </div>
         ))}

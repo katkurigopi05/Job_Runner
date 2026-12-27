@@ -1,8 +1,8 @@
 import type { ResumeDiff } from "@/lib/api";
 import {
+  comparedLines,
   explanationFor,
   unverifiedIn,
-  unverifiedLines,
   type ResumeInsights,
 } from "@/lib/resume-insights";
 import { ChangeExplanationPopover } from "@/components/change-explanation";
@@ -47,6 +47,39 @@ function Unverified({ reasons }: { reasons: string[] }) {
         ))}
       </ul>
     </div>
+  );
+}
+
+/** The résumé to be sent beside the original, line by line. */
+function AgainstOriginal({ insights }: { insights: ResumeInsights | null }) {
+  if (insights === null) {
+    return (
+      <p className="text-sm text-ink-soft">
+        The comparison with your original résumé could not be read.
+      </p>
+    );
+  }
+  const lines = comparedLines(insights);
+  if (lines.length === 0) {
+    return <p className="text-sm text-ink-soft">No line differs from your original résumé.</p>;
+  }
+  return (
+    <ul aria-label="Changes from your original résumé" className="space-y-4">
+      {lines.map(({ before, line, reasons }, index) => (
+        <li key={index} className="border border-rule bg-paper">
+          {before && before !== line ? (
+            <p className="border-b border-rule px-3 py-2 text-sm text-ink-faint line-through decoration-stop/50">
+              {before}
+            </p>
+          ) : null}
+          <p className="px-3 py-2 text-sm">
+            {line || <span className="text-ink-faint">Removed</span>}
+            {before === line ? <span className="text-xs text-ink-faint"> (moved)</span> : null}
+          </p>
+          <Unverified reasons={reasons} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -236,8 +269,8 @@ export function ResumeDiffView({
   // through to the branch below and map over an undefined `changes`.
   // Checked before `reused`, which the pinned paths also set. The owner having
   // chosen this document is the more specific fact and the one with
-  // consequences: everything below describes the résumé theirs was derived
-  // from, not the file that will be uploaded.
+  // consequences: the stored changes describe the résumé theirs was derived
+  // from, not the file that will be uploaded, so that file is compared instead.
   if (diff.owner_pinned) {
     const byHand = diff.owner_pinned === "owner_edit";
     return (
@@ -249,30 +282,24 @@ export function ResumeDiffView({
               : "you chose this version from the model comparison"}
           </p>
           <p className="mt-1.5 text-sm text-ink-soft">
-            The changes below are what tailoring did to the résumé yours came from. They do not
-            describe the file that will be uploaded — that one is further down, under “Résumé to
-            be sent”. Approving sends your version; nothing re-tailors over it.
+            Below is how your version differs from your original résumé. Approving sends your
+            version; nothing re-tailors over it.
           </p>
         </div>
+        <AgainstOriginal insights={insights} />
         <TailoredBy model={diff.answered_by} />
       </div>
     );
   }
 
   if (diff.reused) {
-    const lines = unverifiedLines(insights);
     return (
       <div className="space-y-2">
         <p className="text-sm text-ink-soft">
           Reused a résumé tailored for this posting earlier. Nothing was rewritten during this
           run, and no résumé text was sent to a provider.
         </p>
-        {lines.map(({ line, reasons }) => (
-          <div key={line} className="border border-rule bg-paper">
-            <p className="px-3 py-2 text-sm">{line}</p>
-            <Unverified reasons={reasons} />
-          </div>
-        ))}
+        <AgainstOriginal insights={insights} />
         <TailoredBy model={diff.answered_by} />
         <ProjectOrder titles={diff.project_order ?? []} note={diff.project_order_note} />
       </div>

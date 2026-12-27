@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { SKIP_REASONS, type Decision, type Match } from "@/lib/api";
+import { UndoDecision } from "@/app/matches/undo-decision";
 import { recordDecision } from "@/app/swipe/actions";
 import { EligibilityNote } from "@/components/eligibility-note";
 import { POSTING_LINK } from "@/lib/external";
@@ -28,6 +29,8 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
   // A skip asks why, once, and never insists: a reason feeds the suggestions
   // on /ranking, and an unexplained skip is still a skip.
   const [choosingReason, setChoosingReason] = useState(false);
+  // The job just skipped, until the next one is rated.
+  const [lastSkipped, setLastSkipped] = useState<Match | null>(null);
 
   const current = queue[0];
 
@@ -49,7 +52,9 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
         // Drop the card only once the write succeeded. Removing it first
         // would lose the verdict silently whenever the API is down, and the
         // whole point of the deck is that the verdicts accumulate.
-        setQueue((q) => q.slice(1));
+        // By id: an undo may have put another card on top meanwhile.
+        setQueue((q) => q.filter((match) => match.id !== current.id));
+        setLastSkipped(decision === "skipped" ? current : null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "could not save that");
       } finally {
@@ -75,6 +80,21 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [decide, choosingReason]);
 
+  const putBack = (match: Match) => {
+    setQueue((q) => [match, ...q]);
+    setDecided((d) => ({ ...d, skipped: d.skipped - 1 }));
+    setLastSkipped((last) => (last?.id === match.id ? null : last));
+  };
+  // Not while a reason is asked for: Enter there would press Undo as well.
+  const undo =
+    lastSkipped && !choosingReason ? (
+      <UndoDecision
+        key={lastSkipped.id}
+        matchId={lastSkipped.id}
+        onUndone={() => putBack(lastSkipped)}
+      />
+    ) : null;
+
   if (!current) {
     return (
       <div className="rounded-[var(--radius-lg)] border border-rule bg-paper-raised p-10 text-center">
@@ -84,6 +104,7 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
             ? `${decided.interested} kept, ${decided.skipped} skipped this session.`
             : "Run a crawl, or widen the filters on the Matches page."}
         </p>
+        {undo}
       </div>
     );
   }
@@ -166,6 +187,7 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
         </a>
       </article>
 
+      {undo}
       {error ? <p className="text-xs text-stop">{error}</p> : null}
 
       <div className="flex items-center gap-4">

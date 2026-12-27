@@ -136,12 +136,7 @@ export function MatchControls() {
   );
 
   const toggleGroup = (kinds: string[], checked: boolean) => {
-    const next = new Set(enabledSet);
-    for (const k of kinds) {
-      if (checked) next.add(k);
-      else next.delete(k);
-    }
-    saveControls.mutate({ enabled_kinds: Array.from(next) });
+    saveControls.mutate({ kind_updates: Object.fromEntries(kinds.map((kind) => [kind, checked])) });
   };
 
   return (
@@ -210,7 +205,8 @@ export function MatchControls() {
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={saveControls.isPending}
+                      // Before they load, a save would write the defaults and end a pause.
+                      disabled={saveControls.isPending || !controls.data}
                       onChange={(e) => toggleGroup(group.kinds, e.target.checked)}
                       className="size-3.5 accent-ink"
                     />

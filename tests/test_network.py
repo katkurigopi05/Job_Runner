@@ -68,6 +68,7 @@ async def test_a_worker_leaves_crawling_unclaimed_while_offline(monkeypatch):
     session.__aenter__.return_value = session
     monkeypatch.setattr(run.core_db, "get_sessionmaker", lambda: lambda: session)
     monkeypatch.setattr(run, "claim_task", claim)
+    monkeypatch.setattr(run, "close_abandoned_runs", AsyncMock(return_value=[]))
     monkeypatch.setattr(network, "has_network", lambda: False)
 
     assert await run.run_once(worker_id="offline") is False
