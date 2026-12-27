@@ -11,7 +11,7 @@ from typing import Literal, Self, cast
 from pydantic import Field, model_validator
 
 from packages.interview.anyjob.contracts import Frozen, JobSnapshot, RoleMap, Skill
-from packages.llm.prompts import ANY_JOB_JUDGE, ANY_JOB_REPORT
+from packages.llm.prompts import ANY_JOB_JUDGE
 from packages.llm.provider import LLMProvider
 
 Level = Literal[0, 1, 2, 3, 4, "unobserved"]
@@ -141,39 +141,30 @@ class Spread(Frozen):
     pass_fail_flip: bool
 
 
-def _spaces(value: str) -> str:
-    return " ".join(value.split())
-
-
 def _read_grade(
     skill_id: str,
     grade: object,
     answers: Mapping[str, str],
-    *,
-    require_next_step: bool,
 ) -> tuple[SkillVerdict | None, str]:
     if not isinstance(grade, dict):
         return None, "Missing or invalid grade."
     level, quote = grade.get("level"), grade.get("quote")
     reason, answer_id = grade.get("reason"), grade.get("answer_id")
-    if not isinstance(reason, str) or _DELIVERY.search(reason):
+    if not isinstance(reason, str) or not reason.strip() or _DELIVERY.search(reason):
         return None, "Missing or disallowed reason."
+    next_step = grade.get("next_step")
+    if not isinstance(next_step, str) or not next_step.strip() or _DELIVERY.search(next_step):
+        return None, "Missing or disallowed next step."
     if level == "unobserved" and quote == "" and answer_id == "":
-        return SkillVerdict(skill_id=skill_id, reason=reason), ""
-    if type(level) is not int or not 0 <= level <= 4 or not reason.strip():
-        return None, "Invalid level or empty reason."
+        return SkillVerdict(skill_id=skill_id, reason=reason, next_step=next_step), ""
+    if type(level) is not int or not 0 <= level <= 4:
+        return None, "Invalid level."
     if not isinstance(answer_id, str) or answer_id not in answers:
         return None, "Unknown answer ID."
     if not isinstance(quote, str) or not quote.strip():
         return None, "Missing quote."
-    evidence = quote if require_next_step else _spaces(quote)
-    if evidence not in answers[answer_id]:
+    if quote not in answers[answer_id]:
         return None, "Quote does not occur in the named answer."
-    next_step = grade.get("next_step", "")
-    if not isinstance(next_step, str) or _DELIVERY.search(next_step):
-        return None, "Invalid next step."
-    if require_next_step and not next_step.strip():
-        return None, "Missing next step."
     return SkillVerdict(
         skill_id=skill_id,
         level=cast(Level, level),
@@ -188,7 +179,6 @@ def _validate_response(
     response: str,
     skill_ids: Sequence[str],
     answers: Mapping[str, str],
-    eligible: Mapping[str, frozenset[str]] | None,
 ) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]]]:
     try:
         parsed = json.loads(response)
@@ -199,12 +189,7 @@ def _validate_response(
     rejected = {}
     for skill_id in skill_ids:
         grade = grades.get(skill_id)
-        allowed = (
-            {key: answers[key] for key in eligible[skill_id]} if eligible is not None else answers
-        )
-        verdict, error = _read_grade(
-            skill_id, grade, allowed, require_next_step=eligible is not None
-        )
+        verdict, error = _read_grade(skill_id, grade, answers)
         if verdict is not None:
             verified[skill_id] = verdict
         else:
@@ -255,50 +240,36 @@ async def judge(
     exchanges: Sequence[Exchange],
     *,
     job: JobSnapshot | None = None,
-    eligible: Mapping[str, frozenset[str]] | None = None,
 ) -> Verdict:
-    answers = {
-        exchange.answer_id: exchange.answer if eligible is not None else _spaces(exchange.answer)
-        for exchange in exchanges
-    }
+    answers = {exchange.answer_id: exchange.answer for exchange in exchanges}
     if len(answers) != len(exchanges):
         raise ValueError("Answer IDs must be unique.")
     if not answers:
         return _score(rubric, {})
 
-    skill_ids = [
-        criterion.skill_id
-        for criterion in rubric.criteria
-        if eligible is None or eligible.get(criterion.skill_id)
-    ]
-    if not skill_ids:
-        return _score(rubric, {})
+    skill_ids = [criterion.skill_id for criterion in rubric.criteria]
     payload: dict[str, object] = {
         "rubric": [criterion.model_dump(mode="json") for criterion in rubric.criteria],
         "exchanges": [exchange.model_dump(mode="json") for exchange in exchanges],
     }
     if job is not None:
         payload["job"] = job.model_dump(mode="json")
-    system = ANY_JOB_JUDGE.text
-    if eligible is not None:
-        payload["allowed_answer_ids"] = {key: sorted(eligible[key]) for key in skill_ids}
-        system = ANY_JOB_REPORT.text
     response = await provider.complete(
-        system,
+        ANY_JOB_JUDGE.text,
         json.dumps(payload, ensure_ascii=False),
         temperature=0,
         max_tokens=4096,
     )
-    verified, rejected = _validate_response(response, skill_ids, answers, eligible)
+    verified, rejected = _validate_response(response, skill_ids, answers)
     if rejected:
         retry = {**payload, "rejected_grades": rejected}
         response = await provider.complete(
-            system,
+            ANY_JOB_JUDGE.text,
             json.dumps(retry, ensure_ascii=False),
             temperature=0,
             max_tokens=4096,
         )
-        corrections, _ = _validate_response(response, tuple(rejected), answers, eligible)
+        corrections, _ = _validate_response(response, tuple(rejected), answers)
         verified.update(corrections)
     return _score(rubric, verified)
 

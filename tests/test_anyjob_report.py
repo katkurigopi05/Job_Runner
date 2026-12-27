@@ -29,6 +29,7 @@ from packages.llm.provider import LLMProvider
 pytestmark = pytest.mark.asyncio
 
 ANSWER = "I check the incoming totals against the ledger before releasing the report to the team."
+CLAIM = "I am excellent at this."
 REVERSAL = f"{ANSWER} Actually, I would release it without checking."
 
 
@@ -37,6 +38,8 @@ class Practice:
         self.calls: list[dict[str, Any]] = []
         self.connections = 0
         self.fail = False
+        self.job_reads = 0
+        self.failed_job_reads = 0
         self.grade_s2 = True
         self.snapshot = JobSnapshot(
             basis="title_only",
@@ -52,6 +55,9 @@ class Practice:
         )
 
         async def read_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
+            self.job_reads += 1
+            if self.job_reads <= self.failed_job_reads:
+                raise RuntimeError("private job data")
             return RoleMap(
                 snapshot_id=snapshot.id,
                 skills=tuple(
@@ -98,6 +104,21 @@ class Practice:
                 raise RuntimeError("private transcript must stay out of the failure")
             assert "final position" in system
             exchanges = {item["answer_id"]: item["answer"] for item in payload["exchanges"]}
+            unobserved = {
+                "level": "unobserved",
+                "answer_id": "",
+                "quote": "",
+                "reason": "No question or answer concerned the skill.",
+                "next_step": "Describe an example of using this skill.",
+            }
+            if all(answer == CLAIM for answer in exchanges.values()):
+                assert "claims, slogans, or self-praise" in system
+                return json.dumps(
+                    {
+                        **{f"s{key}": self.grade(key, CLAIM, 0) for key in exchanges},
+                        "s4": unobserved,
+                    }
+                )
             changed = "Actually, I would release it without checking."
             s2_quote = changed if self.grade_s2 and exchanges["2"].endswith(changed) else "invented"
             return json.dumps(
@@ -105,7 +126,7 @@ class Practice:
                     "s1": self.grade("1", ANSWER, 4),
                     "s2": self.grade("2", s2_quote, 0),
                     "s3": self.grade("3", "invented", 4),
-                    "s4": self.grade("1", ANSWER, 4),
+                    "s4": unobserved,
                 }
             )
 
@@ -122,14 +143,17 @@ class Practice:
             "next_step": "Name the ledger fields to compare before release.",
         }
 
-    async def start(self, *, answers: int = 3) -> Session:
+    async def start(
+        self, *, answers: int = 3, claims_only: bool = False, first_skill: str = "s1"
+    ) -> Session:
         session = await self.sessions.start(self.snapshot)
         self.active.append(session)
         assert session.role_map_task is not None
         await session.role_map_task
         for seq in range(answers):
             if seq:
-                session.turns.append(CandidateTurn(seq=seq, text=REVERSAL if seq == 2 else ANSWER))
+                answer = CLAIM if claims_only else REVERSAL if seq == 2 else ANSWER
+                session.turns.append(CandidateTurn(seq=seq, text=answer))
             session.turns.append(
                 InterviewerTurn(
                     seq=seq,
@@ -137,11 +161,11 @@ class Practice:
                     move="probe",
                     text=f"Question {seq + 1}?",
                     because="This is the interviewer's private reason.",
-                    skill_id=f"s{seq + 1}",
+                    skill_id=first_skill if seq == 0 else f"s{seq + 1}",
                 )
             )
         if answers:
-            session._begin(answers, 1, ANSWER)
+            session._begin(answers, 1, CLAIM if claims_only else ANSWER)
         return session
 
     @staticmethod
@@ -225,7 +249,7 @@ async def test_finish_blocks_replies_and_audio_and_is_idempotent(practice: Pract
     assert (await practice.client.get(f"{url}/report")).status_code != 200
 
 
-async def test_too_few_substantial_answers_skips_scoring(practice: Practice) -> None:
+async def test_too_few_answers_skips_scoring(practice: Practice) -> None:
     session = await practice.start(answers=2)
     await practice.finish(session)
     report = await practice.result(session)
@@ -246,7 +270,7 @@ async def test_less_than_half_of_skills_with_evidence_has_no_score(practice: Pra
 
 
 async def test_judging_waits_for_other_practices_and_failure_can_be_retried(
-    practice: Practice,
+    practice: Practice, caplog: pytest.LogCaptureFixture
 ) -> None:
     session = await practice.start()
     other = await practice.start(answers=0)
@@ -260,10 +284,71 @@ async def test_judging_waits_for_other_practices_and_failure_can_be_retried(
     await practice.sessions.end(other.id)
     failed = await practice.result(session)
     assert failed["state"] == "failed"
-    assert "private transcript" not in failed["detail"]
+    assert failed["detail"] == "Judging failed. Request a retry."
+    assert "Judging failed (RuntimeError)" in caplog.messages
+    assert "private transcript" not in caplog.text
     assert (await practice.finish(session)).json() == failed
 
     practice.fail = False
     retry = await practice.client.post(practice.url(session, "/report"))
     assert retry.json()["state"] == "judging"
     assert (await practice.result(session))["state"] == "ready"
+
+
+async def test_wrong_interviewer_label_does_not_limit_judging(practice: Practice) -> None:
+    session = await practice.start(first_skill="s4")
+    await practice.finish(session)
+    report = await practice.result(session)
+
+    assert report["criteria"][0]["skill"] == "Skill 1"
+    assert report["criteria"][0]["quote"] == ANSWER
+    assert "Skill 4" in report["not_covered"]
+    assert set(practice.calls[0]) == {"job", "rubric", "exchanges"}
+
+
+async def test_finish_reads_missing_rubric_once(practice: Practice) -> None:
+    practice.failed_job_reads = 1
+    session = await practice.start()
+    assert session.rubric is None
+
+    await practice.finish(session)
+    await practice.finish(session)
+    assert (await practice.result(session))["state"] == "ready"
+    assert session.rubric is not None
+    assert practice.job_reads == 2
+
+
+async def test_job_read_failure_is_reported_and_retried(
+    practice: Practice, caplog: pytest.LogCaptureFixture
+) -> None:
+    practice.failed_job_reads = 2
+    session = await practice.start()
+    await practice.finish(session)
+    failed = await practice.result(session)
+
+    assert failed["state"] == "failed"
+    assert failed["detail"] == "Reading the job failed. Request a retry."
+    assert caplog.messages.count("Reading the job failed (RuntimeError)") == 2
+    assert "private job data" not in caplog.text
+    assert practice.job_reads == 2
+    assert not practice.calls
+
+    retry = await practice.client.post(practice.url(session, "/report"))
+    assert retry.json()["state"] == "judging"
+    assert (await practice.result(session))["state"] == "ready"
+    assert practice.job_reads == 3
+
+
+async def test_short_claims_receive_a_low_score(practice: Practice) -> None:
+    session = await practice.start(claims_only=True)
+    await practice.finish(session)
+    report = await practice.result(session)
+
+    assert report["state"] == "ready"
+    assert report["score"] == 0
+    assert report["passed"] is False
+    assert [(criterion["level"], criterion["quote"]) for criterion in report["criteria"]] == [
+        (0, CLAIM),
+        (0, CLAIM),
+        (0, CLAIM),
+    ]

@@ -56,11 +56,17 @@ def role_map() -> RoleMap:
 def _grade(
     level: int | str,
     *,
-    quote: str = "checked the record",
+    quote: str = "checked\n the record",
     answer_id: str = "a1",
     reason: str = "The answer describes checking the record.",
 ) -> dict[str, object]:
-    return {"level": level, "quote": quote, "answer_id": answer_id, "reason": reason}
+    return {
+        "level": level,
+        "quote": quote,
+        "answer_id": answer_id,
+        "reason": reason,
+        "next_step": "Explain what you would compare it with.",
+    }
 
 
 def _grades(*levels: int | str) -> dict[str, object]:
@@ -87,7 +93,7 @@ async def test_scores_observed_weight_and_counts_zero(role_map: RoleMap) -> None
     assert verdict.coverage == 67
     assert verdict.outcome == "fail"
     assert verdict.rubric_id == rubric.id
-    assert verdict.skills[0].quote == "checked the record"
+    assert verdict.skills[0].quote == "checked\n the record"
     assert verdict.skills[2].level == "unobserved"
     assert provider.temperatures == [0]
 
@@ -96,7 +102,7 @@ async def test_scores_observed_weight_and_counts_zero(role_map: RoleMap) -> None
 async def test_bad_quotes_retry_only_rejected_skills(role_map: RoleMap) -> None:
     first = _grades(3, 4, 4, 3)
     first["s2"] = _grade(4, quote="logged the result", answer_id="a1")
-    first["s3"] = _grade(4, quote="Checked the record")
+    first["s3"] = _grade(4, quote="Checked\n the record")
     provider = FakeProvider(
         first,
         {
@@ -109,7 +115,7 @@ async def test_bad_quotes_retry_only_rejected_skills(role_map: RoleMap) -> None:
     retry = json.loads(provider.calls[1][1])["rejected_grades"]
     assert set(retry) == {"s2", "s3"}
     assert retry["s2"]["quote"] == "logged the result"
-    assert retry["s3"]["quote"] == "Checked the record"
+    assert retry["s3"]["quote"] == "Checked\n the record"
     assert [grade.level for grade in verdict.skills] == [3, 4, "unobserved", 3]
     assert verdict.score == pytest.approx(250 / 3)
     assert verdict.coverage == 75

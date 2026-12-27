@@ -7,6 +7,8 @@ bumping its version and this file fails, which is the whole point.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from packages.llm import audit, quota
@@ -25,23 +27,18 @@ PINNED = [
     ),
     (
         "any_job_skill_details",
-        1,
-        "6969ca700e57aad22c6a0e60823b7f20e55fb307eb440fa67284cca5e83e8294",
+        2,
+        "4af8eb716559118000537ea9f11cee6eff45c96caf246030fdcb082f67bb6628",
     ),
     (
         "any_job_interviewer",
-        1,
-        "f7fd468d0ac13a2b0c398963f82ab02b16c66d6be1761ed1ce9a38d5a05ed70d",
+        2,
+        "21d40be199a1ee228104418702954ddb71321df8d3a61451646627339619c9c9",
     ),
     (
         "any_job_judge",
-        1,
-        "76bde63c0596fa0b628eec51516e4c2351993a5b6c27ccff92b6f75dbf6d0978",
-    ),
-    (
-        "any_job_report",
-        1,
-        "cde9ff26a60e02faa507e081f968722b439fdde7b4c511fa1615d3f9e5bc15cf",
+        2,
+        "83f91ab6e4d6672e1b20228f5d2ad554fe7b5825083619112f00459ec062ed01",
     ),
     ("tailor.system", 3, "4a15d9f53a9bb0cffb3f28e6115b04a1a84bb7685415699eddd8234004328539"),
     (
@@ -144,7 +141,9 @@ def test_prompt_names_are_unique() -> None:
     assert len(names) == len(set(names))
 
 
-async def test_the_trail_records_which_prompt_ran(tmp_path, monkeypatch) -> None:
+async def test_the_trail_records_which_prompt_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(audit, "audit_path", lambda: tmp_path / "trail.jsonl")
 
     from packages.tailor.rewrite import SYSTEM_PROMPT
@@ -156,7 +155,9 @@ async def test_the_trail_records_which_prompt_ran(tmp_path, monkeypatch) -> None
     assert entry.prompt_version == 3
 
 
-async def test_an_unversioned_prompt_still_records(tmp_path, monkeypatch) -> None:
+async def test_an_unversioned_prompt_still_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(audit, "audit_path", lambda: tmp_path / "trail.jsonl")
 
     await StubProvider().complete("ad hoc", "question")
@@ -177,7 +178,7 @@ def test_local_providers_are_never_limited() -> None:
     assert quota.limit_for("stub") is None
 
 
-def test_a_remote_provider_is_limited(monkeypatch) -> None:
+def test_a_remote_provider_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_DAILY_REMOTE_CALLS", "5")
     from packages.core.config import get_settings
 
@@ -186,7 +187,7 @@ def test_a_remote_provider_is_limited(monkeypatch) -> None:
     get_settings.cache_clear()
 
 
-def test_zero_means_unlimited(monkeypatch) -> None:
+def test_zero_means_unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_DAILY_REMOTE_CALLS", "0")
     from packages.core.config import get_settings
 
@@ -195,7 +196,9 @@ def test_zero_means_unlimited(monkeypatch) -> None:
     get_settings.cache_clear()
 
 
-def test_a_spent_allowance_refuses_rather_than_downgrading(tmp_path, monkeypatch) -> None:
+def test_a_spent_allowance_refuses_rather_than_downgrading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The tempting behaviour is to fall back to a local model. That would put
     two quality tiers in one résumé with nothing recording the seam."""
     monkeypatch.setattr(audit, "audit_path", lambda: tmp_path / "trail.jsonl")
@@ -210,12 +213,14 @@ def test_a_spent_allowance_refuses_rather_than_downgrading(tmp_path, monkeypatch
     assert "LLM_DAILY_REMOTE_CALLS" in str(excinfo.value)
 
 
-def test_the_refusal_happens_before_the_request_leaves(tmp_path, monkeypatch) -> None:
+def test_the_refusal_happens_before_the_request_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """record() runs at the top of every provider method, so a refused call
     never reaches the network."""
     monkeypatch.setattr(audit, "audit_path", lambda: tmp_path / "trail.jsonl")
 
-    def refuse(provider, **kwargs):
+    def refuse(provider: str, **kwargs: object) -> None:
         raise QuotaExceeded(provider, 1, 1)
 
     monkeypatch.setattr(quota, "authorize", refuse)
@@ -227,7 +232,7 @@ def test_the_refusal_happens_before_the_request_leaves(tmp_path, monkeypatch) ->
     assert audit.read_trail() == []
 
 
-def test_remaining_counts_down(tmp_path, monkeypatch) -> None:
+def test_remaining_counts_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(quota, "limit_for", lambda provider: 10)
     monkeypatch.setattr(quota, "used_today", lambda provider: 4)
 

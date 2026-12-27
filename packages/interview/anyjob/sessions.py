@@ -9,6 +9,7 @@ with the session, so a reply for the last job has nowhere to go.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
@@ -31,6 +32,9 @@ from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
 from packages.llm.provider import LLMError, LLMProvider
 
+logger = logging.getLogger(__name__)
+
+_JOB_READ_FAILED = "Reading the job failed. Request a retry."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
@@ -109,7 +113,9 @@ class Session:
         left = self.snapshot.minutes - (monotonic() - self.started_at) / 60
         heard = {turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)}
         rest = [
-            s.name for s in (self.role_map.skills if self.role_map else ()) if s.id not in heard
+            f"{skill.id} {skill.name}"
+            for skill in (self.role_map.skills if self.role_map else ())
+            if skill.id not in heard
         ]
         told = [f"{left:.0f} minutes left" if left >= 1 else "The time is up: close the round"]
         if rest:
@@ -151,7 +157,7 @@ class Session:
         if draft.turn is None:
             return
         if draft.answer is not None:
-            self.said.append(draft.sent)
+            self.said.append(draft.answer.text)
             self.turns.append(draft.answer)
         self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
@@ -222,20 +228,21 @@ class Session:
         """The skills are read beside the talk, on another connection so it is not held up."""
         try:
             async with opened() as provider:
-                self.role_map = await make_map(protect_provider(provider), self.snapshot)
-            self.rubric = Rubric.from_role_map(self.role_map)
+                role_map = await make_map(protect_provider(provider), self.snapshot)
+            self.rubric = Rubric.from_role_map(role_map)
+            self.role_map = role_map
             self.detail = ""
-        except LLMError as exc:
-            self.detail = f"The skills this job needs could not be read. {exc}"
+        except Exception as exc:
+            logger.warning("Reading the job failed (%s)", type(exc).__name__)
+            self.detail = _JOB_READ_FAILED
 
-    def transcript(self) -> tuple[list[Exchange], dict[str, frozenset[str]], int]:
+    def transcript(self) -> list[Exchange]:
         questions = {turn.seq + 1: turn for turn in self.turns if isinstance(turn, InterviewerTurn)}
         answers = [turn for turn in self.turns if isinstance(turn, CandidateTurn)]
         if self.draft is not None and self.draft.answer is not None:
             answers.append(self.draft.answer)
 
         exchanges = []
-        eligible: dict[str, set[str]] = {}
         for answer in answers:
             question = questions.get(answer.seq)
             if question is None:
@@ -244,10 +251,7 @@ class Session:
             exchanges.append(
                 Exchange(question=question.text, answer=answer.text, answer_id=answer_id)
             )
-            if question.skill_id is not None:
-                eligible.setdefault(question.skill_id, set()).add(answer_id)
-        substantial = sum(len(answer.text.split()) >= 15 for answer in answers)
-        return exchanges, {key: frozenset(ids) for key, ids in eligible.items()}, substantial
+        return exchanges
 
     def close_interviewer(self) -> asyncio.Task[None]:
         if self.closing is None:
@@ -342,28 +346,28 @@ class Sessions:
     async def _prepare_report(self, session: Session) -> None:
         try:
             await asyncio.shield(session.close_interviewer())
-            exchanges, eligible, substantial = session.transcript()
-            if substantial < 3:
-                session.report = Report(
-                    state="not_enough",
-                    detail="Give at least three answers of 15 words or more.",
-                    not_covered=tuple(c.name for c in session.rubric.criteria)
-                    if session.rubric is not None
-                    else (),
-                )
-                return
-            if session.role_map_task is not None and session.rubric is None:
+            if session.rubric is None and session.role_map_task is not None:
                 await asyncio.shield(session.role_map_task)
+            if session.rubric is None:
+                await session.read_job(self._opened)
             rubric = session.rubric
             if rubric is None:
-                raise NotCurrent("The practice rubric is unavailable.")
+                session.report = Report(state="failed", detail=_JOB_READ_FAILED)
+                return
+
+            exchanges = session.transcript()
+            if sum(bool(exchange.answer.strip()) for exchange in exchanges) < 3:
+                session.report = Report(
+                    state="not_enough",
+                    detail="Give at least three answers.",
+                    not_covered=tuple(c.name for c in rubric.criteria),
+                )
+                return
             while True:
                 await self._quiet.wait()
                 if not self._quiet.is_set():
                     continue
-                task = asyncio.create_task(
-                    self._judge(session.snapshot, rubric, exchanges, eligible)
-                )
+                task = asyncio.create_task(self._judge(session.snapshot, rubric, exchanges))
                 self._judges.add(task)
                 try:
                     session.report = await task
@@ -374,7 +378,8 @@ class Sessions:
                 finally:
                     self._judges.discard(task)
                 return
-        except Exception:
+        except Exception as exc:
+            logger.warning("Judging failed (%s)", type(exc).__name__)
             session.report = Report(state="failed", detail="Judging failed. Request a retry.")
 
     async def _judge(
@@ -382,12 +387,9 @@ class Sessions:
         snapshot: JobSnapshot,
         rubric: Rubric,
         exchanges: list[Exchange],
-        eligible: dict[str, frozenset[str]],
     ) -> Report:
         async with self._opened() as provider:
-            verdict = await judge(
-                protect_provider(provider), rubric, exchanges, job=snapshot, eligible=eligible
-            )
+            verdict = await judge(protect_provider(provider), rubric, exchanges, job=snapshot)
         return practice_report(rubric, verdict)
 
     async def end(self, session_id: uuid.UUID) -> None:

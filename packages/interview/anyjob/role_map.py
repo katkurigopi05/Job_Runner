@@ -16,7 +16,7 @@ from packages.llm.prompts import ANY_JOB_ROLE_SKILLS, ANY_JOB_SKILL_DETAILS, Pro
 from packages.llm.provider import LLMError, LLMProvider
 
 MIN_SKILLS, MAX_SKILLS = 3, 8
-SKILL_LIST_TOKENS, SKILL_DETAILS_TOKENS = 300, 160
+SKILL_LIST_TOKENS, SKILL_DETAILS_TOKENS = 300, 400
 _MAP_ERROR = "Qwen4's reading of this job could not be used."
 _WORD = re.compile(r"[^\W_]+")
 _MAP_SLOTS: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
