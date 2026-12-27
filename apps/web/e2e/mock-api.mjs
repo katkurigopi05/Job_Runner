@@ -402,6 +402,9 @@ const server = createServer(async (req, res) => {
   if (careerInsights.handle(req, url, body, json)) return;
   if (followups.handle(req, url, body, json)) return;
   if (career.handle(req, url, body, json)) return;
+  if (key === "GET /interview/any-job/voices") {
+    return json({ is_ready: false, detail: "The voices are not installed.", default: "af_heart", voices: [] });
+  }
   if (key === "GET /interview/design/prompts") {
     return json(designPrompts);
   }
