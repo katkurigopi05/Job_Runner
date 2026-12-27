@@ -1,4 +1,3 @@
-import { apiUrl } from "@/lib/api";
 /**
  * Client types, pure helpers, and fetch wrappers for Wave 2 live interview
  * insights (live delivery strip, analytics, question bank, learning plan, and
@@ -10,7 +9,7 @@ import { apiUrl } from "@/lib/api";
  * Kept free of runtime imports so Node's native test runner (`node --test`)
  * executes it directly with type stripping.
  */
-
+import { apiUrl } from "./api-url.ts";
 import type { ActiveDifficulty, Difficulty, InterviewType, SessionView } from "@/lib/interview-live";
 
 export const MIN_ANSWERS_FOR_WEAKNESS = 5;

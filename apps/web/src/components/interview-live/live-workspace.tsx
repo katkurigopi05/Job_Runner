@@ -46,7 +46,6 @@ import {
   shouldCaptureAudio,
   type InterviewMachineState,
 } from "@/lib/interview-live-machine";
-
 import type { LivePageData } from "@/lib/interview-page-data";
 
 export function LiveInterviewWorkspace({ initial }: { initial: LivePageData }) {

@@ -51,7 +51,6 @@ export function SystemDesignWorkspace() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [boardOpen, setBoardOpen] = useState(false);
 
   const controlsRef = useRef<BoardControls | null>(null);
   const [controller] = useState<DesignWorkspaceController>(() =>
@@ -153,14 +152,12 @@ export function SystemDesignWorkspace() {
 
   async function handleNewBoard() {
     setExportMessage(null);
-    setBoardOpen(true);
     await controller.startNewBoard();
   }
 
   async function handleSelectSession(sessionId: string) {
     if (!sessionId) return;
     setExportMessage(null);
-    setBoardOpen(true);
     await controller.selectSession(sessionId);
   }
 
@@ -287,7 +284,7 @@ export function SystemDesignWorkspace() {
               type="button"
               variant="default"
               size="sm"
-              disabled={!boardOpen || exporting}
+              disabled={exporting}
               onClick={() => void handleExportPng()}
             >
               {exporting ? "Exporting…" : "Export PNG"}
@@ -346,29 +343,14 @@ export function SystemDesignWorkspace() {
           aria-label="Diagram canvas"
           className="h-[620px] min-h-[520px] overflow-hidden rounded-xl border border-rule bg-paper"
         >
-          {boardOpen ? (
-            <ExcalidrawBoard
-              key={snapshot.boardKey}
-              boardToken={snapshot.boardToken}
-              initialScene={snapshot.initialScene}
-              onHydrate={handleBoardHydrate}
-              onSceneChange={handleSceneChange}
-              onControlsReady={handleControlsReady}
-            />
-          ) : (
-            <div
-              className="flex h-full flex-col items-center justify-center gap-3 bg-paper p-6 text-center"
-              data-testid="whiteboard-placeholder"
-            >
-              <p className="text-sm font-medium text-ink">Whiteboard is ready when you are</p>
-              <p className="max-w-md text-xs leading-relaxed text-ink-soft">
-                Pick a prompt or take notes first, then open the local Excalidraw canvas to sketch.
-              </p>
-              <Button type="button" size="sm" onClick={() => setBoardOpen(true)}>
-                Open whiteboard
-              </Button>
-            </div>
-          )}
+          <ExcalidrawBoard
+            key={snapshot.boardKey}
+            boardToken={snapshot.boardToken}
+            initialScene={snapshot.initialScene}
+            onHydrate={handleBoardHydrate}
+            onSceneChange={handleSceneChange}
+            onControlsReady={handleControlsReady}
+          />
         </section>
 
         <aside className="desk-card flex flex-col gap-3" aria-labelledby="design-notes-heading">

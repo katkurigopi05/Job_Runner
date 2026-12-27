@@ -83,8 +83,9 @@ export function InterviewHistoryList({ initial }: { initial: InitialRead<Session
         </p>
       ) : null}
 
+      {items.length > 0 || !error ? (
       <section className="desk-card space-y-4">
-        {items.length === 0 && !error ? (
+        {items.length === 0 ? (
           <div className="space-y-3 py-4">
             <p className="text-sm text-ink-soft">
               No mock interview sessions saved yet. Start a live session to see transcripts and
@@ -97,7 +98,7 @@ export function InterviewHistoryList({ initial }: { initial: InitialRead<Session
               Start your first mock interview
             </Link>
           </div>
-        ) : items.length > 0 ? (
+        ) : (
           <div className="divide-y divide-rule">
             {items.map((item) => {
               const openLabel =
@@ -176,7 +177,7 @@ export function InterviewHistoryList({ initial }: { initial: InitialRead<Session
               );
             })}
           </div>
-        ) : null}
+        )}
 
         {nextCursor ? (
           <div className="border-t border-rule pt-4">
@@ -186,6 +187,7 @@ export function InterviewHistoryList({ initial }: { initial: InitialRead<Session
           </div>
         ) : null}
       </section>
+      ) : null}
     </div>
   );
 }

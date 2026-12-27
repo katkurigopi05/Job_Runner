@@ -1,5 +1,4 @@
 import { QuestionBankView } from "@/components/interview-live/question-bank-view";
-
 import { fetchBankQuestions } from "@/lib/interview-live-insights";
 import { initialRead } from "@/lib/interview-page-data";
 

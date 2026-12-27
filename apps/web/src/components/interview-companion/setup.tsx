@@ -91,10 +91,13 @@ export function CompanionSetup({ initialApplicationId, starting, onStart, applic
   const [resumeId, setResumeId] = useState("");
   const [notes, setNotes] = useState("");
   const [consent, setConsent] = useState(false);
-  const { readiness, error } = useReadiness(applicationId, planId, resumeId, initialApplicationId, initialReadiness);
+  // Read with the page, for the application it opened on. Any choice after that is read again.
+  const [firstReadiness, setFirstReadiness] = useState(initialReadiness);
+  const { readiness, error } = useReadiness(applicationId, planId, resumeId, initialApplicationId, firstReadiness);
   const ready = readiness !== null && consent && !starting;
 
   function chooseApplication(id: string) {
+    setFirstReadiness(undefined);
     setApplicationId(id);
     setPlanId("");
     setResumeId("");

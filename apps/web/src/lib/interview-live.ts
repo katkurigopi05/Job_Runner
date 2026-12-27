@@ -1,4 +1,3 @@
-import { apiUrl } from "@/lib/api";
 /**
  * Client types mirrored from `packages/interview/live/contracts.py` and fetch
  * helpers for `/api/interview/live/*`.
@@ -6,7 +5,7 @@ import { apiUrl } from "@/lib/api";
  * Privacy: raw audio bytes exist only in memory while being streamed to the
  * local API and are never persisted or logged.
  */
-
+import { apiUrl } from "./api-url.ts";
 import type { LiveDelivery } from "@/lib/interview-live-insights";
 import type { ReviewPreview, ReviewRequest, ReviewResult } from "@/lib/interview-live-review";
 

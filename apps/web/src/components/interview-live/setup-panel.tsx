@@ -411,7 +411,7 @@ export function SetupPanel({
                 onChange={(e) => onSelectVoiceURI(e.target.value)}
               >
                 {localVoices.length === 0 ? (
-                  <option value="">Text only</option>
+                  <option value="">Text-only mode (no local voices available)</option>
                 ) : (
                   localVoices.map((voice) => (
                     <option key={voice.voiceURI} value={voice.voiceURI}>
@@ -422,7 +422,12 @@ export function SetupPanel({
               </select>
             </label>
 
-            <p className="text-xs text-ink-soft">Questions also appear as text. Audio uses local system voices.</p>
+            {/* One line either way, so the form stays where it is when the voices arrive. */}
+            <p role="status" className="text-xs text-ink-soft">
+              {localVoices.length === 0
+                ? "No local voices found. Questions show as text; remote voices are never used."
+                : "Questions also show as text. Only this computer’s own voices are used."}
+            </p>
 
             <label className="block text-sm text-ink">
               Speaking rate{" "}

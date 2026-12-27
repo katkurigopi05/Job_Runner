@@ -1,3 +1,4 @@
+import { API, apiUrl } from "@/lib/api-url";
 import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
 
 /**
@@ -7,8 +8,6 @@ import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
  * proxy. The API refuses non-loopback callers.
  */
 
-const API = process.env.JOBRUNNER_API ?? "http://127.0.0.1:8000";
-
 /**
  * Where the API lives, for the one case the browser must call it directly.
  *
@@ -17,10 +16,6 @@ const API = process.env.JOBRUNNER_API ?? "http://127.0.0.1:8000";
  * loopback so the API accepts it.
  */
 export const API_BASE = API;
-
-export function apiUrl(path: string): string {
-  return `${typeof window === "undefined" ? API : "/api"}${path}`;
-}
 
 export async function assistantDefault(): Promise<"ollama" | "kaggle"> {
   try {

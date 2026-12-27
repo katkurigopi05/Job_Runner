@@ -1,5 +1,4 @@
 import { LiveInterviewWorkspace } from "@/components/interview-live/live-workspace";
-
 import { livePageData } from "@/lib/interview-page-data";
 
 export default async function LiveInterviewPage({ searchParams }: {

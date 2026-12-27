@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import ARRAY, and_, any_, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Application, Match, Posting
@@ -30,13 +30,15 @@ async def matches_for(
             Match,
             and_(Match.posting_id == Posting.id, Match.profile_id == Application.profile_id),
         )
-        .where(Application.id.in_(application_ids))
+        # One array, however long the list is: a parameter each stops at 32,767.
+        .where(Application.id == any_(literal(application_ids, ARRAY(Application.id.type))))
         .distinct(Application.id)
         .order_by(
             Application.id,
             is_linked.desc().nulls_last(),
             Posting.closed_at.is_not(None),
             Match.score.desc(),
+            Posting.id,
         )
     )
     return {

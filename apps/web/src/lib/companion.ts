@@ -1,9 +1,10 @@
-import { apiUrl } from "@/lib/api";
 /**
  * The Interview Companion's API, mirrored by hand from
  * `packages/interview/companion/contracts.py`. Nothing here is written to
  * browser storage: an unsaved session lives in the API's memory.
  */
+
+import { apiUrl } from "./api-url.ts";
 
 export type CompanionSessionState = "active" | "paused" | "stopped";
 export type CompanionAction = "pause" | "resume" | "stop";
