@@ -70,6 +70,19 @@ async function mockApi(page: Page, { isReady = true } = {}) {
     }
     return route.fulfill({ json: view(id, seen.choices[Number(id) - 1]) });
   });
+  await page.route(`${SESSIONS}/*/finish`, (route) => route.fulfill({
+    json: { state: "judging" },
+  }));
+  await page.route(`${SESSIONS}/*/report`, (route) => route.fulfill({
+    json: {
+      state: "ready", score: 72, passed: true, critical_missed: [],
+      criteria: [{
+        skill: "Stock checks", level: 3, quote: ANSWER,
+        why: "You explained why the labels were a problem.", next_step: "Say how you checked the change worked.",
+      }],
+      not_covered: ["Scheduling"],
+    },
+  }));
   await page.route(`${SESSIONS}/*/replies/*/*/commit`, (route) => {
     seen.commits.push(new URL(route.request().url()).pathname.split("/sessions/")[1]);
     return route.fulfill({ json: null });
@@ -205,4 +218,32 @@ test("without the voices, the form says why and offers no choice", async ({ page
   await page.goto("/interview/any-job");
   await expect(page.getByText("The voices are not installed.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Listen to this voice" })).toHaveCount(0);
+});
+
+test("ending practice shows the score, evidence, and the original transcript", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/setup");
+  await page.getByRole("link", { name: "Any job" }).click();
+  await describeJob(page, "Stock clerk", "Start practice");
+
+  const transcript = page.getByRole("list", { name: "Transcript" });
+  await expect(transcript).toContainText("Hello, this is interview 1.");
+  await page.getByLabel("Your answer").fill(ANSWER);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(transcript).toContainText("Reply 1 of interview 1");
+  await page.getByRole("button", { name: "End practice" }).click();
+
+  const heading = page.getByRole("heading", { name: "Practice results" });
+  const results = page.getByRole("region", { name: "Practice results" });
+  await expect(heading).toBeFocused();
+  await expect(results.getByText("Reading your answers.")).toBeVisible();
+  await expect(results.getByText("72 of 100. The pass mark is 70.")).toBeVisible();
+  await expect(results.getByText(ANSWER, { exact: false })).toBeVisible();
+  await expect(results.getByText("Scheduling", { exact: true })).toBeVisible();
+  await expect(transcript).toContainText(ANSWER);
+  await expect.poll(() => api.seen.ended).toEqual(["1"]);
+
+  await results.getByRole("button", { name: "Practise again" }).click();
+  await expect(transcript).toContainText("Hello, this is interview 2.");
+  expect(api.seen.choices[1]).toEqual(api.seen.choices[0]);
 });

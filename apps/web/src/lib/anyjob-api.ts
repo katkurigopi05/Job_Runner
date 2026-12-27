@@ -73,7 +73,7 @@ export const MAX_ANSWER_CHARS = 8_000;
 const ANY_JOB = "/api/interview/any-job";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-async function send(path: string, init?: RequestInit): Promise<Response> {
+export async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${ANY_JOB}${path}`, { cache: "no-store", ...init });
   if (response.ok) return response;
   const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
@@ -120,7 +120,7 @@ async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
   }
 }
 
-const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
+export const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
 export const anyJobApi = {
   start: async (choice: JobChoice): Promise<SessionView> =>

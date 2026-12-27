@@ -20,9 +20,11 @@ function jobLine({ title, level, employer, round, minutes }: JobSnapshot): strin
   return `${employer ? `${job} at ${employer}` : job}, ${round}, ${minutes} minutes`;
 }
 
-export function TalkPanel({ talk, isChanging, onChangeJob }: {
+export function TalkPanel({ talk, isChanging, showingResults, onEnd, onChangeJob }: {
   talk: AnyJobTalk;
   isChanging: boolean;
+  showingResults: boolean;
+  onEnd: () => void;
   onChangeJob: () => void;
 }) {
   const view = useSyncExternalStore(talk.subscribe, talk.getView, talk.getView);
@@ -60,14 +62,12 @@ export function TalkPanel({ talk, isChanging, onChangeJob }: {
 
       <div className="flex flex-wrap gap-3">
         {isFinished ? null : (
-          <>
-            <Button variant="outline" aria-pressed={view.isMicOn}
-              onClick={() => (view.isMicOn ? talk.stopMicrophone() : void talk.startMicrophone())}>
-              {view.isMicOn ? "Turn the microphone off" : "Turn the microphone on"}
-            </Button>
-            <Button variant="outline" onClick={() => talk.finish()}>End practice</Button>
-          </>
+          <Button variant="outline" aria-pressed={view.isMicOn}
+            onClick={() => (view.isMicOn ? talk.stopMicrophone() : void talk.startMicrophone())}>
+            {view.isMicOn ? "Turn the microphone off" : "Turn the microphone on"}
+          </Button>
         )}
+        {showingResults ? null : <Button variant="outline" onClick={onEnd}>End practice</Button>}
         <Button variant="outline" aria-expanded={isChanging} onClick={onChangeJob}>Change the job</Button>
       </div>
     </section>
