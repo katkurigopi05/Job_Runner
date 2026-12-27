@@ -270,11 +270,12 @@ def record(
 
 def _persist(entry: AuditEntry) -> None:
     """Keep the remote quota check and durable append under one lock."""
-    from packages.llm.quota import authorize
+    from packages.llm.quota import authorize, limit_for
 
     path = audit_path()
     with journal.locked(path, exclusive=True):
-        if entry.left_machine:
+        # Counting reads the whole trail, so only a provider with a daily limit is counted.
+        if entry.left_machine and limit_for(entry.provider, left_machine=True) is not None:
             entries = _read_trail_unlocked(path)
             today = datetime.now(UTC).date().isoformat()
             used = sum(
@@ -285,6 +286,9 @@ def _persist(entry: AuditEntry) -> None:
                 and recorded.at.startswith(today)
             )
             authorize(entry.provider, used=used, left_machine=True)
+        elif entry.left_machine:
+            # A trail that ends in a broken line still refuses the call.
+            journal.read_last_payloads_unlocked(path, 1)
         journal.prune_unlocked(path, retention_days=AUDIT_RETENTION_DAYS)
         journal.append_unlocked(path, asdict(entry))
 
