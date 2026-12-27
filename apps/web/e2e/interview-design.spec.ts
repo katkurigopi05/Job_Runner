@@ -55,8 +55,20 @@ test("renders local-only whiteboard with no external requests or excalidraw.com 
   expect(response?.status()).toBe(200);
 
   await expect(page.locator("main h1")).toContainText("System Design Whiteboard");
+  await expect(page.getByTestId("whiteboard-placeholder")).toBeVisible();
+  await expect(page.getByTestId("excalidraw-host")).toHaveCount(0);
+
+  const canvasSection = page.locator('section[aria-label="Diagram canvas"]');
+  const beforeBox = await canvasSection.boundingBox();
+  expect(beforeBox).not.toBeNull();
+
+  await page.getByRole("button", { name: "Open whiteboard" }).click();
   await expect(page.getByTestId("excalidraw-host")).toBeVisible();
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+
+  const afterBox = await canvasSection.boundingBox();
+  expect(afterBox?.height).toBe(beforeBox?.height);
+  expect(afterBox?.y).toBe(beforeBox?.y);
 
   const assetPath = await page.evaluate(() => (window as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH);
   expect(assetPath).toBe("/excalidraw-assets/");
@@ -82,6 +94,7 @@ test("loads a prompt, draws a scene, autosaves, exports PNG locally, and reloads
   request,
 }) => {
   await page.goto("/interview/system-design");
+  await page.getByRole("button", { name: "Open whiteboard" }).click();
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
 
   // Pick a prompt from the mocked prompt list.
@@ -160,7 +173,7 @@ test("loads a prompt, draws a scene, autosaves, exports PNG locally, and reloads
 
   // Reload the page and restore the saved session from the Saved sessions picker.
   await page.reload();
-  await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+  await expect(page.getByTestId("whiteboard-placeholder")).toBeVisible();
   const sessionsSelect = page.getByLabel("Saved sessions");
   await expect(sessionsSelect.locator("option")).toHaveCount(2);
   const savedOptionValue = await sessionsSelect.locator("option").nth(1).getAttribute("value");
@@ -180,6 +193,7 @@ test("guards late saves, guards stale loads, saves dirty boards before switch, a
   request,
 }) => {
   await page.goto("/interview/system-design");
+  await page.getByRole("button", { name: "Open whiteboard" }).click();
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
 
   const promptSelect = page.getByLabel("System-design prompt");
@@ -246,7 +260,7 @@ test("guards late saves, guards stale loads, saves dirty boards before switch, a
 
   // 3) Changing the prompt on a saved session starts a new session rather than mutating in place.
   await page.reload();
-  await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+  await expect(page.getByTestId("whiteboard-placeholder")).toBeVisible();
   await expect(sessionsSelect.locator("option")).toHaveCount(3);
   const firstSavedId = await sessionsSelect.locator("option").nth(1).getAttribute("value");
   expect(firstSavedId).toBeTruthy();
@@ -312,6 +326,7 @@ test("AI review is off on load, sends nothing while off, shows the disclosure fi
       call.path.startsWith("/interview/design/review"),
     );
   await page.goto("/interview/system-design");
+  await page.getByRole("button", { name: "Open whiteboard" }).click();
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
   const reviewSwitch = page.getByRole("switch", { name: "AI review" });
   await expect(reviewSwitch).toHaveAttribute("aria-checked", "false");
@@ -348,6 +363,7 @@ test("loaded session stays Saved under 6x CPU throttle and re-stamped restore me
   page,
 }) => {
   await page.goto("/interview/system-design");
+  await page.getByRole("button", { name: "Open whiteboard" }).click();
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
 
   const promptSelect = page.getByLabel("System-design prompt");
@@ -412,7 +428,7 @@ test("loaded session stays Saved under 6x CPU throttle and re-stamped restore me
     });
 
     await page.reload();
-    await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+    await expect(page.getByTestId("whiteboard-placeholder")).toBeVisible();
     const sessionsSelect = page.getByLabel("Saved sessions");
     await expect(sessionsSelect.locator("option")).toHaveCount(2);
     const savedId = await sessionsSelect.locator("option").nth(1).getAttribute("value");

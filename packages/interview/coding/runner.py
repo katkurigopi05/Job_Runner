@@ -561,10 +561,15 @@ class DockerRunner:
         return await self._inspect_image(language)
 
     async def available(self) -> tuple[bool, str]:
-        available, reason = await self.image_available("python")
-        if not available:
-            return available, reason
-        return await self._inspect_image("javascript")
+        if not await self._daemon_available():
+            return False, "Docker is unavailable. Check that Docker is installed and running."
+        python_status, js_status = await asyncio.gather(
+            self._inspect_image("python"),
+            self._inspect_image("javascript"),
+        )
+        if not python_status[0]:
+            return python_status
+        return js_status
 
     def command(self, language: Language, container: str) -> list[str]:
         return [
@@ -764,6 +769,70 @@ class LocalRunner:
                 if result.exit_code == 71 and result.stderr.startswith("sandbox-exec:"):
                     raise RunnerUnavailable(self.name, "macOS sandbox-exec could not start.")
                 return result
+
+
+RUNNER_STATUS_TTL_S = 60.0
+
+
+class RunnerStatusCache:
+    """Serve the last runner probe and refresh in the background after ttl_s."""
+
+    def __init__(
+        self,
+        probe: Callable[[], Awaitable[dict[RunnerName, tuple[bool, str]]]],
+        *,
+        ttl_s: float = RUNNER_STATUS_TTL_S,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
+        self._probe = probe
+        self._ttl_s = ttl_s
+        self._clock = clock
+        self._value: dict[RunnerName, tuple[bool, str]] | None = None
+        self._checked_at: float | None = None
+        self._inflight: asyncio.Task[dict[RunnerName, tuple[bool, str]]] | None = None
+        self._generation = 0
+
+    def clear(self) -> None:
+        self._generation += 1
+        self._value = None
+        self._checked_at = None
+        if self._inflight is not None and not self._inflight.done():
+            self._inflight.cancel()
+        self._inflight = None
+
+    def _ensure_inflight(self) -> asyncio.Task[dict[RunnerName, tuple[bool, str]]]:
+        if self._inflight is None or self._inflight.done():
+            task = asyncio.create_task(self._run_probe(self._generation))
+            task.add_done_callback(self._consume_task_result)
+            self._inflight = task
+        return self._inflight
+
+    @staticmethod
+    def _consume_task_result(task: asyncio.Task[dict[RunnerName, tuple[bool, str]]]) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            _LOG.warning("interview_coding_runner_status_probe_failed", error=str(exc))
+
+    async def _run_probe(self, generation: int) -> dict[RunnerName, tuple[bool, str]]:
+        try:
+            result = await self._probe()
+        finally:
+            if self._inflight is asyncio.current_task():
+                self._inflight = None
+        if generation == self._generation:
+            self._value = result
+            self._checked_at = self._clock()
+        return result
+
+    async def get(self) -> dict[RunnerName, tuple[bool, str]]:
+        if self._value is None:
+            return await asyncio.shield(self._ensure_inflight())
+        assert self._checked_at is not None
+        if self._clock() - self._checked_at >= self._ttl_s:
+            self._ensure_inflight()
+        return self._value
 
 
 def get_runner(name: RunnerName | None = None) -> CodeRunner:
