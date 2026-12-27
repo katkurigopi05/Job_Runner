@@ -28,9 +28,12 @@ test("a status event updates the Desk and its shell at mobile width", async ({ p
   });
 
   await page.goto("/");
+  // The Desk arrives after its frame and listens for itself. The real stream
+  // tells each new listener the counts; this one says them once.
+  await expect(page.getByRole("heading", { name: /waiting on you/ })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (
     EventSource as unknown as { connections: Array<{ url: string }> }
-  ).connections.length)).toBeGreaterThan(0);
+  ).connections.length)).toBeGreaterThan(1);
 
   await page.evaluate(() => window.dispatchEvent(new Event("fixture-status")));
   await expect(page.getByRole("heading", { name: "7 waiting on you" })).toBeVisible();
