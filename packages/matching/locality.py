@@ -1371,9 +1371,14 @@ def _us_region_before_country(location: str) -> Locality | None:
     return None
 
 
+#: More places than the database holds: 22,618 on 2026-12-26. Smaller than that,
+#: a read of every posting in one order evicts each place before it comes round.
+PLACES_KEPT = 65_536
+
+
 # A full match set repeats the same board locations across many titles.
 # Cache only these pure, bounded classifications, never posting bodies.
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=PLACES_KEPT)
 def locality_of(location: str | None) -> Locality:
     """Classify a posting's location string.
 

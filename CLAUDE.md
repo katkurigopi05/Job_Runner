@@ -157,8 +157,8 @@ Both files publish on **127.0.0.1** only: the role is a superuser with the
 compose default password, and a bare `5432:5432` put it on the network
 (`tests/test_database_binds_loopback.py`).
 
-`next dev` binds **127.0.0.1:3001**, not the default localhost:3000.
-Port 3001 because 3000 is taken. `next start` binds 127.0.0.1 too.
+`make web` builds the dashboard and serves it with `next start`; `make web-dev`
+runs `next dev`. Both bind **127.0.0.1:3001**, because 3000 is taken.
 
 The dashboard binds loopback by default and has to keep doing so. `/api/*` is
 proxied to the API from 127.0.0.1, so the API's own loopback guard never sees

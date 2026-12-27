@@ -132,6 +132,11 @@ def adjust(
     return max(0.0, min(1.0, base + total)), applied
 
 
+def headroom(preferences: Sequence[PreferenceLike]) -> float:
+    """The most these preferences can add to any score."""
+    return min(MAX_TOTAL, sum(max(0.0, preference.weight) for preference in preferences))
+
+
 @dataclass(frozen=True)
 class Suggestion:
     kind: str
@@ -227,5 +232,6 @@ __all__ = [
     "Applied",
     "Suggestion",
     "adjust",
+    "headroom",
     "suggest",
 ]

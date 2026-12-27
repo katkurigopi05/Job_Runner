@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
@@ -42,6 +43,9 @@ from packages.tailor.publish import layout_of, studio_options
 from packages.tailor.readback import readback_findings
 from packages.tailor.studio import STUDIO_STAMP
 from packages.tailor.studio_load import candidate_projects
+
+#: Files whose measured layout is kept. A résumé PDF is about 100 KB.
+LAYOUTS_KEPT = 64
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
 
@@ -155,9 +159,8 @@ async def get_parsed(resume_id: uuid.UUID, session: SessionDep) -> ResumeParsedO
 def _layout_of(storage_ref: str, parsed: ParsedResume) -> ResumeLayoutOut | None:
     """How the stored file sits on its pages and reads back, when it is a PDF that can be read.
 
-    Measured from the file on every read and not kept on the row: the review
-    screen shows the document that will be sent, and an edit there writes a
-    new file.
+    The file is read every time and not kept on the row: the review screen
+    shows the document that will be sent, and an edit there writes a new file.
     """
     if not storage_ref.lower().endswith(".pdf"):
         return None
@@ -166,6 +169,17 @@ def _layout_of(storage_ref: str, parsed: ParsedResume) -> ResumeLayoutOut | None
     except OSError:
         # A missing file is the download route's to report.
         return None
+    return _measured(data, parsed.model_dump_json())
+
+
+@lru_cache(maxsize=LAYOUTS_KEPT)
+def _measured(data: bytes, parsed_json: str) -> ResumeLayoutOut | None:
+    """Kept by the file's own bytes, so a changed file is always measured again.
+
+    Walking a PDF's pages takes about an eighth of a second, and the résumés
+    page asked for 27 of them.
+    """
+    parsed = ParsedResume.model_validate_json(parsed_json)
     report = measure(data, headings=section_headings(parsed.sections))
     if report is None:
         return None

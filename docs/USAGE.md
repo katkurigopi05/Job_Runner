@@ -116,8 +116,12 @@ make web
 
 Open `http://localhost:3001`.
 
-Port `3001` because `make web` runs `next dev -p 3001` — `3000` was already taken
-on this machine.
+Port `3001` because `3000` was already taken on this machine.
+
+`make web` builds the dashboard and then serves it, so the first line takes a
+minute to appear and every page after that is quick. Run it again after pulling
+changes. `make web-dev` runs `next dev` instead: it shows an edit at once, and
+every page is slower.
 
 **The dashboard binds `127.0.0.1` — loopback only — and so does `next start`.**
 It used to bind every interface, so it could be read from a phone on the same
