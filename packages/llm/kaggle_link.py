@@ -41,7 +41,8 @@ class KernelLink:
                     kind = message.get("msg_type", message.get("header", {}).get("msg_type"))
                     if kind == "execute_reply":
                         return dict(message["content"])
-            except Exception:
+            except BaseException:
+                # A time limit arrives as a cancel. The connection may be dead by then.
                 await self.close()
                 raise
 

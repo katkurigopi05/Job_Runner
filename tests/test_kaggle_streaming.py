@@ -61,6 +61,7 @@ class Notebook:
         self.asked: list[str] = []
         self.opened = self.closed = 0
         self.drop_next = 0
+        self.is_silent = False
 
     @asynccontextmanager
     async def connect(self, _url, **_kwargs):
@@ -79,6 +80,8 @@ class Notebook:
                 notebook.asked.append(expression)
                 result = eval(expression, notebook.names)  # noqa: S307
                 reply = {"status": "ok", "data": {"text/plain": repr(result)}}
+                if notebook.is_silent:
+                    return
                 await replies.put(
                     json.dumps(
                         {
@@ -206,6 +209,24 @@ async def test_a_dropped_connection_is_opened_again_once_and_the_answer_is_not_a
 
     assert kernel.opened == 2
     assert len(server.completions) == 1
+
+
+async def test_a_conversation_does_not_reuse_a_connection_that_stopped_answering(
+    provider, monkeypatch
+):
+    server = Writer("Yes.")
+    server.write(2)
+    kernel = notebook(monkeypatch, server)
+
+    async with provider.connected() as qwen:
+        await qwen.complete("system", "one")
+        kernel.is_silent = True
+        with pytest.raises(LLMError):
+            await qwen._exchange("'{}'", timeout=0.05)
+        kernel.is_silent = False
+        assert await qwen.complete("system", "two") == "Yes."
+
+    assert (kernel.opened, kernel.closed) == (2, 2)
 
 
 async def test_a_connection_that_stays_down_is_an_error(provider, monkeypatch):
