@@ -16,7 +16,7 @@
 import { ENGLISH_TURN_WORDS } from "./anyjob-turn-words.ts";
 import type { TurnWords } from "./anyjob-turn-words.ts";
 
-export const PREPARE_MS = 250;
+export const PREPARE_MS = 120;
 export const CONFIRM_FINISHED_MS = 450;
 export const CONFIRM_UNFINISHED_MS = 1000;
 export const CONFIRM_SHORT_MS = 1600;

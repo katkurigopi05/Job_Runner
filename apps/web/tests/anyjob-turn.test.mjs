@@ -34,9 +34,9 @@ const act = (events, lists) => run(events, lists).actions;
 const answered = (text = DONE) => [speech(0), partial(900, text), silence(1000)];
 
 describe("preparing", () => {
-  test("prepares at 250 ms of silence and not before", () => {
-    assert.deepEqual(act([...answered(), silence(1249)]), []);
-    assert.deepEqual(act([...answered(), silence(1250), silence(1300)]), [prepare(1)]);
+  test("prepares at 120 ms of silence and not before", () => {
+    assert.deepEqual(act([...answered(), silence(1119)]), []);
+    assert.deepEqual(act([...answered(), silence(1120), silence(1300)]), [prepare(1)]);
   });
 
   test("holds the reply until the commit", () => {
@@ -105,7 +105,7 @@ describe("speech before the commit", () => {
   });
 
   test("a gap shorter than the prepare time abandons nothing", () => {
-    const { state, actions } = run([...answered(), silence(1200), speech(1240)]);
+    const { state, actions } = run([...answered(), silence(1100), speech(1110)]);
     assert.deepEqual(actions, []);
     assert.equal(state.revision, 1);
   });
