@@ -10,7 +10,7 @@ test.beforeEach(async ({ request }) => {
 
 test("unchecked leads stay apart from checked jobs and cannot be applied to", async ({ page }) => {
   await page.goto("/matches");
-  await expect(page.getByText("1 unchecked lead is not in this list.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("1 unchecked lead is not in this list.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Synthetic Lead Engineer" })).toHaveCount(0);
   const apply = page.getByRole("listitem").getByRole("button", { name: /apply|queue/i });
   await expect(apply).toHaveCount(1);
@@ -26,5 +26,5 @@ test("unchecked leads stay apart from checked jobs and cannot be applied to", as
 
   await page.getByRole("link", { name: "Back to checked jobs" }).click();
   await expect(page).not.toHaveURL(/leads=/);
-  await expect(page.getByText("1 unchecked lead is not in this list.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("1 unchecked lead is not in this list.")).toBeVisible();
 });
