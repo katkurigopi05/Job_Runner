@@ -167,9 +167,9 @@ make demo
 
 This installs missing dependencies, starts loopback-only PostgreSQL, migrates a separate `jobrunner_demo` database, seeds synthetic fixtures, and starts the API and dashboard. Open **http://127.0.0.1:3001**. Ports 8000 and 3001 must be free; if they are not, use `DEMO_API_PORT=18000 DEMO_WEB_PORT=13001 make demo`. PostgreSQL uses port 5432; if that is taken, see [the setup guide's table](docs/SETUP.md#when-something-goes-wrong). Ctrl-C stops the demo; `make down` stops the database without deleting its volume.
 
-Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes`, and `/tracker` (interview, assessment, awaiting and rejected outcomes). All job links use the reserved `demo.invalid` domain, so nothing is sent. The demo starts no worker and needs no model or GitHub credentials. `DEMO_INTERVIEW=1 make demo` adds an interview round: see [Interview prep](docs/INTERVIEW_PREP.md).
+Explore `/matches` (10 scored jobs), `/review` (a résumé diff and an unanswered question), `/resumes`, and `/tracker` (interview, assessment, awaiting and rejected outcomes). All job links use the reserved `demo.invalid` domain, so nothing is sent. The demo starts no worker and needs no model or GitHub credentials. `DEMO_INTERVIEW=1 make demo` adds an interview round, and the one worker that prepares it: see [Interview prep](docs/INTERVIEW_PREP.md).
 
-`make demo-story` runs one made-up application from start to finish and checks each step: the match, the tailored documents, a reviewed send to a local form, an interview invitation, and a Companion session that is saved and then deleted. It needs Chromium and a test database, which `make demo` does not set up for it. With PostgreSQL still running (`make up` starts it):
+`make demo-story` runs one made-up application from start to finish and checks each step: the match, the tailored documents, a reviewed send to a local form, an interview invitation, and a Companion session that is saved and then deleted. It needs `make install` (which `make demo` runs), and Chromium and a test database, which `make demo` does not set up for it. With PostgreSQL still running (`make up` starts it):
 
 ```bash
 .venv/bin/playwright install chromium
@@ -178,7 +178,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://jobrunner:jobrunner@localhost:5432/jobrun
 
 It empties the database `TEST_DATABASE_URL` names, so it refuses one that is not marked as a test database. PostgreSQL's first start creates and marks `jobrunner_test`.
 
-`make demo-question` asks the assistant how many jobs are stored, in the real chat page, and holds each answer to the database: the same count in two wordings, a follow-up, a count after a job closes, and a question it refuses to guess at. No model is used. It takes the same setting in front, and also needs `make web-install`:
+`make demo-question` asks the assistant how many jobs are stored, in the real chat page, and holds each answer to the database: the same count in two wordings, a follow-up, a count after a job closes, and a question it refuses to guess at. No model is used. It takes the same setting in front, and also needs the dashboard's packages: `make demo` installs them, and so does `make web-install`:
 
 ```bash
 TEST_DATABASE_URL=postgresql+asyncpg://jobrunner:jobrunner@localhost:5432/jobrunner_test make demo-question
@@ -195,6 +195,7 @@ To stop, restart or remove everything, follow [Stop, Restart and Uninstall](docs
 ```bash
 cp .env.example .env
 make install
+make vault-key  # put what it prints after VAULT_KEY= in .env
 make nltk-data
 .venv/bin/playwright install chromium
 make up
