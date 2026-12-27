@@ -100,7 +100,8 @@ export class AnyJobTalk {
   private carry = "";
   private lastCommit: Promise<void> = Promise.resolve();
   private isSpeaking = false;
-  private lastSoundAt = 0;
+  /** Never yet: at 0, a page younger than `TRAILING_MS` would send silence. */
+  private lastSoundAt = Number.NEGATIVE_INFINITY;
   private waitedFor: number | null = null;
   private isWaiting = false;
   private newest: string | null = null;

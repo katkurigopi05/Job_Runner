@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { anyJobApi, type JobChoice } from "@/lib/anyjob-api";
 import { AnyJobTalk } from "@/lib/anyjob-talk";
-import { createVoice } from "@/lib/anyjob-voice";
+import { createVoice, openSound } from "@/lib/anyjob-voice";
+import { loadVoiceChoice } from "@/lib/anyjob-voice-choice";
 import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
@@ -21,11 +22,23 @@ const PORTS = {
   now: () => performance.now(),
 };
 
+const subscribeNothing = () => () => undefined;
+
+/** A sample must not talk over the interviewer, or into an open microphone. */
+function useCanListen(talk: AnyJobTalk | null): boolean {
+  const read = () => {
+    const view = talk?.getView();
+    return !view || (view.status !== "speaking" && !view.isMicOn);
+  };
+  return useSyncExternalStore(talk?.subscribe ?? subscribeNothing, read, read);
+}
+
 export function AnyJobPractice() {
   const [talk, setTalk] = useState<AnyJobTalk | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isChanging, setIsChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canListen = useCanListen(talk);
   const current = useRef<AnyJobTalk | null>(null);
   /** Rises with every choice, so a session that opens late for an older one is ended. */
   const choice = useRef(0);
@@ -33,6 +46,7 @@ export function AnyJobPractice() {
   useEffect(() => {
     // Chrome loads its voices only after they are first asked for.
     getLocalVoices();
+    void loadVoiceChoice();
     const choices = choice;
     const open = current;
     return () => {
@@ -44,6 +58,9 @@ export function AnyJobPractice() {
   }, []);
 
   async function start(job: JobChoice) {
+    // Made while the press still counts, or the browser may keep it silent.
+    openSound();
+    void loadVoiceChoice();
     choice.current += 1;
     const mine = choice.current;
     const old = current.current;
@@ -84,7 +101,8 @@ export function AnyJobPractice() {
           onChangeJob={() => setIsChanging((shown) => !shown)} />
       ) : null}
       <div hidden={!isFormShown}>
-        <JobForm isStarting={isStarting} isChange={talk !== null} onStart={(job) => void start(job)} />
+        <JobForm isStarting={isStarting} isChange={talk !== null} canListen={canListen}
+          onStart={(job) => void start(job)} />
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 /**
  * The any-job interview's API: types from `packages/interview/anyjob/contracts.py`
- * and calls to `/api/interview/any-job/sessions`.
+ * and calls to `/api/interview/any-job`.
  */
 
 export interface JobChoice {
@@ -42,6 +42,19 @@ export interface SessionView {
   detail: string;
 }
 
+export interface SpeechVoice {
+  id: string;
+  name: string;
+  about: string;
+}
+
+export interface SpeechVoices {
+  is_ready: boolean;
+  detail: string | null;
+  default: string;
+  voices: SpeechVoice[];
+}
+
 export interface ReplyAsk {
   seq: number;
   revision: number;
@@ -57,11 +70,11 @@ export type ReplyLine =
 export const MAX_DESCRIPTION_CHARS = 20_000;
 export const MAX_ANSWER_CHARS = 8_000;
 
-const SESSIONS = "/api/interview/any-job/sessions";
+const ANY_JOB = "/api/interview/any-job";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  const response = await fetch(`${SESSIONS}${path}`, { cache: "no-store", ...init });
+  const response = await fetch(`${ANY_JOB}${path}`, { cache: "no-store", ...init });
   if (response.ok) return response;
   const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
   const message = body?.error?.message;
@@ -107,11 +120,11 @@ async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
   }
 }
 
-const at = (id: string) => `/${encodeURIComponent(id)}`;
+const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
 export const anyJobApi = {
   start: async (choice: JobChoice): Promise<SessionView> =>
-    (await send("", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(choice) })).json(),
+    (await send("/sessions", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(choice) })).json(),
 
   read: async (id: string): Promise<SessionView> => (await send(at(id))).json(),
 
@@ -156,6 +169,19 @@ export const anyJobApi = {
   /** Waits up to `ms` for all the sound sent so far to be written down. */
   heard: async (id: string, answerId: string, ms: number): Promise<{ text: string }> =>
     (await send(`${at(id)}/audio/${encodeURIComponent(answerId)}?wait_ms=${Math.round(ms)}`)).json(),
+
+  voices: async (): Promise<SpeechVoices> => (await send("/voices")).json(),
+
+  /** One clause as WAV. */
+  speech: async (voice: string, text: string, signal: AbortSignal): Promise<ArrayBuffer> =>
+    (
+      await send("/speech", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ voice, text }),
+        signal,
+      })
+    ).arrayBuffer(),
 };
 
 export type AnyJobApi = typeof anyJobApi;
