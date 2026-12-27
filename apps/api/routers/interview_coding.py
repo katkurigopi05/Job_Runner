@@ -24,6 +24,7 @@ from packages.interview.coding.contracts import (
     DesignSessionPatch,
     Problem,
     ProblemOut,
+    ProblemSummary,
     RunnerName,
     RunnersOut,
     RunnerStatus,
@@ -55,8 +56,12 @@ def _problem(problem_id: str) -> Problem:
 
 
 @router.get("/coding/problems")
-def coding_problems() -> list[ProblemOut]:
-    return [_public_problem(problem) for problem in load_problems().values()]
+def coding_problems() -> list[ProblemSummary]:
+    fields = set(ProblemSummary.model_fields)
+    return [
+        ProblemSummary.model_validate(problem.model_dump(include=fields))
+        for problem in load_problems().values()
+    ]
 
 
 @router.get("/coding/problems/{problem_id}")
