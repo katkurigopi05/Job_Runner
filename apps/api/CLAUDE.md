@@ -678,7 +678,7 @@ reply and what is copied are unchanged.
 
 Owner: the chat should answer "mostly all questions" the way it answers a
 count. `packages/matching/stat_question.py` reads a question into a typed plan
-of `StatsRequest`s, `posting_stats` counts it, `chat_stats.py` words it: ratios,
+(`stat_plan.py`; two counts in one question in `two_counts.py`) of `StatsRequest`s, `posting_stats` counts it, `chat_stats.py` words it: ratios,
 shares, "compare", "which companies have the most", breakdowns, first seen this
 week, pay, best paid, required skills, and a follow-up on any of them.
 
@@ -709,6 +709,10 @@ set to, never another, to fill a form (`packages/matching/question_form.py`).
 - **Only questions are sent**, none that `chat_history.remember` holds back, and
   no posting, count or application.
 - **With no model the rules' reply stands**, which names what was not read.
+- **"How many" that nobody could read is refused, not guessed.** The reply starts
+  "I did not count" and names the words it could not read
+  (`chat_stats.answer_stat_question`). It never goes on to an answer written
+  from a few search results.
 - **A question that names its own jobs is read alone** (`leans_back`), so an
   earlier filter cannot narrow it.
 - **The owner's applications are a status the model picks** from a fixed list
