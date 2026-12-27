@@ -12,9 +12,13 @@ import {
   fetchCompanion,
   saveCompanion,
   startCompanion,
+  type ApplicationOption,
   type CompanionAction,
+  type CompanionList,
+  type CompanionReadiness,
   type CompanionQuestion,
 } from "@/lib/companion";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { createCompanionListening } from "@/lib/companion-listening";
 import type { CreateCompanionSource } from "@/lib/companion-source";
 import {
@@ -94,7 +98,12 @@ function EarlierQuestions({ questions }: { questions: CompanionQuestion[] }) {
 }
 
 /** `createSource` is the audio path (companion-source.ts). Typing never waits for it. */
-export function CompanionWorkspace({ createSource = createCompanionListening }: { createSource?: CreateCompanionSource }) {
+export function CompanionWorkspace({ createSource = createCompanionListening, applications, sessions, initialReadiness }: {
+  createSource?: CreateCompanionSource;
+  applications?: InitialRead<ApplicationOption[]>;
+  sessions?: InitialRead<CompanionList>;
+  initialReadiness?: InitialRead<CompanionReadiness>;
+}) {
   const router = useRouter();
   const params = useSearchParams();
   const urlSession = params.get("session")?.trim() ?? "";
@@ -227,9 +236,9 @@ export function CompanionWorkspace({ createSource = createCompanionListening }: 
         {notice ? <p role="alert" className="text-sm text-ink">{notice}</p> : null}
         {urlSession ? null : (
           <>
-            <CompanionSetup initialApplicationId={params.get("application")?.trim() ?? ""} starting={busy}
+            <CompanionSetup applications={applications} initialReadiness={initialReadiness} initialApplicationId={params.get("application")?.trim() ?? ""} starting={busy}
               onStart={(body) => void start(body)} />
-            <CompanionSessions onOpen={(id) => router.replace(`${PATH}?session=${encodeURIComponent(id)}`, { scroll: false })} />
+            <CompanionSessions initial={sessions} onOpen={(id) => router.replace(`${PATH}?session=${encodeURIComponent(id)}`, { scroll: false })} />
           </>
         )}
       </div>

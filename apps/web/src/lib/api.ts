@@ -18,6 +18,10 @@ const API = process.env.JOBRUNNER_API ?? "http://127.0.0.1:8000";
  */
 export const API_BASE = API;
 
+export function apiUrl(path: string): string {
+  return `${typeof window === "undefined" ? API : "/api"}${path}`;
+}
+
 export async function assistantDefault(): Promise<"ollama" | "kaggle"> {
   try {
     return (await request<{ provider: "ollama" | "kaggle" }>("/chat/defaults")).provider;
@@ -1195,7 +1199,7 @@ function companyPath(id: string) {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${typeof window === "undefined" ? API : "/api"}${path}`, {
+    response = await fetch(apiUrl(path), {
       ...init,
       headers: { "content-type": "application/json", ...init?.headers },
       cache: "no-store",

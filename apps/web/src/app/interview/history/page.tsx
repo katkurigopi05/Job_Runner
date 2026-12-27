@@ -1,6 +1,10 @@
 import { InterviewHistoryList } from "@/components/interview-live/history-list";
 
-export default function InterviewHistoryPage() {
+import { listSessions } from "@/lib/interview-live";
+import { initialRead } from "@/lib/interview-page-data";
+
+export default async function InterviewHistoryPage() {
+  const initial = await initialRead(listSessions({ limit: 20 }), "Could not load past sessions.");
   return (
     <div className="space-y-6">
       <header className="space-y-1">
@@ -11,7 +15,7 @@ export default function InterviewHistoryPage() {
           sessions.
         </p>
       </header>
-      <InterviewHistoryList />
+      <InterviewHistoryList initial={initial} />
     </div>
   );
 }

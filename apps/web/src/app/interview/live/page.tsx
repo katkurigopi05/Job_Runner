@@ -1,7 +1,13 @@
-import { Suspense } from "react";
 import { LiveInterviewWorkspace } from "@/components/interview-live/live-workspace";
 
-export default function LiveInterviewPage() {
+import { livePageData } from "@/lib/interview-page-data";
+
+export default async function LiveInterviewPage({ searchParams }: {
+  searchParams: Promise<{ session?: string | string[] }>;
+}) {
+  const { session } = await searchParams;
+  const sessionId = (Array.isArray(session) ? session[0] : session)?.trim();
+  const initial = await livePageData(Boolean(sessionId));
   return (
     <div className="space-y-6">
       <header className="space-y-1">
@@ -12,15 +18,7 @@ export default function LiveInterviewPage() {
           streaming transcription, with pause, transcript correction, and delivery metrics.
         </p>
       </header>
-      <Suspense
-        fallback={
-          <section className="desk-card" role="status">
-            <p className="text-sm text-ink-soft">Loading live interview workspace…</p>
-          </section>
-        }
-      >
-        <LiveInterviewWorkspace />
-      </Suspense>
+      <LiveInterviewWorkspace initial={initial} />
     </div>
   );
 }

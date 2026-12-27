@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { InterviewCoachWorkspace } from "@/components/interview-coach-workspace";
 import { request } from "@/lib/api";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { CITATION_LINK } from "@/lib/external";
 
 type Details = {
@@ -96,7 +97,7 @@ type Revision = {
   };
 };
 type Round = { id: string; task_id: string | null; notes: string | null; plans: Revision[] };
-type Workspace = {
+export type Workspace = {
   company: string;
   role: string;
   fixture: boolean;
@@ -120,10 +121,10 @@ function json(method: string, body: unknown) {
   return { method, body: JSON.stringify(body) };
 }
 
-export function Interview({ applicationId }: { applicationId: string }) {
+export function Interview({ applicationId, initial }: { applicationId: string; initial: InitialRead<Workspace> }) {
   const root = `/applications/${applicationId}/interview`;
-  const [data, setData] = useState<Workspace>();
-  const [error, setError] = useState("");
+  const [data, setData] = useState(initial.data);
+  const [error, setError] = useState(initial.error ?? "");
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -142,9 +143,6 @@ export function Interview({ applicationId }: { applicationId: string }) {
   const [saved, setSaved] = useState("");
 
   const refresh = useCallback(async () => setData(await request<Workspace>(root)), [root]);
-  useEffect(() => {
-    refresh().catch((err: Error) => setError(err.message));
-  }, [refresh]);
   const latest = data?.rounds.flatMap((round) => round.plans) ?? [];
   const running = latest.some((plan) =>
     ["queued", "running"].includes(plan.status) || ["pending", "running"].includes(plan.queue_status ?? ""));
@@ -220,7 +218,6 @@ export function Interview({ applicationId }: { applicationId: string }) {
         {data?.fixture && <p className="text-sm text-attn">Synthetic demo application and research fixtures</p>}
       </header>
       {error && <p role="alert" className="rounded-lg border border-rule p-3 text-attn">{error}</p>}
-      {!data && !error && <p role="status">Loading interview prep…</p>}
       {data && (
         <>
           <div className="flex flex-wrap gap-3">
