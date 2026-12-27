@@ -1,0 +1,157 @@
+/**
+ * The any-job interview's API: types from `packages/interview/anyjob/contracts.py`
+ * and calls to `/api/interview/any-job/sessions`.
+ */
+
+export interface JobChoice {
+  application_id?: string;
+  title?: string;
+  description?: string;
+  level: string;
+  employer: string;
+  language: string;
+  round: string;
+  minutes: number;
+}
+
+export interface JobSnapshot {
+  basis: "application" | "posting" | "pasted" | "title_only";
+  title: string;
+  level: string;
+  employer: string;
+  language: string;
+  round: string;
+  minutes: number;
+  unknowns: string[];
+}
+
+export interface InterviewerTurn {
+  snapshot_id: string;
+  seq: number;
+  move: "open" | "probe" | "clarify" | "challenge" | "change" | "hint" | "close";
+  text: string;
+  because: string;
+  skill_id: string | null;
+}
+
+export interface SessionView {
+  id: string;
+  snapshot_id: string;
+  snapshot: JobSnapshot;
+  role_map: { skills: { id: string; name: string; is_inferred: boolean }[] } | null;
+  detail: string;
+}
+
+export interface ReplyAsk {
+  seq: number;
+  revision: number;
+  text: string;
+}
+
+export type ReplyLine =
+  | { type: "words"; seq: number; revision: number; text: string }
+  | { type: "done"; seq: number; revision: number; turn: InterviewerTurn }
+  | { type: "error"; message: string };
+
+/** The server's own limits (`contracts.py`). */
+export const MAX_DESCRIPTION_CHARS = 20_000;
+export const MAX_ANSWER_CHARS = 8_000;
+
+const SESSIONS = "/api/interview/any-job/sessions";
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(`${SESSIONS}${path}`, { cache: "no-store", ...init });
+  if (response.ok) return response;
+  const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
+  const message = body?.error?.message;
+  throw new Error(
+    typeof message === "string" && message ? message : `Request failed (${response.status}).`,
+  );
+}
+
+/** One line of the stream, checked before anything is spoken from it. */
+export function readLine(text: string): ReplyLine {
+  let line: Record<string, unknown> | null = null;
+  try {
+    line = JSON.parse(text) as Record<string, unknown> | null;
+  } catch {
+    // Refused below, with everything else that is not a line.
+  }
+  const isPlaced = Number.isInteger(line?.seq) && Number.isInteger(line?.revision);
+  const turn = line?.turn as Partial<InterviewerTurn> | null | undefined;
+  const isWords = line?.type === "words" && isPlaced && typeof line.text === "string";
+  const isDone =
+    line?.type === "done" && isPlaced && typeof turn?.text === "string" && typeof turn.because === "string";
+  const isError = line?.type === "error" && typeof line.message === "string";
+  if (!isWords && !isDone && !isError) throw new Error("The interviewer's reply could not be read.");
+  return line as unknown as ReplyLine;
+}
+
+async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
+  if (!response.body) throw new Error("The interviewer's reply was empty.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let held = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      held += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = held.split("\n");
+      held = done ? "" : (lines.pop() ?? "");
+      for (const line of lines) if (line.trim()) yield readLine(line);
+      if (done) return;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+const at = (id: string) => `/${encodeURIComponent(id)}`;
+
+export const anyJobApi = {
+  start: async (choice: JobChoice): Promise<SessionView> =>
+    (await send("", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(choice) })).json(),
+
+  read: async (id: string): Promise<SessionView> => (await send(at(id))).json(),
+
+  /** `keepalive`, so that it still goes out while the page is being left. */
+  end: async (id: string): Promise<void> => {
+    await send(at(id), { method: "DELETE", keepalive: true });
+  },
+
+  /** Aborting `signal` stops the model. */
+  async *reply(id: string, asked: ReplyAsk, signal: AbortSignal): AsyncGenerator<ReplyLine> {
+    yield* readLines(
+      await send(`${at(id)}/replies`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify(asked),
+        signal,
+      }),
+    );
+  },
+
+  commit: async (id: string, seq: number, revision: number): Promise<void> => {
+    await send(`${at(id)}/replies/${seq}/${revision}/commit`, { method: "POST" });
+  },
+
+  /** One chunk of 16 kHz PCM; the answer is the whole transcript so far. */
+  hear: async (
+    id: string,
+    answerId: string,
+    seq: number,
+    pcm: Uint8Array<ArrayBuffer>,
+    signal: AbortSignal,
+  ): Promise<{ seq: number; text: string }> =>
+    (
+      await send(`${at(id)}/audio/${encodeURIComponent(answerId)}?seq=${seq}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: pcm,
+        signal,
+      })
+    ).json(),
+};
+
+export type AnyJobApi = typeof anyJobApi;

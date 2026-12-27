@@ -56,6 +56,11 @@ export type TurnState = {
   readonly isPlaying: boolean;
 };
 
+/** The first reply answers nobody: the interviewer has the floor from the start. */
+export function openingTurn(revision = 0): TurnState {
+  return { ...initialTurn(revision), phase: "replying", preparedText: "" };
+}
+
 export type TurnStep = { state: TurnState; actions: TurnAction[] };
 
 export function initialTurn(revision = 1): TurnState {
@@ -73,7 +78,7 @@ export function initialTurn(revision = 1): TurnState {
   };
 }
 
-function wordsOf(text: string): string[] {
+export function wordsOf(text: string): string[] {
   return text
     .toLowerCase()
     .replaceAll("’", "'")

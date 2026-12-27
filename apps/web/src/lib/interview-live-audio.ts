@@ -23,6 +23,12 @@ export interface AudioLevelSample {
   speechHeard: boolean;
 }
 
+export interface AudioFrame {
+  speaking: boolean;
+  /** When the frame began, on `performance.now()`'s clock. */
+  at: number;
+}
+
 export interface AudioControllerOptions {
   deviceId?: string;
   chunkSamples?: number;
@@ -31,6 +37,8 @@ export interface AudioControllerOptions {
   onLevel?: (sample: AudioLevelSample) => void;
   onEndOfSpeech?: () => void;
   onBargeIn?: () => void;
+  /** Asks for a message on every frame. The answer then never ends by itself. */
+  onFrame?: (frame: AudioFrame) => void;
 }
 
 const WORKLET_URL = "/interview-live/pcm-worklet.js";
@@ -191,12 +199,14 @@ export class LiveAudioController {
         processorOptions: {
           chunkSamples: options.chunkSamples,
           silenceEndMs: options.silenceEndMs,
+          frames: options.onFrame !== undefined,
         },
       });
       // Connect through a zero-gain sink so Chromium consistently schedules the worklet.
       sink = ctx.createGain();
       sink.gain.value = 0;
 
+      const audioClock = ctx;
       worklet.port.onmessage = (event: MessageEvent) => {
         if (this.generation !== myGen) return;
         const msg = event.data;
@@ -211,6 +221,9 @@ export class LiveAudioController {
             calibrating: Boolean(msg.calibrating),
             speechHeard: Boolean(msg.speechHeard),
           });
+        } else if (msg.type === "frame") {
+          const ageMs = Math.max(0, (audioClock.currentTime - Number(msg.time)) * 1000);
+          options.onFrame?.({ speaking: Boolean(msg.speaking), at: performance.now() - ageMs });
         } else if (msg.type === "end_of_speech") {
           options.onEndOfSpeech?.();
         } else if (msg.type === "barge_in") {

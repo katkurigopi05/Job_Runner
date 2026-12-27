@@ -24,6 +24,7 @@ const NAV: { href: string; label: string; icon: IconName; group?: string; separa
   { href: "/tracker#calendar-upcoming", label: "Upcoming", icon: "history" },
   { href: "/offers", label: "Offers", icon: "notes" },
   { href: "/interview/live", label: "Interview", icon: "interview", group: "Interview" },
+  { href: "/interview/any-job", label: "Any job", icon: "coach" },
   { href: "/interview/analytics", label: "Analytics", icon: "ranking" },
   { href: "/interview/questions", label: "Questions", icon: "notes" },
   { href: "/interview/coding", label: "Coding", icon: "monitor" },
