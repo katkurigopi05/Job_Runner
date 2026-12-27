@@ -56,7 +56,7 @@ export function createApprovalHandler({ now, candidateId, profileId }) {
       };
 
       if (key === "GET /applications") {
-        json([shown()]);
+        json([{ ...shown(), match: null }]);
         return true;
       }
       if (key === `POST ${base}/review`) {

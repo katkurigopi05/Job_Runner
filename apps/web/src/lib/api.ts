@@ -358,6 +358,12 @@ export interface Application {
   review_fingerprint: string | null;
 }
 
+/** An application as the list returns it, with its job's title and score. */
+export interface ApplicationListItem extends Application {
+  /** Null when the job was never scored for this profile: unknown, not zero. */
+  match: { title: string | null; score: number } | null;
+}
+
 export interface ApplicationEvent {
   id: string;
   application_id: string;
@@ -1429,7 +1435,7 @@ export const api = {
       body: JSON.stringify({ dry_run: dryRun }),
     }),
 
-  applications: () => request<Application[]>("/applications"),
+  applications: () => request<ApplicationListItem[]>("/applications"),
   createApplication: (body: {
     candidate_id: string;
     profile_id: string;
@@ -1543,8 +1549,6 @@ export const api = {
     }),
   profiles: () => request<Profile[]>("/profiles"),
   inbox: () => request<InboundMessage[]>("/inbox"),
-  matches: (includeApplied = false) =>
-    request<Match[]>(`/matches?include_applied=${includeApplied}`),
   /** Filters are the owner's search, passed straight through as query params. */
   matchesFiltered: (query: URLSearchParams) =>
     request<Match[]>(`/matches?${query}`),
