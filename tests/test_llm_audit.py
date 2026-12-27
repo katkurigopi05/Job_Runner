@@ -251,6 +251,26 @@ def test_the_owners_kaggle_notebook_is_never_capped_but_always_audited(monkeypat
     assert quota.remaining("kaggle") is None
 
 
+def test_a_provider_with_no_limit_does_not_read_the_whole_trail(monkeypatch) -> None:
+    def read(path):
+        raise AssertionError("the whole trail was read")
+
+    monkeypatch.setattr(audit, "_read_trail_unlocked", read)
+
+    audit.record("kaggle", "system", "a question", model="qwen4")
+
+    assert len(audit.audit_path().read_text().splitlines()) == 1
+
+
+def test_a_trail_that_ends_in_a_broken_line_refuses_the_owners_notebook_too() -> None:
+    audit.record("kaggle", "system", "a question", model="qwen4")
+    with audit.audit_path().open("a", encoding="utf-8") as trail:
+        trail.write('{"at": "20')
+
+    with pytest.raises(AuditUnavailable):
+        audit.record("kaggle", "system", "another question", model="qwen4")
+
+
 def test_other_remote_providers_keep_the_daily_cap(monkeypatch) -> None:
     from types import SimpleNamespace
 
