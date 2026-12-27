@@ -37,6 +37,7 @@ const match = {
   adjustments: [], keyword_hits: [],
 };
 const parsed = { contact: { name: "Alex Rivera", email: "alex@example.com" }, sections: { skills: ["Python"] }, raw_lines: ["Alex Rivera", "Skills", "Python"] };
+let matchCompany = null;
 let applications = [];
 const emptyEvidence = () => ({ candidate_id: candidateId, internships: [], certifications: [] });
 let evidence = emptyEvidence();
@@ -149,7 +150,12 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(value));
   };
+  if (key === "POST /__match-company") {
+    matchCompany = body.company;
+    return json({ ok: true });
+  }
   if (key === "POST /__reset") {
+    matchCompany = null;
     applications = []; evidence = emptyEvidence();
     rescorePending = false; crawlPending = false; crawlPaused = false; matchDecision = null; controlsUnreadable = false;
     workerControls = { crawler_paused: false, enabled_kinds: [...defaultWorkerKinds], available_kinds: [...defaultWorkerKinds], max_workers: 1, alive_workers: 3 };
@@ -241,7 +247,7 @@ const server = createServer(async (req, res) => {
       return json([{ ...match, id: "synthetic-lead", title: "Synthetic Lead Engineer", is_lead: true }]);
     }
     const isDecided = url.searchParams.get("undecided_only") === "true" && matchDecision !== null;
-    return json(excluded || isDecided ? [] : [{ ...match, ...matchFields, decision: matchDecision }]);
+    return json(excluded || isDecided ? [] : [{ ...match, company: matchCompany, ...matchFields, decision: matchDecision }]);
   }
   if (url.pathname === `/matches/${match.id}/decision` && ["POST", "DELETE"].includes(req.method)) {
     matchDecision = req.method === "DELETE" ? null : body.decision;

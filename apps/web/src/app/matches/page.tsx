@@ -16,6 +16,7 @@ import { closesText } from "./closes";
 import { leadAge } from "./lead-age";
 import { LeadsSwitch } from "./leads-switch";
 import { MatchControls } from "./match-controls";
+import { AddJob } from "./add-job";
 import { UndoDecision } from "./undo-decision";
 import { AtsPanel } from "./ats-panel";
 import { DiceSearch } from "./dice-search";
@@ -143,6 +144,7 @@ export default async function MatchesPage({
       </Suspense>
 
       <DiceSearch />
+      <AddJob />
 
       <Suspense fallback={null}>
         <FilterBar resultCount={matches.length} savedFilters={savedFilters} />
@@ -193,6 +195,7 @@ export default async function MatchesPage({
                       {match.title ?? "Untitled posting"}
                     </h2>
                     <p className="mt-1.5 text-xs text-ink-soft">
+                      {match.company ? `${match.company} · ` : ""}
                       {match.location ?? "location not stated"} ·{" "}
                       <span >
                         {match.ats_type ?? "unknown ats"}

@@ -145,6 +145,53 @@ async def test_unsupported_site_fails_without_a_browser(
     assert polled["failure_reason"] == "unsupported_site"
 
 
+async def _add_by_hand(client: AsyncClient, url: str) -> None:
+    job = {
+        "title": "Software Engineer",
+        "company": "Acme",
+        "location": "San Francisco, CA",
+        "url": url,
+        "description": "Build services in Python.",
+    }
+    assert (await client.post("/postings/manual", json=job)).json()["disposition"] == "created"
+
+
+async def _apply_to_hand_added(client: AsyncClient, candidate, url: str) -> dict:
+    await _add_by_hand(client, url)
+    created = await client.post("/applications", json={**candidate, "url": url})
+    assert created.status_code == 201, created.text
+    for _ in range(2):  # the job's scoring task, then the application's
+        assert await worker_run.run_once(worker_id="integration-worker") is True
+    return (await client.get(f"/applications/{created.json()['id']}")).json()
+
+
+async def test_a_hand_added_job_on_a_supported_site_goes_to_review(
+    client: AsyncClient, complete_candidate
+) -> None:
+    polled = await _apply_to_hand_added(client, complete_candidate, APPLY_URL)
+
+    assert polled["status"] == ApplicationStatus.NEEDS_REVIEW
+    assert polled["ats"] == "greenhouse"
+    assert polled["review"]["filled"]
+
+
+async def test_a_hand_added_job_on_an_unsupported_site_is_left_to_the_owner(
+    client: AsyncClient, complete_candidate
+) -> None:
+    url = "https://acme.com/careers/1"
+
+    polled = await _apply_to_hand_added(client, complete_candidate, url)
+
+    assert polled["status"] == ApplicationStatus.FAILED
+    assert polled["failure_reason"] == "manual_completion_required"
+    events = (await client.get(f"/applications/{polled['id']}/events")).json()
+    assert any("cannot fill in this site" in str(event["payload"]) for event in events)
+    waiting = (await client.get("/applications/queue/manual")).json()
+    assert [(item["application_id"], item["apply_url"]) for item in waiting] == [
+        (polled["id"], url)
+    ]
+
+
 async def test_task_completes_even_when_application_fails(
     client: AsyncClient, complete_candidate, worker_session
 ) -> None:

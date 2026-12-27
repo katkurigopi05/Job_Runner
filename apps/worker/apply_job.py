@@ -81,6 +81,7 @@ from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 from packages.matching.embed import get_embedder
+from packages.matching.manual_import import UNSUPPORTED_SITE_MESSAGE, is_hand_added
 from packages.matching.pick_resume import choose_base_resume
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import (
@@ -176,7 +177,16 @@ async def handle_apply(session: AsyncSession, claimed: ClaimedTask) -> None:
     try:
         await _run_pipeline(session, application, candidate, profile)
     except UnsupportedSiteError as exc:
-        await _fail(session, application, FailureReason.UNSUPPORTED_SITE, str(exc))
+        if await is_hand_added(session, application.url, application.posting_id):
+            # The owner chose this job, so it waits for them to finish it.
+            await _fail(
+                session,
+                application,
+                FailureReason.MANUAL_COMPLETION_REQUIRED,
+                f"{UNSUPPORTED_SITE_MESSAGE} ({exc})",
+            )
+        else:
+            await _fail(session, application, FailureReason.UNSUPPORTED_SITE, str(exc))
     except PostingGone as exc:
         # A board that redirects away from a posting it no longer carries. The
         # HTTP check below only sees 404 and 410; this one answers 200.
