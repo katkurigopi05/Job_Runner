@@ -137,11 +137,11 @@ test("a sound that never reports its end does not keep the floor", async (t) => 
 test("the voice is read for each clause, and with none the fallback speaks", async (t) => {
   const { env, voice } = setup(t);
   voice.say("one");
-  env.voiceId = "bm_george";
+  env.voiceId = "am_liam";
   voice.say("two");
   env.voiceId = null;
   voice.say("three");
-  assert.deepEqual(env.asked.map(({ id }) => id), ["af_heart", "bm_george"]);
+  assert.deepEqual(env.asked.map(({ id }) => id), ["af_heart", "am_liam"]);
   env.asked.forEach(({ answer }) => answer());
   await tick();
   env.source.onended();
