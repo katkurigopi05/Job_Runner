@@ -13,8 +13,8 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -22,6 +22,7 @@ from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.routers.interview_live_audio import PCM_BODY, read_pcm
 from packages.core.enums import ErrorCode
+from packages.interview.anyjob import speech
 from packages.interview.anyjob.contracts import (
     MAX_ANSWER_CHARS,
     InterviewerTurn,
@@ -40,7 +41,7 @@ from packages.interview.anyjob.sessions import (
 from packages.interview.live.speech import AudioBufferError
 from packages.llm.provider import LLMError
 
-router = APIRouter(prefix="/interview/any-job/sessions", tags=["interview"])
+router = APIRouter(prefix="/interview/any-job", tags=["interview"])
 SessionsDep = Annotated[Sessions, Depends(get_sessions)]
 STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
@@ -51,6 +52,24 @@ class ReplyRequest(BaseModel):
     seq: int = Field(ge=0)
     revision: int = Field(ge=0)
     text: str = Field(default="", max_length=MAX_ANSWER_CHARS)
+
+
+class SpeechRequest(BaseModel):
+    voice: str
+    text: str = Field(min_length=1, max_length=400)
+
+
+class VoiceView(BaseModel):
+    id: str
+    name: str
+    about: str
+
+
+class VoicesView(BaseModel):
+    is_ready: bool
+    detail: str | None
+    default: str
+    voices: list[VoiceView]
 
 
 class HeardAnswer(BaseModel):
@@ -72,7 +91,7 @@ def _line(kind: str, **fields: Any) -> str:
     return json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n"
 
 
-@router.post("", response_model=SessionView, status_code=status.HTTP_201_CREATED)
+@router.post("/sessions", response_model=SessionView, status_code=status.HTTP_201_CREATED)
 async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> SessionView:
     try:
         return (await sessions.start(await select(db, choice))).view()
@@ -82,12 +101,39 @@ async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> Ses
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
 
 
-@router.get("/{session_id}", response_model=SessionView)
+@router.get("/voices")
+def voices(background: BackgroundTasks) -> VoicesView:
+    detail = speech.unavailable_detail()
+    if detail is None:
+        background.add_task(speech.warm)
+    return VoicesView(
+        is_ready=detail is None,
+        detail=detail,
+        default=speech.DEFAULT_VOICE,
+        voices=[
+            VoiceView(id=voice_id, name=voice.name, about=voice.about)
+            for voice_id, voice in speech.VOICES.items()
+        ],
+    )
+
+
+@router.post("/speech", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
+def speak(asked: SpeechRequest) -> Response:
+    if asked.voice not in speech.VOICES:
+        raise HTTPException(status_code=400, detail="Unknown interviewer voice.")
+    try:
+        wav = speech.render(asked.text, asked.voice)
+    except speech.SpeechUnavailable as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/sessions/{session_id}", response_model=SessionView)
 async def read(session: FoundDep) -> SessionView:
     return session.view()
 
 
-@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
     await sessions.end(session_id)
     _hearing.discard(session_id)
@@ -108,7 +154,7 @@ async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
         yield _line("done", **place, turn=turn.model_dump(mode="json"))
 
 
-@router.post("/{session_id}/replies")
+@router.post("/sessions/{session_id}/replies")
 async def reply(session: FoundDep, asked: ReplyRequest) -> StreamingResponse:
     if asked.seq and not asked.text.strip():
         raise ApiError(ErrorCode.INVALID_REQUEST, "There is no answer to reply to yet.")
@@ -117,7 +163,9 @@ async def reply(session: FoundDep, asked: ReplyRequest) -> StreamingResponse:
     )
 
 
-@router.post("/{session_id}/replies/{seq}/{revision}/commit", response_model=InterviewerTurn | None)
+@router.post(
+    "/sessions/{session_id}/replies/{seq}/{revision}/commit", response_model=InterviewerTurn | None
+)
 async def commit(session: FoundDep, seq: int, revision: int) -> InterviewerTurn | None:
     try:
         return session.commit(seq, revision)
@@ -128,7 +176,7 @@ async def commit(session: FoundDep, seq: int, revision: int) -> InterviewerTurn 
 _hearing = Hearing()
 
 
-@router.put("/{session_id}/audio/{answer_id}", openapi_extra=PCM_BODY)
+@router.put("/sessions/{session_id}/audio/{answer_id}", openapi_extra=PCM_BODY)
 async def hear(
     request: Request,
     session: FoundDep,
@@ -145,7 +193,7 @@ async def hear(
     return HeardAnswer(seq=heard.seq, text=heard.text)
 
 
-@router.get("/{session_id}/audio/{answer_id}")
+@router.get("/sessions/{session_id}/audio/{answer_id}")
 async def heard_words(
     session: FoundDep,
     answer_id: uuid.UUID,
