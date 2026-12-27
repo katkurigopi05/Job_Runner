@@ -39,7 +39,7 @@ interface StreamState {
 
 const StatusStreamContext = createContext<StreamState | null>(null);
 
-/** How long to wait before re-opening a stream that closed, in ms. */
+/** How long to wait before re-opening a stream that closed, in ms. A hidden tab waits until it is shown. */
 const RETRY_MS = 5_000;
 
 interface StatusEvent {
@@ -82,7 +82,8 @@ export function StatusStreamProvider({
     };
 
     const connect = () => {
-      if (stopped) return;
+      retry = null;
+      if (stopped || source || document.visibilityState !== "visible") return;
       source = new EventSource("/api/events/applications");
       source.addEventListener("ready", handle as EventListener);
       source.addEventListener("status", handle as EventListener);
@@ -95,9 +96,16 @@ export function StatusStreamProvider({
       };
     };
 
+    // An open stream stays open while the tab is hidden; only the retry stops.
+    const reopen = () => {
+      if (retry === null) connect();
+    };
+
     connect();
+    document.addEventListener("visibilitychange", reopen);
     return () => {
       stopped = true;
+      document.removeEventListener("visibilitychange", reopen);
       if (retry) clearTimeout(retry);
       source?.close();
     };

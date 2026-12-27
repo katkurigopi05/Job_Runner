@@ -19,6 +19,7 @@ import {
   togglePracticeKey,
   type BankPage,
 } from "@/lib/interview-live-insights";
+import type { InitialRead } from "@/lib/interview-page-data";
 import { deskDateTime } from "@/lib/text";
 
 const PAGE_SIZE = 20;
@@ -42,10 +43,12 @@ function lastPageOffset(total: number) {
   return Math.max(0, Math.ceil(total / PAGE_SIZE) - 1) * PAGE_SIZE;
 }
 
-export function QuestionBankView() {
+export function QuestionBankView({ initial }: { initial: InitialRead<BankPage> }) {
   const router = useRouter();
   const [query, setQuery] = useState<BankQuery>(FIRST_PAGE);
-  const [result, setResult] = useState<BankResult | null>(null);
+  const [result, setResult] = useState<BankResult>(() => initial.data
+    ? { query: FIRST_PAGE, page: initial.data }
+    : { query: FIRST_PAGE, error: initial.error });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [topicInput, setTopicInput] = useState<string>("");
@@ -53,6 +56,7 @@ export function QuestionBankView() {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
   useEffect(() => {
+    if (query === FIRST_PAGE) return;
     const controller = new AbortController();
 
     async function load() {

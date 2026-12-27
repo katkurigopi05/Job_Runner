@@ -603,3 +603,122 @@ def test_the_disk_scan_stops_at_its_deadline(tmp_path, monkeypatch, empty: bool)
     monkeypatch.setattr(runner, "_SCAN_DEADLINE_S", -1.0)
     with pytest.raises(OSError):
         runner._disk_usage(str(tmp_path), 1 << 30)
+
+
+async def test_runner_status_cache_serves_fresh_answer_without_reprobing() -> None:
+    now = 100.0
+    calls = 0
+
+    async def probe() -> dict[runner.RunnerName, tuple[bool, str]]:
+        nonlocal calls
+        calls += 1
+        return {"docker": (True, ""), "local": (True, "")}
+
+    cache = runner.RunnerStatusCache(probe, ttl_s=60.0, clock=lambda: now)
+    first = await cache.get()
+    now = 159.0
+    second = await cache.get()
+    assert first == second == {"docker": (True, ""), "local": (True, "")}
+    assert calls == 1
+
+
+async def test_runner_status_cache_refreshes_old_answer_in_background() -> None:
+    now = 100.0
+    calls = 0
+    release = asyncio.Event()
+
+    async def probe() -> dict[runner.RunnerName, tuple[bool, str]]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"docker": (True, ""), "local": (True, "")}
+        await release.wait()
+        return {"docker": (False, "Docker stopped"), "local": (True, "")}
+
+    cache = runner.RunnerStatusCache(probe, ttl_s=60.0, clock=lambda: now)
+    first = await cache.get()
+    assert first["docker"] == (True, "")
+
+    now = 161.0
+    stale = await cache.get()
+    assert stale == first
+
+    release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    refreshed = await cache.get()
+    assert refreshed["docker"] == (False, "Docker stopped")
+    assert calls == 2
+
+
+async def test_runner_status_cache_handles_failed_looks() -> None:
+    now = 100.0
+    calls = 0
+    should_fail = True
+
+    async def probe() -> dict[runner.RunnerName, tuple[bool, str]]:
+        nonlocal calls
+        calls += 1
+        if should_fail:
+            raise RuntimeError("probe failed")
+        return {"docker": (calls == 2, f"call-{calls}"), "local": (True, "")}
+
+    cache = runner.RunnerStatusCache(probe, ttl_s=60.0, clock=lambda: now)
+    with pytest.raises(RuntimeError, match="probe failed"):
+        await cache.get()
+
+    should_fail = False
+    first = await cache.get()
+    assert first["docker"] == (True, "call-2")
+
+    # A failing background refresh keeps the last good answer and allows retry.
+    should_fail = True
+    now = 161.0
+    kept = await cache.get()
+    assert kept == first
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    should_fail = False
+    now = 162.0
+    still_kept = await cache.get()
+    assert still_kept == first
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    updated = await cache.get()
+    assert updated["docker"] == (False, "call-4")
+    assert calls == 4
+
+
+async def test_runner_status_cache_coalesces_concurrent_callers() -> None:
+    now = 100.0
+    calls = 0
+    release = asyncio.Event()
+
+    async def probe() -> dict[runner.RunnerName, tuple[bool, str]]:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return {"docker": (True, f"v{calls}"), "local": (True, "")}
+
+    cache = runner.RunnerStatusCache(probe, ttl_s=60.0, clock=lambda: now)
+    t1 = asyncio.create_task(cache.get())
+    t2 = asyncio.create_task(cache.get())
+    await asyncio.sleep(0)
+    release.set()
+    r1, r2 = await asyncio.gather(t1, t2)
+    assert r1 == r2 == {"docker": (True, "v1"), "local": (True, "")}
+    assert calls == 1
+
+    # Two concurrent callers on a stale cache also trigger only one background refresh.
+    release.clear()
+    now = 161.0
+    s1, s2 = await asyncio.gather(cache.get(), cache.get())
+    assert s1 == s2 == r1
+    release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert (await cache.get())["docker"] == (True, "v2")
+    assert calls == 2

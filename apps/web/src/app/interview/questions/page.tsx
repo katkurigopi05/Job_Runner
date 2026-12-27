@@ -1,6 +1,9 @@
 import { QuestionBankView } from "@/components/interview-live/question-bank-view";
+import { fetchBankQuestions } from "@/lib/interview-live-insights";
+import { initialRead } from "@/lib/interview-page-data";
 
-export default function InterviewQuestionsPage() {
+export default async function InterviewQuestionsPage() {
+  const initial = await initialRead(fetchBankQuestions({ limit: 20 }), "Could not load question bank.");
   return (
     <div className="space-y-6">
       <header className="space-y-1">
@@ -11,7 +14,7 @@ export default function InterviewQuestionsPage() {
           a focused practice session.
         </p>
       </header>
-      <QuestionBankView />
+      <QuestionBankView initial={initial} />
     </div>
   );
 }

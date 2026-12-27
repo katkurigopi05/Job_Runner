@@ -231,3 +231,25 @@ test("AI review is off on load, sends nothing while off, shows the disclosure fi
   await expect(page.getByRole("switch", { name: "AI review" })).toHaveAttribute("aria-checked", "false");
   await expect(button(page, "Review")).toHaveCount(0);
 });
+
+test("shows the problem and editor before the runners are known", async ({ page }) => {
+  let releaseRunners!: () => void;
+  const holdRunners = new Promise<void>((resolve) => {
+    releaseRunners = resolve;
+  });
+
+  await page.route("**/api/interview/coding/runners", async (route) => {
+    await holdRunners;
+    await route.continue();
+  });
+
+  await page.goto("/interview/coding");
+  await expect(page.getByRole("heading", { name: "Running total" })).toBeVisible();
+  await expect(editor(page, "Python")).toBeVisible();
+  await expect(page.getByText("Checking the runners…")).toBeVisible();
+  await expect(button(page, "Run")).toBeDisabled();
+
+  releaseRunners();
+  await expect(page.getByRole("radio", { name: /^Docker/ })).toBeVisible();
+  await expect(button(page, "Run")).toBeEnabled();
+});

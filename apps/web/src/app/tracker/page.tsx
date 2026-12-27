@@ -6,9 +6,9 @@ import {
   ApiError,
   api,
   type Application,
+  type ApplicationListItem,
   type Classification,
   type InboundMessage,
-  type Match,
   type UpcomingTask,
 } from "@/lib/api";
 import { ErrorPanel } from "@/components/error-panel";
@@ -131,18 +131,16 @@ function byDateKnown(tasks: UpcomingTask[]): UpcomingTask[] {
 }
 
 export default async function TrackerPage() {
-  let applications: Application[];
+  let applications: ApplicationListItem[];
   let messages: InboundMessage[];
   let unrouted: InboundMessage[];
   let upcoming: UpcomingTask[];
-  let matches: Match[];
   try {
-    [applications, messages, unrouted, upcoming, matches] = await Promise.all([
+    [applications, messages, unrouted, upcoming] = await Promise.all([
       api.applications(),
       api.inbox(),
       api.unrouted(),
       api.upcomingTasks(14),
-      api.matches(true).catch(() => []),
     ]);
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
@@ -219,7 +217,7 @@ export default async function TrackerPage() {
 
       <CalendarPanel />
 
-      {tracked.length > 0 ? <TrackerTable applications={tracked} matches={matches} /> : null}
+      {tracked.length > 0 ? <TrackerTable applications={tracked} /> : null}
 
       {tracked.length === 0 ? (
         <p className="border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-faint">
