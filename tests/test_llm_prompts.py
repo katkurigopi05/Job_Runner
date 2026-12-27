@@ -18,6 +18,31 @@ from packages.llm.quota import QuotaExceeded
 #: A digest change with the same version is the failure this catches — the
 #: trail would then label old and new output identically.
 PINNED = [
+    (
+        "any_job_role_skills",
+        1,
+        "0fe8e2d4388425317e8abccb9ae7cba9c4ba22bc1f3f19d902b6f222af2af91c",
+    ),
+    (
+        "any_job_skill_details",
+        1,
+        "6969ca700e57aad22c6a0e60823b7f20e55fb307eb440fa67284cca5e83e8294",
+    ),
+    (
+        "any_job_interviewer",
+        1,
+        "f7fd468d0ac13a2b0c398963f82ab02b16c66d6be1761ed1ce9a38d5a05ed70d",
+    ),
+    (
+        "any_job_judge",
+        1,
+        "76bde63c0596fa0b628eec51516e4c2351993a5b6c27ccff92b6f75dbf6d0978",
+    ),
+    (
+        "any_job_report",
+        1,
+        "cde9ff26a60e02faa507e081f968722b439fdde7b4c511fa1615d3f9e5bc15cf",
+    ),
     ("tailor.system", 3, "4a15d9f53a9bb0cffb3f28e6115b04a1a84bb7685415699eddd8234004328539"),
     (
         "tailor.targeted.system",
