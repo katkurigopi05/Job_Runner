@@ -154,7 +154,7 @@ def only_this_machine() -> list[str]:
 async def own_database(beside: URL) -> AsyncIterator[URL]:
     """A new database next to a marked test one, dropped however the story ends."""
     name = f"jr_question_{uuid.uuid4().hex[:12]}"
-    server = create_async_engine(beside, isolation_level="AUTOCOMMIT")
+    server = create_async_engine(beside, isolation_level="AUTOCOMMIT", hide_parameters=True)
     try:
         async with server.connect() as conn:
             mark = await conn.scalar(
