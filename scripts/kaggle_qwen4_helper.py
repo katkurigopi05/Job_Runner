@@ -37,7 +37,7 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: still use the whole context. Owner's request of 2026-12-13, to shorten the queue
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
-HELPER_REVISION = 3
+HELPER_REVISION = 4
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
@@ -182,6 +182,8 @@ class Request:
         self.created = self.last_polled = monotonic()
         self.cancelled = Cancellation()
         self.future: Future[dict[str, Any]] | None = None
+        #: The answer so far, added to by the thread that reads it.
+        self.pieces: list[str] = []
         self.response: dict[str, Any] | None = None
         self.finished: float | None = None
 
@@ -204,10 +206,9 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
         "cache_prompt": True,
     }
     try:
-        pieces: list[str] = []
         last: dict[str, Any] | None = None
         for event in server.stream("/completion", body, request.cancelled):
-            pieces.append(event.get("content") or "")
+            request.pieces.append(event.get("content") or "")
             last = event
         if request.cancelled.is_set():
             return _result("cancelled")
@@ -215,7 +216,7 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
             return _result("error")
         if last.get("stop_type") == "limit":
             return _result("truncated")
-        text = "".join(pieces).strip()
+        text = "".join(request.pieces).strip()
         if not text:
             return _result("error")
         return _result(
@@ -390,7 +391,8 @@ class Agents:
         except Exception:
             return json.dumps(_result("error"))
 
-    def poll(self, key: str) -> str:
+    def poll(self, key: str, seen: int | None = None) -> str:
+        """The answer, or `pending` with what was written after the first `seen` characters."""
         request = self.requests.get(key)
         if request is not None:
             request.last_polled = monotonic()
@@ -401,7 +403,9 @@ class Agents:
         if request.response is not None:
             del self.requests[key]
             return json.dumps(request.response)
-        return json.dumps(_result("pending"))
+        if seen is None:
+            return json.dumps(_result("pending"))
+        return json.dumps(_result("pending", written="".join(request.pieces)[seen:]))
 
     def cancel(self, key: str) -> str:
         request = self.requests.pop(key, None)

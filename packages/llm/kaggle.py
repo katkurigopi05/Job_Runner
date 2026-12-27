@@ -15,13 +15,15 @@ import os
 import re
 import ssl
 import stat
-from contextlib import suppress
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
+from copy import copy
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from time import monotonic
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, Self, TypeVar
 from uuid import UUID, uuid4
 
 import certifi
@@ -32,6 +34,7 @@ from websockets.exceptions import InvalidStatus
 from packages.llm import admission, timing
 from packages.llm.audit import record
 from packages.llm.cards import CARDS
+from packages.llm.kaggle_link import KernelLink
 from packages.llm.kaggle_metrics import KaggleMetrics, metrics_expression
 from packages.llm.prompts import identify
 from packages.llm.provider import DEFAULT_TEMPERATURE, AnswerCutOff, LLMError, PromptTooLong
@@ -58,6 +61,8 @@ QWEN4_ENGRAM_SHA256 = str(IDENTITY[QWEN4_MODEL]["engram_sha256"])
 
 #: The first Qwen4 `helper_revision` with that limit; older ones stop here.
 LONG_ANSWER_REVISION = 2
+#: The first one whose `poll` says what was written so far.
+STREAM_REVISION = 4
 OLDER_HELPER_ANSWER_TOKENS = 1024
 T = TypeVar("T", bound=BaseModel)
 
@@ -287,7 +292,11 @@ class KaggleProvider:
     model: str
     REQUEST_TIMEOUT_S = 300.0
     REWRITE_CONCURRENCY = 3
+    #: The longest wait between two looks at an answer. The first waits are short.
     POLL_INTERVAL_S = 0.5
+    FIRST_POLL_S = 0.05
+    #: How long a verified model is trusted on one connection.
+    READY_FOR_S = 30.0
 
     def __init__(
         self,
@@ -309,6 +318,8 @@ class KaggleProvider:
         self.model = model
         self._audit_task = audit_task
         self._helper: str | None = None
+        self._link: KernelLink | None = None
+        self._ready: tuple[float, KaggleStatus] | None = None
         self._usage: ContextVar[dict[str, int] | None] = ContextVar("kaggle_usage", default=None)
 
     @property
@@ -341,31 +352,17 @@ class KaggleProvider:
                 "user_expressions": {"jobrunner": expression},
             },
         }
+        link = self._link or self._new_link(max_size)
         try:
             async with asyncio.timeout(timeout):
-                async with SessionConnection(
-                    self.connection.socket_url(),
-                    logger=_TRANSPORT_LOG,
-                    open_timeout=20,
-                    max_size=max_size,
-                ) as socket:
-                    await socket.send(json.dumps(request))
-                    while True:
-                        message = json.loads(await socket.recv())
-                        if message.get("parent_header", {}).get("msg_id") != message_id:
-                            continue
-                        if (
-                            message.get("msg_type", message.get("header", {}).get("msg_type"))
-                            != "execute_reply"
-                        ):
-                            continue
-                        item = message["content"]["user_expressions"]["jobrunner"]
-                        if item["status"] != "ok":
-                            raise LLMError(DETAILS["helper_missing"])
-                        result = json.loads(ast.literal_eval(item["data"]["text/plain"]))
-                        if not isinstance(result, dict):
-                            raise LLMError(DETAILS["helper_outdated"])
-                        return result
+                content = await link.ask(message_id, json.dumps(request))
+            item = content["user_expressions"]["jobrunner"]
+            if item["status"] != "ok":
+                raise LLMError(DETAILS["helper_missing"])
+            result = json.loads(ast.literal_eval(item["data"]["text/plain"]))
+            if not isinstance(result, dict):
+                raise LLMError(DETAILS["helper_outdated"])
+            return result
         except LLMError:
             raise
         except InvalidStatus as exc:
@@ -376,6 +373,45 @@ class KaggleProvider:
         except Exception:
             # Handshake exceptions can contain the private URL and headers.
             raise ConnectionFailure("unreachable") from None
+        finally:
+            if link is not self._link:
+                await link.close()
+
+    def _new_link(self, max_size: int) -> KernelLink:
+        return KernelLink(
+            lambda: SessionConnection(
+                self.connection.socket_url(),
+                logger=_TRANSPORT_LOG,
+                open_timeout=20,
+                max_size=max_size,
+            )
+        )
+
+    @asynccontextmanager
+    async def connected(self, *, max_size: int = 1024 * 1024) -> AsyncIterator[Self]:
+        """This provider on one kept connection, for one request or a whole conversation.
+
+        The model is verified on the first request and again every `READY_FOR_S`.
+        """
+        if self._link is not None:
+            yield self
+            return
+        kept = copy(self)
+        link = kept._link = self._new_link(max_size)
+        try:
+            yield kept
+        finally:
+            await link.close()
+
+    async def _verified(self) -> KaggleStatus:
+        """Readiness from this connection's last check, or a new one."""
+        if self._link is not None and self._ready is not None:
+            checked_at, status = self._ready
+            if monotonic() - checked_at < self.READY_FOR_S:
+                return status
+        status = await self.health()
+        self._ready = (monotonic(), status) if status.state == "ready" else None
+        return status
 
     async def health(self) -> KaggleStatus:
         try:
@@ -439,24 +475,54 @@ class KaggleProvider:
     async def _complete_with_agents(
         self, payload: str, *, max_size: int = 1024 * 1024
     ) -> dict[str, Any]:
+        async with self.connected(max_size=max_size) as kernel:
+            looks = [look async for look in kernel._progress(payload, max_size=max_size)]
+            return looks[-1]
+
+    async def _progress(
+        self, payload: str, *, max_size: int = 1024 * 1024, is_streamed: bool = False
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Submit, then each look at the answer until the last, which is not `pending`."""
         key = str(uuid4())
-        terminal = False
+        is_finished = has_failed = False
+        seen, started = 0, monotonic()
+
+        def left() -> float:
+            # Checked here and not with `asyncio.timeout`, which would cancel
+            # whoever reads this generator while it is waiting at a `yield`.
+            remaining = self.REQUEST_TIMEOUT_S - (monotonic() - started)
+            if remaining <= 0:
+                raise RequestTimeout
+            return min(20.0, remaining)
+
         try:
-            async with asyncio.timeout(self.REQUEST_TIMEOUT_S):
-                result = await self._exchange(
-                    f"{self._helper}.submit({key!r}, {payload!r})", timeout=20
-                )
-                while result.get("status") == "pending":
-                    await asyncio.sleep(self.POLL_INTERVAL_S)
+            result = await self._exchange(
+                f"{self._helper}.submit({key!r}, {payload!r})", timeout=left()
+            )
+            while result.get("status") == "pending":
+                seen += len(result.get("written") or "")
+                yield result
+                wait = self.FIRST_POLL_S
+                if not is_streamed:
+                    wait += (monotonic() - started) / 10
+                await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
+                look = f"{key!r}, {seen}" if is_streamed else repr(key)
+                try:
                     result = await self._exchange(
-                        f"{self._helper}.poll({key!r})", timeout=20, max_size=max_size
+                        f"{self._helper}.poll({look})", timeout=left(), max_size=max_size
                     )
-                terminal = True
-                return result
-        except TimeoutError:
-            raise RequestTimeout from None
+                    has_failed = False
+                except ConnectionFailure as exc:
+                    left()
+                    # A kept connection can be closed under us: look once more, on a new one.
+                    if has_failed or exc.state != "unreachable":
+                        raise
+                    has_failed, result = True, {"status": "pending"}
+            is_finished = True
+            yield result
         finally:
-            if not terminal:
+            if not is_finished:
+                self._ready = None
                 with suppress(LLMError):
                     await self._exchange(f"{self._helper}.cancel({key!r})", timeout=2)
 
@@ -469,6 +535,57 @@ class KaggleProvider:
         temperature: float = DEFAULT_TEMPERATURE,
     ) -> str:
         self._usage.set(None)
+        async with self.connected() as kernel:
+            payload, health = await kernel._request(system, user, max_tokens, temperature)
+            started = monotonic()
+            result = await kernel._whole(payload, health)
+            return kernel._answer(result, user=user, started=started, first_token_at=None)
+
+    async def _whole(self, payload: str, health: KaggleStatus) -> dict[str, Any]:
+        if health.agent_slots:
+            return await self._complete_with_agents(payload)
+        return await self._exchange(f"{self._helper}({payload!r})", timeout=self.REQUEST_TIMEOUT_S)
+
+    async def stream(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 1024,
+        temperature: float = DEFAULT_TEMPERATURE,
+    ) -> AsyncGenerator[str, None]:
+        """The answer as Qwen4 writes it; whole from a helper that cannot say it that way."""
+        self._usage.set(None)
+        async with self.connected() as kernel:
+            payload, health = await kernel._request(system, user, max_tokens, temperature)
+            started = monotonic()
+            if (health.helper_revision or 0) < STREAM_REVISION:
+                result = await kernel._whole(payload, health)
+                yield kernel._answer(result, user=user, started=started, first_token_at=None)
+                return
+            first_token_at: float | None = None
+            written, shown = "", 0
+            looks = kernel._progress(payload, is_streamed=True)
+            try:
+                async for result in looks:
+                    if result.get("status") != "pending":
+                        text = kernel._answer(
+                            result, user=user, started=started, first_token_at=first_token_at
+                        )
+                    else:
+                        written += result.get("written") or ""
+                        text = written.strip()
+                    if len(text) > shown:
+                        first_token_at = first_token_at or monotonic()
+                        yield text[shown:]
+                        shown = len(text)
+            finally:
+                await looks.aclose()
+
+    async def _request(
+        self, system: str, user: str, max_tokens: int, temperature: float
+    ) -> tuple[str, KaggleStatus]:
+        """The payload for a verified model, recorded as leaving this machine."""
         out_of_range = "Kaggle answer budget or temperature is outside the supported range."
         if not 1 <= max_tokens <= max(MAX_ANSWER_TOKENS.values()) or not 0 <= temperature <= 2:
             raise LLMError(out_of_range)
@@ -477,7 +594,7 @@ class KaggleProvider:
         job = admission.TASK_JOBS.get(task) if task is not None else None
         if job is not None:
             admission.require(self.model, job)
-        health = await self.health()
+        health = await self._verified()
         if health.state != "ready":
             raise LLMError(health.detail) from None
         assert self._helper in HELPERS.values()
@@ -501,14 +618,12 @@ class KaggleProvider:
             )
         )
         record(self.name, system, user, model=self.model, task=self._audit_task)
-        started = monotonic()
-        result = (
-            await self._complete_with_agents(payload)
-            if health.agent_slots
-            else await self._exchange(
-                f"{self._helper}({payload!r})", timeout=self.REQUEST_TIMEOUT_S
-            )
-        )
+        return payload, health
+
+    def _answer(
+        self, result: dict[str, Any], *, user: str, started: float, first_token_at: float | None
+    ) -> str:
+        """The finished answer and its measurements, or why there is none."""
         finished = monotonic()
         if result.get("model") != self.model:
             raise LLMError("The Kaggle model changed during this request. Check the connection.")
@@ -541,11 +656,11 @@ class KaggleProvider:
                 if type(result.get(name)) is int and result[name] >= 0
             }
         )
-        # The helper answers whole, never streamed: time to first token is unknown.
+        # Known only for a streamed answer.
         timing.note_kaggle(
             self.last_usage,
             started=started,
-            first_token_at=None,
+            first_token_at=first_token_at,
             finished=finished,
             model=self.model,
             user=user,
