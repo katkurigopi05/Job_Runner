@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Health } from "@/lib/api";
+import { repeatWhileVisible } from "@/lib/while-visible";
 
 /** How often to re-check. Slow: this is a local process, not a remote service. */
 const POLL_MS = 15_000;
@@ -40,11 +41,10 @@ export function ApiHealth() {
       }
     };
 
-    void check();
-    const timer = setInterval(check, POLL_MS);
+    const stop = repeatWhileVisible(() => void check(), POLL_MS);
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
   }, []);
 
