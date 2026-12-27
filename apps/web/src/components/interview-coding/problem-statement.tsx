@@ -9,7 +9,11 @@ export function ProblemStatement({ problem }: { problem: ProblemOut }) {
         <Badge>{PROBLEM_DIFFICULTY_LABELS[problem.difficulty]}</Badge>
         {problem.topics.map((topic) => <Badge key={topic}>{topic}</Badge>)}
       </div>
-      <p className="max-w-prose whitespace-pre-wrap text-ink-soft">{problem.statement}</p>
+      <p className="max-w-prose whitespace-pre-wrap text-ink-soft">
+        {/* Names and values are written between backticks, so every second part is code. */}
+        {problem.statement.split("`").map((part, index) =>
+          index % 2 === 1 ? <code key={index} className="break-words text-xs text-ink">{part}</code> : part)}
+      </p>
       {problem.visible_tests.length > 0 ? (
         <div className="space-y-2">
           <h3 className="text-sm font-medium">Examples</h3>
