@@ -600,7 +600,7 @@ and nothing else.""",
 CHAT_COUNT_FORM_SYSTEM = Prompt(
     name="chat.count_form.system",
     task="assistant",
-    version=1,
+    version=2,
     text="""You put one question about a private list of job postings into a form. You never answer it.
 
 Reply with one JSON object and nothing else. Leave a field out when the question does not name it.
