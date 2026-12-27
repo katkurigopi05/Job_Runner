@@ -415,6 +415,11 @@ class KaggleProvider:
         self._ready = (monotonic(), status) if status.state == "ready" else None
         return status
 
+    async def recheck(self) -> None:
+        """Verify the model now, so a later request on this connection need not wait."""
+        self._ready = None
+        await self._verified()
+
     async def health(self) -> KaggleStatus:
         try:
             result = await self._exchange(HEALTH_EXPRESSION, timeout=20)

@@ -1,0 +1,135 @@
+"""`/interview/any-job`: a spoken practice interview for the job the owner selected.
+
+Practice only, held in memory, spoken by Qwen4 on the owner's own notebook. The
+page asks for a reply as soon as the candidate pauses and commits it once the
+pause holds, so `replies` may be asked several times for one answer.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from apps.api.deps import SessionDep
+from apps.api.errors import ApiError
+from apps.api.routers.interview_live_audio import PCM_BODY, TranscriberDep, read_pcm, transcribe
+from packages.core.enums import ErrorCode
+from packages.interview.anyjob.contracts import (
+    MAX_ANSWER_CHARS,
+    InterviewerTurn,
+    JobChoice,
+    SessionView,
+)
+from packages.interview.anyjob.selection import NotFound, select
+from packages.interview.anyjob.sessions import (
+    NoSuchSession,
+    NotCurrent,
+    Session,
+    Sessions,
+    get_sessions,
+)
+from packages.llm.provider import LLMError
+
+router = APIRouter(prefix="/interview/any-job/sessions", tags=["interview"])
+SessionsDep = Annotated[Sessions, Depends(get_sessions)]
+STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
+
+
+class ReplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int = Field(ge=0)
+    revision: int = Field(ge=0)
+    text: str = Field(default="", max_length=MAX_ANSWER_CHARS)
+
+
+class HeardAnswer(BaseModel):
+    seq: int
+    text: str
+
+
+async def _session(session_id: uuid.UUID, sessions: SessionsDep) -> Session:
+    try:
+        return sessions.get(session_id)
+    except NoSuchSession:
+        raise ApiError(ErrorCode.NOT_FOUND, "This practice has ended. Start a new one.") from None
+
+
+FoundDep = Annotated[Session, Depends(_session)]
+
+
+def _line(kind: str, **fields: Any) -> str:
+    return json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n"
+
+
+@router.post("", response_model=SessionView, status_code=status.HTTP_201_CREATED)
+async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> SessionView:
+    try:
+        return (await sessions.start(await select(db, choice))).view()
+    except NotFound as exc:
+        raise ApiError(ErrorCode.NOT_FOUND, str(exc)) from None
+    except (NotCurrent, LLMError) as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
+@router.get("/{session_id}", response_model=SessionView)
+async def read(session: FoundDep) -> SessionView:
+    return session.view()
+
+
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
+    await sessions.end(session_id)
+
+
+async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
+    place = {"seq": asked.seq, "revision": asked.revision}
+    words = session.reply(asked.seq, asked.revision, asked.text)
+    try:
+        async with aclosing(words):
+            async for piece in words:
+                yield _line("words", **place, text=piece)
+    except (NotCurrent, LLMError) as exc:
+        yield _line("error", **place, message=str(exc))
+        return
+    turn = session.finished(asked.seq, asked.revision)
+    if turn is not None:
+        yield _line("done", **place, turn=turn.model_dump(mode="json"))
+
+
+@router.post("/{session_id}/replies")
+async def reply(session: FoundDep, asked: ReplyRequest) -> StreamingResponse:
+    if asked.seq and not asked.text.strip():
+        raise ApiError(ErrorCode.INVALID_REQUEST, "There is no answer to reply to yet.")
+    return StreamingResponse(
+        _lines(session, asked), media_type="application/x-ndjson", headers=STREAM_HEADERS
+    )
+
+
+@router.post("/{session_id}/replies/{seq}/{revision}/commit", response_model=InterviewerTurn | None)
+async def commit(session: FoundDep, seq: int, revision: int) -> InterviewerTurn | None:
+    try:
+        return session.commit(seq, revision)
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
+@router.put("/{session_id}/audio/{answer_id}", openapi_extra=PCM_BODY)
+async def hear(
+    request: Request,
+    session: FoundDep,
+    answer_id: uuid.UUID,
+    seq: Annotated[int, Query(ge=0)],
+    transcriber: TranscriberDep,
+) -> HeardAnswer:
+    """The whole answer so far, written down on this Mac. The sound is not kept."""
+    session.keep_ready()
+    heard = await transcribe(transcriber, session.id, answer_id, seq, await read_pcm(request))
+    return HeardAnswer(seq=heard.seq, text=heard.text)

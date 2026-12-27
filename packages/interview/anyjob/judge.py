@@ -1,4 +1,5 @@
 """Score interview answers against a rubric fixed before the interview."""
+
 from __future__ import annotations
 
 import hashlib
@@ -138,7 +139,9 @@ def _spaces(value: str) -> str:
 
 
 def _read_grade(
-    skill_id: str, grade: object, answers: dict[str, str],
+    skill_id: str,
+    grade: object,
+    answers: dict[str, str],
 ) -> tuple[SkillVerdict | None, str]:
     if not isinstance(grade, dict):
         return None, "Missing or invalid grade."
@@ -155,13 +158,18 @@ def _read_grade(
     if not isinstance(quote, str) or not _spaces(quote) or _spaces(quote) not in answers[answer_id]:
         return None, "Quote does not occur in the named answer."
     return SkillVerdict(
-        skill_id=skill_id, level=cast(Level, level), answer_id=answer_id,
-        quote=quote, reason=reason,
+        skill_id=skill_id,
+        level=cast(Level, level),
+        answer_id=answer_id,
+        quote=quote,
+        reason=reason,
     ), ""
 
 
 def _validate_response(
-    response: str, skill_ids: Sequence[str], answers: dict[str, str],
+    response: str,
+    skill_ids: Sequence[str],
+    answers: dict[str, str],
 ) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]]]:
     try:
         parsed = json.loads(response)
@@ -209,7 +217,11 @@ def _score(rubric: Rubric, grades: dict[str, SkillVerdict]) -> Verdict:
     else:
         outcome = "pass"
     return Verdict(
-        rubric_id=rubric.id, skills=tuple(results), score=score, coverage=coverage, outcome=outcome,
+        rubric_id=rubric.id,
+        skills=tuple(results),
+        score=score,
+        coverage=coverage,
+        outcome=outcome,
     )
 
 
@@ -226,13 +238,19 @@ async def judge(provider: LLMProvider, rubric: Rubric, exchanges: Sequence[Excha
         "exchanges": [exchange.model_dump(mode="json") for exchange in exchanges],
     }
     response = await provider.complete(
-        _SYSTEM, json.dumps(payload, ensure_ascii=False), temperature=0, max_tokens=4096,
+        _SYSTEM,
+        json.dumps(payload, ensure_ascii=False),
+        temperature=0,
+        max_tokens=4096,
     )
     verified, rejected = _validate_response(response, skill_ids, answers)
     if rejected:
         retry = {**payload, "rejected_grades": rejected}
         response = await provider.complete(
-            _SYSTEM, json.dumps(retry, ensure_ascii=False), temperature=0, max_tokens=4096,
+            _SYSTEM,
+            json.dumps(retry, ensure_ascii=False),
+            temperature=0,
+            max_tokens=4096,
         )
         corrections, _ = _validate_response(response, tuple(rejected), answers)
         verified.update(corrections)
