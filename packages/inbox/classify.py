@@ -143,8 +143,10 @@ RULES: tuple[tuple[Classification, re.Pattern[str]], ...] = (
     (
         Classification.INTERVIEW,
         re.compile(
-            r"\b(?:schedule (?:a |an )?(?:call|chat|interview|time)|"
-            r"invite you to interview|would like to (?:speak|chat|talk|meet)|"
+            r"\b(?:(?:re)?schedule (?:a |an |your |the )?(?:call|chat|interview|time)|"
+            r"(?<!not )(?<!cannot )(?<!unable to )"
+            r"invite you (?:to|for) (?:a |an )?(?:\w+ )?interview|"
+            r"would like to (?:speak|chat|talk|meet)|"
             r"set up (?:a |an )?(?:call|time|chat|interview)|"
             r"book (?:a |some )?time|availability (?:for|next)|"
             r"phone screen|technical interview|onsite interview|"
@@ -184,6 +186,28 @@ RULES: tuple[tuple[Classification, re.Pattern[str]], ...] = (
 )
 
 
+#: "Unfortunately the office is closed Monday" says nothing about the application. Any other
+#: "unfortunately" is still a rejection, which is the reply a miss costs most on.
+_PRACTICAL = re.compile(
+    r"\b(?:office|building|parking|portal|website|link|server|calendar|interviewer|resched\w*"
+    r"|holiday|weather|traffic)\b",
+    re.IGNORECASE,
+)
+_DECISION = re.compile(
+    r"\b(?:position|role|candidates?|application|eligible|unable|selected|cannot|can't)\b",
+    re.IGNORECASE,
+)
+#: "847291", "847 291" and "7F3K9Q". Taking out a year or a phone number too changes no label.
+_CODE = re.compile(r"\b(?:\d{4,8}|\d{3}[ -]\d{3}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,10})\b")
+
+
+def _is_aside(text: str, match: re.Match[str]) -> bool:
+    if match.group(0).lower() != "unfortunately":
+        return False
+    sentence = re.split(r"[.!?\n]", text[match.start() :], maxsplit=1)[0]
+    return _PRACTICAL.search(sentence) is not None and _DECISION.search(sentence) is None
+
+
 class RuleClassifier:
     """Ordered pattern matching. Deterministic and auditable."""
 
@@ -196,7 +220,8 @@ class RuleClassifier:
             if not text.strip():
                 continue
             for classification, pattern in RULES:
-                match = pattern.search(text)
+                found = pattern.finditer(text)
+                match = next((one for one in found if not _is_aside(text, one)), None)
                 if match:
                     return ClassificationResult(
                         classification=classification, evidence=match.group(0)
@@ -226,7 +251,9 @@ class LLMClassifier:
         if not rule_result.abstained:
             return rule_result
 
-        prompt = f"Subject: {subject}\n\n{body[:4000]}"
+        safe_subject = _CODE.sub("[code]", subject)
+        safe_body = _CODE.sub("[code]", body[:4000])
+        prompt = f"Subject: {safe_subject}\n\n{safe_body}"
         try:
             raw = await self.provider.complete(  # type: ignore[attr-defined]
                 CLASSIFY_SYSTEM_PROMPT,
