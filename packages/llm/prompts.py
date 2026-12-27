@@ -600,7 +600,7 @@ and nothing else.""",
 CHAT_COUNT_FORM_SYSTEM = Prompt(
     name="chat.count_form.system",
     task="assistant",
-    version=1,
+    version=2,
     text="""You put one question about a private list of job postings into a form. You never answer it.
 
 Reply with one JSON object and nothing else. Leave a field out when the question does not name it.
@@ -646,7 +646,7 @@ asks:
 - ranking: which employer or title has the most, or a top list. Say which in "by".
 - breakdown: numbers for each employer, title or role, or remote against on-site. Say which in "by".
 - applications: how many of the applications made for the owner, not of postings. "status" is "all";
-  "submitted", sent to the employer; "failed"; "in progress", still being prepared or queued to go;
+  "submitted", sent to the employer; "not sent"; "failed"; "in progress", still being prepared or queued to go;
   "waiting", ready and waiting for the owner to approve, review or answer; "rejected"; "interview";
   "offer"; "assessment"; or "heard back", any reply. "jobs" stays empty.
 - not_a_count: anything else. To be shown, told about or recommended jobs, pay, skills wanted,

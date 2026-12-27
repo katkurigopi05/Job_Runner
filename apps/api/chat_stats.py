@@ -23,7 +23,8 @@ from packages.matching.gaps import skill_label
 from packages.matching.posting_stats import Counted, counted_postings, window_bounds
 from packages.matching.question_words import spellings
 from packages.matching.roles import alias_label, display_name
-from packages.matching.stat_question import QuestionKind, StatPlan, parse_stat_question
+from packages.matching.stat_plan import QuestionKind, StatPlan
+from packages.matching.stat_question import parse_stat_question
 from packages.matching.stats_schema import (
     GroupBy,
     ListingState,
@@ -370,7 +371,8 @@ def _jobs(number: int, name: str) -> str:
 def _short_name(pair: _Pair) -> str:
     """What to call one side of a ratio, before the word "jobs"."""
     if title := pair.title or pair.request.title:
-        return alias_label(title)
+        ranks = " or ".join(pair.request.ranks)
+        return f"{ranks} {alias_label(title)}".strip()
     if pair.request.company:
         return pair.request.company.title()
     return _adjectives(pair.request) or _role_name(pair.request) or "open"
@@ -387,7 +389,11 @@ async def _ratio(session: AsyncSession, plan: StatPlan) -> Answer:
     names = [_short_name(pair) for pair in pairs]
     sides = f"{_jobs(first, names[0])} and {_jobs(second, names[1])}{_to_one(first, second)}."
     lines = [sides]
-    if any(pair.title for pair in pairs):
+    if plan.is_summed:
+        states = {request.state for request in plan.requests}
+        state = f"{states.pop()} " if len(states) == 1 and "any" not in states else ""
+        lines = [f"{first + second:,} {state}jobs between them.", sides]
+    elif any(pair.title for pair in pairs):
         wider = [_role_name(pair.request) or name for pair, name in zip(pairs, names, strict=True)]
         lines = [
             f"{sides} That is by the words in the title.",

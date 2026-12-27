@@ -12,7 +12,8 @@ from packages.core.models import Company, Posting
 from packages.matching.form_check import names_left_out
 from packages.matching.question_form import CountForm
 from packages.matching.question_words import plain
-from packages.matching.stat_question import QuestionKind, parse_stat_question
+from packages.matching.stat_plan import QuestionKind
+from packages.matching.stat_question import parse_stat_question
 from packages.matching.stats_schema import WorkMode
 from packages.matching.title_spelling import title_corrections
 from tests.test_count_reading import Answers, plan
