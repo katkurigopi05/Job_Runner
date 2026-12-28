@@ -470,8 +470,7 @@ class Sessions:
 
     async def start(self, snapshot: JobSnapshot) -> Session:
         await self._drop_idle()
-        if len(self._sessions) + self._starting >= MAX_SESSIONS:
-            raise NotCurrent(f"{MAX_SESSIONS} practices are open. End one first.")
+        await self._make_room()
         self._starting += 1
         self._update_quiet()
         for judge_task in self._judges:
@@ -597,6 +596,22 @@ class Sessions:
             await asyncio.shield(session.close_interviewer())
         finally:
             self._update_quiet()
+
+    async def _make_room(self) -> None:
+        """A tab that crashed never ends its practice, and nobody can reach it again.
+
+        So a new practice takes the place of the one unused for longest. One whose
+        report is being written goes last.
+        """
+        while len(self._sessions) + self._starting >= MAX_SESSIONS:
+            if not self._sessions:
+                raise NotCurrent(f"{MAX_SESSIONS} practices are starting. Try again in a moment.")
+
+            def last_needed(session: Session) -> tuple[bool, float]:
+                report = session.report
+                return report is not None and report.state == "judging", session.used_at
+
+            await self.end(min(self._sessions.values(), key=last_needed).id)
 
     async def _drop_idle(self) -> None:
         old = monotonic() - IDLE_SECONDS

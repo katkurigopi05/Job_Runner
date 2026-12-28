@@ -13,6 +13,7 @@ from apps.api.main import app
 from packages.core.db import get_session
 from packages.interview.anyjob import sessions as rules
 from packages.interview.anyjob.contracts import CandidateTurn, JobChoice, RoleMap, Skill
+from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.snapshot import freeze
 from packages.llm.provider import LLMError
 
@@ -356,3 +357,19 @@ async def test_a_failed_read_ahead_leaves_the_reply_intact(open_sessions, speake
     assert session.commit(1, 0) is not None
     await asyncio.gather(*session.tasks)
     assert session.turns[-2].text == answer
+
+
+async def test_a_new_practice_takes_the_place_of_the_one_unused_longest(open_sessions):
+    kept = [await started(open_sessions) for _ in range(rules.MAX_SESSIONS)]
+    for age, session in enumerate(kept):
+        session.used_at -= age
+    kept[-1].report = Report(state="judging")
+
+    newest = await started(open_sessions)
+
+    unused_longest = kept[-2]
+    assert unused_longest.is_ended
+    with pytest.raises(rules.NoSuchSession):
+        open_sessions.get(unused_longest.id)
+    for session in (newest, *kept[:-2], kept[-1]):
+        assert open_sessions.get(session.id) is session

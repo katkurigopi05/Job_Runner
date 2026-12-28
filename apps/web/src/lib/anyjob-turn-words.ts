@@ -1,6 +1,6 @@
 /** Endings that say a speaker is not finished. Another language passes its own lists, or empty ones. */
 export type TurnWords = {
-  /** Words or phrases that promise more: "and", "because". */
+  /** Words or phrases that promise more: "and", "because". Not "though", which often ends one. */
   connecting: readonly string[];
   /** Words or phrases said while thinking: "um", "you know". */
   fillers: readonly string[];
@@ -9,7 +9,7 @@ export type TurnWords = {
 export const ENGLISH_TURN_WORDS: TurnWords = {
   connecting: [
     "and", "but", "or", "so", "because", "then", "if", "when", "while", "where",
-    "which", "who", "although", "though", "unless", "until", "since", "as", "than",
+    "which", "who", "although", "unless", "until", "since", "as", "than",
     "with", "without", "to", "of", "for", "from", "by", "in", "on", "at", "into",
     "about", "the", "a", "an", "my", "our", "their", "your", "is", "was", "were", "are",
   ],

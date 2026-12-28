@@ -92,6 +92,7 @@ describe("confirm time", () => {
     assert.equal(confirmMs("I moved the service,"), CONFIRM_UNFINISHED_MS);
     assert.equal(confirmMs("I moved the service, um"), CONFIRM_UNFINISHED_MS);
     assert.equal(confirmMs("I moved it, you know"), CONFIRM_UNFINISHED_MS);
+    assert.equal(confirmMs("I had skipped one check, though."), CONFIRM_FINISHED_MS);
     assert.equal(confirmMs("I moved the brand"), CONFIRM_FINISHED_MS);
     assert.equal(confirmMs("Yes, I did"), CONFIRM_SHORT_MS);
     assert.equal(confirmMs("I moved and"), CONFIRM_SHORT_MS);
