@@ -115,7 +115,7 @@ _MAGNITUDES = {
 }
 _UNIT = re.compile(r"[A-Za-z]+")
 #: What joins the two ends of a range. `5-10%` is 5% to 10%.
-_RANGE_JOIN = re.compile(r"\s*(?:[-–—]|to|through)\s*", re.IGNORECASE)
+_RANGE_JOINERS = frozenset({"-", "–", "—", "to", "through"})
 
 #: Before a number that looks like a year, these say it is a count.
 _COUNT_BEFORE = re.compile(
@@ -252,7 +252,9 @@ def _placed(text: str) -> list[tuple[Figure, int, int]]:
     for index, (figure, begin, end, exponent) in enumerate(found):
         if index + 1 < len(found) and not figure.percent and not exponent:
             following, start, _, shared = found[index + 1]
-            if (following.percent or shared) and _RANGE_JOIN.fullmatch(masked, end, start):
+            if (following.percent or shared) and (
+                masked[end:start].strip().lower() in _RANGE_JOINERS
+            ):
                 figure = Figure(
                     text=figure.text,
                     value=figure.value.scaleb(shared).normalize(),

@@ -177,10 +177,41 @@ _LEVEL_RE = re.compile(
 )
 
 #: Trailing or bracketed qualifiers: "(Remote)", "- New York", "| Platform".
-_QUALIFIER_RE = re.compile(r"[(\[{].*?[)\]}]|[-–—|,/].*$")
+_OPEN_BRACKETS = frozenset("([{")
+_CLOSE_BRACKETS = frozenset(")]}")
+_TRAILING_QUALIFIER = frozenset("-–—|,/")
 
 _PUNCT_RE = re.compile(r"[^a-z0-9+#. ]+")
 _SPACE_RE = re.compile(r"\s+")
+
+
+def _strip_qualifiers(text: str) -> str:
+    """Drop bracketed (`(Remote)`) and trailing (`- New York`) qualifiers in linear time."""
+    out: list[str] = []
+    length = len(text)
+    tail_limit = length - 1 if text.endswith("\n") else length
+    last_nl = text.rfind("\n", 0, tail_limit)
+    i = 0
+    no_close_before = -1
+    while i < length:
+        ch = text[i]
+        if ch in _OPEN_BRACKETS and i >= no_close_before:
+            j = i + 1
+            while j < length and text[j] != "\n" and text[j] not in _CLOSE_BRACKETS:
+                j += 1
+            if j < length and text[j] in _CLOSE_BRACKETS:
+                out.append(" ")
+                i = j + 1
+                continue
+            no_close_before = j
+        if ch in _TRAILING_QUALIFIER and i > last_nl:
+            out.append(" ")
+            if tail_limit < length:
+                out.append("\n")
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _surface(title: str) -> str:
@@ -194,7 +225,7 @@ def _surface(title: str) -> str:
     """
     # The slash in AI/ML joins one role name; other slashes still start a qualifier.
     title = re.sub(r"\bai\s*/\s*ml\b", "ai ml", title, flags=re.I)
-    text = _QUALIFIER_RE.sub(" ", title.lower())
+    text = _strip_qualifiers(title.lower())
     return _SPACE_RE.sub(" ", _PUNCT_RE.sub(" ", text)).strip()
 
 
@@ -237,9 +268,8 @@ def canonical(title: str) -> str | None:
 def role_key(name: str) -> str | None:
     """A role named by its key ("data_engineer") or by one of its aliases ("Data Engineer").
 
-    Not `canonical`: this reads what a person typed into a request, and
-    `_QUALIFIER_RE` is quadratic on a run of opening brackets. An alias is
-    matched whole, by linear patterns only.
+    Not `canonical`: this reads what a person typed into a request, matching an
+    alias whole without discarding qualifiers or levels.
     """
     return name if name in ROLE_ALIASES else exact_role(name)
 
