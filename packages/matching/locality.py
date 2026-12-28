@@ -169,7 +169,7 @@ _REMOTE_DECLARED_RE = re.compile(
     r"(?:fully\s+|100%\s+|completely\s+|entirely\s+)?remote\b"
     r"|\b(?:this|it)\s+is\s+a\s+(?:fully\s+|100%\s+|completely\s+)?remote\s+"
     r"(?:role|position|job|opportunity)\b"
-    r"|\b(?:work\s+)?location\s*(?:type)?\s*[:\-–]\s*(?:fully\s+|100%\s+)?remote\b"
+    r"|\b(?:work\s+)?location(?:\s+type)?\s*[:\-–]\s*(?:fully\s+|100%\s+)?remote\b"
     r"|\blocation\b[^.\n]{0,60}\(remote\)"
     r"|\bremote\s*:\s*(?:available|yes|eligible|open)\b"
     r"|\b(?:fully|100%|completely|entirely)\s+remote\s+(?:role|position|job|opportunity)\b"

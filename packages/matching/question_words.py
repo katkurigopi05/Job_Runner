@@ -161,10 +161,10 @@ def plain(question: str) -> str:
     for typed, meant in SHORTHAND:
         text = re.sub(rf"(?<![\w'])(?:{typed})(?![\w'])", meant, text)
     text = " ".join(text.split())
-    how = re.match(r"(.*?)(?<!\S)(?:how|hw|hwo|ho|hoe) (\S+)(.*)", text)
-    if how and (how[2] == "many" or one_edit_apart(how[2], "many")):
-        text = f"{how[1]}how many{how[3]}"
-    return re.sub(r"^(?:\| ?)+|(?: ?\|)+$", "", text)
+    how = re.search(r"(?<!\S)(?:how|hw|hwo|ho|hoe) (\S+)", text)
+    if how and (how[1] == "many" or one_edit_apart(how[1], "many")):
+        text = f"{text[: how.start()]}how many{text[how.end() :]}"
+    return text.strip("| ")
 
 
 def _said_once(text: str) -> str:
@@ -288,10 +288,12 @@ def period(words: str) -> str:
         return words
     if month := re.fullmatch(r"(?:in|during) (\w+)", words):
         return f"in {month[1]}"
-    if number := re.search(r"(\d+) (day|week)", words):
-        days = int(number[1]) * (7 if number[2] == "week" else 1)
-        return f"{days} day{'' if days == 1 else 's'}"
-    return {"week": "7 days", "month": "30 days", "hours": "1 day"}[words.split()[-1]]
+    parts = words.split()
+    for count, unit in zip(parts, parts[1:], strict=False):
+        if count.isascii() and count.isdigit() and unit.startswith(("day", "week")):
+            days = int(count) * (7 if unit.startswith("week") else 1)
+            return f"{days} day{'' if days == 1 else 's'}"
+    return {"week": "7 days", "month": "30 days", "hours": "1 day"}[parts[-1]]
 
 
 def _place(words: str) -> tuple[Place | None, tuple[str, ...], str | None] | None:
@@ -694,6 +696,41 @@ def _role_at_end(words: str) -> tuple[str, str, str] | None:
     return None
 
 
+def _employer_hiring(text: str) -> tuple[str, str] | None:
+    """Match 'is/are <employer> hiring [for] <rest>' without backtracking."""
+    if text.startswith("is "):
+        rest = text[3:]
+    elif text.startswith("are "):
+        rest = text[4:]
+    else:
+        return None
+    if re.match(r"^(?:there|any|we)\b", rest):
+        return None
+    head, sep, tail = rest.partition("|")
+    found = re.search(r" hiring(?: for)? ", head)
+    if found is None or found.start() == 0:
+        return None
+    after = f"{head[found.end() :]}{sep}{tail}"
+    return (head[: found.start()], after) if after else None
+
+
+def _employer_advertised(text: str) -> tuple[str, str, bool] | None:
+    """Match '[count] what <employer> is/are/has ...' or 'what has/does <employer> got/have ...'."""
+    rest = text.removeprefix("count ")
+    if not rest.startswith("what "):
+        return None
+    head = rest[5:].partition("|")[0]
+    if (found := re.search(r" (?:is|are|has)\b", head)) and found.start() > 0:
+        return head[: found.start()], head[found.end() :], False
+    for aux in ("has ", "does "):
+        if head.startswith(aux):
+            body = head[len(aux) :]
+            if (found := re.search(r" (?:got|have)\b", body)) and found.start() > 0:
+                return body[: found.start()], body[found.end() :], True
+            break
+    return None
+
+
 def read(question: str) -> Reading:
     """Every part of a question, and the words none of them explains."""
     text, corrected = corrected_words(
@@ -787,25 +824,28 @@ def read(question: str) -> Reading:
     )
     if match is not None:
         found = replace(found, asks=Asks.COUNT, companies=True, postings=True)
-    employer_asked = r"(?:is|are) (?!there\b|any\b|we\b)([^|]+?) hiring(?: for)? (.+)"
-    if hiring := re.match(employer_asked, text):
-        found = replace(found, asks=Asks.COUNT, company=_bare(hiring[1]), postings=True)
-        text = hiring[2]
-    if advertised := re.match(
-        r"(?:count )?what (?:([^|]+?) (?:is|are|has)|(?:has|does) ([^|]+?) (?:got|have))\b([^|]*)",
-        text,
-    ):
-        employer, verbs = advertised[1] or advertised[2], set(advertised[3].split()) - FILLER
+    if hiring := _employer_hiring(text):
+        found = replace(found, asks=Asks.COUNT, company=_bare(hiring[0]), postings=True)
+        text = hiring[1]
+    if advertised := _employer_advertised(text):
+        employer, tail, has_aux = advertised
+        verbs = set(tail.split()) - FILLER
         is_hiring = verbs <= HIRING | {"open", "for", "on", "now", "up", "out"}
-        if is_hiring and (verbs or advertised[2]):
+        if is_hiring and (verbs or has_aux):
             found = replace(found, asks=Asks.COUNT, company=_bare(employer), postings=True)
             text = "|"
     match, text = _take(COUNT_OP, text)
     if match is not None:
         _, text = _take(r"(?:if so )?how many", text)
         found = replace(found, asks=found.asks or Asks.COUNT)
-        if employer := re.fullmatch(r"does (.+) have any", match[0]):
-            found = replace(found, company=found.company or employer[1])
+        matched = match[0]
+        if (
+            len(matched) > len("does  have any")
+            and matched.startswith("does ")
+            and matched.endswith(" have any")
+        ):
+            employer = matched[len("does ") : -len(" have any")]
+            found = replace(found, company=found.company or employer)
     found = replace(found, said=" ".join(text.replace("|", " ").split()))
 
     match, text = _first(

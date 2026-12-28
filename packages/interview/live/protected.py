@@ -158,7 +158,11 @@ _NOT_PLURAL = _words(
     "this plus minus bonus gross less thus always perhaps nowadays sometimes besides unless"
     " does goes yes status across ones"
 )
-_TOKEN = re.compile(r"[$€£₹]?\d+(?:[.,]\d+)*k?\b|[a-z]+(?:['’-][a-z]+)*|[/%]", re.I)
+_WORD_TOKEN = re.compile(r"[a-z]+(?:['’-][a-z]+)*")
+_TOKEN = re.compile(
+    r"[$€£₹]?\d+(?:[.,]\d+)*(?:[a-z_]+(?:['’-][a-z]+)*)?|[a-z]+(?:['’-][a-z]+)*|[/%]",
+    re.I,
+)
 _DIGITS = re.compile(r"\d+(?:[.,]\d+)*")
 _LARGE_FIGURE = re.compile(r"\d{1,3}(?:,\d{3})+|\d{5,}")
 _YEAR_TOKEN = re.compile(r"(?:19|20)\d{2}")
@@ -215,8 +219,29 @@ def _counts_something(tokens: list[str], i: int) -> bool:
     return _plural(second) and second not in _TIME_PLURALS and second not in _PAY_FOLLOWERS
 
 
+def _tokenize_pay(text: str) -> list[str]:
+    """Lowercase tokens for `_pay_in_context` without backtracking on digits."""
+    tokens: list[str] = []
+    for raw in _TOKEN.findall(text):
+        token = raw.lower()
+        if token[0] in "$€£₹" or token[0].isdigit():
+            if token[-1].isdigit() or (
+                len(token) >= 2 and token[-1] == "k" and token[-2].isdigit()
+            ):
+                tokens.append(token)
+            else:
+                tail = token.lstrip("$€£₹0123456789.,")
+                if "_" in tail:
+                    tokens.extend(_WORD_TOKEN.findall(tail))
+                elif tail:
+                    tokens.append(tail)
+        else:
+            tokens.append(token)
+    return tokens
+
+
 def _pay_in_context(text: str) -> bool:
-    tokens = [token.lower() for token in _TOKEN.findall(text)]
+    tokens = _tokenize_pay(text)
     amounts = [i for i in range(len(tokens)) if _amount(tokens, i)]
     if not amounts:
         return False
