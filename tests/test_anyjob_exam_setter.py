@@ -11,6 +11,7 @@ import pytest
 from packages.interview.anyjob.contracts import JobChoice, JobSnapshot, RoleMap, Skill
 from packages.interview.anyjob.exam_setter import TRIES, set_again, set_exam, skill_count
 from packages.interview.anyjob.snapshot import freeze
+from packages.llm.prompts import ANY_JOB_EXAM_COMPARE, ANY_JOB_EXAM_REWORD
 from packages.llm.provider import LLMError
 
 SITUATIONS = {
@@ -28,8 +29,14 @@ class Setter:
     def __init__(self, *exams: dict[str, Any]) -> None:
         self.exams = list(exams)
         self.asked: list[dict[str, Any]] = []
+        self.easier: list[str] | None = None
 
-    async def complete(self, _system: str, user: str, **_options: Any) -> str:
+    async def complete(self, system: str, user: str, **_options: Any) -> str:
+        if system == ANY_JOB_EXAM_REWORD.text:
+            easier = [f"Again: {part}" for part in json.loads(user)["sentences"]]
+            return json.dumps({"easier": self.easier or easier})
+        if system == ANY_JOB_EXAM_COMPARE.text:
+            return json.dumps({"differences": []})
         self.asked.append(json.loads(user))
         return "Here it is: " + json.dumps(self.exams.pop(0))
 
@@ -60,7 +67,7 @@ def _map(snapshot: JobSnapshot) -> RoleMap:
 
 def _exam(**changed: Any) -> dict[str, Any]:
     tasks = [
-        {"skill": skill, "situation": text, "plain": text, "change": "The lights go out. And now?"}
+        {"skill": skill, "situation": text, "change": "The lights go out. And now?"}
         for skill, text in SITUATIONS.items()
     ]
     return {
@@ -96,6 +103,24 @@ async def test_an_exam_is_fixed_with_its_must_pass_skills() -> None:
     assert spec.repeat_of is None
 
 
+async def test_every_question_also_gets_easier_words() -> None:
+    snapshot = _snapshot()
+
+    spec = await set_exam(Setter(_exam()), snapshot, _map(snapshot))
+
+    assert [task.plain.count("Again: ") for task in spec.tasks] == [2, 2, 2]
+
+
+async def test_easier_words_that_give_the_answer_away_are_not_used() -> None:
+    snapshot = _snapshot()
+    setter = Setter(_exam())
+    setter.easier = ["Compare the printed chart, wristband and label before giving it.", "And now?"]
+
+    spec = await set_exam(setter, snapshot, _map(snapshot))
+
+    assert [task.plain for task in spec.tasks] == [task.situation for task in spec.tasks]
+
+
 async def test_a_change_with_no_question_gets_the_one_it_belongs_to() -> None:
     snapshot = _snapshot()
     exam = _with_task(0, change="Your colleague is on a break.")
@@ -109,8 +134,8 @@ async def test_a_change_with_no_question_gets_the_one_it_belongs_to() -> None:
     "bad",
     [
         _with_task(1, situation=SITUATIONS["s1"]),
-        _with_task(1, plain="Do you read the printed chart, wristband and label before giving?"),
-        _with_task(1, plain="The tablet looks different."),
+        _with_task(1, change="Do you read the printed chart, wristband and label before giving?"),
+        _with_task(1, situation="The tablet looks different."),
         _with_task(1, skill="s3"),
         {"tasks": []},
     ],
@@ -145,7 +170,7 @@ async def test_taking_it_again_keeps_the_marking_and_changes_every_situation() -
     new = _exam(
         must_pass=["s1"],
         tasks=[
-            {"skill": skill, "situation": text, "plain": text, "change": "It rains. And now?"}
+            {"skill": skill, "situation": text, "change": "It rains. And now?"}
             for skill, text in fresh.items()
         ],
     )

@@ -14,8 +14,14 @@ from packages.core.storage import LocalStorage
 from packages.interview.anyjob import exam_run
 from packages.interview.anyjob.contracts import RoleMap, Skill
 from packages.interview.anyjob.exam_setter import skill_count
+from packages.interview.anyjob.exam_wording import sentences
 from packages.interview.anyjob.sessions import Sessions, get_sessions
-from packages.llm.prompts import ANY_JOB_EXAM_SETTER, ANY_JOB_JUDGE
+from packages.llm.prompts import (
+    ANY_JOB_EXAM_COMPARE,
+    ANY_JOB_EXAM_REWORD,
+    ANY_JOB_EXAM_SETTER,
+    ANY_JOB_JUDGE,
+)
 from packages.llm.provider import LLMError
 
 BASE = "/interview/any-job"
@@ -29,7 +35,7 @@ FRESH = (
     "There is standing water across the basement walkway. Where do you begin?",
     "A team member takes a call from a distressed customer. What do you say?",
 )
-PLAIN = tuple(f"How would you handle the urgent problem in bay {n}?" for n in range(3))
+PLAIN = tuple(f"Bay {n} has an urgent problem. How would you handle it?" for n in range(3))
 CHANGES = tuple(
     f"The alternate crew vanishes from block {n}. How do you proceed?" for n in range(3)
 )
@@ -63,13 +69,19 @@ class Provider:
                         {
                             "skill": f"s{n + 1}",
                             "situation": situation,
-                            "plain": PLAIN[n],
                             "change": CHANGES[n],
                         }
                         for n, situation in enumerate(situations)
                     ],
                 }
             )
+        if system == ANY_JOB_EXAM_REWORD.text:
+            asked = payload["sentences"][0]
+            plain = dict(zip(SITUATIONS + FRESH, PLAIN + PLAIN, strict=True))
+            whole = next(text for text in plain if text.startswith(asked))
+            return json.dumps({"easier": sentences(plain[whole])})
+        if system == ANY_JOB_EXAM_COMPARE.text:
+            return json.dumps({"differences": []})
         assert system == ANY_JOB_JUDGE.text
         self.judged += 1
         await self.grade_allowed.wait()

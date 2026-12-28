@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -12,6 +13,7 @@ from typing import Any, Protocol
 
 from packages.interview.anyjob.contracts import JobSnapshot, RoleMap
 from packages.interview.anyjob.exam_contracts import ExamSpec, ExamTask
+from packages.interview.anyjob.exam_wording import QUESTION_MARKS, reword, sentences
 from packages.interview.anyjob.judge import Rubric
 from packages.interview.anyjob.role_map import MAX_SKILLS, MIN_SKILLS
 from packages.llm.prompts import ANY_JOB_EXAM_SETTER
@@ -19,7 +21,8 @@ from packages.llm.provider import LLMError, LLMProvider
 
 #: Two questions with their answers take about two and a half minutes.
 SKILLS_PER_MINUTE = 0.4
-TASK_TOKENS, OTHER_TOKENS = 260, 240
+TASK_TOKENS, OTHER_TOKENS = 200, 240
+REWORDS_AT_ONCE = 2
 TEMPERATURE = 0.6
 TRIES = 3
 #: From here on two situations are the same one told again.
@@ -28,8 +31,6 @@ SAME_SITUATION = 0.62
 GIVEN_AWAY = 0.5
 MAX_SEEN = 24
 _LONG_WORD = re.compile(r"[^\W\d_]{5,}")
-_QUESTION_MARKS = ("?", "？", "؟")
-_SENTENCE = re.compile(r"(?<=[.!?…])\s+|(?<=[。！？])")
 _ERROR = "Qwen4 could not set this exam. Try again."
 
 
@@ -62,11 +63,11 @@ def _one_line(value: object) -> str:
     return " ".join(value.split())
 
 
-def _asking(text: str, plain: str) -> str:
+def _asking(text: str, situation: str) -> str:
     """`text` with a question at its end. Without one, nobody knows it is their turn."""
-    if text.endswith(_QUESTION_MARKS):
+    if text.endswith(QUESTION_MARKS):
         return text
-    return f"{text} {_SENTENCE.split(plain)[-1]}"
+    return f"{text} {sentences(situation)[-1]}"
 
 
 def _is_same(one: str, other: str) -> bool:
@@ -86,16 +87,14 @@ def _read(raw: str, skills: Sequence[_Skill], seen: Sequence[str]) -> dict[str, 
     for skill, item in zip(skills, exam["tasks"], strict=True):
         if item["skill"] != skill.id:
             raise ValueError("The skills are in another order")
-        situation, plain, change = (
-            _one_line(item[name]) for name in ("situation", "plain", "change")
-        )
-        if not plain.endswith(_QUESTION_MARKS):
+        situation, change = (_one_line(item[name]) for name in ("situation", "change"))
+        if not situation.endswith(QUESTION_MARKS):
             raise ValueError("A situation asks nothing")
         task = ExamTask(
             skill_id=skill.id,
-            situation=_asking(situation, plain),
-            plain=plain,
-            change=_asking(change, plain),
+            situation=situation,
+            plain=situation,
+            change=_asking(change, situation),
         )
         if _gives_away(task, skill):
             raise ValueError("A question gives its answer away")
@@ -110,6 +109,19 @@ def _read(raw: str, skills: Sequence[_Skill], seen: Sequence[str]) -> dict[str, 
         "tasks": tuple(tasks),
         "must_pass": must_pass,
     }
+
+
+async def _with_easier_words(
+    provider: LLMProvider, tasks: Sequence[ExamTask], skills: Sequence[_Skill]
+) -> tuple[ExamTask, ...]:
+    gate = asyncio.Semaphore(REWORDS_AT_ONCE)
+
+    async def one(task: ExamTask, skill: _Skill) -> ExamTask:
+        async with gate:
+            easier = task.model_copy(update={"plain": await reword(provider, task.situation)})
+        return task if _gives_away(easier, skill) else easier
+
+    return tuple(await asyncio.gather(*map(one, tasks, skills)))
 
 
 async def set_exam(
@@ -181,6 +193,7 @@ async def _set(
                 temperature=TEMPERATURE,
             )
             exam = _read(raw, skills, seen)
+            exam["tasks"] = await _with_easier_words(provider, exam["tasks"], skills)
             must_pass = exam.pop("must_pass")
             rubric = (
                 marking

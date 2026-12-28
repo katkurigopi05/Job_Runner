@@ -46,9 +46,19 @@ PINNED = [
         "7990c593958007d54dc91fbe722394bb77a021dbee323d6a869d63cb9bbc0730",
     ),
     (
+        "any_job_exam_reword",
+        1,
+        "55a23332aefbb47b6f4244f5d3710d11d6b0f17706aac9a7866154e8cf0c6ac0",
+    ),
+    (
+        "any_job_exam_compare",
+        1,
+        "9d4d5fa62f537d7820342e6fa36f48609dacc09b488e554b5f5e8e3e63ccbf67",
+    ),
+    (
         "any_job_exam_setter",
         1,
-        "7b0081902e7bbe422bc7ab436e321729d43176b40c4f534d9207f982663252b2",
+        "5a7a8034ad8d914ae6f26237aac65d7ddb639d011d7ac75d47c750f6cc55b331",
     ),
     (
         "any_job_tutor",

@@ -56,8 +56,8 @@ class ExamTask(Frozen):
 
     skill_id: str
     situation: str = Field(min_length=10, max_length=400)
-    #: The same question in simpler words, for someone who did not follow it.
-    plain: str = Field(min_length=10, max_length=400)
+    #: The same question and the same facts in easier words, for someone who did not follow it.
+    plain: str = Field(min_length=10, max_length=700)
     #: What is different in the second question: "Your colleague has just gone home ill."
     change: str = Field(min_length=10, max_length=300)
 
