@@ -78,6 +78,7 @@ class Notebook:
                     notebook.drop_next -= 1
                     raise OSError("closed")
                 notebook.asked.append(expression)
+                await asyncio.sleep(0)  # A real socket lets others run here.
                 result = eval(expression, notebook.names)  # noqa: S307
                 reply = {"status": "ok", "data": {"text/plain": repr(result)}}
                 if notebook.is_silent:

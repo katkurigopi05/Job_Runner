@@ -38,7 +38,7 @@ class Speaker:
         said = self.replies[len(self.sent) - 1]
         for word in said.split(" "):
             yield word + " "
-        last = turns[-1].split("\n\n[")[0] if turns else ""
+        last = turns[-1].partition("Their answer:\n")[2] if turns else ""
         yield '\n@@ {"move": "probe", "quote": ' + json.dumps(last[:12]) + ', "skill": null}'
 
 
@@ -93,7 +93,8 @@ async def test_a_committed_conversation_goes_back_exactly_as_it_was_written(open
     first, reply, answer = speaker.sent[1]
     assert first == speaker.sent[0][0]
     assert reply == session.said[0]
-    assert answer.startswith("The brakes were soft.\n\n[Round notes, not said by the candidate")
+    assert answer.startswith("[Round notes, not said by the candidate")
+    assert answer.endswith("]\n\nTheir answer:\nThe brakes were soft.")
 
     session.commit(1, 0)
     await said(session, 2, 0, "I did.")

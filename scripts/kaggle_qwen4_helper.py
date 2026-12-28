@@ -18,7 +18,7 @@ from contextlib import closing, contextmanager, suppress
 from http.client import HTTPConnection, HTTPResponse
 from socket import SHUT_RDWR, socket
 from threading import Event, Lock
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -38,7 +38,7 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
 END_OF_TURN = "<|im_end|>\n"
-HELPER_REVISION = 6
+HELPER_REVISION = 7
 #: The slot kept for a live conversation, a request that has `turns`. llama-server
 #: gives a new prompt the slot used longest ago, and between two answers that is the
 #: conversation's own: its next reply then took 2.4 s to begin instead of 0.5 s
@@ -47,6 +47,9 @@ TALK_SLOT = SERVER_SLOTS - 1
 #: How long after its last request a conversation still has its slot. An answer may
 #: take three minutes to say, but a pause in it sends a request too.
 TALK_TTL = 90.0
+#: The longest one look at an answer waits for new words. The notebook's only shell
+#: thread is held meanwhile, so everyone else's looks wait too.
+LONGEST_LOOK = 0.1
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
@@ -251,6 +254,13 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
         return _result("cancelled" if request.cancelled.is_set() else "error")
 
 
+def _read(server: Server, request: Request) -> None:
+    """Has the model read a prompt and write nothing. Losing it costs only time."""
+    body = {"prompt": request.tokens, "n_predict": 0, "cache_prompt": True, **_pinned(request)}
+    with suppress(Exception):
+        server.post("/completion", body)
+
+
 def _forward(server: Server, request: Request) -> dict[str, Any]:
     """An agent's chat request answered by llama-server, its reply handed back whole."""
     assert request.body is not None
@@ -289,7 +299,7 @@ class Agents:
         self.talked_at: float | None = None
         self.pool = ThreadPoolExecutor(max_workers=SERVER_SLOTS)
 
-    def _parse(self, payload: dict[str, Any], role: str) -> Request:
+    def _parse(self, payload: dict[str, Any], role: str, *, is_open: bool = False) -> Request:
         budget, temperature = payload["max_tokens"], payload["temperature"]
         if (
             payload["model"] != MODEL
@@ -312,7 +322,9 @@ class Agents:
             {"role": "user", "content": payload["user"]},
         ]
         tokens = self._tokens(
-            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}, turns
+            {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}},
+            turns,
+            is_open=is_open,
         )
         return Request(role, tokens, budget, float(temperature), is_talk=is_talk)
 
@@ -330,7 +342,10 @@ class Agents:
         sent = json.dumps({**body, "max_tokens": budget}).encode()
         return Request("agent", tokens, budget, 0.0, body=sent)
 
-    def _tokens(self, template: dict[str, Any], turns: Sequence[str] = ()) -> list[int]:
+    def _tokens(
+        self, template: dict[str, Any], turns: Sequence[str] = (), *, is_open: bool = False
+    ) -> list[int]:
+        """The prompt. `is_open` leaves the last turn unfinished: more of it is to come."""
         prompt = self.server.post("/apply-template", template)["prompt"]
         # Every earlier token stays as it was, so the server reads only the new turn.
         # The model's own template drops the empty thinking block from past replies.
@@ -338,12 +353,15 @@ class Agents:
         for reply, answer in zip(turns[::2], turns[1::2], strict=True):
             answer = answer.replace("<|", "< |")
             prompt += f"{reply}{END_OF_TURN}<|im_start|>user\n{answer}{END_OF_TURN}{opening}"
+        if is_open:
+            prompt = prompt.removesuffix(END_OF_TURN + opening)
         tokens = self.server.post(
             "/tokenize", {"content": prompt, "add_special": False, "parse_special": True}
         )["tokens"]
         if not isinstance(tokens, list) or not all(type(token) is int for token in tokens):
             raise ValueError("Invalid tokens")
-        return tokens
+        # The last token could still change with the words that follow it.
+        return tokens[:-1] if is_open else tokens
 
     @staticmethod
     def _fits(request: Request) -> bool:
@@ -435,12 +453,47 @@ class Agents:
         except Exception:
             return json.dumps(_result("error"))
 
-    def poll(self, key: str, seen: int | None = None) -> str:
-        """The answer, or `pending` with what was written after the first `seen` characters."""
+    def read_ahead(self, payload_json: str) -> str:
+        """Reads the beginning of a conversation's next turn while the rest is being said.
+
+        Nobody waits for it. The request that follows begins the same way, so only
+        what is new is left to read: 0.2 s instead of 0.45 s (2026-12-27).
+        """
+        try:
+            payload = {**json.loads(payload_json), "max_tokens": 1}
+            request = self._parse(payload, "assistant", is_open=True)
+            if not payload.get("turns") or _reserved((*self.running, request)) > CONTEXT_TOKENS:
+                return json.dumps(_result("too_long"))
+            request.slot, self.talked_at = TALK_SLOT, request.created
+            self.pool.submit(_read, self.server, request)
+            return json.dumps(_result("ok"))
+        except Exception:
+            return json.dumps(_result("error"))
+
+    @staticmethod
+    def _wait(request: Request, seen: int, wait: float) -> None:
+        """Until something new was written, the answer is over, or `wait` has passed."""
+        until = monotonic() + min(wait, LONGEST_LOOK)
+        while (
+            not (request.future and request.future.done())
+            and sum(map(len, request.pieces)) <= seen
+            and monotonic() < until
+        ):
+            sleep(0.005)
+
+    def poll(self, key: str, seen: int | None = None, wait: float = 0.0) -> str:
+        """The answer, or `pending` with what was written after the first `seen` characters.
+
+        With `wait`, new words are handed over as they are written, up to that many
+        seconds from now, and the caller does not have to guess when to look.
+        """
         request = self.requests.get(key)
         if request is not None:
             request.last_polled = monotonic()
         self._run()
+        if request is not None and wait > 0 and seen is not None:
+            self._wait(request, seen, wait)
+            self._reap(monotonic())
         request = self.requests.get(key)
         if request is None:
             return json.dumps(_result("expired"))
@@ -511,6 +564,7 @@ def install(identity: dict[str, Any], server: Server | None = None) -> Callable[
     complete.jobrunner_health = health  # type: ignore[attr-defined]
     complete.submit = agents.submit  # type: ignore[attr-defined]
     complete.poll = agents.poll  # type: ignore[attr-defined]
+    complete.read_ahead = agents.read_ahead  # type: ignore[attr-defined]
     complete.cancel = agents.cancel  # type: ignore[attr-defined]
     complete.busy = agents.busy  # type: ignore[attr-defined]
     return complete

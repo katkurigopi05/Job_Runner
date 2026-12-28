@@ -32,7 +32,8 @@ from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
-from packages.llm.provider import LLMError, LLMProvider
+from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_TUTOR
+from packages.llm.provider import LLMError, LLMProvider, read_ahead
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class NotCurrent(Exception):
 @dataclass
 class Draft:
     answer: CandidateTurn | None
-    #: The answer as Qwen4 was sent it, with the round's notes.
+    #: The answer as Qwen4 was sent it, after the round's notes.
     sent: str = ""
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
@@ -94,6 +95,8 @@ class Session:
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
     reply_reads: set[asyncio.Future[str]] = field(default_factory=set)
+    #: The notes for the next answer, and what they were made from.
+    told: tuple[object, str] | None = None
     #: What the model is writing now, or wrote last.
     words: AsyncGenerator[str, None] | None = None
     started_at: float = field(default_factory=monotonic)
@@ -130,7 +133,7 @@ class Session:
         return self.snapshot.minutes - (monotonic() - self.started_at) / 60
 
     def notes(self) -> str:
-        """What the interviewer is told beside an answer: the time, and the skills to come."""
+        """What the interviewer is told before an answer: the time, and the skills to come."""
         left = self.minutes_left
         heard = {turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)}
         rest = [
@@ -145,7 +148,43 @@ class Session:
                 + "; ".join(f"{skill.id} {skill.name}" for skill in rest)
             )
             told.append(f"a real moment for {rest[0].id}: {rest[0].situation}")
-        return f"\n\n[Round notes, not said by the candidate: {'. '.join(told)}.]"
+        return f"[Round notes, not said by the candidate: {'. '.join(told)}.]"
+
+    def _turn(self, text: str) -> str:
+        """An answer as Qwen4 is sent it. The notes come first, so they can be read before
+        the answer is known, and stay as they were then unless there is more to tell."""
+        read = self.skills_read
+        known = (read if self.is_lesson else self.role_map, self.minutes_left < 1)
+        if self.told is None or self.told[0] != known:
+            lesson = self._lesson(read, "").notes() if self.is_lesson and read else None
+            self.told = (known, lesson or self.notes())
+        return f"{self.told[1]}\n\nTheir answer:\n{text}"
+
+    def _first_message(self) -> tuple[str, str]:
+        """The instructions and the first message, which stay the same for a whole practice."""
+        read = self.skills_read
+        if self.is_lesson and read is not None:
+            first = lesson_opening(self.snapshot, read.skills[0], read.names)
+            return ANY_JOB_TUTOR.text, first
+        return ANY_JOB_INTERVIEWER.text, opening(self.snapshot)
+
+    def _read_ahead(self, text: str = "") -> None:
+        """Qwen4 reads the next notes, and the answer so far, while the answer is still coming."""
+        if self.is_finished or len(self.said) % 2 == 0:
+            return
+        if self.is_lesson and (self.skills_read is None or self._is_short_of_skills()):
+            return
+        system, first = self._first_message()
+        turns = [*self.said, self._turn(text)]
+
+        async def read() -> None:
+            try:
+                await read_ahead(self.provider, system, first, turns)
+            except LLMError as exc:
+                # The reply still comes, only later.
+                logger.warning("Reading ahead failed (%s)", type(exc).__name__)
+
+        self.run(read())
 
     def view(self) -> SessionView:
         return SessionView(
@@ -168,7 +207,7 @@ class Session:
             self.draft = Draft(None)
         else:
             answer = CandidateTurn(seq=seq, revision=revision, text=text)
-            self.draft = Draft(answer, sent=text if self.is_lesson else text + self.notes())
+            self.draft = Draft(answer)
         return self.draft
 
     def _remember(self, *, is_cut_short: bool = False) -> None:
@@ -182,14 +221,16 @@ class Session:
         if draft.turn is None:
             return
         if draft.answer is not None:
-            # With its notes: a word changed here is read again from there on.
+            # With its notes: from a changed word on, everything would be read again.
             self.said.append(draft.sent)
             self.turns.append(draft.answer)
         self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
             self.progress = draft.reply.after
-        self.draft = None
+        self.draft = self.told = None
+        if not is_cut_short:
+            self._read_ahead()
 
     def is_newest(self, seq: int, revision: int) -> bool:
         return not self.is_finished and self.newest == (seq, revision)
@@ -216,23 +257,29 @@ class Session:
         await self._stop_older()
         if not self.is_newest(seq, revision):
             return
-        self.words = self._words(draft)
-        async with aclosing(self.words) as words:
-            while self.is_newest(seq, revision):
-                read = asyncio.ensure_future(anext(words))
-                self.reply_reads.add(read)
-                try:
-                    piece = await read
-                except StopAsyncIteration:
-                    break
-                except asyncio.CancelledError:
-                    if read.cancelled() and not self.is_newest(seq, revision):
-                        return
-                    raise
-                finally:
-                    self.reply_reads.discard(read)
-                if self.is_newest(seq, revision):
-                    yield piece
+        try:
+            self.words = self._words(draft)
+            async with aclosing(self.words) as words:
+                while self.is_newest(seq, revision):
+                    read = asyncio.ensure_future(anext(words))
+                    self.reply_reads.add(read)
+                    try:
+                        piece = await read
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.CancelledError:
+                        if read.cancelled() and not self.is_newest(seq, revision):
+                            return
+                        raise
+                    finally:
+                        self.reply_reads.discard(read)
+                    if self.is_newest(seq, revision):
+                        yield piece
+        except (asyncio.CancelledError, GeneratorExit):
+            # The candidate went on talking. What was said stays said: read it meanwhile.
+            if self.is_newest(seq, revision) and draft.answer and not draft.is_committed:
+                self._read_ahead(text)
+            raise
         if self.is_newest(seq, revision):
             draft.turn = draft.reply.turn(self.snapshot, seq, text)
             self._remember()
@@ -247,24 +294,25 @@ class Session:
             await older.aclose()
 
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
-        turns = [*self.said, draft.sent] if draft.answer else []
-        read = self.skills_read
+        turns = []
+        if draft.answer is not None:
+            draft.sent = self._turn(draft.answer.text)
+            turns = [*self.said, draft.sent]
+        read, (_, first_message) = self.skills_read, self._first_message()
         if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
-            return ask(self.provider, opening(self.snapshot), turns, draft.reply)
-        reply = TutorReply(
+            return ask(self.provider, first_message, turns, draft.reply)
+        reply = draft.reply = self._lesson(read, draft.answer.text if draft.answer else "")
+        return teach(self.provider, first_message, turns, reply)
+
+    def _lesson(self, read: SkillsRead, answer: str) -> TutorReply:
+        return TutorReply(
             read.skills,
             read.names,
             self._place(read),
-            answer=draft.answer.text if draft.answer else "",
+            answer=answer,
             is_time_up=self.minutes_left < 1,
         )
-        draft.reply = reply
-        if turns:
-            draft.sent += reply.notes()
-            turns[-1] = draft.sent
-        first_message = lesson_opening(self.snapshot, read.skills[0], read.names)
-        return teach(self.provider, first_message, turns, reply)
 
     def _place(self, read: SkillsRead) -> Progress:
         """Where the lesson is, with every skill that can be taught by now."""
@@ -359,6 +407,8 @@ class Session:
             self.rubric = Rubric.from_role_map(role_map)
             self.role_map = role_map
             self.detail = ""
+            if self.draft is None:
+                self._read_ahead()
         except Exception as exc:
             logger.warning("Reading the job failed (%s)", type(exc).__name__)
             self.detail = _JOB_READ_FAILED

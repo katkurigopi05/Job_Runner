@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from typing import Annotated, Any
 
+import structlog
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -74,6 +75,7 @@ async def _hearing_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(hearing.close)
 
 
+logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/interview/any-job", tags=["interview"], lifespan=_hearing_lifespan)
 SessionsDep = Annotated[Sessions, Depends(get_sessions)]
 STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
@@ -217,6 +219,9 @@ async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
             async for piece in words:
                 yield _line("words", **place, text=piece)
     except (NotCurrent, LLMError) as exc:
+        # The kind of failure only: what was said stays out of the log.
+        kind = type(exc).__name__
+        logger.warning("any_job_reply_failed", kind=kind, state=getattr(exc, "state", None))
         yield _line("error", **place, message=str(exc))
         return
     turn = session.finished(asked.seq, asked.revision)

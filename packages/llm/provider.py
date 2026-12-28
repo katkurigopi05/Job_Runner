@@ -150,6 +150,13 @@ async def stream_text(
         await pieces.aclose()
 
 
+async def read_ahead(provider: LLMProvider, system: str, user: str, turns: Sequence[str]) -> None:
+    """Lets the model read how the next turn begins, if it can. Only Qwen4 on Kaggle does."""
+    reader = getattr(provider, "read_ahead", None)
+    if reader is not None:
+        await reader(system, user, turns)
+
+
 class StubProvider:
     """Deterministic canned output. No network, ever.
 

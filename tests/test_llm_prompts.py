@@ -32,8 +32,8 @@ PINNED = [
     ),
     (
         "any_job_interviewer",
-        2,
-        "21d40be199a1ee228104418702954ddb71321df8d3a61451646627339619c9c9",
+        3,
+        "64e82d543b4cd83aabc73dbf643e41ca1e18366ec9405f8d55273fee3ab48d20",
     ),
     (
         "any_job_tutor",

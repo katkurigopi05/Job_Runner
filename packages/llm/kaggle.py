@@ -65,6 +65,8 @@ LONG_ANSWER_REVISION = 2
 STREAM_REVISION = 4
 #: The first one that takes a conversation as separate turns.
 TURNS_REVISION = 5
+#: The first one that reads the start of a turn early, and waits for new words itself.
+READ_AHEAD_REVISION = 7
 OLDER_HELPER_ANSWER_TOKENS = 1024
 T = TypeVar("T", bound=BaseModel)
 
@@ -297,6 +299,8 @@ class KaggleProvider:
     #: The longest wait between two looks at an answer. The first waits are short.
     POLL_INTERVAL_S = 0.5
     FIRST_POLL_S = 0.05
+    #: How long the notebook waits for a conversation's next words before it answers a look.
+    LOOK_WAIT_S = 0.1
     #: How long a verified model is trusted on one connection.
     READY_FOR_S = 30.0
 
@@ -491,9 +495,17 @@ class KaggleProvider:
             return looks[-1]
 
     async def _progress(
-        self, payload: str, *, max_size: int = 1024 * 1024, is_streamed: bool = False
+        self,
+        payload: str,
+        *,
+        max_size: int = 1024 * 1024,
+        is_streamed: bool = False,
+        look_wait: float = 0.0,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Submit, then each look at the answer until the last, which is not `pending`."""
+        """Submit, then each look at the answer until the last, which is not `pending`.
+
+        With `look_wait` the notebook does the waiting between two looks.
+        """
         key = str(uuid4())
         is_finished = has_failed = False
         seen, started = 0, monotonic()
@@ -516,8 +528,11 @@ class KaggleProvider:
                 wait = self.FIRST_POLL_S
                 if not is_streamed:
                     wait += (monotonic() - started) / 10
-                await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
+                if not look_wait:
+                    await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
                 look = f"{key!r}, {seen}" if is_streamed else repr(key)
+                if look_wait:
+                    look += f", {look_wait}"
                 try:
                     result = await self._exchange(
                         f"{self._helper}.poll({look})", timeout=left(), max_size=max_size
@@ -584,7 +599,10 @@ class KaggleProvider:
                 return
             first_token_at: float | None = None
             written, shown = "", 0
-            looks = kernel._progress(payload, is_streamed=True)
+            is_waiting = turns is not None and (health.helper_revision or 0) >= READ_AHEAD_REVISION
+            looks = kernel._progress(
+                payload, is_streamed=True, look_wait=self.LOOK_WAIT_S if is_waiting else 0.0
+            )
             try:
                 async for result in looks:
                     if result.get("status") != "pending":
@@ -600,6 +618,18 @@ class KaggleProvider:
                         shown = len(text)
             finally:
                 await looks.aclose()
+
+    async def read_ahead(self, system: str, user: str, turns: Sequence[str]) -> None:
+        """Lets Qwen4 read how the next turn begins, before the rest of it is known.
+
+        Nothing is written and nothing is waited for. An older notebook skips it.
+        """
+        async with self.connected() as kernel:
+            health = await kernel._verified()
+            if (health.helper_revision or 0) < READ_AHEAD_REVISION:
+                return
+            payload, _ = await kernel._request(system, user, 1, 0.0, turns)
+            await kernel._exchange(f"{kernel._helper}.read_ahead({payload!r})", timeout=5)
 
     async def _request(
         self,

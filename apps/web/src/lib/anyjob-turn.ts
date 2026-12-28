@@ -121,7 +121,7 @@ function takeClauses(
 ): { clauses: string[]; rest: string } {
   const clauses: string[] = [];
   let start = 0;
-  for (const mark of held.matchAll(/([.?!,;]+)["'”’)\]]*(?=\s)/g)) {
+  for (const mark of held.matchAll(/([.?!,;:]+|(?<=\s)[—–-])["'”’)\]]*(?=\s)/g)) {
     const end = mark.index + mark[0].length;
     const clause = held.slice(start, end).trim();
     const isFirst = !hasSpoken && clauses.length === 0;

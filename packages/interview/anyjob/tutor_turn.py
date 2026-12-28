@@ -171,7 +171,7 @@ class TutorReply:
         about = {self.before.skill_id, *(progress.skill_id for progress in after.values())}
         judged = self.before.skill_id
         return (
-            f"\n\n[Tutor notes, not said by the learner: the answer was about "
+            f"[Tutor notes, not said by the learner: the answer is about "
             f"{f'{judged} {self.names[judged]}' if judged else 'no skill'}. Next step: {steps}. "
             f"Skill details: {_details([one for one in self.skills if one.id in about])}]"
         )
