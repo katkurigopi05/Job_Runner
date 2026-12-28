@@ -17,8 +17,13 @@ import { ENGLISH_TURN_WORDS } from "./anyjob-turn-words.ts";
 import type { TurnWords } from "./anyjob-turn-words.ts";
 
 export const PREPARE_MS = 120;
-export const CONFIRM_FINISHED_MS = 450;
-export const CONFIRM_UNFINISHED_MS = 1000;
+/**
+ * People stop to think after a whole sentence too: at 450 ms, 4 of 5 such pauses
+ * were taken for the end of the answer (2026-12-27). The reply and its first sound
+ * are made during this wait, so it costs little: they take about as long.
+ */
+export const CONFIRM_FINISHED_MS = 1250;
+export const CONFIRM_UNFINISHED_MS = 1800;
 export const CONFIRM_SHORT_MS = 1600;
 export const SHORT_ANSWER_WORDS = 4;
 export const FIRST_CLAUSE_WORDS = 4;
@@ -35,6 +40,8 @@ export type TurnEvent =
 export type TurnAction =
   | { type: "prepare"; revision: number; text: string }
   | { type: "abandon"; revision: number }
+  /** The reply's first clause, to be made into sound now and spoken only after the commit. */
+  | { type: "ready"; revision: number; text: string }
   | { type: "commit"; revision: number }
   | { type: "speak"; revision: number; text: string }
   | { type: "stopSpeaking"; revision: number };
@@ -52,6 +59,8 @@ export type TurnState = {
   /** Reply words that have arrived and are not spoken yet. */
   readonly heldReply: string;
   readonly isReplyDone: boolean;
+  /** Whether the first clause was handed over to be made into sound. */
+  readonly isReadied: boolean;
   readonly hasSpoken: boolean;
   readonly isPlaying: boolean;
 };
@@ -73,6 +82,7 @@ export function initialTurn(revision = 1): TurnState {
     preparedText: null,
     heldReply: "",
     isReplyDone: false,
+    isReadied: false,
     hasSpoken: false,
     isPlaying: false,
   };
@@ -205,7 +215,17 @@ function onReply(state: TurnState, revision: number, text: string, isDone: boole
   const isStale = revision !== state.revision || state.preparedText === null;
   if (isStale || state.isReplyDone) return { state, actions: [] };
   const next = { ...state, heldReply: state.heldReply + text, isReplyDone: isDone };
-  return state.phase === "replying" ? continueReply(next) : { state: next, actions: [] };
+  return state.phase === "replying" ? continueReply(next) : readyVoice(next);
+}
+
+/** Before the commit, so the first sound does not have to be made after it. */
+function readyVoice(state: TurnState): TurnStep {
+  const [first] = takeClauses(state.heldReply, false, state.isReplyDone).clauses;
+  if (first === undefined || state.isReadied) return { state, actions: [] };
+  return {
+    state: { ...state, isReadied: true },
+    actions: [{ type: "ready", revision: state.revision, text: first }],
+  };
 }
 
 function onStop(state: TurnState): TurnStep {

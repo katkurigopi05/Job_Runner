@@ -23,6 +23,8 @@ const SLOWEST_START_MS = 5_000;
 const SAMPLE = "Hello, I'll be your interviewer today. Shall we start?";
 
 export interface Voice {
+  /** Makes the sound of a clause that may be said next, without playing it. */
+  ready?: (clause: string) => void;
   say: (clause: string) => void;
   cancel: () => void;
 }
@@ -133,6 +135,7 @@ export function createVoice(language: string, events: VoiceEvents): Voice {
   const system = (its: VoiceEvents) => createSystemVoice(language, its);
   const voice = language === "English" ? createEnglishVoice(events, system) : system(events);
   return {
+    ready: (clause) => voice.ready?.(clause),
     say(clause) {
       stopSample();
       voice.say(clause);

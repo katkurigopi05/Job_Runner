@@ -101,6 +101,8 @@ class _Engine(Protocol):
     ) -> tuple[NDArray[np.float32], int]: ...
 
 
+#: Quieter than this is the silence before a voice begins.
+_FIRST_SOUND = 0.005
 _lock = Lock()
 _engine: _Engine | None = None
 
@@ -147,6 +149,12 @@ def warm() -> None:
             return  # The next speech request can report the setup error.
 
 
+def _from_first_sound(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
+    """Without the silence Kokoro begins with, less 10 ms so a soft first sound is whole."""
+    loud = np.flatnonzero(np.abs(samples) > _FIRST_SOUND)
+    return samples[max(0, int(loud[0]) - rate // 100) :] if loud.size else samples
+
+
 def render(text: str, voice: str) -> bytes:
     with _lock:
         engine = _get_engine()
@@ -156,7 +164,7 @@ def render(text: str, voice: str) -> bytes:
             raise SpeechUnavailable("Kokoro could not generate speech.") from None
         if rate != 24_000:
             raise SpeechUnavailable("Kokoro returned an unexpected sample rate.")
-        pcm = np.clip(samples * 32_768, -32_768, 32_767).astype("<i2")
+        pcm = np.clip(_from_first_sound(samples, rate) * 32_768, -32_768, 32_767).astype("<i2")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav:
         wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))

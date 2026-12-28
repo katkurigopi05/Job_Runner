@@ -302,7 +302,11 @@ export class AnyJobTalk {
         void this.prepare(this.reply);
         return;
       case "abandon":
+        this.voice.cancel();
         this.dropDraft();
+        return;
+      case "ready":
+        this.voice.ready?.(action.text);
         return;
       case "commit":
         this.hearing.startAnswer();

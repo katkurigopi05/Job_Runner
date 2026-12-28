@@ -39,6 +39,8 @@ function splitClause(text: string): string[] {
 
 export function createKokoroVoice(ports: KokoroPorts, events: VoiceEvents): Voice {
   let waiting: Clause[] = [];
+  /** Made before it was known whether it would be said. */
+  let early: Clause | null = null;
   let current: Clause | null = null;
   let source: AudioBufferSourceNode | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,6 +61,13 @@ export function createKokoroVoice(ports: KokoroPorts, events: VoiceEvents): Voic
     const request = new AbortController();
     const voice = ports.voiceId();
     return { text, request, sound: voice === null ? null : fetchSound(voice, text, request.signal) };
+  }
+
+  function takeEarly(text: string): Clause | null {
+    if (early?.text !== text) return null;
+    const clause = early;
+    early = null;
+    return clause;
   }
 
   function takeStep(): number {
@@ -127,16 +136,21 @@ export function createKokoroVoice(ports: KokoroPorts, events: VoiceEvents): Voic
   }
 
   return {
+    ready(text) {
+      early?.request.abort();
+      early = prepare(splitClause(text)[0]);
+    },
     say(text) {
-      waiting = [...waiting, ...splitClause(text).map(prepare)];
+      waiting = [...waiting, ...splitClause(text).map((clause) => takeEarly(clause) ?? prepare(clause))];
       if (!current) next();
     },
     cancel() {
       takeStep();
       stopSource();
       for (const { request } of current ? [current, ...waiting] : waiting) request.abort();
+      early?.request.abort();
       waiting = [];
-      current = null;
+      current = early = null;
       fallback.cancel();
     },
   };
