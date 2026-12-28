@@ -29,8 +29,8 @@ from __future__ import annotations
 import re
 
 _BRACKETED = re.compile(
-    r"\[[^\[\]\n]*[A-Za-z][^\[\]\n]*\]"  # [Company Name], [X]
-    r"|\{\{?[^{}\n]*[A-Za-z][^{}\n]*\}\}?"  # {company}, {{company_name}}
+    r"\[[^\[\]\nA-Za-z]*[A-Za-z][^\[\]\n]*\]"  # [Company Name], [X]
+    r"|\{\{?[^{}\nA-Za-z]*[A-Za-z][^{}\n]*\}\}?"  # {company}, {{company_name}}
     r"|<[A-Za-z][A-Za-z _-]*>"  # <company>, <your name>; not <jane@example.com>, not < 100
     r"|(?<![A-Za-z0-9])X{2,}(?![A-Za-z0-9])"  # XX%, $XXX; not XXL
 )

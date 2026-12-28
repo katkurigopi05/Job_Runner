@@ -388,7 +388,13 @@ def stem(word: str) -> str:
     return w
 
 
-_SLASH_COMPOUND_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#]*(?:/[A-Za-z][A-Za-z0-9+#]*)+")
+_SLASH_MEMBER_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+#")
+
+
+def _is_slash_member(part: str) -> bool:
+    return (
+        bool(part) and part[0].isascii() and part[0].isalpha() and set(part) <= _SLASH_MEMBER_CHARS
+    )
 
 
 def slash_members(token: str) -> list[str]:
@@ -399,7 +405,10 @@ def slash_members(token: str) -> list[str]:
     ratios (`24/7`) and URL paths are deliberately not split.
     """
     text = _strip(token)
-    return text.split("/") if _SLASH_COMPOUND_RE.fullmatch(text) else []
+    if "/" not in text:
+        return []
+    parts = text.split("/")
+    return parts if all(_is_slash_member(part) for part in parts) else []
 
 
 @lru_cache(maxsize=8192)
