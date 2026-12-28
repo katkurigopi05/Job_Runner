@@ -102,7 +102,7 @@ class ExamStep(Frozen):
 def next_step(
     spec: ExamSpec, turns: Sequence[InterviewerTurn | CandidateTurn], left_s: float
 ) -> ExamStep:
-    asked = sum(isinstance(turn, InterviewerTurn) for turn in turns)
+    asked = sum(isinstance(turn, InterviewerTurn) and turn.move != "clarify" for turn in turns)
     task_index, question_index = divmod(asked, QUESTIONS_PER_SKILL)
     if left_s < 60 or task_index >= len(spec.tasks):
         return ExamStep(skill_id=None, stage="close")
@@ -112,11 +112,22 @@ def next_step(
     )
 
 
-def notes(spec: ExamSpec, step: ExamStep, left_s: float) -> str:
+def can_ask_again(turns: Sequence[InterviewerTurn | CandidateTurn]) -> bool:
+    """Each situation can be put in other words once. A change is short and stands alone."""
+    asked = [turn for turn in turns if isinstance(turn, InterviewerTurn)]
+    is_situation = sum(turn.move != "clarify" for turn in asked) % QUESTIONS_PER_SKILL == 1
+    return bool(asked) and is_situation and asked[-1].move != "clarify"
+
+
+def words(spec: ExamSpec, step: ExamStep) -> str:
+    """What the examiner says now, exactly as it was fixed."""
     if step.stage == "close":
-        return "Close the exam."
+        return spec.closing
     task = next(task for task in spec.tasks if task.skill_id == step.skill_id)
-    return task.situation if step.stage == "situation" else task.change
+    if step.stage == "change":
+        return task.change
+    is_first = task is spec.tasks[0]
+    return f"{spec.welcome} {task.situation}" if is_first else task.situation
 
 
 class Readiness(Frozen):

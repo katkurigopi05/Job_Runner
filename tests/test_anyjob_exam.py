@@ -4,7 +4,14 @@ from uuid import uuid4
 import pytest
 
 from packages.interview.anyjob.contracts import CandidateTurn, InterviewerTurn, JobSnapshot
-from packages.interview.anyjob.exam import Clock, brief_of, next_step, notes, readiness
+from packages.interview.anyjob.exam import (
+    Clock,
+    brief_of,
+    can_ask_again,
+    next_step,
+    readiness,
+    words,
+)
 from packages.interview.anyjob.exam_contracts import ExamSpec, ExamTask, SealedExam
 from packages.interview.anyjob.judge import Criterion, Report, Rubric
 
@@ -37,15 +44,19 @@ def care_exam() -> ExamSpec:
             pass_mark=75,
             critical_skills=frozenset({"support"}),
         ),
+        welcome="Hello.",
+        closing="That is all.",
         tasks=(
             ExamTask(
                 skill_id="support",
                 situation="A resident asks for help getting to the lounge.",
+                plain="A resident asks for help getting to the lounge.",
                 change="The resident says they feel dizzy.",
             ),
             ExamTask(
                 skill_id="record",
                 situation="You need to document an incident before handover.",
+                plain="You need to document an incident before handover.",
                 change="Your colleague remembers a different time.",
             ),
         ),
@@ -111,7 +122,7 @@ def test_step_uses_task_order_and_only_supplies_the_current_prompt(care_exam: Ex
         for stage, prompt in (("situation", task.situation), ("change", task.change)):
             step = next_step(care_exam, turns, 60)
             assert (step.skill_id, step.stage) == (task.skill_id, stage)
-            assert notes(care_exam, step, 60) == prompt
+            assert words(care_exam, step).removeprefix("Hello. ") == prompt
             turns.append(
                 InterviewerTurn(
                     snapshot_id=care_exam.job.id,
@@ -124,7 +135,7 @@ def test_step_uses_task_order_and_only_supplies_the_current_prompt(care_exam: Ex
     for history, time_left in ((turns, 60), ([], 59.99)):
         step = next_step(care_exam, history, time_left)
         assert (step.skill_id, step.stage) == (None, "close")
-        assert notes(care_exam, step, time_left) == "Close the exam."
+        assert words(care_exam, step) == "That is all."
 
 
 def _finished(
@@ -184,6 +195,8 @@ def test_readiness_uses_last_three_distinct_reports(
 def test_readiness_filters_by_job_date_report_and_spec(care_exam: ExamSpec) -> None:
     welder = care_exam.job.model_copy(update={"title": "Welder"})
     other_job = ExamSpec(
+        welcome="Hello.",
+        closing="That is all.",
         job=welder,
         rubric=care_exam.rubric.model_copy(update={"snapshot_id": welder.id}),
         tasks=care_exam.tasks,
@@ -204,3 +217,16 @@ def test_readiness_filters_by_job_date_report_and_spec(care_exam: ExamSpec) -> N
 
     exams.append(_finished(third_spec, 14))
     assert readiness(exams, care_exam.job.id, _NOW).state == "ready"
+
+
+def test_a_situation_can_be_put_in_other_words_once_and_costs_no_question(care_exam):
+    def asked(seq: int, move: str) -> InterviewerTurn:
+        return InterviewerTurn(snapshot_id=care_exam.job.id, seq=seq, move=move, text="Said.")
+
+    assert not can_ask_again([])
+    assert can_ask_again([asked(0, "open")])
+
+    again = [asked(0, "open"), asked(1, "clarify")]
+    assert not can_ask_again(again)
+    assert next_step(care_exam, again, 300).stage == "change"
+    assert not can_ask_again([*again, asked(2, "probe")])

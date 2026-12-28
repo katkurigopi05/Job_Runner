@@ -284,7 +284,9 @@ async def read_in_order(
     await asyncio.gather(*(describe(index) for index in items if index != 1))
 
 
-async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
+async def make_map(
+    provider: LLMProvider, snapshot: JobSnapshot, *, most: int = MAX_SKILLS
+) -> RoleMap:
     """Read the job, then describe each skill while leaving a slot for the interviewer."""
     slots = _slots()
     job, passages = _job(snapshot)
@@ -292,7 +294,7 @@ async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
     results = await asyncio.gather(
         *(
             _details(provider, slots, job, passages, index, item)
-            for index, item in enumerate(items, 1)
+            for index, item in enumerate(items[:most], 1)
         )
     )
     skills = tuple(skill for skill in results if skill is not None)

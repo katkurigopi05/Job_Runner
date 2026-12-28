@@ -39,20 +39,28 @@ def digest_of(body: object) -> str:
 
 
 class ExamTask(Frozen):
-    """One skill's situation. Hidden from the page until it is asked."""
+    """One skill's situation, said word for word. Hidden from the page until it is asked."""
 
     skill_id: str
     situation: str = Field(min_length=10, max_length=400)
+    #: The same question in simpler words, for someone who did not follow it.
+    plain: str = Field(min_length=10, max_length=400)
     #: What is different in the second question: "Your colleague has just gone home ill."
     change: str = Field(min_length=10, max_length=300)
 
 
 class ExamSpec(Frozen):
-    """Everything fixed before the first question."""
+    """Everything fixed before the first question, the examiner's words included.
+
+    No model speaks during an exam, so nothing said in it can hint, praise or be talked
+    round, and everyone is asked the same.
+    """
 
     version: Literal[1] = 1
     job: JobSnapshot
     rubric: Rubric
+    welcome: str = Field(min_length=2, max_length=400)
+    closing: str = Field(min_length=2, max_length=400)
     #: In the order they are asked, one for each skill in the rubric.
     tasks: tuple[ExamTask, ...] = Field(min_length=1)
     #: The sealed exam this one repeats: the same rubric, new situations.

@@ -40,10 +40,13 @@ def teacher_exam() -> SealedExam:
             ),
             critical_skills=frozenset({"instruction"}),
         ),
+        welcome="Hello.",
+        closing="That is all.",
         tasks=(
             ExamTask(
                 skill_id="instruction",
                 situation="A class is starting a new topic.",
+                plain="A class is starting a new topic.",
                 change="A student arrives after the explanation.",
             ),
         ),
