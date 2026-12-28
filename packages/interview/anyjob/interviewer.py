@@ -13,7 +13,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, get_args
 
-from packages.interview.anyjob.contracts import InterviewerTurn, JobSnapshot, Move, RoleMap
+from packages.interview.anyjob.contracts import InterviewerTurn, JobSnapshot, Move
 from packages.llm.prompts import ANY_JOB_INTERVIEWER
 from packages.llm.provider import LLMError, LLMProvider, stream_text
 
@@ -33,8 +33,12 @@ def quoted(quote: str, source: str) -> bool:
     return bool(quote.strip()) and _same(quote) in _same(source)
 
 
-def opening(snapshot: JobSnapshot, role_map: RoleMap | None) -> str:
-    """The first message: the job, its skills and the owner's own lines, all as data."""
+def opening(snapshot: JobSnapshot) -> str:
+    """The first message: the job and the owner's own lines, all as data.
+
+    It stays the same for the whole round, so Qwen4 reads it once. The skills are
+    read beside the talk and come later, in the round notes.
+    """
     job = {
         "title": snapshot.title,
         "level": snapshot.level,
@@ -45,10 +49,6 @@ def opening(snapshot: JobSnapshot, role_map: RoleMap | None) -> str:
         "language": snapshot.language,
         "not_known": list(snapshot.unknowns),
         "job_text": {passage.id: passage.text for passage in snapshot.passages},
-        "skills": [
-            skill.model_dump(include={"id", "name", "situation", "strong", "mistake"})
-            for skill in (role_map.skills if role_map else ())
-        ],
         "resume_lines": {fact.id: fact.text for fact in snapshot.facts},
     }
     return (

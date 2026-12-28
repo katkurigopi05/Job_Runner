@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 
@@ -11,7 +12,7 @@ import pytest
 from apps.api.main import app
 from packages.core.db import get_session
 from packages.interview.anyjob import sessions as rules
-from packages.interview.anyjob.contracts import CandidateTurn, JobChoice
+from packages.interview.anyjob.contracts import CandidateTurn, JobChoice, RoleMap, Skill
 from packages.interview.anyjob.snapshot import freeze
 from packages.llm.provider import LLMError
 
@@ -60,6 +61,25 @@ async def started(open_sessions):
     return await open_sessions.start(freeze(choice, basis="pasted", description=choice.description))
 
 
+def role_map(snapshot):
+    moments = {"Fault logging": "The doors stick at the last stop.", "Night driving": "It is dark."}
+    return RoleMap(
+        snapshot_id=snapshot.id,
+        skills=tuple(
+            Skill(
+                id=f"s{number}",
+                name=name,
+                quote="",
+                is_inferred=True,
+                situation=moment,
+                strong="Says what was done.",
+                mistake="Leaves it for the day shift.",
+            )
+            for number, (name, moment) in enumerate(moments.items(), 1)
+        ),
+    )
+
+
 async def said(session, seq, revision, text=""):
     return "".join([piece async for piece in session.reply(seq, revision, text)])
 
@@ -74,6 +94,11 @@ async def test_a_committed_conversation_goes_back_exactly_as_it_was_written(open
     assert first == speaker.sent[0][0]
     assert reply == session.said[0]
     assert answer.startswith("The brakes were soft.\n\n[Round notes, not said by the candidate")
+
+    session.commit(1, 0)
+    await said(session, 2, 0, "I did.")
+    assert speaker.sent[2][: len(speaker.sent[1])] == speaker.sent[1]
+    assert session.turns[1].text == "The brakes were soft."
 
 
 async def test_only_the_newest_revision_can_be_committed_and_the_older_is_forgotten(open_sessions):
@@ -102,6 +127,48 @@ async def test_a_newer_revision_stops_the_older_reply_part_way(open_sessions):
     await said(session, 1, 1, "It was the doors.")
 
     assert [piece async for piece in older] == []
+
+
+async def test_the_older_reply_has_stopped_before_the_model_is_asked_again(open_sessions, speaker):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    events = []
+    stream = speaker.stream
+
+    async def watched(system, user, **kwargs):
+        number = len(speaker.sent)
+        events.append(f"asked {number}")
+        try:
+            async for word in stream(system, user, **kwargs):
+                yield word
+                if number == 1:
+                    await asyncio.sleep(5)
+        finally:
+            events.append(f"stopped {number}")
+
+    speaker.stream = watched
+    older = asyncio.create_task(said(session, 1, 0, "The brakes were soft."))
+    await asyncio.sleep(0.01)
+
+    await said(session, 1, 1, "It was the doors.")
+    await older
+
+    assert events == ["asked 1", "stopped 1", "asked 2", "stopped 2"]
+
+
+async def test_the_first_message_stays_the_same_once_the_skills_are_known(open_sessions, speaker):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    session.role_map = role_map(session.snapshot)
+
+    await said(session, 1, 0, "The brakes were soft.")
+
+    (first, *_), (again, *_, last) = speaker.sent
+    assert first == again
+    assert "s1 Fault logging; s2 Night driving" in last
+    assert "a real moment for s1: The doors stick at the last stop." in last
 
 
 async def test_a_reply_that_was_talked_over_is_remembered_as_far_as_it_got(open_sessions):

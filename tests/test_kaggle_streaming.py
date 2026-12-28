@@ -284,3 +284,25 @@ async def test_an_older_helper_answers_whole_and_the_call_is_recorded_once(provi
 
     assert len(recorded) == 1
     assert all(expression.count(",") == 0 for expression in kernel.asked if ".poll(" in expression)
+
+
+async def test_a_dropped_answer_keeps_the_connection_for_the_next_one(provider, monkeypatch):
+    server = Writer("One ", "two.")
+    kernel = notebook(monkeypatch, server)
+
+    async with provider.connected() as qwen:
+        server.write()
+        dropped = qwen.stream("system", "a first try", turns=[])
+        assert await anext(dropped) == "One"
+        waiting = asyncio.ensure_future(anext(dropped))
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert await asyncio.to_thread(server.was_cancelled.wait, 2)
+        server.write(2)
+        whole = [piece async for piece in qwen.stream("system", "the whole answer", turns=[])]
+
+    assert "".join(whole) == "One two."
+    assert (kernel.opened, kernel.count("jobrunner_health")) == (1, 1)
+    assert [body["id_slot"] for body in server.completions] == [helper.TALK_SLOT] * 2

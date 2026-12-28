@@ -367,6 +367,10 @@ class KaggleProvider:
             return result
         except LLMError:
             raise
+        except TimeoutError:
+            # To the link a time limit is a cancel, which it takes for a dropped question.
+            await link.close()
+            raise ConnectionFailure("unreachable") from None
         except InvalidStatus as exc:
             state: State = (
                 "expired" if exc.response.status_code in {401, 403, 404} else "unreachable"
@@ -527,9 +531,11 @@ class KaggleProvider:
                     has_failed, result = True, {"status": "pending"}
             is_finished = True
             yield result
+        except Exception:
+            self._ready = None
+            raise
         finally:
             if not is_finished:
-                self._ready = None
                 with suppress(LLMError):
                     await self._exchange(f"{self._helper}.cancel({key!r})", timeout=2)
 
@@ -560,12 +566,13 @@ class KaggleProvider:
         *,
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
-        turns: Sequence[str] = (),
+        turns: Sequence[str] | None = None,
     ) -> AsyncGenerator[str, None]:
         """The answer as Qwen4 writes it; whole from a helper that cannot say it that way.
 
         `turns` follow `user`: the model's reply, then what was said to it, and so on.
-        A reply sent back exactly as it was written is not read again.
+        A reply sent back exactly as it was written is not read again. An empty list
+        says a conversation begins here, and the notebook keeps a place for it.
         """
         self._usage.set(None)
         async with self.connected() as kernel:
@@ -600,7 +607,7 @@ class KaggleProvider:
         user: str,
         max_tokens: int,
         temperature: float,
-        turns: Sequence[str] = (),
+        turns: Sequence[str] | None = None,
     ) -> tuple[str, KaggleStatus]:
         """The payload for a verified model, recorded as leaving this machine."""
         out_of_range = "Kaggle answer budget or temperature is outside the supported range."
@@ -634,11 +641,15 @@ class KaggleProvider:
                 max_tokens=max_tokens,
                 temperature=temperature,
                 **({"role": role} if health.agent_slots else {}),
-                **({"turns": list(turns)} if turns else {}),
+                **({} if turns is None else {"turns": list(turns)}),
             )
         )
         record(
-            self.name, system, "\n".join((user, *turns)), model=self.model, task=self._audit_task
+            self.name,
+            system,
+            "\n".join((user, *(turns or ()))),
+            model=self.model,
+            task=self._audit_task,
         )
         return payload, health
 

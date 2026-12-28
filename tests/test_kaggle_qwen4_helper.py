@@ -571,3 +571,72 @@ def test_a_request_nobody_asks_about_any_more_gives_its_slot_back(held):
     assert abandoned.cancelled.is_set()
     assert not agents.requests[kept].cancelled.is_set()
     assert json.loads(agents.poll(left))["status"] == "expired"
+
+
+def slots_of(fake: FakeServer) -> dict[str, int | None]:
+    return {fake.user_of(body): body.get("id_slot") for body in fake.completions}
+
+
+def test_without_a_conversation_llama_server_chooses_every_slot(held):
+    fake, agents = held
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"q{number}"))
+
+    started(fake, helper.SERVER_SLOTS)
+
+    assert set(slots_of(fake).values()) == {None}
+
+
+def test_a_conversation_keeps_its_slot_and_other_work_uses_the_rest(held):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    fake.gates.setdefault("hello", threading.Event()).set()
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"job{number}"))
+
+    others = helper.SERVER_SLOTS - 1
+    assert len(started(fake, 1 + others)) == 1 + others
+    pinned = slots_of(fake)
+    assert pinned.pop("hello") == helper.TALK_SLOT
+    assert sorted(pinned.values()) == [
+        s for s in range(helper.SERVER_SLOTS) if s != helper.TALK_SLOT
+    ]
+
+
+def test_a_conversation_passes_work_that_waits_for_another_slot(held):
+    fake, agents = held
+    fake.gates["hello"] = threading.Event()
+    fake.gates["hello"].set()
+    first = str(uuid4())
+    agents.submit(first, payload(user="hello", turns=[]))
+    wait_for(agents, first)
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"job{number}"))
+    agents.submit(str(uuid4()), payload(user="again", turns=[]))
+
+    assert "again" in started(fake, 1 + helper.SERVER_SLOTS)
+    assert slots_of(fake)["again"] == helper.TALK_SLOT
+
+
+def test_the_slot_is_given_back_once_nobody_has_talked_for_a_while(held, monkeypatch):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    monkeypatch.setattr(helper, "TALK_TTL", 0.0)
+    for number in range(helper.SERVER_SLOTS - 1):
+        agents.submit(str(uuid4()), payload(user=f"q{number}"))
+
+    started(fake, helper.SERVER_SLOTS)
+
+    pinned = slots_of(fake)
+    assert pinned.pop("hello") == helper.TALK_SLOT
+    assert set(pinned.values()) == {None}
+
+
+def test_the_coding_agent_leaves_the_conversation_its_slot(held):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    submit(agents, agent_payload("agent work"))
+
+    started(fake, 2)
+
+    assert fake.chats[0]["id_slot"] != helper.TALK_SLOT

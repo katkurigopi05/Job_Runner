@@ -38,7 +38,15 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
 END_OF_TURN = "<|im_end|>\n"
-HELPER_REVISION = 5
+HELPER_REVISION = 6
+#: The slot kept for a live conversation, a request that has `turns`. llama-server
+#: gives a new prompt the slot used longest ago, and between two answers that is the
+#: conversation's own: its next reply then took 2.4 s to begin instead of 0.5 s
+#: (2026-12-27), because everything said so far was read again.
+TALK_SLOT = SERVER_SLOTS - 1
+#: How long after its last request a conversation still has its slot. An answer may
+#: take three minutes to say, but a pause in it sends a request too.
+TALK_TTL = 90.0
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
@@ -172,8 +180,12 @@ class Request:
         budget: int,
         temperature: float,
         body: bytes | None = None,
+        is_talk: bool = False,
     ) -> None:
         self.role = role
+        self.is_talk = is_talk
+        #: The llama-server slot it must use; None leaves the choice to llama-server.
+        self.slot: int | None = None
         #: An agent's own chat request, sent on as it is; None for a plain prompt.
         self.body = body
         self.tokens = tokens
@@ -193,6 +205,10 @@ def _result(status: str, **fields: Any) -> dict[str, Any]:
     return {"model": MODEL, "status": status, **fields}
 
 
+def _pinned(request: Request) -> dict[str, int]:
+    return {} if request.slot is None else {"id_slot": request.slot}
+
+
 def _generate(server: Server, request: Request) -> dict[str, Any]:
     started = monotonic()
     body = {
@@ -205,6 +221,7 @@ def _generate(server: Server, request: Request) -> dict[str, Any]:
         "seed": 42,
         "stream": True,
         "cache_prompt": True,
+        **_pinned(request),
     }
     try:
         last: dict[str, Any] | None = None
@@ -238,7 +255,8 @@ def _forward(server: Server, request: Request) -> dict[str, Any]:
     """An agent's chat request answered by llama-server, its reply handed back whole."""
     assert request.body is not None
     try:
-        http_status, reply = server.chat(request.body, request.cancelled)
+        body = json.dumps({**json.loads(request.body), **_pinned(request)}).encode()
+        http_status, reply = server.chat(body, request.cancelled)
         if request.cancelled.is_set():
             return _result("cancelled")
         if len(reply) > MAX_AGENT_REPLY_BYTES:
@@ -260,13 +278,15 @@ class Agents:
     included, fits in CONTEXT_TOKENS; a request that does not fit waits at the
     head of the queue, and nothing behind it passes it. The exception is the
     coding agent's request waiting on its own share, which waits only for the
-    agent's others.
+    agent's others. While a conversation goes on, TALK_SLOT is only for that, and
+    a request that finds no other slot free lets the conversation pass it.
     """
 
     def __init__(self, server: Server) -> None:
         self.server = server
         self.requests: dict[str, Request] = {}
         self.running: tuple[Request, ...] = ()
+        self.talked_at: float | None = None
         self.pool = ThreadPoolExecutor(max_workers=SERVER_SLOTS)
 
     def _parse(self, payload: dict[str, Any], role: str) -> Request:
@@ -282,6 +302,8 @@ class Agents:
             or not isinstance(payload["user"], str)
         ):
             raise ValueError("Invalid request")
+        # Present from a conversation's first message on, when there are none yet.
+        is_talk = "turns" in payload
         turns = payload.get("turns") or []
         if len(turns) % 2 or not all(isinstance(turn, str) for turn in turns):
             raise ValueError("Invalid request")
@@ -292,7 +314,7 @@ class Agents:
         tokens = self._tokens(
             {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}, turns
         )
-        return Request(role, tokens, budget, float(temperature))
+        return Request(role, tokens, budget, float(temperature), is_talk=is_talk)
 
     def _parse_agent(self, payload: dict[str, Any]) -> Request:
         body = json.loads(payload["body"])
@@ -361,6 +383,11 @@ class Agents:
                 request.cancelled.set()
                 del self.requests[key]
 
+    def _free_slots(self) -> list[int]:
+        """The slots other requests may use while a conversation goes on."""
+        taken = {request.slot for request in self.running}
+        return [slot for slot in range(SERVER_SLOTS) if slot not in {TALK_SLOT, *taken}]
+
     def _run(self) -> None:
         self._reap(monotonic())
         pending = [
@@ -371,7 +398,11 @@ class Agents:
         # Chat first, then the rest, each in the order it arrived.
         queue = [r for r in pending if r.role == "assistant"]
         queue += [r for r in pending if r.role != "assistant"]
+        is_talking = self.talked_at is not None and monotonic() - self.talked_at < TALK_TTL
         for upcoming in queue:
+            free = self._free_slots() if is_talking and not upcoming.is_talk else None
+            if free == []:
+                continue
             if upcoming.role == "agent":
                 own = [r for r in self.running if r.role == "agent"]
                 if len(own) >= AGENT_SLOTS or _reserved((*own, upcoming)) > AGENT_CONTEXT_TOKENS:
@@ -379,6 +410,7 @@ class Agents:
             wanted = (*self.running, upcoming)
             if len(wanted) > SERVER_SLOTS or _reserved(wanted) > CONTEXT_TOKENS:
                 return
+            upcoming.slot = TALK_SLOT if upcoming.is_talk else free[0] if free else None
             self.running = wanted
             answer = _generate if upcoming.body is None else _forward
             upcoming.future = self.pool.submit(answer, self.server, upcoming)
@@ -397,6 +429,8 @@ class Agents:
             if not self._fits(request):
                 return json.dumps(_result("too_long"))
             self.requests[key] = request
+            if request.is_talk:
+                self.talked_at = request.created
             return self.poll(key)
         except Exception:
             return json.dumps(_result("error"))

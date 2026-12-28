@@ -16,7 +16,8 @@ class KernelLink:
 
     Opening one took 0.3 to 0.4 s on 2026-12-27 and a question on an open one
     0.1 s, so a request asks all its questions here. A failed question drops the
-    connection, and the next one opens another.
+    connection, and the next one opens another. A question nobody waits for any
+    more does not: its reply is passed over when it comes.
     """
 
     def __init__(self, opened: Callable[[], AbstractAsyncContextManager[ClientConnection]]) -> None:
@@ -41,8 +42,7 @@ class KernelLink:
                     kind = message.get("msg_type", message.get("header", {}).get("msg_type"))
                     if kind == "execute_reply":
                         return dict(message["content"])
-            except BaseException:
-                # A time limit arrives as a cancel. The connection may be dead by then.
+            except Exception:
                 await self.close()
                 raise
 

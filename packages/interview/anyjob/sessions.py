@@ -94,6 +94,8 @@ class Session:
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
     reply_reads: set[asyncio.Future[str]] = field(default_factory=set)
+    #: What the model is writing now, or wrote last.
+    words: AsyncGenerator[str, None] | None = None
     started_at: float = field(default_factory=monotonic)
     used_at: float = field(default_factory=monotonic)
     checked_at: float = field(default_factory=monotonic)
@@ -132,13 +134,17 @@ class Session:
         left = self.minutes_left
         heard = {turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)}
         rest = [
-            f"{skill.id} {skill.name}"
+            skill
             for skill in (self.role_map.skills if self.role_map else ())
             if skill.id not in heard
         ]
         told = [f"{left:.0f} minutes left" if left >= 1 else "The time is up: close the round"]
         if rest:
-            told.append("skills not asked about yet: " + "; ".join(rest))
+            told.append(
+                "skills not asked about yet: "
+                + "; ".join(f"{skill.id} {skill.name}" for skill in rest)
+            )
+            told.append(f"a real moment for {rest[0].id}: {rest[0].situation}")
         return f"\n\n[Round notes, not said by the candidate: {'. '.join(told)}.]"
 
     def view(self) -> SessionView:
@@ -176,7 +182,8 @@ class Session:
         if draft.turn is None:
             return
         if draft.answer is not None:
-            self.said.append(draft.answer.text)
+            # With its notes: a word changed here is read again from there on.
+            self.said.append(draft.sent)
             self.turns.append(draft.answer)
         self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
@@ -203,8 +210,14 @@ class Session:
         draft = self._begin(seq, revision, text)
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
-        words = self._words(draft)
-        async with aclosing(words):
+        # Qwen4 goes on from the place where it last read this talk. While a dropped
+        # reply is still being written there, the next one is read elsewhere, from the
+        # start, which took 2 to 3 s on 2026-12-27. So the old one stops first.
+        await self._stop_older()
+        if not self.is_newest(seq, revision):
+            return
+        self.words = self._words(draft)
+        async with aclosing(self.words) as words:
             while self.is_newest(seq, revision):
                 read = asyncio.ensure_future(anext(words))
                 self.reply_reads.add(read)
@@ -213,7 +226,7 @@ class Session:
                 except StopAsyncIteration:
                     break
                 except asyncio.CancelledError:
-                    if self.is_finished and read.cancelled():
+                    if read.cancelled() and not self.is_newest(seq, revision):
                         return
                     raise
                 finally:
@@ -224,13 +237,21 @@ class Session:
             draft.turn = draft.reply.turn(self.snapshot, seq, text)
             self._remember()
 
+    async def _stop_older(self) -> None:
+        older, self.words = self.words, None
+        reads = tuple(self.reply_reads)
+        for read in reads:
+            read.cancel()
+        await asyncio.gather(*reads, return_exceptions=True)
+        if older is not None:
+            await older.aclose()
+
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
         turns = [*self.said, draft.sent] if draft.answer else []
         read = self.skills_read
         if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
-            first_message = opening(self.snapshot, self.role_map)
-            return ask(self.provider, first_message, turns, draft.reply)
+            return ask(self.provider, opening(self.snapshot), turns, draft.reply)
         reply = TutorReply(
             read.skills,
             read.names,
@@ -240,7 +261,8 @@ class Session:
         )
         draft.reply = reply
         if turns:
-            turns[-1] += reply.notes()
+            draft.sent += reply.notes()
+            turns[-1] = draft.sent
         first_message = lesson_opening(self.snapshot, read.skills[0], read.names)
         return teach(self.provider, first_message, turns, reply)
 
