@@ -426,7 +426,12 @@ class Session:
                 continue
             answer_id = str(answer.seq)
             exchanges.append(
-                Exchange(question=question.text, answer=answer.text, answer_id=answer_id)
+                Exchange(
+                    question=question.text,
+                    answer=answer.text,
+                    answer_id=answer_id,
+                    skill_id=question.skill_id,
+                )
             )
         return exchanges
 

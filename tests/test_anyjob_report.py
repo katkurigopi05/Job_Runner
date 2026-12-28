@@ -200,6 +200,7 @@ async def practice(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Practice]:
 
 async def test_report_requires_proof_and_uses_the_final_position(practice: Practice) -> None:
     session = await practice.start()
+    assert [exchange.skill_id for exchange in session.transcript()] == ["s1", "s2", "s3"]
     assert (await practice.finish(session)).json()["state"] == "judging"
     report = await practice.result(session)
 

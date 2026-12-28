@@ -19,6 +19,11 @@ Outcome = Literal["pass", "fail", "insufficient_evidence"]
 
 _MIN_COVERAGE = 60
 _CRITICAL_LEVEL = 3
+_MAX_QUOTE = 200
+_NOT_SHOWN = "You were asked about this, and nothing in your answers showed it."
+_SHOW_IT = "Describe one time you did this: what you did, why, and what happened."
+#: A word, or one character of a script written without spaces between words.
+_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0eff]|[^\W_]+(?:['’-][^\W_]+)*")
 _DELIVERY = re.compile(
     r"\b(?:accent\w*|pac(?:e[ds]?|ing)|fillers?|nerv(?:es?|ous\w*)|"
     r"confiden\w*|hesitat\w*|stutter\w*|fluenc\w*|fluent\w*|"
@@ -117,6 +122,8 @@ class Exchange(Frozen):
     question: str
     answer: str
     answer_id: str = Field(min_length=1)
+    #: The interviewer's label, sometimes wrong. The judge model never sees it.
+    skill_id: str | None = Field(default=None, exclude=True)
 
 
 class SkillVerdict(Frozen):
@@ -165,6 +172,8 @@ def _read_grade(
         return None, "Missing quote."
     if quote not in answers[answer_id]:
         return None, "Quote does not occur in the named answer."
+    if level > 0 and len(_WORD.findall(answers[answer_id])) < 2:
+        return None, "A one-word answer is not evidence."
     return SkillVerdict(
         skill_id=skill_id,
         level=cast(Level, level),
@@ -175,11 +184,31 @@ def _read_grade(
     ), ""
 
 
+def _found_nothing(grade: object, answers: Mapping[str, str]) -> bool:
+    """Whether the judge found no evidence, even if its wording was refused.
+
+    A misquoted or missing grade is the judge's fault, so it is not nothing.
+    """
+    if not isinstance(grade, dict):
+        return False
+    level, quote, answer_id = grade.get("level"), grade.get("quote"), grade.get("answer_id")
+    if level == "unobserved":
+        return True
+    return (
+        type(level) is int
+        and level == 0
+        and isinstance(quote, str)
+        and bool(quote.strip())
+        and isinstance(answer_id, str)
+        and quote in answers.get(answer_id, "")
+    )
+
+
 def _validate_response(
     response: str,
     skill_ids: Sequence[str],
     answers: Mapping[str, str],
-) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]]]:
+) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]], frozenset[str]]:
     try:
         parsed = json.loads(response)
     except ValueError:
@@ -198,7 +227,53 @@ def _validate_response(
                 "answer_id": grade.get("answer_id") if isinstance(grade, dict) else None,
                 "quote": grade.get("quote") if isinstance(grade, dict) else None,
             }
-    return verified, rejected
+    nothing = frozenset(
+        skill_id for skill_id in skill_ids if _found_nothing(grades.get(skill_id), answers)
+    )
+    return verified, rejected, nothing
+
+
+def _opening_words(answer: str) -> str:
+    text = answer.strip()
+    if len(text) <= _MAX_QUOTE:
+        return text
+    return text[:_MAX_QUOTE].rsplit(maxsplit=1)[0]
+
+
+def _count_asked(
+    grades: Mapping[str, SkillVerdict],
+    nothing: frozenset[str],
+    exchanges: Sequence[Exchange],
+) -> dict[str, SkillVerdict]:
+    """Give level 0 to a skill that was asked about when nothing was shown.
+
+    A label only adds a skill here, never removes evidence. If its answer earned
+    a level for another skill, the label may be wrong, so it costs nothing.
+    """
+    credited = {
+        grade.answer_id
+        for grade in grades.values()
+        if grade.level != "unobserved" and grade.level > 0
+    }
+    counted = dict(grades)
+    for skill_id in nothing:
+        grade = grades.get(skill_id, SkillVerdict(skill_id=skill_id))
+        asked = [x for x in exchanges if x.skill_id == skill_id and x.answer.strip()]
+        if (
+            grade.level != "unobserved"
+            or not asked
+            or any(exchange.answer_id in credited for exchange in asked)
+        ):
+            continue
+        counted[skill_id] = SkillVerdict(
+            skill_id=skill_id,
+            level=0,
+            answer_id=asked[0].answer_id,
+            quote=_opening_words(asked[0].answer),
+            reason=_NOT_SHOWN,
+            next_step=grade.next_step or _SHOW_IT,
+        )
+    return counted
 
 
 def _score(rubric: Rubric, grades: dict[str, SkillVerdict]) -> Verdict:
@@ -260,7 +335,7 @@ async def judge(
         temperature=0,
         max_tokens=4096,
     )
-    verified, rejected = _validate_response(response, skill_ids, answers)
+    verified, rejected, nothing = _validate_response(response, skill_ids, answers)
     if rejected:
         retry = {**payload, "rejected_grades": rejected}
         response = await provider.complete(
@@ -269,9 +344,10 @@ async def judge(
             temperature=0,
             max_tokens=4096,
         )
-        corrections, _ = _validate_response(response, tuple(rejected), answers)
+        corrections, _, still_nothing = _validate_response(response, tuple(rejected), answers)
         verified.update(corrections)
-    return _score(rubric, verified)
+        nothing = (nothing - rejected.keys()) | still_nothing
+    return _score(rubric, _count_asked(verified, nothing, exchanges))
 
 
 def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
