@@ -44,6 +44,8 @@ MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
 MAX_TURN_CHARS = 1_200
+#: How long the reading of later skills waits for the first question, at most.
+FIRST_QUESTION_SECONDS = 20.0
 
 #: Opens the model for one session, and closes it with the session.
 Opened = Callable[[], AbstractAsyncContextManager[LLMProvider]]
@@ -99,6 +101,8 @@ class Session:
     #: A lesson's skills so far, and what is set each time there are more.
     skills_read: SkillsRead | None = None
     skills_changed: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set once the tutor's first question is written, or was broken off.
+    has_asked: asyncio.Event = field(default_factory=asyncio.Event)
     #: Reads the job once more, for a lesson that could not begin.
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
@@ -296,6 +300,8 @@ class Session:
             if self.is_newest(seq, revision) and draft.answer and not draft.is_committed:
                 self._read_ahead(text)
             raise
+        finally:
+            self.has_asked.set()
         if self.is_newest(seq, revision):
             draft.turn = draft.heard(self.snapshot, seq, text)
             self._remember()
@@ -358,6 +364,11 @@ class Session:
             return True
         return self._place(self.skills_read).needs_more and self.minutes_left >= 1
 
+    async def _first_question(self) -> None:
+        """Until it is written. A page that never asks for it holds nothing up for long."""
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self.has_asked.wait(), FIRST_QUESTION_SECONDS)
+
     async def _more_skills(self) -> None:
         """Until one more is ready, or the reading has stopped for any reason."""
         assert self.role_map_task is not None
@@ -380,7 +391,12 @@ class Session:
         self.skills_read, self.detail = None, _READING_FIRST_SKILL
         try:
             async with opened() as provider:
-                await read_in_order(protect_provider(provider), self.snapshot, self._take_skills)
+                await read_in_order(
+                    protect_provider(provider),
+                    self.snapshot,
+                    self._take_skills,
+                    self._first_question,
+                )
         except Exception as exc:
             logger.warning("Reading the job's skills failed (%s)", type(exc).__name__)
             read: SkillsRead | None = self.skills_read

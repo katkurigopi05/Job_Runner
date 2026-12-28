@@ -7,7 +7,7 @@ import itertools
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -254,9 +254,16 @@ async def _begun(
 
 
 async def read_in_order(
-    provider: LLMProvider, snapshot: JobSnapshot, tell: Callable[[SkillsRead], None]
+    provider: LLMProvider,
+    snapshot: JobSnapshot,
+    tell: Callable[[SkillsRead], None],
+    first_question: Callable[[], Awaitable[None]],
 ) -> None:
-    """The first skill, then the others, telling each time one more can be taught."""
+    """The first skill, then the others, telling each time one more can be taught.
+
+    The others wait for `first_question`. Described beside it, three at once, they
+    held its first word back by up to 15 s on 2026-12-28.
+    """
     slots = _slots()
     job, passages = _job(snapshot)
     listed, begun = await _begun(provider, slots, job, passages, tell)
@@ -273,6 +280,7 @@ async def read_in_order(
 
     if begun is None:
         await describe(1)
+    await first_question()
     await asyncio.gather(*(describe(index) for index in items if index != 1))
 
 

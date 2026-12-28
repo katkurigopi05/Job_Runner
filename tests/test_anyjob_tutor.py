@@ -177,13 +177,18 @@ class JobReader:
     def __init__(self) -> None:
         self.failures = 0
         self.arrivals: asyncio.Queue[int | None] | None = None
+        self.goes_on = asyncio.Event()
 
-    async def read(self, _provider: Any, _snapshot: JobSnapshot, tell: Any) -> None:
+    async def read(
+        self, _provider: Any, _snapshot: JobSnapshot, tell: Any, first_question: Any
+    ) -> None:
         if self.failures:
             self.failures -= 1
             raise LLMError("not today")
         if self.arrivals is None:
             tell(SkillsRead(NAMES, SKILLS, is_whole=True))
+            await first_question()
+            self.goes_on.set()
             return
         while (count := await self.arrivals.get()) is not None:
             tell(SkillsRead(NAMES, SKILLS[:count], is_whole=count == len(SKILLS)))
@@ -362,6 +367,26 @@ async def test_the_welcome_is_heard_while_the_first_skill_is_still_read(
     assert session.turns[0].text == FIRST_WORDS
     assert session.said == ["The count is off. What do you do?"], "Qwen4 never wrote the welcome"
     await open_sessions.end(session.id)
+
+
+async def test_the_other_skills_wait_until_the_first_question_is_written(open_sessions, job_reads):
+    session = await open_sessions.start(lesson())
+    words = session.reply(0, 0, "")
+    async with asyncio.timeout(2):
+        assert [await anext(words), await anext(words)] == [WELCOME, "The cou"]
+        await asyncio.sleep(0.02)
+        assert not job_reads.goes_on.is_set()
+        _ = [piece async for piece in words]
+        await job_reads.goes_on.wait()
+
+
+async def test_the_other_skills_are_read_even_if_nobody_asks_for_a_question(
+    open_sessions, job_reads, monkeypatch
+):
+    monkeypatch.setattr(rules, "FIRST_QUESTION_SECONDS", 0.01)
+    await open_sessions.start(lesson())
+    async with asyncio.timeout(2):
+        await job_reads.goes_on.wait()
 
 
 async def test_talking_over_the_welcome_leads_to_the_first_question(

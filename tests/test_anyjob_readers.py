@@ -132,7 +132,13 @@ async def _read_lesson(fake: FakeProvider) -> tuple[list[SkillsRead], list[Count
         told.append(read)
         asked.append(Counter(fake.calls))
 
-    await read_in_order(cast(LLMProvider, fake), _snapshot(), tell)
+    async def first_question() -> None:
+        assert len(told) == 1
+        assert sum(fake.calls[name] for name in NAMES[1:]) == 0
+        fake.calls["waited"] += 1
+
+    await read_in_order(cast(LLMProvider, fake), _snapshot(), tell, first_question)
+    assert fake.calls.pop("waited") == 1
     return told, asked
 
 
