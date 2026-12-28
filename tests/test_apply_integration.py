@@ -264,3 +264,23 @@ async def test_the_review_record_carries_the_tailoring_diff(
     # Present as a key even when tailoring produced nothing, so the UI can tell
     # "not attempted" from "attempted and changed nothing".
     assert "resume_diff" in review
+
+
+async def test_blocked_resume_stops_before_form_fill(client, complete_candidate, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from packages.tailor.publish import GroundingBlocked
+
+    reject = AsyncMock(side_effect=GroundingBlocked())
+    build = Mock(side_effect=AssertionError("unexpected form preparation"))
+    monkeypatch.setattr("apps.worker.apply_job._tailor", reject)
+    monkeypatch.setattr("apps.worker.apply_job.build_answers", build)
+    created = await client.post("/applications", json={**complete_candidate, "url": APPLY_URL})
+    app_id = created.json()["id"]
+    assert await worker_run.run_once(worker_id="integration-worker")
+    result = (await client.get(f"/applications/{app_id}")).json()
+    reject.assert_awaited_once()
+    build.assert_not_called()
+    assert result["status"] == ApplicationStatus.NEEDS_REVIEW
+    assert result["review"]["owner_approved"] is False
+    assert result["review"]["resume_diff"]["attached"] is False

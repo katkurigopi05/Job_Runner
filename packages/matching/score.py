@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Match, MatchCheck, Posting, Profile, Project, Resume
 from packages.core.models_evidence import Certification, Internship
+from packages.evals.telemetry import observe
 
 if TYPE_CHECKING:
     from packages.matching.eligibility import PostingEligibility
@@ -399,6 +401,7 @@ async def score_and_store(
     indexed_siblings = sibling_index(await closed_listings(session, postings))
     scored: list[ScoredPosting] = []
     for posting in postings:
+        started = perf_counter()
         result = score_posting(
             posting,
             profile,
@@ -410,6 +413,18 @@ async def score_and_store(
             frequencies=frequencies,
         )
         scored.append(result)
+        observe(
+            session,
+            "match",
+            model=active.name,
+            prompt="score_posting/v1",
+            inputs=(text, posting.content_hash, digest, target_seniority),
+            start=started,
+            job_id=posting.id,
+            profile_id=profile.id,
+            score=result.score,
+            status="BLOCK" if result.excluded else "PASS",
+        )
 
         if result.excluded and not store_excluded:
             # A posting that *newly* fails a hard filter leaves its old Match

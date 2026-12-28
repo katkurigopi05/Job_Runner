@@ -74,7 +74,7 @@ _SEP = "\x1f"
 # for review, but require both tailoring modes to pass the current guard.
 # Saved requirement coverage also changes project order; an unordered key from
 # before this ranking must not serve a PDF in the previous order.
-TAILORING_REVISION = "saved-project-order-v6"
+TAILORING_REVISION = "verified-facts-v7"
 #: In the key of a tailoring vetted with the fabrication guard off, so it is
 #: never served once the guard is back on. Absent while it enforces, which
 #: keeps every key from before the switch existed.

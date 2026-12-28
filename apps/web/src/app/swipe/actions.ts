@@ -26,9 +26,10 @@ export async function recordDecision(
   matchId: string,
   decision: Decision,
   reason?: string,
+  displayRank?: number,
 ): Promise<DecisionResult> {
   try {
-    await api.decideWithReason(matchId, decision, reason);
+    await api.decideWithReason(matchId, decision, reason, undefined, displayRank);
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
     throw error;

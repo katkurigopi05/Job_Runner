@@ -47,6 +47,7 @@ from packages.core.schemas import (
 )
 from packages.core.schemas_search import MatchFeedFilterQuery
 from packages.crawler.leads import is_lead, is_unread
+from packages.evals.feedback import update_candidates
 from packages.matching import project_coverage
 from packages.matching.closing import closing_date
 from packages.matching.feed_order import NEAREST, Ranked, in_feed_order
@@ -854,6 +855,7 @@ async def decide(match_id: uuid.UUID, body: MatchDecision, session: SessionDep) 
     match.decision_note = body.note
     await session.commit()
     await session.refresh(match)
+    update_candidates(get_settings().storage_root, match, body.display_rank)
     return match
 
 
@@ -876,6 +878,7 @@ async def undo_decision(match_id: uuid.UUID, session: SessionDep) -> Match:
     match.decision_note = None
     await session.commit()
     await session.refresh(match)
+    update_candidates(get_settings().storage_root, match, None)
     return match
 
 

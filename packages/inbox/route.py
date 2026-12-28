@@ -34,6 +34,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from time import perf_counter
 
 import structlog
 from sqlalchemy import exists, select
@@ -47,9 +48,12 @@ from packages.core.enums import (
 )
 from packages.core.models import Application, InboundMessage
 from packages.core.state import transition
+from packages.evals.telemetry import observe
 from packages.inbox.alias import find_alias
-from packages.inbox.classify import ClassificationResult, classify_message
+from packages.inbox.classify import CLASSIFY_SYSTEM_PROMPT, ClassificationResult
+from packages.inbox.decision import classify_delta, latest_delta, needs_review
 from packages.inbox.match import infer
+from packages.llm.timing import capture_usage
 
 log = structlog.get_logger(__name__)
 
@@ -123,7 +127,10 @@ async def route_message(
     block below that hands the code to the state machine. The application then
     sits in `needs_otp` holding the expired one.
     """
-    verdict = result or await classify_message(email.subject, email.body, provider=provider)
+    started = perf_counter()
+    with capture_usage() as usage:
+        verdict = result or await classify_delta(email.subject, email.body, provider=provider)
+    review = needs_review(verdict)
     routing = RoutingResult(message_id=email.message_id, classification=verdict.classification)
 
     alias = find_alias(email.to_addr, email.cc_addr, email.delivered_to)
@@ -172,7 +179,7 @@ async def route_message(
         "from_addr": email.from_addr,
         "subject": email.subject,
         "body": email.body,
-        "classification": verdict.classification.value,
+        "classification": "needs_review" if review else verdict.classification.value,
         "link_method": routing.link_method,
         "link_confidence": routing.link_confidence,
         "at": email.received_at or datetime.now(UTC),
@@ -222,6 +229,26 @@ async def route_message(
             return routing
         session.add(InboundMessage(**row))
 
+    model = (
+        (getattr(provider, "model", None) or "model")
+        if verdict.evidence == "model"
+        else ("supplied" if result else "rules+bayes")
+    )
+    observe(
+        session,
+        "inbox",
+        model=model,
+        prompt=CLASSIFY_SYSTEM_PROMPT,
+        inputs=(email.subject, email.body),
+        start=started,
+        usage=usage,
+        job_id=application.posting_id,
+        profile_id=application.profile_id,
+        status="WARN" if review else "PASS",
+    )
+    if review:
+        return routing
+
     # An inferred link attaches the message and stops there — no outcome, and
     # no state transition either. Attaching a reply to the wrong application
     # is untidy and the owner can see it; recording a rejection on the wrong
@@ -240,7 +267,7 @@ async def route_message(
     # An OTP is the one inbound message that drives the state machine, and
     # only from the state that was waiting for it.
     if verdict.classification is Classification.OTP:
-        code = extract_code(f"{email.subject}\n{email.body}")
+        code = extract_code("\n".join(latest_delta(email.subject, email.body)))
         if code and application.status == ApplicationStatus.NEEDS_OTP.value:
             application.review_json = {**(application.review_json or {}), "otp": code}
             await transition(

@@ -255,7 +255,33 @@ function ProjectOrder({ titles, note }: { titles: string[]; note?: string | null
   );
 }
 
-export function ResumeDiffView({
+export function ResumeDiffView(props: { diff: ResumeDiff; insights: ResumeInsights | null }) {
+  const records = props.diff.owner_pinned ? [] : (props.diff.grounding ?? []);
+  return (
+    <>
+      {records.length > 0 && (
+        <details open={records.some((record) => record.violations.length > 0)}>
+          <summary>Source evidence for {records.length} résumé changes</summary>
+          {records.map((record, index) => (
+            <section key={index} className="my-3 space-y-1 text-sm">
+              <code>{record.source_fact_ids.join(", ") || "Missing source"}</code>
+              <del className="block text-red-700">{record.original_text}</del>
+              <ins className={record.violations.length ? "block text-red-700" : "block text-green-700"}>
+                {record.tailored_text}
+              </ins>
+              {record.violations.map((issue) => (
+                <p key={issue.code} role="alert">{issue.code} — {issue.message}</p>
+              ))}
+            </section>
+          ))}
+        </details>
+      )}
+      <ResumeChanges {...props} />
+    </>
+  );
+}
+
+function ResumeChanges({
   diff,
   insights,
 }: {

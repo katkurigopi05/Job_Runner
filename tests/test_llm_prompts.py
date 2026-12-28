@@ -89,8 +89,8 @@ PINNED = [
     ),
     (
         "inbox.classify.system",
-        1,
-        "2fdebc22e4494764980b48065467286f1386ec34650a2ef6a10aa493d0be1ab0",
+        2,
+        "0c25b26fdccbd946b6acaba2ce7a6ca38c73d9761b0a20db26ab593844af06e5",
     ),
     ("assistant.system", 10, "1443041dcb688d325df46754e72769c124987ebcb0b5bae91cf1dd96a428e252"),
     (

@@ -45,6 +45,7 @@ from packages.core.models import Match, Posting, Profile, Project, Resume
 from packages.github.select import required_skills, select_projects
 from packages.llm import quota
 from packages.llm.provider import LLMProvider
+from packages.llm.timing import capture_usage
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import find_cached, tailoring_key
 from packages.tailor.dispatch import active_mode, hold_to_pdf, plan_needed_calls, tailor
@@ -234,14 +235,15 @@ async def run(
             continue
 
         try:
-            tailored = await tailor(
-                lambda: provider,
-                parsed,
-                posting.description_raw or "",
-                projects=relevant_projects,
-                mode=mode,
-                linked=linked,
-            )
+            with capture_usage() as usage:
+                tailored = await tailor(
+                    lambda: provider,
+                    parsed,
+                    posting.description_raw or "",
+                    projects=relevant_projects,
+                    mode=mode,
+                    linked=linked,
+                )
             rewrites = tailored.result
         except Exception as exc:  # noqa: BLE001 - one posting must not end the night
             log.warning("batch_tailor_failed", error=type(exc).__name__)
@@ -284,20 +286,29 @@ async def run(
             result.per_posting.append((posting.title or str(posting.id), "every rewrite refused"))
             continue
 
-        published = await publish_tailored(
-            session,
-            candidate_id=profile.candidate_id,
-            source_resume_id=resume.id,
-            parsed=parsed,
-            result=rewrites,
-            projects=relevant_projects,
-            posting_text=posting.description_raw or "",
-            tailored_key=cache_key,
-            posting_id=posting.id,
-            answered_by=answered_by,
-            mode=mode,
-            order_note=tailored.order_note,
-        )
+        from packages.tailor.publish import GroundingBlocked
+
+        try:
+            published = await publish_tailored(
+                session,
+                candidate_id=profile.candidate_id,
+                source_resume_id=resume.id,
+                parsed=parsed,
+                result=rewrites,
+                projects=relevant_projects,
+                posting_text=posting.description_raw or "",
+                tailored_key=cache_key,
+                posting_id=posting.id,
+                answered_by=answered_by,
+                mode=mode,
+                order_note=tailored.order_note,
+                usage=usage,
+                profile_id=profile.id,
+            )
+        except GroundingBlocked as exc:
+            result.failed += 1
+            result.per_posting.append((posting.title or str(posting.id), str(exc)))
+            continue
         if published is None:
             result.failed += 1
             continue

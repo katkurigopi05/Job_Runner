@@ -60,7 +60,7 @@ from packages.tailor.evidence import evidence_digest, linked_evidence
 from packages.tailor.guard import SourceCorpus
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.parse import ParsedResume
-from packages.tailor.publish import publish_tailored, was_answered
+from packages.tailor.publish import GroundingBlocked, publish_tailored, was_answered
 from packages.tailor.rewrite import tailor_bullets
 from packages.tailor.targeted import NO_GAIN, classify
 
@@ -221,18 +221,21 @@ async def tailor_with(
     )
     summary = summarize(result)
 
-    published = await publish_tailored(
-        session,
-        candidate_id=resume.candidate_id,
-        source_resume_id=resume.id,
-        parsed=parsed,
-        result=result,
-        projects=projects,
-        posting_text=posting_text,
-        tailored_key=cache_key,
-        posting_id=posting_id,
-        answered_by=answered_by,
-    )
+    try:
+        published = await publish_tailored(
+            session,
+            candidate_id=resume.candidate_id,
+            source_resume_id=resume.id,
+            parsed=parsed,
+            result=result,
+            projects=projects,
+            posting_text=posting_text,
+            tailored_key=cache_key,
+            posting_id=posting_id,
+            answered_by=answered_by,
+        )
+    except GroundingBlocked as exc:
+        return Candidate(requested=provider_name, answered_by=answered_by, error=str(exc))
 
     return Candidate(
         requested=provider_name,
@@ -364,20 +367,23 @@ async def _targeted_side(
     answered_by = (getattr(provider, "answered_by", None) or name) if tailored.answered else None
     summary = summarize(tailored.result)
 
-    published = await publish_tailored(
-        session,
-        candidate_id=resume.candidate_id,
-        source_resume_id=resume.id,
-        parsed=parsed,
-        result=tailored.result,
-        projects=projects,
-        posting_text=posting_text,
-        tailored_key=cache_key,
-        posting_id=posting_id,
-        answered_by=answered_by,
-        mode=TailorMode.TARGETED,
-        order_note=tailored.order_note,
-    )
+    try:
+        published = await publish_tailored(
+            session,
+            candidate_id=resume.candidate_id,
+            source_resume_id=resume.id,
+            parsed=parsed,
+            result=tailored.result,
+            projects=projects,
+            posting_text=posting_text,
+            tailored_key=cache_key,
+            posting_id=posting_id,
+            answered_by=answered_by,
+            mode=TailorMode.TARGETED,
+            order_note=tailored.order_note,
+        )
+    except GroundingBlocked as exc:
+        return Candidate(requested=name, answered_by=answered_by, error=str(exc))
 
     error = None
     verdict = None

@@ -126,7 +126,7 @@ def _result() -> TailorResult:
         bullets=[
             BulletRewrite(
                 original="Built backend services in Python.",
-                tailored="Built and scaled backend services in Python.",
+                tailored="Built Python backend services.",
                 changed=True,
             )
         ]
