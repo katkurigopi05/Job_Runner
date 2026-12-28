@@ -143,10 +143,14 @@ class Tutor:
     def __init__(self) -> None:
         self.systems: list[str] = []
         self.sent: list[tuple[str, ...]] = []
+        self.reads: list[tuple[str, ...]] = []
         self.replies: list[str] = ["The count is off. What do you do?"]
 
     async def complete(self, *_args: Any, **_kwargs: Any) -> str:
         raise AssertionError("a lesson must never reach the examiner")
+
+    async def read_ahead(self, system: str, user: str, turns: list[str]) -> None:
+        self.reads.append((user, *turns))
 
     async def stream(self, system: str, user: str, *, turns: Any = (), **_kwargs: Any):
         self.systems.append(system)
@@ -283,6 +287,8 @@ async def test_a_lesson_starts_with_one_skill_and_reaches_later_ones_in_order(
     arrivals.put_nowait(1)
     async with asyncio.timeout(2):
         await said(session, 0)
+        await asyncio.sleep(0)
+        assert len(tutor.reads) == 1
         await said(session, 1, ANSWER)
     assert session.turns[-1].step == "transfer"
     assert [skill.id for skill in session.view().role_map.skills] == ["s1"]
@@ -292,6 +298,7 @@ async def test_a_lesson_starts_with_one_skill_and_reaches_later_ones_in_order(
     await asyncio.sleep(0.02)
     assert not waiting.done()
     assert len(tutor.sent) == 2
+    assert len(tutor.reads) == 1
     arrivals.put_nowait(2)
     async with asyncio.timeout(2):
         assert await waiting == "Next skill?"

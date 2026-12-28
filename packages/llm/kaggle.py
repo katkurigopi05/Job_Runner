@@ -66,7 +66,7 @@ STREAM_REVISION = 4
 #: The first one that takes a conversation as separate turns.
 TURNS_REVISION = 5
 #: The first one that reads the start of a turn early, and waits for new words itself.
-READ_AHEAD_REVISION = 7
+READ_AHEAD_REVISION = 8
 OLDER_HELPER_ANSWER_TOKENS = 1024
 T = TypeVar("T", bound=BaseModel)
 
@@ -300,7 +300,7 @@ class KaggleProvider:
     POLL_INTERVAL_S = 0.5
     FIRST_POLL_S = 0.05
     #: How long the notebook waits for a conversation's next words before it answers a look.
-    LOOK_WAIT_S = 0.1
+    LOOK_WAIT_S = 0.4
     #: How long a verified model is trusted on one connection.
     READY_FOR_S = 30.0
 
@@ -518,9 +518,10 @@ class KaggleProvider:
                 raise RequestTimeout
             return min(20.0, remaining)
 
+        waiting = f", {look_wait}" if look_wait else ""
         try:
             result = await self._exchange(
-                f"{self._helper}.submit({key!r}, {payload!r})", timeout=left()
+                f"{self._helper}.submit({key!r}, {payload!r}{waiting})", timeout=left()
             )
             while result.get("status") == "pending":
                 seen += len(result.get("written") or "")
@@ -530,9 +531,7 @@ class KaggleProvider:
                     wait += (monotonic() - started) / 10
                 if not look_wait:
                     await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
-                look = f"{key!r}, {seen}" if is_streamed else repr(key)
-                if look_wait:
-                    look += f", {look_wait}"
+                look = f"{key!r}, {seen}{waiting}" if is_streamed else repr(key)
                 try:
                     result = await self._exchange(
                         f"{self._helper}.poll({look})", timeout=left(), max_size=max_size

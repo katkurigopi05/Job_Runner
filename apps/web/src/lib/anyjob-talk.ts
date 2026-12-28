@@ -74,6 +74,8 @@ type Reply = {
   isAsked: boolean;
   isConfirmed: boolean;
   hasLine: boolean;
+  /** Its first sound has begun, or its first words are shown where there is no voice. */
+  isStarted: boolean;
   isCommitted: boolean;
   isCut: boolean;
   words: string;
@@ -327,7 +329,7 @@ export class AnyJobTalk {
     return {
       revision, heard, soundAt, answerId: this.hearing.answerId, isTyped: this.isTypedNext,
       controller: new AbortController(), before: "", seq: this.seq, isAsked: false,
-      isConfirmed: false, hasLine: false, isCommitted: false, isCut: false,
+      isConfirmed: false, hasLine: false, isStarted: false, isCommitted: false, isCut: false,
       words: "", turn: null, responseMs: null, isAudible: false,
     };
   }
@@ -408,7 +410,8 @@ export class AnyJobTalk {
     if (!reply.isConfirmed || !reply.isAsked) return;
     this.carry = "";
     this.show(reply);
-    if (!reply.hasLine || reply.isCommitted) return;
+    // Until its first sound, someone who goes on talking has not been answered yet.
+    if (!reply.hasLine || !reply.isStarted || reply.isCommitted) return;
     reply.isCommitted = true;
     this.lastCommit = this.ports.api.commit(this.view.session.id, reply.seq, reply.revision).then(
       () => {
@@ -472,10 +475,15 @@ export class AnyJobTalk {
 
   private onFirstSpeech(isAudible: boolean): void {
     const { reply } = this;
-    if (!reply || reply.soundAt === null || reply.responseMs !== null) return;
-    reply.responseMs = Math.round(this.ports.now() - reply.soundAt);
-    reply.isAudible = isAudible;
+    if (!reply || reply.isStarted) return;
+    reply.isStarted = true;
+    if (reply.soundAt !== null) {
+      reply.responseMs = Math.round(this.ports.now() - reply.soundAt);
+      reply.isAudible = isAudible;
+    }
+    this.confirm(reply);
     this.show(reply);
+    this.syncMode();
   }
 
   private show(reply: Reply): void {
@@ -505,7 +513,7 @@ export class AnyJobTalk {
 
   private syncMode(): void {
     if (!this.audio || !this.view.isMicOn) return;
-    const isTalkedTo = this.machine.phase === "replying" && this.machine.hasSpoken;
+    const isTalkedTo = this.machine.phase === "replying" && this.reply?.isStarted === true;
     const mode: WorkletMode = isTalkedTo ? "barge_in" : "listening";
     if (this.audio.getMode() !== mode) this.audio.setMode(mode);
   }

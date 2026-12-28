@@ -54,7 +54,8 @@ function setup({ commit = async () => undefined } = {}) {
     newId: () => `answer-${(env.ids = (env.ids ?? 0) + 1)}`,
     createVoice: (_language, events) => {
       voiceEvents = events;
-      return { say: (text) => { env.said.push(text); events.onStart(true); }, cancel: () => { env.cancels += 1; } };
+      env.startSound = () => events.onStart(true);
+      return { say: (text) => { env.said.push(text); if (!env.isVoiceSlow) env.startSound(); }, cancel: () => { env.cancels += 1; } };
     },
     createAudio: () => {
       let mode = "idle";
@@ -107,16 +108,37 @@ test("asks for the opening as seq 0, then follows up on a typed answer and shows
   assert.equal(exchange.isTyped, true);
 });
 
-test("the commit is sent only once the reply has begun, or the server would refuse it", async () => {
+test("the commit is sent only once the first sound has begun", async () => {
   const env = setup();
   await env.open();
   env.talk.answer(ANSWER);
   await tick();
   assert.equal(env.commits.length, 1);
   const { seq, revision, send } = env.asked[1];
-  send({ type: "words", seq, revision, text: "How" });
+  env.isVoiceSlow = true;
+  send({ type: "words", seq, revision, text: "How did you check it? And " });
+  await tick();
+  assert.equal(env.commits.length, 1, "the words are here, and nothing was heard yet");
+  env.startSound();
   await tick();
   assert.deepEqual(env.commits[1], [seq, revision]);
+});
+
+test("someone who goes on before the first sound was not answered yet", async () => {
+  const env = setup();
+  await env.open();
+  env.talk.answer(ANSWER);
+  await tick();
+  const { seq, revision, send, signal } = env.asked[1];
+  env.isVoiceSlow = true;
+  send({ type: "words", seq, revision, text: "How did you check it? And " });
+  await tick();
+  env.talk.answer("Then I counted again.");
+  await tick();
+  assert.equal(signal.aborted, true);
+  assert.equal(env.commits.length, 1);
+  assert.deepEqual([env.asked[2].seq, env.asked[2].text], [seq, `${ANSWER} Then I counted again.`]);
+  assert.equal(env.view().exchanges.length, 2, "no reply is shown as cut off");
 });
 
 test("a pause sends the unfinished chunk and asks with the newest transcript", async () => {

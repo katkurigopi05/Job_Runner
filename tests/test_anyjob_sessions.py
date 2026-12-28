@@ -28,10 +28,14 @@ class Speaker:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, ...]] = []
+        self.reads: list[tuple[str, str, tuple[str, ...]]] = []
         self.replies = ["What broke first?", "Who signed it off?", "And then?"]
 
     async def complete(self, system, user, **_kwargs) -> str:
         raise LLMError("no map in this test")
+
+    async def read_ahead(self, system, user, turns):
+        self.reads.append((system, user, tuple(turns)))
 
     async def stream(self, system, user, *, turns=(), **_kwargs):
         self.sent.append((user, *turns))
@@ -248,3 +252,107 @@ async def test_a_job_with_no_source_or_two_is_refused(client):
     two = {"title": "x", "application_id": str(rules.uuid.uuid4()), "description": "pasted too"}
     assert (await client.post(BASE, json={})).status_code == 400
     assert (await client.post(BASE, json=two)).status_code == 400
+
+
+@pytest.mark.parametrize("elapsed", [0, 60])
+async def test_committed_reply_reads_the_exact_next_notes_once(open_sessions, speaker, elapsed):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    session.commit(0, 0)
+    await asyncio.gather(*session.tasks)
+    [(system, first, turns)] = speaker.reads
+    assert system == rules.ANY_JOB_INTERVIEWER.text
+    assert turns[:-1] == tuple(session.said)
+    assert turns[-1].startswith("[Round notes")
+    assert turns[-1].endswith("\n\nTheir answer:\n")
+
+    session.started_at -= elapsed
+    answer = "The doors stuck."
+    await said(session, 1, 0, answer)
+
+    assert speaker.sent[-1] == (first, *turns[:-1], turns[-1] + answer)
+    assert len(speaker.reads) == 1
+
+
+@pytest.mark.parametrize("outcome", ["dropped", "committed", "completed", "ended"])
+async def test_only_a_dropped_draft_has_its_words_read_ahead(open_sessions, speaker, outcome):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    await asyncio.gather(*session.tasks)
+    [initial] = speaker.reads
+
+    text = "The doors"
+    words = session.reply(1, 0, text)
+    await anext(words)
+    if outcome == "committed":
+        session.commit(1, 0)
+    elif outcome == "completed":
+        assert [piece async for piece in words]
+    elif outcome == "ended":
+        await open_sessions.end(session.id)
+    await words.aclose()
+    await asyncio.gather(*session.tasks)
+
+    system, first, turns = initial
+    if outcome == "dropped":
+        assert speaker.reads == [initial, (system, first, (*turns[:-1], turns[-1] + text))]
+    else:
+        assert speaker.reads == [initial]
+
+
+async def test_arriving_job_skills_refresh_the_notes_during_the_answer(
+    open_sessions, speaker, monkeypatch
+):
+    skills_ready = asyncio.Event()
+
+    async def read_job(_provider, snapshot):
+        await skills_ready.wait()
+        return role_map(snapshot)
+
+    monkeypatch.setattr(rules, "make_map", read_job)
+    session = await started(open_sessions)
+    try:
+        await said(session, 0, 0)
+        session.commit(0, 0)
+        await asyncio.sleep(0)
+        [(_, first, old_turns)] = speaker.reads
+        assert "Fault logging" not in old_turns[-1]
+
+        skills_ready.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(*session.tasks)
+            await asyncio.gather(*session.tasks)
+
+        [_, (_, refreshed_first, new_turns)] = speaker.reads
+        assert refreshed_first == first
+        assert new_turns[:-1] == old_turns[:-1]
+        assert "s1 Fault logging; s2 Night driving" in new_turns[-1]
+        answer = "I entered it in the log."
+        await said(session, 1, 0, answer)
+        assert speaker.sent[-1] == (first, *new_turns[:-1], new_turns[-1] + answer)
+    finally:
+        await open_sessions.end(session.id)
+
+
+async def test_a_failed_read_ahead_leaves_the_reply_intact(open_sessions, speaker, monkeypatch):
+    read = speaker.read_ahead
+
+    async def broken(*args):
+        await read(*args)
+        raise LLMError("the notebook is unavailable")
+
+    monkeypatch.setattr(speaker, "read_ahead", broken)
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    await asyncio.gather(*session.tasks)
+    [(_, first, turns)] = speaker.reads
+
+    answer = "The doors stuck."
+    assert (await said(session, 1, 0, answer)).strip() == "Who signed it off?"
+    assert speaker.sent[-1] == (first, *turns[:-1], turns[-1] + answer)
+    assert session.commit(1, 0) is not None
+    await asyncio.gather(*session.tasks)
+    assert session.turns[-2].text == answer

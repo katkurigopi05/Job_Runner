@@ -22,7 +22,7 @@ export const PREPARE_MS = 120;
  * were taken for the end of the answer (2026-12-27). The reply and its first sound
  * are made during this wait, so it costs little: they take about as long.
  */
-export const CONFIRM_FINISHED_MS = 1250;
+export const CONFIRM_FINISHED_MS = 1350;
 export const CONFIRM_UNFINISHED_MS = 1800;
 export const CONFIRM_SHORT_MS = 1600;
 export const SHORT_ANSWER_WORDS = 4;

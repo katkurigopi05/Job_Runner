@@ -38,7 +38,7 @@ ENGRAM_SHA256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b
 #: when several callers wait on the model. Must equal the runtime's PARALLEL_SLOTS.
 SERVER_SLOTS = 4
 END_OF_TURN = "<|im_end|>\n"
-HELPER_REVISION = 7
+HELPER_REVISION = 8
 #: The slot kept for a live conversation, a request that has `turns`. llama-server
 #: gives a new prompt the slot used longest ago, and between two answers that is the
 #: conversation's own: its next reply then took 2.4 s to begin instead of 0.5 s
@@ -48,8 +48,9 @@ TALK_SLOT = SERVER_SLOTS - 1
 #: take three minutes to say, but a pause in it sends a request too.
 TALK_TTL = 90.0
 #: The longest one look at an answer waits for new words. The notebook's only shell
-#: thread is held meanwhile, so everyone else's looks wait too.
-LONGEST_LOOK = 0.1
+#: thread is held meanwhile, so everyone else's looks wait too. The first word takes
+#: about 0.25 s, and a look that comes back without it costs another 0.12 s.
+LONGEST_LOOK = 0.4
 #: The longest answer one request may ask for. Must equal
 #: `packages.llm.kaggle.MAX_ANSWER_TOKENS` for Qwen4.
 MAX_ANSWER_TOKENS = 4096
@@ -433,7 +434,8 @@ class Agents:
             answer = _generate if upcoming.body is None else _forward
             upcoming.future = self.pool.submit(answer, self.server, upcoming)
 
-    def submit(self, key: str, payload_json: str) -> str:
+    def submit(self, key: str, payload_json: str, wait: float = 0.0) -> str:
+        """Queues a request. With `wait` the first words may come back with it, as in `poll`."""
         try:
             UUID(key)
             self._reap(monotonic())
@@ -449,7 +451,7 @@ class Agents:
             self.requests[key] = request
             if request.is_talk:
                 self.talked_at = request.created
-            return self.poll(key)
+            return self.poll(key, 0, wait) if wait > 0 else self.poll(key)
         except Exception:
             return json.dumps(_result("error"))
 
@@ -477,9 +479,9 @@ class Agents:
         while (
             not (request.future and request.future.done())
             and sum(map(len, request.pieces)) <= seen
-            and monotonic() < until
+            and (remaining := until - monotonic()) > 0
         ):
-            sleep(0.005)
+            sleep(min(0.005, remaining))
 
     def poll(self, key: str, seen: int | None = None, wait: float = 0.0) -> str:
         """The answer, or `pending` with what was written after the first `seen` characters.
