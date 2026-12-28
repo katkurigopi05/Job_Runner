@@ -1,4 +1,4 @@
-/* global AudioWorkletProcessor, registerProcessor, sampleRate */
+/* global AudioWorkletProcessor, currentTime, registerProcessor, sampleRate */
 
 /**
  * AudioWorklet processor for local mock interview capture.
@@ -8,6 +8,8 @@
  * - Calibrates ambient noise floor during the first 0.5 s of listening.
  * - Ends an answer after ~1.2 s of silence following speech in auto-VAD mode.
  * - Monitors for barge-in during SPEAKING without buffering/sending audio (half duplex).
+ * - With `frames`, says for every frame whether there was speech and when, and leaves the
+ *   end of the answer to the page. The last moment before a barge-in is then kept.
  */
 
 const TARGET_SAMPLE_RATE = 16000;
@@ -17,6 +19,8 @@ const CALIBRATION_MS = 500;
 const SPEECH_MIN_MS = 150;
 const SILENCE_END_MS = 1200;
 const BARGE_IN_MIN_MS = 250;
+const LOUD_FRAMES_FOR_SPEECH = 2; // One loud frame is a click, not a word.
+const KEPT_BEFORE_BARGE_IN = 6400; // 0.4 s at 16 kHz: the words that made the barge-in.
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -31,6 +35,9 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         ? opts.silenceEndMs
         : SILENCE_END_MS;
 
+    this.frames = opts.frames === true;
+    this.loudFrames = 0;
+
     // Mode: "idle" | "barge_in" | "listening" | "ptt_idle" | "ptt_recording"
     this.mode = "idle";
 
@@ -43,6 +50,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     // Outgoing 16 kHz s16le buffer
     this.pcmBuffer = new Int16Array(this.chunkSamples);
     this.pcmCount = 0;
+    this.keptSamples = Math.min(KEPT_BEFORE_BARGE_IN, this.chunkSamples >> 1);
     this.maxPendingChunks = opts.maxPendingChunks ?? 0;
     this.pendingChunks = 0;
     this.rms = 0;
@@ -95,11 +103,16 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       this.pcmCount = 0;
     }
 
+    const isCutIn = this.frames && this.bargeInFired && nextMode === "listening";
     this.mode = nextMode;
+    this.loudFrames = 0;
     this.bargeInMs = 0;
     this.bargeInFired = false;
 
-    if (nextMode === "listening") {
+    if (isCutIn) {
+      // Already talking: keep those words, and do not measure the room from them.
+      this._resetVad(false);
+    } else if (nextMode === "listening") {
       this.pcmCount = 0;
       this.resampleOffset = 0;
       this._resetVad(true);
@@ -156,6 +169,13 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     if (this.maxPendingChunks && this.mode === "idle") return;
     this.pcmBuffer[this.pcmCount] = intVal;
     this.pcmCount += 1;
+    if (this.mode === "barge_in") {
+      if (this.pcmCount >= this.pcmBuffer.length) {
+        this.pcmBuffer.copyWithin(0, this.pcmCount - this.keptSamples, this.pcmCount);
+        this.pcmCount = this.keptSamples;
+      }
+      return;
+    }
     if (this.pcmCount >= this.chunkSamples) {
       this._flushChunk();
     }
@@ -233,7 +253,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
           this.speechMs = Math.max(0, this.speechMs - frameDurationMs);
         } else if (rms < activeThreshold * 0.8) {
           this.silenceMs += frameDurationMs;
-          if (this.silenceMs >= this.silenceEndMs) {
+          if (!this.frames && this.silenceMs >= this.silenceEndMs) {
             this._flushChunk();
             this.mode = "idle";
             this.speechHeard = false;
@@ -265,6 +285,18 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       calibrating: this.calibrating,
       speechHeard: this.speechHeard,
     });
+    if (this.frames) this._postFrame(speaking);
+  }
+
+  /** `time` is when the frame began, on the AudioContext's clock: a quiet one dates the last sound. */
+  _postFrame(isLoud) {
+    if (this.mode !== "listening" && this.mode !== "barge_in") return;
+    this.loudFrames = isLoud ? this.loudFrames + 1 : 0;
+    const speaking =
+      this.mode === "barge_in" ? this.bargeInFired : this.loudFrames >= LOUD_FRAMES_FOR_SPEECH;
+    if (isLoud && !speaking) return;
+    const time = currentTime - (this.frameCount - this.blockLength) / sampleRate;
+    this.port.postMessage({ type: "frame", speaking, time });
   }
 
   process(inputs) {
@@ -273,8 +305,12 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       return true;
     }
 
+    this.blockLength = input.length;
+
     // Half duplex: only resample and buffer PCM chunks during LISTENING or PTT recording.
-    if (this.mode === "listening" || this.mode === "ptt_recording") {
+    // With `frames`, the last moment of BARGE_IN is held too, and sent only if it was one.
+    const isHeld = this.frames && this.mode === "barge_in";
+    if (this.mode === "listening" || this.mode === "ptt_recording" || isHeld) {
       this._resampleBlock(input);
     }
 

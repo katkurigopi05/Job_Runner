@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import unquote
@@ -486,6 +486,32 @@ class PrivacyProvider:
         redactor, system, user = await self._prepare(system, user)
         return await self.inner.complete_json(system, user, _guarded_schema(schema, redactor))
 
+    @staticmethod
+    def _masked(redactor: Redactor, text: str) -> str:
+        from packages.llm.provider import LLMError
+
+        try:
+            return redactor.mask(text)
+        except Exception:
+            raise LLMError(
+                "Cloud call refused: privacy guard could not read or mask contacts."
+            ) from None
+
+    def _turns(self, redactor: Redactor, turns: Sequence[str]) -> tuple[str, ...]:
+        if self.check:
+            for turn in turns:
+                self._check_approved(redactor, turn)
+            return tuple(turns)
+        return tuple(self._masked(redactor, turn) for turn in turns)
+
+    async def read_ahead(self, system: str, user: str, turns: Sequence[str]) -> None:
+        """Masked like every other call. Without this, `__getattr__` would pass it on as it is."""
+        reader = getattr(self.inner, "read_ahead", None)
+        if reader is None:
+            return
+        redactor, system, user = await self._prepare(system, user)
+        await reader(system, user, self._turns(redactor, turns))
+
     async def stream(
         self,
         system: str,
@@ -493,12 +519,21 @@ class PrivacyProvider:
         *,
         max_tokens: int = 1024,
         temperature: float = 0.2,
+        turns: Sequence[str] | None = None,
     ) -> AsyncGenerator[str, None]:
         from packages.llm.provider import stream_text
 
         redactor, system, user = await self._prepare(system, user)
+        said = None if turns is None else self._turns(redactor, turns)
         pieces = redactor.restore_stream(
-            stream_text(self.inner, system, user, max_tokens=max_tokens, temperature=temperature)
+            stream_text(
+                self.inner,
+                system,
+                user,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                turns=said,
+            )
         )
         try:
             async for piece in pieces:

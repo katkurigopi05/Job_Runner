@@ -10,6 +10,11 @@ install:
 	$(PY)/pip install --upgrade pip
 	$(PY)/pip install -e ".[dev]" -c constraints.txt
 
+.PHONY: interview-voices
+interview-voices:
+	uv pip install --python $(PY)/python 'kokoro-onnx>=0.7' 'moonshine-voice>=0.1.6'
+	$(PY)/python -m packages.interview.anyjob.speech
+
 # make rust — build the Rust skill matcher into .venv (needs cargo; see
 # rust/pattern-search-rs). Optional: without it `skill_vocab.find_skills` asks
 # `re`, with the same answers 6x slower. Run again after changing the crate, and

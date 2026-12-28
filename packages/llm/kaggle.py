@@ -15,7 +15,7 @@ import os
 import re
 import ssl
 import stat
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from copy import copy
@@ -63,6 +63,10 @@ QWEN4_ENGRAM_SHA256 = str(IDENTITY[QWEN4_MODEL]["engram_sha256"])
 LONG_ANSWER_REVISION = 2
 #: The first one whose `poll` says what was written so far.
 STREAM_REVISION = 4
+#: The first one that takes a conversation as separate turns.
+TURNS_REVISION = 5
+#: The first one that reads the start of a turn early, and waits for new words itself.
+READ_AHEAD_REVISION = 8
 OLDER_HELPER_ANSWER_TOKENS = 1024
 T = TypeVar("T", bound=BaseModel)
 
@@ -295,6 +299,8 @@ class KaggleProvider:
     #: The longest wait between two looks at an answer. The first waits are short.
     POLL_INTERVAL_S = 0.5
     FIRST_POLL_S = 0.05
+    #: How long the notebook waits for a conversation's next words before it answers a look.
+    LOOK_WAIT_S = 0.4
     #: How long a verified model is trusted on one connection.
     READY_FOR_S = 30.0
 
@@ -365,6 +371,10 @@ class KaggleProvider:
             return result
         except LLMError:
             raise
+        except TimeoutError:
+            # To the link a time limit is a cancel, which it takes for a dropped question.
+            await link.close()
+            raise ConnectionFailure("unreachable") from None
         except InvalidStatus as exc:
             state: State = (
                 "expired" if exc.response.status_code in {401, 403, 404} else "unreachable"
@@ -412,6 +422,11 @@ class KaggleProvider:
         status = await self.health()
         self._ready = (monotonic(), status) if status.state == "ready" else None
         return status
+
+    async def recheck(self) -> None:
+        """Verify the model now, so a later request on this connection need not wait."""
+        self._ready = None
+        await self._verified()
 
     async def health(self) -> KaggleStatus:
         try:
@@ -480,9 +495,17 @@ class KaggleProvider:
             return looks[-1]
 
     async def _progress(
-        self, payload: str, *, max_size: int = 1024 * 1024, is_streamed: bool = False
+        self,
+        payload: str,
+        *,
+        max_size: int = 1024 * 1024,
+        is_streamed: bool = False,
+        look_wait: float = 0.0,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Submit, then each look at the answer until the last, which is not `pending`."""
+        """Submit, then each look at the answer until the last, which is not `pending`.
+
+        With `look_wait` the notebook does the waiting between two looks.
+        """
         key = str(uuid4())
         is_finished = has_failed = False
         seen, started = 0, monotonic()
@@ -495,9 +518,10 @@ class KaggleProvider:
                 raise RequestTimeout
             return min(20.0, remaining)
 
+        waiting = f", {look_wait}" if look_wait else ""
         try:
             result = await self._exchange(
-                f"{self._helper}.submit({key!r}, {payload!r})", timeout=left()
+                f"{self._helper}.submit({key!r}, {payload!r}{waiting})", timeout=left()
             )
             while result.get("status") == "pending":
                 seen += len(result.get("written") or "")
@@ -505,8 +529,9 @@ class KaggleProvider:
                 wait = self.FIRST_POLL_S
                 if not is_streamed:
                     wait += (monotonic() - started) / 10
-                await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
-                look = f"{key!r}, {seen}" if is_streamed else repr(key)
+                if not look_wait:
+                    await asyncio.sleep(min(self.POLL_INTERVAL_S, wait))
+                look = f"{key!r}, {seen}{waiting}" if is_streamed else repr(key)
                 try:
                     result = await self._exchange(
                         f"{self._helper}.poll({look})", timeout=left(), max_size=max_size
@@ -520,9 +545,11 @@ class KaggleProvider:
                     has_failed, result = True, {"status": "pending"}
             is_finished = True
             yield result
+        except Exception:
+            self._ready = None
+            raise
         finally:
             if not is_finished:
-                self._ready = None
                 with suppress(LLMError):
                     await self._exchange(f"{self._helper}.cancel({key!r})", timeout=2)
 
@@ -553,11 +580,17 @@ class KaggleProvider:
         *,
         max_tokens: int = 1024,
         temperature: float = DEFAULT_TEMPERATURE,
+        turns: Sequence[str] | None = None,
     ) -> AsyncGenerator[str, None]:
-        """The answer as Qwen4 writes it; whole from a helper that cannot say it that way."""
+        """The answer as Qwen4 writes it; whole from a helper that cannot say it that way.
+
+        `turns` follow `user`: the model's reply, then what was said to it, and so on.
+        A reply sent back exactly as it was written is not read again. An empty list
+        says a conversation begins here, and the notebook keeps a place for it.
+        """
         self._usage.set(None)
         async with self.connected() as kernel:
-            payload, health = await kernel._request(system, user, max_tokens, temperature)
+            payload, health = await kernel._request(system, user, max_tokens, temperature, turns)
             started = monotonic()
             if (health.helper_revision or 0) < STREAM_REVISION:
                 result = await kernel._whole(payload, health)
@@ -565,7 +598,10 @@ class KaggleProvider:
                 return
             first_token_at: float | None = None
             written, shown = "", 0
-            looks = kernel._progress(payload, is_streamed=True)
+            is_waiting = turns is not None and (health.helper_revision or 0) >= READ_AHEAD_REVISION
+            looks = kernel._progress(
+                payload, is_streamed=True, look_wait=self.LOOK_WAIT_S if is_waiting else 0.0
+            )
             try:
                 async for result in looks:
                     if result.get("status") != "pending":
@@ -582,8 +618,25 @@ class KaggleProvider:
             finally:
                 await looks.aclose()
 
+    async def read_ahead(self, system: str, user: str, turns: Sequence[str]) -> None:
+        """Lets Qwen4 read how the next turn begins, before the rest of it is known.
+
+        Nothing is written and nothing is waited for. An older notebook skips it.
+        """
+        async with self.connected() as kernel:
+            health = await kernel._verified()
+            if (health.helper_revision or 0) < READ_AHEAD_REVISION:
+                return
+            payload, _ = await kernel._request(system, user, 1, 0.0, turns)
+            await kernel._exchange(f"{kernel._helper}.read_ahead({payload!r})", timeout=5)
+
     async def _request(
-        self, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float,
+        turns: Sequence[str] | None = None,
     ) -> tuple[str, KaggleStatus]:
         """The payload for a verified model, recorded as leaving this machine."""
         out_of_range = "Kaggle answer budget or temperature is outside the supported range."
@@ -606,6 +659,8 @@ class KaggleProvider:
             and (health.helper_revision or 0) < LONG_ANSWER_REVISION
         ):
             raise HelperOutdated("The Qwen4 helper in the notebook is older than this request.")
+        if turns and (self.model != QWEN4_MODEL or (health.helper_revision or 0) < TURNS_REVISION):
+            raise HelperOutdated("This notebook cannot take a conversation as separate turns.")
         role = "resume" if task == "tailor_resume" else "assistant"
         payload = json.dumps(
             dict(
@@ -615,9 +670,16 @@ class KaggleProvider:
                 max_tokens=max_tokens,
                 temperature=temperature,
                 **({"role": role} if health.agent_slots else {}),
+                **({} if turns is None else {"turns": list(turns)}),
             )
         )
-        record(self.name, system, user, model=self.model, task=self._audit_task)
+        record(
+            self.name,
+            system,
+            "\n".join((user, *(turns or ()))),
+            model=self.model,
+            task=self._audit_task,
+        )
         return payload, health
 
     def _answer(

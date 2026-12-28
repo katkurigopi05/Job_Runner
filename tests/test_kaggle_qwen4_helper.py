@@ -571,3 +571,214 @@ def test_a_request_nobody_asks_about_any_more_gives_its_slot_back(held):
     assert abandoned.cancelled.is_set()
     assert not agents.requests[kept].cancelled.is_set()
     assert json.loads(agents.poll(left))["status"] == "expired"
+
+
+def slots_of(fake: FakeServer) -> dict[str, int | None]:
+    return {fake.user_of(body): body.get("id_slot") for body in fake.completions}
+
+
+def test_without_a_conversation_llama_server_chooses_every_slot(held):
+    fake, agents = held
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"q{number}"))
+
+    started(fake, helper.SERVER_SLOTS)
+
+    assert set(slots_of(fake).values()) == {None}
+
+
+def test_a_conversation_keeps_its_slot_and_other_work_uses_the_rest(held):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    fake.gates.setdefault("hello", threading.Event()).set()
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"job{number}"))
+
+    others = helper.SERVER_SLOTS - 1
+    assert len(started(fake, 1 + others)) == 1 + others
+    pinned = slots_of(fake)
+    assert pinned.pop("hello") == helper.TALK_SLOT
+    assert sorted(pinned.values()) == [
+        s for s in range(helper.SERVER_SLOTS) if s != helper.TALK_SLOT
+    ]
+
+
+def test_a_conversation_passes_work_that_waits_for_another_slot(held):
+    fake, agents = held
+    fake.gates["hello"] = threading.Event()
+    fake.gates["hello"].set()
+    first = str(uuid4())
+    agents.submit(first, payload(user="hello", turns=[]))
+    wait_for(agents, first)
+    for number in range(helper.SERVER_SLOTS):
+        agents.submit(str(uuid4()), payload(user=f"job{number}"))
+    agents.submit(str(uuid4()), payload(user="again", turns=[]))
+
+    assert "again" in started(fake, 1 + helper.SERVER_SLOTS)
+    assert slots_of(fake)["again"] == helper.TALK_SLOT
+
+
+def test_the_slot_is_given_back_once_nobody_has_talked_for_a_while(held, monkeypatch):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    monkeypatch.setattr(helper, "TALK_TTL", 0.0)
+    for number in range(helper.SERVER_SLOTS - 1):
+        agents.submit(str(uuid4()), payload(user=f"q{number}"))
+
+    started(fake, helper.SERVER_SLOTS)
+
+    pinned = slots_of(fake)
+    assert pinned.pop("hello") == helper.TALK_SLOT
+    assert set(pinned.values()) == {None}
+
+
+def test_the_coding_agent_leaves_the_conversation_its_slot(held):
+    fake, agents = held
+    agents.submit(str(uuid4()), payload(user="hello", turns=[]))
+    submit(agents, agent_payload("agent work"))
+
+    started(fake, 2)
+
+    assert fake.chats[0]["id_slot"] != helper.TALK_SLOT
+
+
+class PrefixServer(FakeServer):
+    """Tokenizes one character at a time so the two prompts can be compared."""
+
+    def post(self, path, body, timeout=60.0):
+        if path == "/completion":
+            self.completions.append(body)
+            return {}
+        if path == "/tokenize":
+            return {"tokens": list(map(ord, body["content"]))}
+        return super().post(path, body, timeout)
+
+    def user_of(self, body):
+        return "".join(map(chr, body["prompt"]))
+
+
+def test_read_ahead_caches_only_a_prefix_in_the_conversation_slot():
+    server = PrefixServer()
+    agents = helper.Agents(server)
+    notes = "[Round notes]\n\nTheir answer:\n"
+    with agents.pool:
+        result = json.loads(agents.read_ahead(payload(turns=["What broke?", notes])))
+        assert result["status"] == "ok"
+        assert not agents.requests
+        started_key = str(uuid4())
+        agents.submit(started_key, payload(turns=["What broke?", notes + "The doors stuck."]))
+        assert wait_for(agents, started_key)["status"] == "ok"
+
+    read, answer = sorted(server.completions, key=lambda body: body["n_predict"])
+    assert read["n_predict"] == 0
+    assert read["cache_prompt"] is True
+    assert read["id_slot"] == answer["id_slot"] == helper.TALK_SLOT
+    assert read["prompt"] == answer["prompt"][: len(read["prompt"])]
+    assert server.user_of(read).endswith(notes[:-1])
+
+
+@pytest.mark.parametrize(
+    ("turns", "prompt_tokens"),
+    [(None, 40), ([], 40), (["Question?", "Notes"], helper.CONTEXT_TOKENS + 2)],
+)
+def test_read_ahead_skips_missing_turns_and_oversized_prompts(turns, prompt_tokens):
+    server = FakeServer(prompt_tokens=prompt_tokens)
+    agents = helper.Agents(server)
+    with agents.pool:
+        result = json.loads(agents.read_ahead(payload(turns=turns)))
+        assert result["status"] != "ok"
+    assert not server.completions
+    assert not agents.requests
+
+
+def test_read_ahead_absorbs_a_completion_error(monkeypatch):
+    server = PrefixServer()
+    agents = helper.Agents(server)
+    post = server.post
+    submit_read = agents.pool.submit
+    reads = []
+
+    def broken(path, body, timeout=60.0):
+        if path == "/completion":
+            server.completions.append(body)
+            raise OSError("the model stopped answering")
+        return post(path, body, timeout)
+
+    def track(*args, **kwargs):
+        future = submit_read(*args, **kwargs)
+        reads.append(future)
+        return future
+
+    monkeypatch.setattr(server, "post", broken)
+    monkeypatch.setattr(agents.pool, "submit", track)
+    with agents.pool:
+        result = json.loads(agents.read_ahead(payload(turns=["Question?", "Notes"])))
+        assert result["status"] == "ok"
+        assert len(reads) == 1
+        assert reads[0].result(timeout=2) is None
+    assert len(server.completions) == 1
+    assert not agents.requests
+
+
+def test_poll_returns_only_the_new_piece_as_soon_as_written(held, monkeypatch):
+    _, agents = held
+    key = submit(agents, payload())
+    request = agents.requests[key]
+    request.pieces.append("The")
+    waits = []
+
+    def write(seconds):
+        waits.append(seconds)
+        request.pieces.append(" doors")
+
+    monkeypatch.setattr(helper, "sleep", write)
+    result = json.loads(agents.poll(key, seen=3, wait=helper.LONGEST_LOOK))
+
+    assert result["status"] == "pending"
+    assert result["written"] == " doors"
+    assert len(waits) == 1
+
+
+def test_poll_caps_a_long_wait_at_the_notebook_limit(held, monkeypatch):
+    _, agents = held
+    elapsed = 0.0
+    monkeypatch.setattr(helper, "LONGEST_LOOK", 0.012)
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    monkeypatch.setattr(helper, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(helper, "sleep", advance)
+    key = submit(agents, payload())
+
+    result = json.loads(agents.poll(key, seen=0, wait=60))
+
+    assert result["status"] == "pending"
+    assert result["written"] == ""
+    assert elapsed == pytest.approx(helper.LONGEST_LOOK)
+
+
+def test_poll_returns_a_finished_answer_without_waiting(held, monkeypatch):
+    server, agents = held
+    key = submit(agents, payload())
+    future = agents.requests[key].future
+    assert future is not None
+    server.release.set()
+    future.result(timeout=2)
+    monkeypatch.setattr(helper, "sleep", lambda _: pytest.fail("finished poll waited"))
+
+    result = json.loads(agents.poll(key, seen=len(server.answer), wait=60))
+
+    assert result["status"] == "ok"
+    assert result["text"] == server.answer
+
+
+def test_poll_with_zero_wait_keeps_the_previous_behavior(held, monkeypatch):
+    _, agents = held
+    key = submit(agents, payload())
+    agents.requests[key].pieces.append("The doors")
+    monkeypatch.setattr(helper, "sleep", lambda _: pytest.fail("zero-wait poll waited"))
+
+    assert agents.poll(key, seen=3, wait=0) == agents.poll(key, seen=3)
+    assert json.loads(agents.poll(key, seen=3, wait=0))["written"] == " doors"

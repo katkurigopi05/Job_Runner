@@ -27,7 +27,7 @@ import json
 import os
 import re
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any, Protocol, TypeVar
 
 import httpx
@@ -125,17 +125,21 @@ async def stream_text(
     *,
     max_tokens: int = 1024,
     temperature: float = DEFAULT_TEMPERATURE,
+    turns: Sequence[str] | None = None,
 ) -> AsyncGenerator[str, None]:
     """A provider's answer as it is written, or whole if it cannot say it that way.
 
-    Only the Ollama providers have a `stream`. The others answer in one piece,
-    which a caller that shows pieces as they come handles like any other.
+    The Ollama providers and Qwen4 on Kaggle have a `stream`. The others answer in
+    one piece, which a caller that shows pieces as they come handles like any other.
+    `turns` continue a conversation, and only Qwen4 on Kaggle takes them. An empty
+    list says that one begins here.
     """
     streamer = getattr(provider, "stream", None)
     if streamer is None:
         yield await provider.complete(system, user, max_tokens=max_tokens, temperature=temperature)
         return
-    pieces = streamer(system, user, max_tokens=max_tokens, temperature=temperature)
+    extra = {} if turns is None else {"turns": turns}
+    pieces = streamer(system, user, max_tokens=max_tokens, temperature=temperature, **extra)
     try:
         async for piece in pieces:
             yield piece
@@ -144,6 +148,13 @@ async def stream_text(
         # to the garbage collector, the connection to the model stays open,
         # and the model goes on writing, until it gets there.
         await pieces.aclose()
+
+
+async def read_ahead(provider: LLMProvider, system: str, user: str, turns: Sequence[str]) -> None:
+    """Lets the model read how the next turn begins, if it can. Only Qwen4 on Kaggle does."""
+    reader = getattr(provider, "read_ahead", None)
+    if reader is not None:
+        await reader(system, user, turns)
 
 
 class StubProvider:

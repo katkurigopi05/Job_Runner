@@ -498,3 +498,70 @@ def test_a_long_run_with_no_address_is_masked_at_once(identities, filler) -> Non
 
     assert masked == filler
     assert time.perf_counter() - started < 0.5
+
+
+class ReadingRemote(Remote):
+    def __init__(self):
+        super().__init__()
+        self.reads = []
+        self.streams = []
+
+    async def read_ahead(self, system, user, turns):
+        self.reads.append((system, user, turns))
+
+    async def stream(self, system, user, *, turns=None, **kwargs):
+        self.streams.append((system, user, turns))
+        async for piece in super().stream(system, user, **kwargs):
+            yield piece
+
+
+async def test_read_ahead_masks_user_text_and_turns_like_stream(identities):
+    remote = ReadingRemote()
+    guarded = privacy.protect_provider(remote)
+    user = f"Write to {EMAIL}"
+    turns = ("What number?", f"Call {PHONE}")
+
+    await guarded.read_ahead(NAME, user, turns)
+    assert "".join([piece async for piece in guarded.stream(NAME, user, turns=turns)]) == user
+
+    assert len(remote.reads) == len(remote.streams) == 1
+    wire, streamed = str(remote.reads), str(remote.streams)
+    salt = r"\[JR_PRIVATE_[0-9a-f]+_"
+    assert re.sub(salt, "[JR_PRIVATE_", wire) == re.sub(salt, "[JR_PRIVATE_", streamed)
+    assert all(contact not in wire for contact in (NAME, EMAIL, PHONE))
+
+
+@pytest.mark.parametrize(("user", "turns"), [(EMAIL, ("safe",)), ("safe", (PHONE,))])
+async def test_read_ahead_refuses_the_same_contacts_as_stream(identities, user, turns):
+    remote = ReadingRemote()
+    guarded = privacy.protect_provider(remote, snapshot=identities)
+
+    with pytest.raises(LLMError) as stream_error:
+        async for _ in guarded.stream("system", user, turns=turns):
+            pass
+    with pytest.raises(LLMError) as read_error:
+        await guarded.read_ahead("system", user, turns)
+
+    assert str(read_error.value) == str(stream_error.value)
+    assert not remote.reads and not remote.streams
+
+
+async def test_read_ahead_without_provider_support_skips_privacy_lookup(monkeypatch):
+    async def forbidden():
+        pytest.fail("read-ahead without provider support looked up contacts")
+
+    monkeypatch.setattr(privacy, "load_identifiers", forbidden)
+    remote = Remote()
+
+    await privacy.protect_provider(remote).read_ahead(NAME, EMAIL, (PHONE,))
+
+    assert not remote.calls
+
+
+async def test_stream_without_turns_preserves_none(identities):
+    remote = ReadingRemote()
+    guarded = privacy.protect_provider(remote)
+
+    assert [piece async for piece in guarded.stream("system", "hi")] == ["h", "i"]
+
+    assert remote.streams == [("system", "hi", None)]

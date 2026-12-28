@@ -78,6 +78,7 @@ class Notebook:
                     notebook.drop_next -= 1
                     raise OSError("closed")
                 notebook.asked.append(expression)
+                await asyncio.sleep(0)  # A real socket lets others run here.
                 result = eval(expression, notebook.names)  # noqa: S307
                 reply = {"status": "ok", "data": {"text/plain": repr(result)}}
                 if notebook.is_silent:
@@ -284,3 +285,65 @@ async def test_an_older_helper_answers_whole_and_the_call_is_recorded_once(provi
 
     assert len(recorded) == 1
     assert all(expression.count(",") == 0 for expression in kernel.asked if ".poll(" in expression)
+
+
+async def test_a_dropped_answer_keeps_the_connection_for_the_next_one(provider, monkeypatch):
+    server = Writer("One ", "two.")
+    kernel = notebook(monkeypatch, server)
+
+    async with provider.connected() as qwen:
+        server.write()
+        dropped = qwen.stream("system", "a first try", turns=[])
+        assert await anext(dropped) == "One"
+        waiting = asyncio.ensure_future(anext(dropped))
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert await asyncio.to_thread(server.was_cancelled.wait, 2)
+        server.write(2)
+        whole = [piece async for piece in qwen.stream("system", "the whole answer", turns=[])]
+
+    assert "".join(whole) == "One two."
+    assert (kernel.opened, kernel.count("jobrunner_health")) == (1, 1)
+    assert [body["id_slot"] for body in server.completions] == [helper.TALK_SLOT] * 2
+
+
+@pytest.mark.parametrize("revision", [kaggle.READ_AHEAD_REVISION - 1, kaggle.READ_AHEAD_REVISION])
+async def test_read_ahead_requires_a_compatible_notebook(provider, monkeypatch, revision):
+    kernel = notebook(monkeypatch, FakeServer())
+    monkeypatch.setattr(helper, "HELPER_REVISION", revision)
+
+    await provider.read_ahead("system", "user", ["Question?", "Notes"])
+
+    calls = [expression for expression in kernel.asked if ".read_ahead(" in expression]
+    assert len(calls) == int(revision >= kaggle.READ_AHEAD_REVISION)
+    if calls:
+        assert '"turns": ["Question?", "Notes"]' in calls[0]
+    assert kernel.count(".submit(") == 0
+
+
+@pytest.mark.parametrize(
+    ("turns", "revision", "waits"),
+    [
+        (None, kaggle.READ_AHEAD_REVISION, False),
+        ([], kaggle.READ_AHEAD_REVISION, True),
+        (["Question?", "Answer"], kaggle.READ_AHEAD_REVISION, True),
+        ([], kaggle.READ_AHEAD_REVISION - 1, False),
+    ],
+)
+async def test_only_a_conversation_on_a_compatible_notebook_waits(
+    provider, monkeypatch, turns, revision, waits
+):
+    server = Writer("One ", "two.")
+    server.write(2)
+    kernel = notebook(monkeypatch, server)
+    monkeypatch.setattr(helper, "HELPER_REVISION", revision)
+
+    assert "".join([word async for word in provider.stream("system", "user", turns=turns)]) == (
+        "One two."
+    )
+    # The first request already waits, so the first word needs no second trip.
+    looks = [asked for asked in kernel.asked if ".poll(" in asked or ".submit(" in asked]
+    assert looks
+    assert {asked.endswith(f", {provider.LOOK_WAIT_S})") for asked in looks} == {waits}

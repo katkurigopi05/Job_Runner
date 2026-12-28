@@ -25,6 +25,7 @@ Verdict = Literal["passed", "failed", "untested"]
 TASK_JOBS: dict[str, Job] = {
     "assistant": "answers",
     "classify_inbound_email": "typed",
+    "interview": "answers",
     "interview_coach": "answers",
     "tailor_resume": "writing",
     "write_cover_letter": "writing",
