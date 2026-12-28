@@ -9,11 +9,21 @@ from __future__ import annotations
 
 import json
 import uuid
+from atexit import register
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -29,7 +39,7 @@ from packages.interview.anyjob.contracts import (
     JobChoice,
     SessionView,
 )
-from packages.interview.anyjob.hearing import Hearing, Words
+from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
 from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
@@ -42,7 +52,28 @@ from packages.interview.anyjob.sessions import (
 from packages.interview.live.speech import AudioBufferError
 from packages.llm.provider import LLMError
 
-router = APIRouter(prefix="/interview/any-job", tags=["interview"])
+_hearing = Hearing()
+
+
+def _close_hearing() -> None:
+    _hearing.close()
+
+
+register(_close_hearing)
+
+
+@asynccontextmanager
+async def _hearing_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    global _hearing
+    try:
+        yield
+    finally:
+        hearing = _hearing
+        _hearing = Hearing()
+        await run_in_threadpool(hearing.close)
+
+
+router = APIRouter(prefix="/interview/any-job", tags=["interview"], lifespan=_hearing_lifespan)
 SessionsDep = Annotated[Sessions, Depends(get_sessions)]
 STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
@@ -208,7 +239,9 @@ async def commit(session: FoundDep, seq: int, revision: int) -> InterviewerTurn 
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
 
 
-_hearing = Hearing()
+def _require_hearing() -> None:
+    if detail := speech.hearing_unavailable_detail():
+        raise ApiError(ErrorCode.INVALID_STATE, detail)
 
 
 @router.put("/sessions/{session_id}/audio/{answer_id}", openapi_extra=PCM_BODY)
@@ -220,12 +253,13 @@ async def hear(
 ) -> HeardAnswer:
     """Store PCM and return the latest available transcript."""
     _require_talking(session)
+    _require_hearing()
     pcm = await read_pcm(request)
     _require_talking(session)
     session.keep_ready()
     try:
         heard = _hearing.append(session.id, answer_id, seq, pcm)
-    except AudioBufferError as exc:
+    except (AudioBufferError, HearingUnavailable) as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     return HeardAnswer(seq=heard.seq, text=heard.text)
 
@@ -239,6 +273,10 @@ async def heard_words(
     """Wait for PCM already stored for this answer to be decoded."""
     _require_talking(session)
     session.keep_ready()
-    words = await run_in_threadpool(_hearing.words, session.id, answer_id, wait_ms / 1000)
+    _require_hearing()
+    try:
+        words = await run_in_threadpool(_hearing.words, session.id, answer_id, wait_ms / 1000)
+    except HearingUnavailable as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     _require_talking(session)
     return words

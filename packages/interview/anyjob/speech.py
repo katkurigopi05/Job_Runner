@@ -1,4 +1,4 @@
-"""Local Kokoro speech for the Any Job interviewer."""
+"""Local speech for Any Job and verified setup for its voice models."""
 
 from __future__ import annotations
 
@@ -63,6 +63,32 @@ _ASSETS = (
         "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
     ),
 )
+
+
+_MOONSHINE_URL = "https://download.moonshine.ai/model/small-streaming-en/quantized_26_11_02/"
+_MOONSHINE_FILES = (
+    ("adapter.ort", "100d4806a3ba19b739fa9ae5c952e4d5267983090eea4a085e08d3e0bfd6875b"),
+    ("cross_kv.ort", "aa0ed033b7065ef744c36dce00228c708b43f2f2410e8ec782a960105c8595f7"),
+    ("decoder_kv.ort", "e4fae3869851b861177b5e1619c77ec9262365b2747ec322298d11753e88b38d"),
+    ("encoder.ort", "f61486dc7b017cee99196366dcc977a173f45f2f387b0b7977695d0f0565d234"),
+    ("frontend.model.ort", "4a8d5ef7e99a5e3011dbf09ffac4176056587f2aec20f885d606b9f55fbed408"),
+    ("frontend.weights.ort", "5379f3dfebe849c6cbacf84f0aa7441956f9572efe1720d44aa267e7dff93056"),
+    ("streaming_config.json", "26f02b6afb22d60871a5efd85c3d38e569cc0ddb6c5eb6e93d3260152ae8a47a"),
+    ("tokenizer.bin", "6884b35fd6377d4c4d32336a0bc152f36b64d1e45b6503683cdc238250a8472d"),
+)
+
+
+def moonshine_model_dir() -> Path:
+    return Path(get_settings().storage_root) / "models" / "moonshine"
+
+
+def hearing_unavailable_detail() -> str | None:
+    if find_spec("moonshine_voice") is None:
+        return f"The Moonshine package is missing. {_SETUP}"
+    root = moonshine_model_dir()
+    if any(not (root / name).is_file() for name, _ in _MOONSHINE_FILES):
+        return f"The Moonshine model files are missing. {_SETUP}"
+    return None
 
 
 class SpeechUnavailable(RuntimeError):
@@ -150,7 +176,9 @@ def _download(path: Path, url: str, sha256: str) -> None:
         temp_path = Path(partial.name)
         try:
             digest = hashlib.sha256()
-            with urllib.request.urlopen(url, timeout=60) as response:
+            # The model host refuses urllib's unnamed default.
+            request = urllib.request.Request(url, headers={"User-Agent": "jobrunner-setup"})
+            with urllib.request.urlopen(request, timeout=60) as response:
                 while chunk := response.read(1024 * 1024):
                     digest.update(chunk)
                     partial.write(chunk)
@@ -168,8 +196,11 @@ def main() -> int:
     try:
         for name, url, sha256 in _ASSETS:
             _download(root / name, url, sha256)
+        root = moonshine_model_dir()
+        for name, sha256 in _MOONSHINE_FILES:
+            _download(root / name, _MOONSHINE_URL + name, sha256)
     except (OSError, ValueError) as exc:
-        print(f"Kokoro setup failed: {exc}", file=sys.stderr)
+        print(f"Interview voice setup failed: {exc}", file=sys.stderr)
         return 1
     return 0
 

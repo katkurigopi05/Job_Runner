@@ -12,7 +12,7 @@ install:
 
 .PHONY: interview-voices
 interview-voices:
-	uv pip install --python $(PY)/python 'kokoro-onnx>=0.7'
+	uv pip install --python $(PY)/python 'kokoro-onnx>=0.7' 'moonshine-voice>=0.1.6'
 	$(PY)/python -m packages.interview.anyjob.speech
 
 # make rust — build the Rust skill matcher into .venv (needs cargo; see

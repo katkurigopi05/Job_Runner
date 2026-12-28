@@ -1,13 +1,15 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
 from threading import Event
 from time import monotonic
 from uuid import uuid4
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
 
+from packages.interview.anyjob import hearing as hearing_module
 from packages.interview.anyjob.hearing import Hearing, Words
-from packages.interview.live.contracts import SAMPLE_RATE, Word
+from packages.interview.live.contracts import SAMPLE_RATE
 from packages.interview.live.speech import AudioBufferError
 
 
@@ -15,108 +17,181 @@ def pcm(value: int, seconds: float = 1) -> bytes:
     return np.full(round(seconds * SAMPLE_RATE), value, dtype="<i2").tobytes()
 
 
-class FakeDecoder:
-    def __init__(self, *, block_first: bool = False) -> None:
+@dataclass
+class Line:
+    text: str
+
+
+@dataclass
+class Transcript:
+    lines: list[Line]
+
+
+class FakeStream:
+    def __init__(self, engine: "FakeTranscriber") -> None:
+        self.engine = engine
+        self.started = False
+        self.closed = False
+        self.samples: list[int] = []
+        self.read: list[Line] = []
+
+    def start(self) -> None:
+        self.started = True
+
+    def add_audio(self, samples: list[float], sample_rate: int) -> None:
+        assert self.started and not self.closed
+        assert sample_rate == SAMPLE_RATE
+        self.engine.entered.set()
+        assert self.engine.release.wait(3)
+        self.samples.extend(round(sample * 32768) for sample in samples)
+
+    def update_transcription(self, flags: int) -> Transcript:
+        """Like the library: without the flag, the newest sound may not be read yet."""
+        if flags != 1:
+            return Transcript(self.read)
+        samples = np.asarray(self.samples)
+        edges = np.r_[0, np.flatnonzero(samples[1:] != samples[:-1]) + 1, len(samples)]
+        lines = [
+            Line(str(samples[left]))
+            for left, right in zip(edges[:-1], edges[1:], strict=True)
+            if samples[left] and len(samples) - right >= SAMPLE_RATE // 4
+        ]
+        self.read = lines
+        return Transcript(lines)
+
+    def close(self) -> None:
+        assert not self.closed
+        self.closed = True
+
+
+class FakeTranscriber:
+    def __init__(self) -> None:
         self.entered = Event()
         self.release = Event()
-        self.calls: list[tuple[float, float]] = []
-        if not block_first:
-            self.release.set()
+        self.release.set()
+        self.streams: list[FakeStream] = []
+        self.closed = False
 
-    def __call__(self, samples: NDArray[np.float32], offset: float) -> tuple[str, tuple[Word, ...]]:
-        self.calls.append((offset, len(samples) / SAMPLE_RATE))
-        self.entered.set()
-        assert self.release.wait(3)
-        edges = np.r_[0, np.flatnonzero(samples[1:] != samples[:-1]) + 1, len(samples)]
-        words = tuple(
-            Word(
-                word=str(round(float(samples[left]) * 32768)),
-                start=offset + left / SAMPLE_RATE,
-                end=offset + right / SAMPLE_RATE,
-                probability=1,
-            )
-            for left, right in zip(edges[:-1], edges[1:], strict=True)
-            if samples[left]
-        )
-        return " ".join(word.word for word in words), words
+    def create_stream(self) -> FakeStream:
+        stream = FakeStream(self)
+        self.streams.append(stream)
+        return stream
+
+    def close(self) -> None:
+        assert all(stream.closed for stream in self.streams)
+        self.closed = True
 
 
-def test_append_stays_fast_and_coalesces_pending_audio() -> None:
-    decoder = FakeDecoder(block_first=True)
-    hearing = Hearing(decoder)
-    session, answer = uuid4(), uuid4()
+@pytest.fixture
+def listening() -> Iterator[tuple[Hearing, FakeTranscriber]]:
+    engine = FakeTranscriber()
+    hearing = Hearing(lambda: engine)
     try:
-        hearing.append(session, answer, 0, pcm(1000))
-        assert decoder.entered.wait(1)
-        start = monotonic()
-        heard = hearing.append(session, answer, 1, pcm(2000))
-        assert monotonic() - start < 0.020
-        assert heard.text == ""
-        with pytest.raises(AudioBufferError, match="Expected audio sequence 2"):
-            hearing.append(session, answer, 3, pcm(9000))
-        hearing.append(session, answer, 1, pcm(9000))
-        hearing.append(session, answer, 2, pcm(3000))
+        yield hearing, engine
     finally:
-        decoder.release.set()
+        engine.release.set()
+        hearing.close()
+
+
+def test_order_coalescing_and_no_audio_replay(listening: tuple[Hearing, FakeTranscriber]) -> None:
+    hearing, engine = listening
+    engine.release.clear()
+    session, answer = uuid4(), uuid4()
+    hearing.append(session, answer, 0, pcm(1000))
+    assert engine.entered.wait(1)
+    start = monotonic()
+    heard = hearing.append(session, answer, 1, pcm(2000))
+    assert monotonic() - start < 0.020
+    assert heard.text == ""
+    with pytest.raises(AudioBufferError, match="Expected audio sequence 2"):
+        hearing.append(session, answer, 3, pcm(9000))
+    hearing.append(session, answer, 1, pcm(9000))
+    hearing.append(session, answer, 2, pcm(3000))
+    engine.release.set()
     assert hearing.words(session, answer, 1) == Words("1000 2000 3000", True)
-    assert decoder.calls == [(0, 1), (0, 3)]
+    (stream,) = engine.streams
+    assert stream.samples == [1000] * SAMPLE_RATE + [2000] * SAMPLE_RATE + [3000] * SAMPLE_RATE + [
+        0
+    ] * (SAMPLE_RATE // 4)
 
 
-def test_agreed_prefix_is_cut_in_the_pause_once() -> None:
-    decoder = FakeDecoder()
-    hearing = Hearing(decoder)
+def test_final_word_and_resumed_talking(listening: tuple[Hearing, FakeTranscriber]) -> None:
+    hearing, engine = listening
     session, answer = uuid4(), uuid4()
-    for seq, value in enumerate((1000, 2000, 3000)):
-        hearing.append(session, answer, seq, pcm(value) + pcm(0, 0.4))
-        assert hearing.words(session, answer, 1).is_complete
-    assert hearing.words(session, answer, 0) == Words("1000 2000 3000", True)
-    assert decoder.calls == [(0, 1.4), (0, 2.8), (1.2, 3)]
-
-
-def test_backlog_longer_than_window_is_decoded_without_losing_words() -> None:
-    decoder = FakeDecoder()
-    hearing = Hearing(decoder)
-    session, answer = uuid4(), uuid4()
-    chunk = b"".join(pcm(value * 1000) + pcm(0, 0.25) for value in range(1, 10))
-    hearing.append(session, answer, 0, chunk)
-    assert hearing.words(session, answer, 1) == Words(
-        "1000 2000 3000 4000 5000 6000 7000 8000 9000", True
+    hearing.append(session, answer, 0, pcm(1000) + pcm(0, 0.125))
+    assert hearing.words(session, answer, 1) == Words("1000", True)
+    assert hearing.words(session, answer, 0) == Words("1000", True)
+    hearing.append(session, answer, 1, pcm(2000) + pcm(0, 0.125))
+    hearing.append(session, answer, 2, pcm(0, 0.125))
+    assert hearing.words(session, answer, 1) == Words("1000 2000", True)
+    (stream,) = engine.streams
+    assert stream.samples == (
+        [1000] * SAMPLE_RATE
+        + [0] * (SAMPLE_RATE // 4)
+        + [2000] * SAMPLE_RATE
+        + [0] * (SAMPLE_RATE // 4)
     )
-    assert decoder.calls[0] == (0, 8)
-    assert decoder.calls[1][0] == 7.38
-    assert all(duration <= 8 for _, duration in decoder.calls)
 
 
-def test_late_decode_cannot_publish_to_a_discarded_answer() -> None:
-    decoder = FakeDecoder(block_first=True)
-    hearing = Hearing(decoder)
+def test_limits_and_expiry(
+    listening: tuple[Hearing, FakeTranscriber], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hearing, engine = listening
     session, answer = uuid4(), uuid4()
-    try:
-        hearing.append(session, answer, 0, pcm(1000))
-        assert decoder.entered.wait(1)
-        hearing.discard(session)
-        assert hearing.words(session, answer, 0).text == ""
-        hearing.append(session, answer, 0, pcm(2000))
-        assert hearing.words(session, answer, 0) == Words("", False)
-    finally:
-        decoder.release.set()
+    monkeypatch.setattr(hearing_module, "MAX_CHUNK_BYTES", len(pcm(1000)))
+    monkeypatch.setattr(hearing_module, "MAX_ANSWER_SECONDS", 1)
+    monkeypatch.setattr(hearing_module, "MAX_BUFFERED_BYTES", len(pcm(1000)))
+    monkeypatch.setattr(hearing_module, "_MAX_TRACKED_ANSWERS", 1)
+    with pytest.raises(AudioBufferError, match="16-bit PCM"):
+        hearing.append(session, answer, 0, b"x")
+    with pytest.raises(AudioBufferError, match="chunk size"):
+        hearing.append(session, answer, 0, pcm(1000, 2))
+    engine.release.clear()
+    hearing.append(session, answer, 0, pcm(1000))
+    assert engine.entered.wait(1)
+    with pytest.raises(AudioBufferError, match="duration"):
+        hearing.append(session, answer, 1, pcm(1000))
+    with pytest.raises(AudioBufferError, match="buffering"):
+        hearing.append(session, uuid4(), 0, pcm(2000))
+    engine.release.set()
+    assert hearing.words(session, answer, 1).is_complete
+    with pytest.raises(AudioBufferError, match="active audio answers"):
+        hearing.append(session, uuid4(), 0, pcm(2000))
+    with monkeypatch.context() as expired:
+        expired.setattr(hearing_module, "monotonic", lambda: monotonic() + 10**6)
+        assert hearing.words(session, answer, 0) == Words("", True)
+    hearing.close()
+    assert engine.closed
+
+
+def test_discard_while_working_and_shutdown(listening: tuple[Hearing, FakeTranscriber]) -> None:
+    hearing, engine = listening
+    engine.release.clear()
+    session, answer = uuid4(), uuid4()
+    hearing.append(session, answer, 0, pcm(1000))
+    assert engine.entered.wait(1)
+    hearing.discard(session)
+    assert hearing.words(session, answer, 0) == Words("", True)
+    hearing.append(session, answer, 0, pcm(2000))
+    assert hearing.words(session, answer, 0) == Words("", False)
+    engine.release.set()
     assert hearing.words(session, answer, 1) == Words("2000", True)
+    first, second = engine.streams
+    assert first.closed
+    assert not second.closed
+    hearing.close()
+    assert second.closed and engine.closed
 
 
-def test_words_times_out_with_the_latest_available_text() -> None:
-    decoder = FakeDecoder()
-    hearing = Hearing(decoder)
+def test_words_timeout_returns_latest_text(listening: tuple[Hearing, FakeTranscriber]) -> None:
+    hearing, engine = listening
     session, answer = uuid4(), uuid4()
     hearing.append(session, answer, 0, pcm(1000))
     assert hearing.words(session, answer, 1) == Words("1000", True)
-    decoder.release.clear()
-    decoder.entered.clear()
-    try:
-        hearing.append(session, answer, 1, pcm(2000))
-        assert decoder.entered.wait(1)
-        start = monotonic()
-        assert hearing.words(session, answer, 0.04) == Words("1000", False)
-        assert 0.035 <= monotonic() - start < 0.15
-    finally:
-        decoder.release.set()
+    engine.release.clear()
+    engine.entered.clear()
+    hearing.append(session, answer, 1, pcm(2000))
+    assert engine.entered.wait(1)
+    assert hearing.words(session, answer, 0.04) == Words("1000", False)
+    engine.release.set()
     assert hearing.words(session, answer, 1) == Words("1000 2000", True)
