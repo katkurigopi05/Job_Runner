@@ -17,11 +17,14 @@ from packages.evals.metrics import classification, grounding, ranking
 from packages.evals.telemetry import digest
 from packages.inbox.classify import CLASSIFY_SYSTEM_PROMPT
 from packages.llm.router import evaluation_provider
-from packages.matching.embed import LexicalEmbedder, SentenceTransformerEmbedder
+from packages.matching.embed import LexicalEmbedder
+from packages.matching.query_vectors import QUERY_PREFIX
+from packages.matching.qwen_scoring import QwenBatch
 from packages.tailor.rewrite import guard_enforced, system_prompt
 
 ROOT = Path(__file__).parent
 BASELINE = ROOT / "baselines/main.json"
+QWEN_BASELINE = ROOT / "baselines/qwen.json"
 FILES = {"match": "matching_golden", "tailor": "tailor_adversarial", "inbox": "inbox_threads"}
 # Each tuple specifies the minimum and maximum inclusive. Missing measurements fail.
 LIMITS: dict[str, dict[str, tuple[float, float]]] = {
@@ -83,8 +86,14 @@ async def evaluate(
     provider = evaluation_provider(model_profile) if model_profile and stage != "match" else None
     start = perf_counter()
     if stage == "match":
-        encoder = SentenceTransformerEmbedder() if embedding == "bge" else LexicalEmbedder()
+        if embedding not in {"lexical", "qwen"}:
+            raise ValueError("Unsupported embedding backend")
+        encoder = QwenBatch() if embedding == "qwen" else LexicalEmbedder()
         prompt = "score_posting/v1"
+        if isinstance(encoder, QwenBatch):
+            entry["model_build"] = encoder.build
+            prompt += QUERY_PREFIX
+        entry["dimensions"] = encoder.dim
         entry["model_id"] = encoder.name
         scores = None if baseline is None else baseline["scores"]
         if baseline is not None and not scores:
@@ -189,18 +198,20 @@ def main() -> None:
     parser.add_argument("--stage", default="all", help="all or comma-separated match,tailor,inbox")
     parser.add_argument("--mode", choices=("deterministic", "local"), default=None)
     parser.add_argument("--model-profile", choices=("qwen3-local",))
-    parser.add_argument("--embedding", choices=("lexical", "bge"), default="lexical")
-    parser.add_argument("--compare", type=Path, default=BASELINE)
+    parser.add_argument("--embedding", choices=("lexical", "qwen"), default="lexical")
+    parser.add_argument("--compare", type=Path)
     parser.add_argument("--pgvector", action="store_true")
     parser.add_argument("--record-db", action="store_true")
     parser.add_argument("--fail-on-regression", action="store_true")
     args = parser.parse_args()
     if args.stage != "all" and not set(args.stage.split(",")) <= FILES.keys():
         parser.error("unknown stage")
-    if args.mode == "deterministic" and args.model_profile:
+    if args.mode == "deterministic" and (args.model_profile or args.embedding == "qwen"):
         parser.error("deterministic mode does not contact a model")
-    if args.mode == "local" and not args.model_profile:
-        parser.error("local mode requires --model-profile")
+    if args.mode == "local" and not args.model_profile and args.embedding != "qwen":
+        parser.error("local mode requires --embedding qwen or --model-profile")
+    if args.compare is None:
+        args.compare = QWEN_BASELINE if args.embedding == "qwen" else BASELINE
     raise SystemExit(asyncio.run(run(args)))
 
 

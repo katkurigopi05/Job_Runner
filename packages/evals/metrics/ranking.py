@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Posting, Profile
 from packages.matching.embed import Embedder, LexicalEmbedder, cosine
 from packages.matching.metrics import kendall_tau
+from packages.matching.qwen_scoring import QwenBatch
 from packages.matching.score import score_posting
 from packages.matching.titles import expand
 
@@ -40,7 +41,13 @@ async def _rank(
         location="San Francisco, CA",
         needs_sponsorship=first["needs_sponsorship"],
     )
-    vector = embedder.encode([text])[0]
+    if isinstance(embedder, QwenBatch):
+        vector = await embedder.query(text)
+        await embedder.prepare(
+            ((row["title"], row["description"]) for row in pool.values()), retrieval=True
+        )
+    else:
+        vector = embedder.encode([text])[0]
     # Same input as score.embed_postings. Resolve ties by ID, never by grade.
     vectors = embedder.encode([f"{r['title']}\n{r['description']}" for r in pool.values()])
     if session is None:

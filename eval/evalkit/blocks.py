@@ -55,7 +55,6 @@ def _failing_provider(calls: Calls, selected: str) -> Any:
 def _block_embedders(calls: Calls) -> None:
     """Every embedder class fails, however the code under test obtains one.
 
-    The sentence model fails as it is loaded, which is what a missing model does.
     """
     from packages.matching import embed
 
@@ -63,19 +62,22 @@ def _block_embedders(calls: Calls) -> None:
         calls.note("embedder")
         raise RuntimeError("embedder blocked by the evaluation")
 
-    embed.SentenceTransformerEmbedder.__init__ = refuse  # type: ignore[method-assign]
-    embed.SentenceTransformerEmbedder.encode = refuse  # type: ignore[method-assign]
+    from packages.matching import query_vectors
+
+    async def refuse_qwen(*args: Any, **kwargs: Any) -> Any:
+        calls.note("embedder")
+        raise query_vectors.QueryEmbeddingError("embedder blocked by the evaluation")
+
+    query_vectors.embed_question = refuse_qwen
+    query_vectors.embed_passages = refuse_qwen
     embed.LexicalEmbedder.encode = refuse  # type: ignore[method-assign]
     embed.set_embedder(None)
 
 
 def forget_failed_load() -> None:
-    """The app remembers a failed load; forgetting it makes each question try again."""
-    from packages.matching import retrieve
-
-    if not hasattr(retrieve, "_sentence_transformer_failed"):
-        raise RuntimeError("the embedder's failure flag moved; update evalkit/blocks.py")
-    retrieve._sentence_transformer_failed = False
+    """Clear cached keyword encoders between evaluation questions."""
+    from packages.matching import embed
+    embed.set_embedder(None)
 
 
 def _block_sockets(calls: Calls) -> None:

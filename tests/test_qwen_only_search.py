@@ -1,6 +1,6 @@
 """CHAT_QWEN_ONLY: Qwen3-Embedding-4B is the only model that orders or finds postings.
 
-Synthetic vectors, no model or network calls. With the setting on, bge-small
+Synthetic vectors, no model or network calls. With the setting on, keyword matching
 and the lexical spaces are never loaded or scanned, and a question Qwen
 cannot embed is refused with the reason rather than searched another way.
 """
@@ -23,12 +23,12 @@ from packages.core.schemas import ChatRequest
 from packages.matching import chunk_search, query_vectors
 from packages.matching import retrieve as R
 from packages.matching.chunk_vectors import QWEN_4B
-from packages.matching.embed import SentenceTransformerEmbedder
+from packages.matching.embed import LexicalEmbedder
 
-BGE = SentenceTransformerEmbedder.name
-#: What a bge-small scan looks like in SQL: a posting's one vector. Chunks have
-#: had no bge-small vector since 2026-11-22, so it is the only one left.
-BGE_SCANS = ("postings.description_embedding <=>",)
+LEXICAL = LexicalEmbedder().name
+#: What a keyword matching scan looks like in SQL: a posting's one vector. Chunks have
+#: had no keyword matching vector since 2026-11-22, so it is the only one left.
+LEXICAL_SCANS = ("postings.description_embedding <=>",)
 OLLAMA_DOWN = "Ollama is not reachable at http://localhost:11434. Start it with `ollama serve`."
 
 
@@ -49,13 +49,13 @@ def fakes(monkeypatch):
         pass
 
     def encoders(spaces, *args):
-        # Building an encoder is what loads bge-small; strict mode asks for none.
+        # Building an encoder is what loads keyword matching; strict mode asks for none.
         if settings.chat_qwen_only:
             assert not spaces, f"Qwen-only mode built encoders for {spaces}"
         return {}
 
     def posting_queries(encoders, subject):
-        return {} if settings.chat_qwen_only else {(BGE, None): vector(384)}
+        return {} if settings.chat_qwen_only else {(LEXICAL, None): vector(384)}
 
     monkeypatch.setattr(query_vectors, "unload_embedder", released, raising=False)
     monkeypatch.setattr(query_vectors, "embed_question", embed)
@@ -74,7 +74,7 @@ def ollama_down(monkeypatch):
     monkeypatch.setattr(query_vectors, "embed_question", down)
 
 
-async def posting(session, title, *, qwen=True, bge=(1.0, 0.0), large=(1.0, 0.0), **kw):
+async def posting(session, title, *, qwen=True, lexical=(1.0, 0.0), large=(1.0, 0.0), **kw):
     company = Company(name="Acme", ats_type="greenhouse")
     session.add(company)
     await session.flush()
@@ -84,9 +84,9 @@ async def posting(session, title, *, qwen=True, bge=(1.0, 0.0), large=(1.0, 0.0)
         url=f"https://jobs.test/{uuid.uuid4()}",
         description_raw="Kafka event streaming pipelines.",
         content_hash="current",
-        # bge-small's one vector per posting, the only bge-small vector left.
-        description_embedding=vector(384, *bge),
-        embedding_model=BGE,
+        # keyword matching's one vector per posting, the only keyword matching vector left.
+        description_embedding=vector(384, *lexical),
+        embedding_model=LEXICAL,
         **kw,
     )
     session.add(p)
@@ -105,20 +105,20 @@ async def posting(session, title, *, qwen=True, bge=(1.0, 0.0), large=(1.0, 0.0)
 
 
 async def disagreement(session):
-    """Three postings saying "kafka": bge-small and Qwen each put a different one nearest."""
+    """Three postings saying "kafka": keyword matching and Qwen each put a different one nearest."""
     now = datetime.now(UTC)
-    bge_near = await posting(session, "Platform Builder", large=(0.1, 0.9), first_seen_at=now)
+    lexical_near = await posting(session, "Platform Builder", large=(0.1, 0.9), first_seen_at=now)
     qwen_near = await posting(
-        session, "Platform Builder", bge=(0.1, 0.9), first_seen_at=now - timedelta(days=1)
+        session, "Platform Builder", lexical=(0.1, 0.9), first_seen_at=now - timedelta(days=1)
     )
     await posting(
         session,
         "Platform Builder",
-        bge=(0.5, 0.5),
+        lexical=(0.5, 0.5),
         large=(0.5, 0.5),
         first_seen_at=now - timedelta(days=2),
     )
-    return bge_near, qwen_near
+    return lexical_near, qwen_near
 
 
 async def common_word(session, word="streaming"):
@@ -142,8 +142,8 @@ def sql(session):
         event.remove(engine, "before_cursor_execute", record)
 
 
-def bge_scanned(statements):
-    return any(scan in statement for statement in statements for scan in BGE_SCANS)
+def lexical_scanned(statements):
+    return any(scan in statement for statement in statements for scan in LEXICAL_SCANS)
 
 
 def ids(found):
@@ -155,7 +155,7 @@ def test_setting_is_off_by_default(monkeypatch):
     assert Settings(_env_file=None).chat_qwen_only is False
 
 
-async def test_keyword_matches_are_ordered_by_qwen_and_bge_is_never_scanned(db_session, fakes):
+async def test_keyword_matches_are_ordered_by_qwen_and_lexical_is_never_scanned(db_session, fakes):
     settings, calls = fakes
     assert settings.chat_qwen_search is False, "Qwen-only needs no second switch"
     _, qwen_near = await disagreement(db_session)
@@ -163,31 +163,31 @@ async def test_keyword_matches_are_ordered_by_qwen_and_bge_is_never_scanned(db_s
         found = await R.retrieve(db_session, "kafka jobs")
     assert found.passages[0].posting_id == qwen_near.id
     assert calls == [("kafka jobs", None)]
-    assert not bge_scanned(statements)
+    assert not lexical_scanned(statements)
     assert found.qwen_only and found.embedding_fallback is None
     assert found.qwen_searched == 3 and found.qwen_uncovered == 0
-    assert found.bge_fallback_searched == 0
+    assert found.lexical_fallback_searched == 0
 
 
-async def test_without_qwen_only_the_same_keywords_are_ordered_by_bge(db_session, fakes):
-    """The contrast: Qwen search alone leaves keyword order to bge-small."""
+async def test_without_qwen_only_the_same_keywords_are_ordered_by_lexical(db_session, fakes):
+    """The contrast: Qwen search alone leaves keyword order to keyword matching."""
     settings, _ = fakes
     settings.chat_qwen_only = False
     settings.chat_qwen_search = True
-    bge_near, _ = await disagreement(db_session)
+    lexical_near, _ = await disagreement(db_session)
     found = await R.retrieve(db_session, "kafka jobs")
-    assert found.passages[0].posting_id == bge_near.id
+    assert found.passages[0].posting_id == lexical_near.id
     assert not found.qwen_only
 
 
-async def test_a_question_qwen_cannot_embed_is_refused_not_searched_with_bge(
+async def test_a_question_qwen_cannot_embed_is_refused_not_searched_with_lexical(
     db_session, ollama_down
 ):
     await posting(db_session, "Platform Builder")
     with sql(db_session) as statements, pytest.raises(chunk_search.QwenSearchUnavailable) as no:
         await R.retrieve(db_session, "kafka jobs")
     assert "ollama serve" in str(no.value)
-    assert not bge_scanned(statements)
+    assert not lexical_scanned(statements)
 
 
 async def test_a_vector_only_question_is_refused_too(db_session, ollama_down):
@@ -207,7 +207,7 @@ async def test_chat_names_the_model_the_reason_and_that_nothing_fell_back(
     message = refused.value.message
     assert "Qwen3-Embedding-4B" in message and "CHAT_QWEN_ONLY" in message
     assert "ollama serve" in message
-    assert "bge-small" in message, "says the search did not fall back"
+    assert "keyword matching" in message, "says the search did not fall back"
 
 
 async def test_a_question_that_needs_no_search_is_answered_with_ollama_down(
@@ -224,11 +224,11 @@ async def test_a_keyword_match_without_qwen_vectors_is_listed_and_counted(db_ses
     found = await R.retrieve(db_session, "kafka jobs")
     assert set(ids(found)) == {covered.id, uncovered.id}, "keywords still decide relevance"
     assert found.qwen_searched == 1 and found.qwen_uncovered == 1
-    assert found.bge_fallback_searched == 0
+    assert found.lexical_fallback_searched == 0
     context = chat._postings_section(found)
     assert "Qwen3-Embedding-4B only: 1 open postings" in context
     assert "1 have no Qwen vectors yet" in context
-    assert "without Qwen vectors" not in context, "no bge-small coverage claimed"
+    assert "without Qwen vectors" not in context, "no keyword matching coverage claimed"
 
 
 async def test_a_vector_only_question_reaches_only_postings_with_qwen_vectors(db_session):
@@ -240,7 +240,7 @@ async def test_a_vector_only_question_reaches_only_postings_with_qwen_vectors(db
     assert ids(found) == [covered.id]
     assert found.searched == 1 and found.unsearchable == 1
     assert found.qwen_searched == 1 and found.qwen_uncovered == 1
-    assert not bge_scanned(statements)
+    assert not lexical_scanned(statements)
 
 
 async def test_semantic_candidates_share_the_one_qwen_vector(db_session, fakes):
@@ -254,7 +254,7 @@ async def test_semantic_candidates_share_the_one_qwen_vector(db_session, fakes):
         found = await R.retrieve(db_session, "kafka jobs")
     assert set(ids(found)) == {said.id, unsaid.id}
     assert calls == [("kafka jobs", None)], "one embedding orders and discovers"
-    assert not bge_scanned(statements)
+    assert not lexical_scanned(statements)
 
 
 @pytest.mark.parametrize("provider, releases_expected", [("ollama", 1), ("kaggle", 0)])

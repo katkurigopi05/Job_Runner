@@ -8,7 +8,7 @@ This is a proposed senior AI engineering interview based on this checkout. It is
 
 | Question | What I would listen for | Follow-up that tests depth |
 | --- | --- | --- |
-| BGE raises nDCG@10 from 0.880 to 0.918. Would you deploy it? | Retrieval recall fell from 1.000 to 0.982. Agreement across the two methods is 0.583. Inspect changed pairs, especially disqualifiers. Three synthetic profiles are too few to justify a rollout. | Which real owner judgments would you collect first, and how would you keep a holdout? |
+| Qwen raises nDCG@10 from 0.880 to 0.969. Would you deploy it? | Recall stayed at 1.000. Agreement across the two methods is 0.588. Inspect changed pairs, especially disqualifiers. Three synthetic profiles are too few to justify a rollout. | Which real owner judgments would you collect first, and how would you keep a holdout? |
 | A relevant job ranked 51st. Can changing the reranker help? | Replay the exact candidate set, then use an oracle candidate set to isolate retrieval loss. Include missed positives in ideal DCG. | How could a tied score at the cutoff make the metric unstable? |
 | The résumé says “cut cost by 20% and latency by 5%.” A rewrite exchanges the numbers. How would you catch it? | A set of valid numbers loses their relationships. Preserve the source line, quantities, units, direction and subject. Require review for ambiguous paraphrases. | Show an example your current verifier still cannot establish as true. |
 | A candidate used Kafka on a side project. Why block it on a paid role? | Skills are scoped to evidence, employer, time and role. A global whitelist cannot grant attribution. | What prevents an unrelated repository with a similar name from becoming a source? |

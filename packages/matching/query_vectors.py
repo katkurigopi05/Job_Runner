@@ -21,7 +21,7 @@ Three things this holds:
   caller's decision, and it should say so.
 
 The assistant calls this only with CHAT_QWEN_SEARCH or CHAT_QWEN_ONLY enabled.
-Its default search remains bge-small; chunk_search.py records any query
+Offline search uses keywords. chunk_search.py records any query
 embedding failure, or under CHAT_QWEN_ONLY refuses the question with it.
 """
 

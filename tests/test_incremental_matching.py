@@ -380,3 +380,34 @@ async def test_postings_with_no_description_cannot_crowd_out_older_ones_with_tex
     await run_matching_pass(db_session, limit=2)
 
     assert older.description_embedding is not None
+
+
+async def test_semantic_feed_scores_with_qwen_and_keeps_lexical_storage(db_session, monkeypatch):
+    from packages.core.models_evals import LLMTrace
+    from packages.matching import query_vectors, qwen_scoring
+    from packages.matching.chunk_vectors import QWEN_4B
+
+    profile = await _profile(db_session)
+    postings = await _postings(db_session, 3)
+    vector = tuple([1.0] + [0.0] * 2559)
+
+    async def query(text):
+        assert "django" in text
+        return query_vectors.QueryVector(QWEN_4B, qwen_scoring.require_local_model(), vector, 0)
+
+    async def docs(texts):
+        return [vector for _ in texts]
+
+    monkeypatch.setattr(qwen_scoring, "enabled", lambda: True)
+    monkeypatch.setattr(query_vectors, "embed_question", query)
+    monkeypatch.setattr(query_vectors, "embed_passages", docs)
+    await run_matching_pass(db_session)
+    await db_session.flush()
+    traces = (
+        await db_session.scalars(select(LLMTrace).where(LLMTrace.profile_id == profile.id))
+    ).all()
+    assert len(traces) == 3 and all(trace.model_id == QWEN_4B for trace in traces)
+    assert all(
+        p.embedding_model.startswith("lexical") and len(p.description_embedding) == 384
+        for p in postings
+    )

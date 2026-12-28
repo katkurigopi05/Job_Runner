@@ -242,6 +242,10 @@ def default_variants(
     active = embedder or LexicalEmbedder()
 
     def profile_vector(text: str) -> list[float]:
+        from packages.matching.qwen_scoring import QwenBatch
+
+        if isinstance(active, QwenBatch):
+            return active.queries[text]
         return active.encode([text])[0]
 
     def production(text: str, item: LabeledPosting) -> float:

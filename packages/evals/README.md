@@ -6,11 +6,11 @@ Run from the repository root with the project environment installed. The first c
 
 ```sh
 .venv/bin/python -m packages.evals.runner --stage all --mode deterministic --fail-on-regression
-.venv/bin/python -m packages.evals.runner --stage match --embedding bge --pgvector --compare packages/evals/baselines/bge.json --fail-on-regression
+.venv/bin/python -m packages.evals.runner --stage all --embedding qwen --compare packages/evals/baselines/qwen.json --fail-on-regression
 .venv/bin/python -m packages.evals.runner --stage tailor,inbox --model-profile qwen3-local --compare packages/evals/baselines/main.json --record-db --fail-on-regression
 ```
 
-Use `uv run python` in place of `.venv/bin/python` for a uv-managed environment. The second command needs cached BAAI/bge-small-en-v1.5 weights for offline operation and a configured PostgreSQL database with pgvector. Its parameterized SELECT ranks synthetic vectors without inserting fixture jobs. Omit `--pgvector` to replay cosine in memory. The third uses Ollama at 127.0.0.1:11434 with qwen3:8b, temperature zero and seed 42. Install that model separately if wanted. No automatic cloud fallback is available. The inbox only invokes a model after rules and Bayes abstain. Check `calls` before drawing conclusions about the provider. A seed alone cannot ensure equal results across hardware or runtime versions.
+Use `uv run python` in place of `.venv/bin/python` for a uv-managed environment. The second command calls Qwen3-Embedding-4B through loopback Ollama for the match stage. The other two stages replay deterministic fixtures. To check SQL parity, add `--pgvector` with a dedicated test database configured. Its parameterized SELECT ranks synthetic vectors without inserting fixture jobs. See the [Neon run prompt](../../docs/NEON_QWEN_EVAL.md). The third uses Ollama at 127.0.0.1:11434 with qwen3:8b, temperature zero and seed 42. Install that model separately if wanted. No automatic cloud fallback is available. The inbox only invokes a model after rules and Bayes abstain. Check `calls` before drawing conclusions about the provider. A seed alone cannot ensure equal results across hardware or runtime versions.
 
 ## Decision rules
 
@@ -29,9 +29,11 @@ The runner emits JSON with fixture digests, prompt hashes, model IDs, measuremen
 | Retrieval on 216 synthetic pairs | Recall@50 | nDCG@10 | Hard failures in top 20 | τ against lexical |
 | --- | ---: | ---: | ---: | ---: |
 | Lexical replay | 1.000 | 0.880 | 0 | 1.000 |
-| BGE | 0.982 | 0.918 | 0 | 0.583 |
+| Qwen3-Embedding-4B Q4_K_M | 1.000 | 0.969 | 0 | 0.588 |
 
-BGE fails the cross-model drift gate. Replaying BGE with pgvector against the separate BGE reference gave τ of 1.000. Use the lexical baseline to reproduce the cross-model comparison. Keep the existing production default until the rank reversals have been assessed on owner judgments. The fixtures contain three profiles with overlapping jobs, so 216 pairs are not 216 independent queries.
+The Qwen comparison against the lexical control fails the cross-model drift gate. Against its own pinned reference, the Qwen pgvector replay gave τ of 1.000. Three synthetic profiles with overlapping jobs are too few to establish a real-world quality advantage. Review rank reversals on private judgments before changing score thresholds.
+
+The semantic feed uses `EMBEDDING_BACKEND=qwen`. The previous semantic selector is accepted as a compatibility alias. The default offline control is `lexical`. Qwen embeds an instructed profile query and passage text separately. Long documents use the normalized mean of overlapping chunk vectors. Ranking replays retrieval over the combined title and body, then scores both fields separately. These are synthetic feed evaluations. Chat discovery ranks the best stored chunk and needs an independent paraphrase evaluation. The 384-dimensional column remains for keyword vectors. No existing Qwen chunks or stored postings need to be deleted.
 
 Of 54 templated tailoring cases, 42 unsafe proposals were blocked, six changed controls and six originals passed. The deterministic test submits proposals directly to the gate. Only a model-backed run tests how often a generator proposes a bad edit. The email fixture covers 16 threads, 24 unique messages and one duplicate. It recorded 11 of 11 critical messages, four of four correct automatic rejections, 16 of 16 correct final message decisions, three reviews and zero weighted errors. Thread accuracy here measures the decision on the last unique message. Database outcome precedence and inferred-link behavior have separate integration tests.
 

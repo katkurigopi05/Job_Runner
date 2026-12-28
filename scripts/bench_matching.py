@@ -12,14 +12,16 @@ harness working rather than failing.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from pathlib import Path
 
 from packages.matching.benchmark import DEFAULT_K, default_variants, run_variant, summarize
-from packages.matching.embed import LexicalEmbedder, get_embedder
+from packages.matching.embed import LexicalEmbedder
 from packages.matching.hybrid import agreement_note
 from packages.matching.labels import load_labeled_set
+from packages.matching.qwen_scoring import QwenBatch
 
 DEFAULT_SET = Path("seeds/labeled_matches.yaml")
 
@@ -39,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--real-embedder",
         action="store_true",
-        help="use EMBEDDING_BACKEND instead of the lexical default",
+        help="use the local Qwen3-Embedding-4B service",
     )
     parser.add_argument("--json", type=Path, default=None, help="write records here")
     args = parser.parse_args(argv)
@@ -57,7 +59,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.tag:
             items = tuple(i for i in items if args.tag in i.tags)
 
-    embedder = get_embedder() if args.real_embedder else LexicalEmbedder()
+    embedder = QwenBatch() if args.real_embedder else LexicalEmbedder()
+    if isinstance(embedder, QwenBatch):
+        asyncio.run(embedder.query(dataset.profile_text))
+        asyncio.run(
+            embedder.prepare(((item.title, item.description) for item in items), retrieval=True)
+        )
     records = [
         run_variant(v, dataset, items, k=args.k, split=split)
         for v in default_variants(embedder, items)

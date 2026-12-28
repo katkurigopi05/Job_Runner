@@ -7,12 +7,6 @@ is a cosine over `embed.py`, whose shipped backend is a hashed bag of words. On
 that backend `SDE II` scores 0.000 against `Software Engineer` — the same as
 `Dental Hygienist`, because the two share no token and hashing is not meaning.
 
-Switching `EMBEDDING_BACKEND` to sentence-transformers narrows that gap but does
-not close it. On the same eleven titles it puts `SDE II` at 0.645 and an
-unrelated healthcare title at 0.582: the ordering is right, the margin is six
-hundredths, and a threshold placed in that band is noise. Short strings carry
-too little context for a sentence embedder to separate confidently.
-
 So the aliases here are **curated, not learned**, and that is the point rather
 than a shortcut. The distinctions the owner cares about are exactly the ones
 distributional similarity blurs: `Data Engineer` and `Data Scientist` read as

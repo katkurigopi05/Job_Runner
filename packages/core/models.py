@@ -30,7 +30,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from packages.core.location_constraints import LOCATION_CONSTRAINTS
 
-#: Dimension of BAAI/bge-small-en-v1.5 embeddings.
+#: Width of the lexical posting column. Qwen chunk vectors live separately.
 EMBEDDING_DIM = 384
 
 

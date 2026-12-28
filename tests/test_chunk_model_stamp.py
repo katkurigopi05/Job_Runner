@@ -1,48 +1,73 @@
-"""A chunk vector says which model made it.
+"""The local 2560-wide model and legacy keyword column never share a vector space."""
 
-Every chunk was stamped `sentence-transformers`, the backend's name, whatever
-model the backend loaded. Retrieval and the chunk pass compare stamps to
-decide whether a stored vector is in the same space as the question's, so a
-different model of the same 384 dimensions (and several are) would have
-been searched as though it were bge-small, and nothing would have refused.
+from types import SimpleNamespace
 
-bge-small keeps the bare stamp, which is what the 168,873 stored rows mean,
-so nothing has to be re-embedded or migrated. Any other model is stamped with
-its own name and lands in a space of its own.
-"""
+import pytest
 
-from __future__ import annotations
+from packages.matching import query_vectors, qwen_scoring, retrieve
+from packages.matching.chunk_vectors import QWEN_4B
+from packages.matching.embed import LexicalEmbedder
+from packages.matching.idf import DocumentFrequencies
 
-import inspect
-
-from packages.matching import embed
-from packages.matching.embed import DEFAULT_SENTENCE_MODEL, SentenceTransformerEmbedder, stamp_for
+BUILD = "hf.co/Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M"
 
 
-def test_bge_small_keeps_the_stamp_the_stored_rows_carry() -> None:
-    assert DEFAULT_SENTENCE_MODEL == "BAAI/bge-small-en-v1.5"
-    assert stamp_for(DEFAULT_SENTENCE_MODEL) == "sentence-transformers"
-    assert SentenceTransformerEmbedder.name == "sentence-transformers"
+def test_retired_vectors_are_ignored_even_if_they_remain_in_postgres():
+    lexical = LexicalEmbedder()
+    encoders = retrieve._encoders(
+        [("sentence-transformers", None), (lexical.name, None)],
+        DocumentFrequencies.from_texts([]),
+        None,
+    )
+    assert set(encoders) == {(lexical.name, None)}
+    assert lexical.dim == 384
 
 
-def test_the_embedder_loads_the_model_its_bare_stamp_means() -> None:
-    """Otherwise the bare stamp would mean one model and load another."""
-    default = inspect.signature(SentenceTransformerEmbedder).parameters["model_name"].default
-
-    assert default == DEFAULT_SENTENCE_MODEL
-
-
-def test_another_model_gets_a_space_of_its_own() -> None:
-    other = stamp_for("intfloat/e5-small-v2")
-
-    assert other == "sentence-transformers:intfloat/e5-small-v2"
-    assert other != stamp_for(DEFAULT_SENTENCE_MODEL)
+@pytest.mark.parametrize("setting", ["qwen", "sentence-transformers"])
+def test_old_semantic_setting_maps_only_to_qwen(monkeypatch, setting):
+    monkeypatch.setattr(
+        qwen_scoring, "get_settings", lambda: SimpleNamespace(embedding_backend=setting)
+    )
+    assert qwen_scoring.enabled()
 
 
-def test_a_long_model_name_still_fits_the_column_and_stays_unique() -> None:
-    long_a = "some-organisation-with-a-long-name/" + "a" * 60
-    long_b = "some-organisation-with-a-long-name/" + "a" * 59 + "b"
+async def test_profile_is_a_query_and_documents_are_deduplicated(monkeypatch):
+    requests = []
 
-    assert len(stamp_for(long_a)) <= embed.STAMP_MAX_CHARS
-    assert stamp_for(long_a) != stamp_for(long_b)
-    assert stamp_for(long_a).startswith("sentence-transformers:some-organisation")
+    async def query(text):
+        assert text == "my profile"
+        return query_vectors.QueryVector(QWEN_4B, BUILD, tuple([1.0] + [0.0] * 2559), 0.1)
+
+    async def docs(texts):
+        requests.extend(texts)
+        return [tuple([0.0, 1.0] + [0.0] * 2558) for _ in texts]
+
+    monkeypatch.setattr(query_vectors, "embed_question", query)
+    monkeypatch.setattr(query_vectors, "embed_passages", docs)
+    monkeypatch.setattr(
+        qwen_scoring, "get_settings", lambda: SimpleNamespace(query_embed_model=BUILD)
+    )
+    batch = qwen_scoring.QwenBatch()
+    await batch.prepare([("Developer", "Python")] * 2)
+    assert requests == ["Developer", "Python"]
+    assert len(await batch.query("my profile")) == 2560
+    assert batch.encode(["Python"])[0][1] == 1.0
+    assert batch.name == QWEN_4B
+
+
+async def test_wrong_dimensions_never_relabelled_as_qwen(monkeypatch):
+    async def wrong(texts):
+        return [tuple([1.0] * 384) for _ in texts]
+
+    monkeypatch.setattr(query_vectors, "embed_passages", wrong)
+    with pytest.raises(query_vectors.QueryEmbeddingError):
+        await qwen_scoring.documents(["Fake vector"])
+
+
+async def test_no_fallback_when_model_offline(monkeypatch):
+    async def unavailable(text):
+        raise query_vectors.QueryEmbeddingError("offline")
+
+    monkeypatch.setattr(query_vectors, "embed_question", unavailable)
+    with pytest.raises(query_vectors.QueryEmbeddingError, match="offline"):
+        await qwen_scoring.QwenBatch().query("developer")

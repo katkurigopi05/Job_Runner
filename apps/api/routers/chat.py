@@ -741,7 +741,7 @@ def _postings_section(
     elif found.qwen_searched is not None:
         lines.append(
             f"  vector coverage — Qwen3-Embedding-4B: {found.qwen_searched} open postings; "
-            f"bge-small: {found.bge_fallback_searched} without Qwen vectors"
+            f"keyword matching: {found.lexical_fallback_searched} without Qwen vectors"
         )
     if fallback := chunk_search.notice(found.embedding_fallback):
         lines.append("  " + fallback + ". Repeat this search limitation in the answer.")
@@ -1656,7 +1656,7 @@ def qwen_search_unavailable(exc: chunk_search.QwenSearchUnavailable) -> ApiError
     return ApiError(
         ErrorCode.INTERNAL_ERROR,
         f"The search is set to Qwen3-Embedding-4B only (CHAT_QWEN_ONLY), and it could "
-        f"not embed this question: {exc} Nothing was searched with bge-small, and no "
+        f"not embed this question: {exc} Nothing was searched with keyword matching, and no "
         "model was asked.",
     )
 

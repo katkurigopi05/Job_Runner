@@ -8,16 +8,8 @@ One row per posting, open and closed:
 
 Three decisions shape what the columns mean.
 
-**The embedding is re-encoded with bge-small for every row, not copied from
-pgvector.** On 2026-09-30 `description_embedding` held bge-small vectors for
-11,183 postings, `lexical-idf@2` for 2,000, vectors with no model stamp for
-2,999 and nothing for 6,769. A CSV carrying that mix invites a cosine across
-models, which returns a plausible number and means nothing. Every row here is
-one model, encoded from exactly the text `score.embed_postings` encodes — so
-for the rows pgvector holds as bge-small the two are identical, which the
-first export measured: maximum difference 0.0 across all 11,183. The cost is
-about 80 postings a second on the first run; vectors are cached by the digest
-of their text, so a re-export encodes only what changed.
+Every row is encoded locally by Qwen3-Embedding-4B. A dedicated cache
+separates the 2,560-dimensional vectors from old exports.
 
 **A deadline is read only from the posting's own words.** Job boards do not
 publish one: 78 of 22,951 postings stated a date, 300 said "until filled".
@@ -44,7 +36,6 @@ import csv
 import hashlib
 import re
 import struct
-import sys
 import time
 from array import array
 from collections import Counter
@@ -59,7 +50,7 @@ from packages.core.models import Company, Posting
 from packages.matching.roles import canonical
 
 DEFAULT_OUT = Path("storage/exports/postings_with_embeddings.csv")
-MODEL = "BAAI/bge-small-en-v1.5"
+MODEL = "Qwen/Qwen3-Embedding-4B"
 
 COLUMNS = (
     "company_name",
@@ -199,7 +190,7 @@ def _digest(text: str) -> str:
 #: `count * dimension` float32s. Standard library only — numpy arrives with the
 #: embeddings extra, not with the project, and CI installs no extras; the
 #: first version used it and failed collection there.
-_CACHE_MAGIC = b"JRE1"
+_CACHE_MAGIC = b"JRQ1"
 _CACHE_HEADER = struct.Struct("<4sII")
 _DIGEST_LEN = 64
 
@@ -243,13 +234,15 @@ def _save_cache(cache: Path, known: dict[str, list[float]]) -> None:
 
 
 def encode(texts: list[str], cache: Path) -> list[list[float]]:
-    """bge-small vectors for `texts`, reusing any cached for identical text."""
-    from packages.matching.embed import SentenceTransformerEmbedder
+    """Reuse cached Qwen document vectors for identical text and model builds."""
+    from packages.matching.qwen_scoring import documents, require_local_model
+
+    build = require_local_model()
 
     known = _load_cache(cache)
 
-    digests = [_digest(text) for text in texts]
-    missing = sorted({d: t for d, t in zip(digests, texts, strict=True) if d not in known}.items())
+    digests = [_digest(build + "\0" + text) for text in texts]
+    missing = list({d: t for d, t in zip(digests, texts, strict=True) if d not in known}.items())
     distinct = len(set(digests))
     print(
         f"embeddings: {len(texts)} postings, {distinct} distinct texts "
@@ -258,15 +251,11 @@ def encode(texts: list[str], cache: Path) -> list[list[float]]:
         flush=True,
     )
     if missing:
-        try:
-            embedder = SentenceTransformerEmbedder(MODEL)
-        except Exception as exc:  # noqa: BLE001 - missing package or model
-            sys.exit(f"cannot load {MODEL} ({type(exc).__name__}); install the embeddings extra")
-        started, step = time.perf_counter(), 1024
+        started, step = time.perf_counter(), 32
         for i in range(0, len(missing), step):
             batch = missing[i : i + step]
             for (digest, _), vector in zip(
-                batch, embedder.encode([t for _, t in batch]), strict=True
+                batch, asyncio.run(documents([t for _, t in batch])), strict=True
             ):
                 known[digest] = list(vector)
             done = i + len(batch)
@@ -347,9 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     rows = asyncio.run(_rows())
-    # Exactly the text `score.embed_postings` encodes, so bge rows match pgvector.
     texts = [f"{title or ''}\n{description or ''}" for _, title, _, description, *_ in rows]
-    vectors = encode(texts, args.out.parent / ".embedding_cache.bin")
+    vectors = encode(texts, args.out.parent / ".qwen4b_embedding_cache.bin")
     tally = write(args.out, rows, vectors, date.today())
 
     print(f"wrote {len(rows)} postings to {args.out} ({args.out.stat().st_size / 1e6:.0f} MB)")

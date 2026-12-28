@@ -566,7 +566,7 @@ def _restated(
         companies=base.companies,
         not_hiring=base.not_hiring,
         qwen_searched=base.qwen_searched,
-        bge_fallback_searched=base.bge_fallback_searched,
+        lexical_fallback_searched=base.lexical_fallback_searched,
         qwen_only=base.qwen_only,
         qwen_uncovered=base.qwen_uncovered,
         embedding_fallback=base.embedding_fallback,

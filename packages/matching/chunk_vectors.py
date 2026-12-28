@@ -405,7 +405,7 @@ async def pending(
     A posting is exported whole, so its rows in the vectors file line up with
     its chunks; chunks that already have a vector are skipped on import. A
     posting not chunked from today's text is counted and left for the
-    matching pass, which chunks it with bge-small first. `scope` keeps only
+    matching pass, which computes the current chunk offsets first. `scope` keeps only
     the postings it accepts (`OWNER_AREA`); the rest are counted, not exported.
     `calibrate` puts that many postings that already have vectors first, so
     the import can compare the new batch with what is stored (`MIN_AGREEMENT`).

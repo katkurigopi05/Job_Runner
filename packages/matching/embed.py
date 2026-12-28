@@ -1,21 +1,6 @@
-"""Embeddings for posting/profile similarity.
+"""Keyword vectors for offline matching and the legacy 384-dimensional storage column.
 
-Two implementations behind one Protocol:
-
-- `LexicalEmbedder` (default) — hashed, IDF-weighted bag of words. No model
-  download, deterministic, runs anywhere. It measures **vocabulary overlap,
-  not meaning**: it will score "Python backend engineer" against "Python
-  backend developer" well and against "server-side engineer" poorly. That is
-  a real limitation, and it is named here rather than hidden behind the word
-  "embedding".
-- `SentenceTransformerEmbedder` — BAAI/bge-small-en-v1.5 per CLAUDE.md §3.
-  Genuinely semantic, needs a ~130MB model on first use.
-
-The default is lexical so a fresh install works offline with no surprise
-download. Set `EMBEDDING_BACKEND=sentence-transformers` for the real thing.
-Both produce 384-dim unit vectors, so the column type and cosine maths are
-identical and you can switch without a migration — but you must re-embed,
-because vectors from different backends are not comparable.
+Semantic scoring uses the separate local Qwen adapter in qwen_scoring.
 """
 
 from __future__ import annotations
@@ -34,7 +19,7 @@ log = structlog.get_logger(__name__)
 if TYPE_CHECKING:
     from packages.matching.idf import DocumentFrequencies
 
-#: Matches the Vector(384) column and bge-small's output width.
+#: Matches the Vector(384) column.
 EMBEDDING_DIM = 384
 
 _TOKEN_RE = re.compile(r"[a-z0-9+#.]+")
@@ -202,99 +187,14 @@ class LexicalEmbedder:
         return [self.encode_one(text) for text in texts]
 
 
-#: The model `SentenceTransformerEmbedder` loads, per CLAUDE.md §3.
-DEFAULT_SENTENCE_MODEL = "BAAI/bge-small-en-v1.5"
-
-#: `postings.embedding_model` is `String(64)`.
-STAMP_MAX_CHARS = 64
-
-_SENTENCE_STAMP = "sentence-transformers"
-
-
-def stamp_for(model_name: str) -> str:
-    """The `embedding_model` a vector from this model is stored under.
-
-    Search and the chunk pass compare stamps to decide whether two vectors
-    share a space. The stamp was the backend's name alone, so a different
-    model of the same dimensions would have been searched as bge-small. The
-    default keeps the bare stamp, which is what every stored row means, so
-    nothing has to be re-embedded; any other model is named. A name too long
-    for the column keeps its start and gains a hash, so two never collide.
-    """
-    if model_name == DEFAULT_SENTENCE_MODEL:
-        return _SENTENCE_STAMP
-    stamp = f"{_SENTENCE_STAMP}:{model_name}"
-    if len(stamp) <= STAMP_MAX_CHARS:
-        return stamp
-    digest = hashlib.sha256(model_name.encode("utf-8")).hexdigest()[:16]
-    keep = STAMP_MAX_CHARS - len(_SENTENCE_STAMP) - 1 - len(digest) - 1
-    return f"{_SENTENCE_STAMP}:{model_name[:keep]}#{digest}"
-
-
-class SentenceTransformerEmbedder:
-    """BAAI/bge-small-en-v1.5, per CLAUDE.md §3. Downloads on first use."""
-
-    #: The default model's stamp, which is what the class means to search
-    #: (`retrieve` compares stored stamps against it). An instance built for
-    #: another model carries that model's own (`stamp_for`).
-    name = _SENTENCE_STAMP
-
-    def __init__(self, model_name: str = DEFAULT_SENTENCE_MODEL) -> None:
-        from sentence_transformers import SentenceTransformer
-
-        self.name = stamp_for(model_name)
-        self._model = SentenceTransformer(model_name)
-        # Renamed in sentence-transformers 6; the old name still works but
-        # warns. Prefer the new one and fall back so older installs keep going.
-        measure = getattr(self._model, "get_embedding_dimension", None)
-        reported = (
-            measure() if measure is not None else self._model.get_sentence_embedding_dimension()
-        )
-        if reported is None:
-            raise ValueError(f"{model_name} did not report an embedding dimension")
-        self.dim = int(reported)
-        if self.dim != EMBEDDING_DIM:
-            raise ValueError(
-                f"{model_name} produces {self.dim}-dim vectors but the schema "
-                f"column is {EMBEDDING_DIM}-dim"
-            )
-
-    def encode(self, texts: list[str]) -> list[list[float]]:
-        vectors = self._model.encode(texts, normalize_embeddings=True)
-        return [list(map(float, v)) for v in vectors]
-
-
 _embedder: Embedder | None = None
 
 
 def get_embedder() -> Embedder:
-    """The configured embedder, falling back loudly rather than silently."""
+    """The synchronous keyword encoder. Semantic inference is batched asynchronously."""
     global _embedder
-    if _embedder is not None:
-        return _embedder
-
-    from packages.core.config import get_settings
-
-    # Through Settings, not os.environ: `.env.example` documents this key, and
-    # pydantic-settings loads that file into the Settings object rather than
-    # into the environment. Reading os.environ here meant a `.env` saying
-    # sentence-transformers selected the lexical backend anyway, logged
-    # `embedder_selected backend=lexical`, and left every score a measure of
-    # vocabulary overlap. An exported variable still takes precedence.
-    backend = get_settings().embedding_backend.lower()
-    if backend == "sentence-transformers":
-        try:
-            _embedder = SentenceTransformerEmbedder()
-        except Exception as exc:  # noqa: BLE001 - missing package or model
-            log.warning(
-                "sentence_transformers_unavailable_using_lexical",
-                error=type(exc).__name__,
-            )
-            _embedder = LexicalEmbedder()
-    else:
+    if _embedder is None:
         _embedder = LexicalEmbedder()
-
-    log.info("embedder_selected", backend=_embedder.name)
     return _embedder
 
 

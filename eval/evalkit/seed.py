@@ -5,6 +5,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from packages.matching.embed import LexicalEmbedder
+
 Row = dict[str, Any]
 _SPACE = uuid.UUID("310a0000-0000-4000-8000-000000000310")
 _SATURDAY = 5
@@ -14,7 +16,7 @@ PLAIN = "Join a small group that ships useful things. Benefits are listed on the
 
 #: One direction for every row: no ranking to learn from, but a stored vector in
 #: the space production uses, so search does try to encode the question.
-_VECTOR_STAMP = "sentence-transformers"
+_VECTOR_STAMP = LexicalEmbedder().name
 
 
 def row_id(key: str) -> uuid.UUID:

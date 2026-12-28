@@ -49,7 +49,7 @@ Embeddings then re-order those matches, fused with the keyword order by
 Reciprocal Rank Fusion. They answer alone only when the question has no
 distinguishing term to search for ("any data engineering roles?" — both words
 are in most postings). Never as a stand-in when the terms matched nothing:
-bge-small's similarity is almost never zero, so "roles using Zig?" would get
+dense similarity is almost never zero, so "roles using Zig?" would get
 the five nearest postings whether or not any of them mention Zig.
 
 ## One vector search per embedding space
@@ -57,19 +57,12 @@ the five nearest postings whether or not any of them mention Zig.
 `description_embedding` does not hold one kind of vector. Each row is stamped
 with the model that produced it (`embedding_model`) and, for the weighted
 lexical embedder, the corpus statistics it was weighted by
-(`embedding_revision`). The owner's database held bge-small and
-`lexical-idf@2` vectors side by side, because the matching pass re-embeds in
-batches, and a cosine across the two does not fail — it returns a plausible
-number. So the question is encoded once per space, each space is searched only
-against its own rows, a space nothing here can encode into is left out, and
-results from different spaces are combined by rank, never by distance.
+(`embedding_revision`). Only recognized lexical spaces with compatible
+revisions are used. Qwen chunk distances are computed separately.
 
 ## What stays on the machine
 
-The question is embedded locally — lexical hashing or bge-small — and nothing
-here calls a provider. The postings returned are employers' public text; where
-they go next is the chat route's decision, made under the same per-question
-provider choice as the rest of the context.
+Questions are encoded by the local Qwen service or the offline keyword encoder.
 
 There is no vector index on the column, so every vector search is an exact
 scan. If an ivfflat index is added, a filtered search becomes approximate and
@@ -80,7 +73,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import threading
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -99,8 +91,6 @@ from packages.matching.eligibility import Sponsorship
 from packages.matching.embed import (
     Embedder,
     LexicalEmbedder,
-    SentenceTransformerEmbedder,
-    get_embedder,
     tokenize,
 )
 from packages.matching.level import (
@@ -230,7 +220,7 @@ RRF_K = 60
 #: A cosine distance of 1 is a similarity of 0: for a lexical vector, not one
 #: term in common. That is no match, and a top-k search would hand it to the
 #: model anyway. A definition rather than a tuned threshold, so exactly 1. It
-#: only ever bites on lexical vectors — bge-small puts nearly everything above
+#: only ever bites on lexical vectors — dense search puts nearly everything above
 #: zero — which is why the vector-only path is reserved for questions with no
 #: term to search for, rather than trusted to filter itself.
 _NO_OVERLAP = 1.0
@@ -656,13 +646,6 @@ def _hit_remote(hit: _Hit) -> bool:
     return reads_as_remote(title=hit.title, location=hit.location, description=hit.description)
 
 
-_sentence_transformer: SentenceTransformerEmbedder | None = None
-_sentence_transformer_failed = False
-#: Encoding runs in a worker thread (see `retrieve`), so two questions at once
-#: could otherwise both load the model.
-_load_lock = threading.Lock()
-
-
 @dataclass(frozen=True)
 class Passage:
     """One retrieved posting, as the model and the dashboard see it."""
@@ -848,9 +831,9 @@ class Retrieval:
     level: LevelCount | None = None
     #: Qwen vector coverage; None when Qwen was not used.
     qwen_searched: int | None = None
-    bge_fallback_searched: int = 0
+    lexical_fallback_searched: int = 0
     #: CHAT_QWEN_ONLY: no other model ordered or found postings, and how many
-    #: postings bge-small has vectors for and Qwen has none, so nothing ranked
+    #: open postings have no current Qwen vectors, so nothing ranked
     #: them by meaning.
     qwen_only: bool = False
     qwen_uncovered: int = 0
@@ -870,30 +853,6 @@ class Retrieval:
         )
 
 
-def _sentence_transformer_embedder() -> SentenceTransformerEmbedder | None:
-    """bge-small, loaded once, or None if it cannot be.
-
-    The stored vectors decide which encoder is needed, not
-    `EMBEDDING_BACKEND`: a database embedded under one setting outlives a
-    change to it. The configured embedder is reused when it already is
-    bge-small, so the model is not held in memory twice.
-    """
-    global _sentence_transformer, _sentence_transformer_failed
-    with _load_lock:
-        if _sentence_transformer is not None or _sentence_transformer_failed:
-            return _sentence_transformer
-        configured = get_embedder()
-        if isinstance(configured, SentenceTransformerEmbedder):
-            _sentence_transformer = configured
-            return configured
-        try:
-            _sentence_transformer = SentenceTransformerEmbedder()
-        except Exception as exc:  # noqa: BLE001 - missing package or model
-            _sentence_transformer_failed = True
-            log.warning("retrieval_cannot_load_sentence_transformer", error=type(exc).__name__)
-        return _sentence_transformer
-
-
 def _encoders(
     spaces: list[tuple[str, int | None]],
     frequencies: idf.DocumentFrequencies,
@@ -911,10 +870,6 @@ def _encoders(
             # Only the active weights are stored; vectors from an older
             # revision were built under statistics that no longer exist.
             encoders[(model, revision)] = weighted
-        elif model == SentenceTransformerEmbedder.name:
-            loaded = _sentence_transformer_embedder()
-            if loaded is not None:
-                encoders[(model, revision)] = loaded
     return encoders
 
 
@@ -3167,16 +3122,12 @@ async def _retrieve(
             place_filter=place_filter,
             remote_only=remote_only,
         )
-    # CHAT_QWEN_ONLY: no bge-small or lexical space is encoded or scanned.
+    # CHAT_QWEN_ONLY: no lexical space is encoded or scanned.
     # Qwen orders what the keywords find and finds what they do not.
     settings = get_settings()
     qwen_enabled = not lexical_only and chunk_search.qwen_enabled(settings)
     strict = not lexical_only and settings.chat_qwen_only
     spaces = [] if strict else await _posting_spaces(session)
-    if lexical_only:
-        spaces = [space for space in spaces if space[0] != SentenceTransformerEmbedder.name]
-    # Off the event loop: the first call loads bge-small, which takes seconds,
-    # and every encode is CPU work. §10 wants nothing blocking a handler.
     encoders = await asyncio.to_thread(_encoders, spaces, frequencies, active_revision)
     # Encoded without its framing words, for the same reason they are not
     # searched for: a lexical vector of "which open roles" sits nearest to
@@ -3526,7 +3477,7 @@ async def _retrieve(
             and role_pool is None
             and not only_names_a_company
             # Only beside what the keywords found (§20), and only by Qwen: the
-            # chunk vectors are Qwen's, and bge-small's, which once filled an
+            # chunk vectors are Qwen's. Legacy vectors that once filled an
             # empty keyword pool here, went on 2026-11-22.
             and bool(keyword)
             and qwen_enabled
@@ -3745,7 +3696,7 @@ async def _retrieve(
             )
             for space, vector in vectors.items()
             # With Qwen covering every posting, these could only find nothing.
-            if chunk_queries.bge_needed
+            if chunk_queries.lexical_needed
         ]
         # Rank 1 of every space before rank 2 of any: distances from different
         # models share no scale, and ranks are all they have in common. A
@@ -3906,7 +3857,7 @@ async def _retrieve(
         passages=passages,
         qwen_searched=qwen_searched,
         # Under Qwen-only nothing searched them; they are counted, not searched.
-        bge_fallback_searched=0 if strict else without_qwen,
+        lexical_fallback_searched=0 if strict else without_qwen,
         qwen_only=strict,
         qwen_uncovered=without_qwen if strict else 0,
         embedding_fallback=chunk_queries.fallback_reason,

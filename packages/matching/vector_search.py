@@ -2,9 +2,7 @@
 
 Redis stores only derived vectors and filter metadata, never candidate data,
 and every distance it returns is re-scored from PostgreSQL. Used by
-`qwen_redis` (posting chunks) and `interview.retrieval`. The bge-small chunk
-search this module also held, over pgvector, its HNSW index or Redis, went with
-bge-small's chunk vectors on 2026-11-22.
+`qwen_redis` (posting chunks) and `interview.retrieval`.
 """
 
 from __future__ import annotations
