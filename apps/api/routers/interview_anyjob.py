@@ -7,6 +7,7 @@ pause holds, so `replies` may be asked several times for one answer.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from atexit import register
@@ -152,15 +153,29 @@ def voices(background: BackgroundTasks) -> VoicesView:
     )
 
 
+async def _page_left(request: Request) -> None:
+    """Returns once the page drops the request.
+
+    `request.is_disconnected()` looks once and gives up at once, and behind
+    `BaseHTTPMiddleware` it never sees the page leave.
+    """
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
 @router.post("/speech", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
-def speak(asked: SpeechRequest) -> Response:
+async def speak(asked: SpeechRequest, request: Request) -> Response:
     if asked.voice not in speech.VOICES:
         raise HTTPException(status_code=400, detail="Unknown interviewer voice.")
+    left = asyncio.create_task(_page_left(request))
     try:
-        wav = speech.render(asked.text, asked.voice)
+        wav = await speech.render_in_turn(asked.text, asked.voice, left.done)
     except speech.SpeechUnavailable as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
-    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    finally:
+        left.cancel()
+    # Nobody reads an empty answer: the page dropped this clause before its turn came.
+    return Response(wav or b"", media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/sessions/{session_id}", response_model=SessionView)
