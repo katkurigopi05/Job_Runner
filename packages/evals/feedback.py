@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.models import Application, Match
+from packages.core.models import Application, AppliedPosting, Match
 from packages.core.models_evals import LLMTrace
 from packages.llm import journal
 
@@ -52,6 +52,7 @@ async def outcomes(session: AsyncSession) -> list[dict[str, object]]:
             LLMTrace.profile_id == Application.profile_id,
             LLMTrace.stage == "match",
             LLMTrace.run_id.is_(None),
+            LLMTrace.score.is_not(None),
             LLMTrace.created_at <= Application.created_at,
         )
         .order_by(LLMTrace.created_at.desc(), LLMTrace.trace_id)
@@ -64,11 +65,16 @@ async def outcomes(session: AsyncSession) -> list[dict[str, object]]:
             Application.id,
             Application.status,
             Application.outcome,
+            Application.created_at,
+            Application.outcome_at,
+            AppliedPosting.confirmed_at.label("submitted_at"),
             LLMTrace.trace_id,
             LLMTrace.score,
             LLMTrace.model_id,
+            LLMTrace.created_at.label("score_at"),
         )
         .select_from(Application)
-        .join(LLMTrace, LLMTrace.trace_id == trace_id)
+        .outerjoin(LLMTrace, LLMTrace.trace_id == trace_id)
+        .outerjoin(AppliedPosting, AppliedPosting.application_id == Application.id)
     )
     return [dict(row) for row in (await session.execute(query)).mappings()]

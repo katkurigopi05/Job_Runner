@@ -46,3 +46,14 @@ Of 54 templated tailoring cases, 42 unsafe proposals were blocked, six changed c
 - `packages.evals.feedback.outcomes` joins applications to the last observed match score at or before creation. This is an attribution estimate. A stored impression ID would provide stronger attribution. Dashboard skips in the first ten displayed cards produce review candidates in `<storage_root>/evals/hard_negatives.jsonl`. Undo removes the candidate. Notes and document contents stay out of this export. Inspect skips, delayed outcomes and duplicate listings before assigning relevance. Keep private exports out of Git.
 
 See the [interview guide](../../docs/AI_ENGINEER_INTERVIEW.md) for the engineering questions these measurements raise.
+
+## Live retrieval and application outcomes
+
+With the local PostgreSQL and Ollama configuration, run the read-only checks below. Write outputs outside the public repository. The live retrieval report includes the effective benchmark switches and separates owner grades from model grades. Low owner-grade coverage yields an inconclusive comparison. The outcomes report uses timestamped match traces and a 14-day follow-up from confirmed submission. It reports recorded interview invitations, so inbox and manual outcome coverage still matter.
+
+```sh
+.venv/bin/python -m scripts.eval_live_retrieval /tmp/jobrunner-live-retrieval.json
+.venv/bin/python -m scripts.eval_interview_outcomes /tmp/jobrunner-interview-outcomes.json
+```
+
+The additional `fixtures/matching_domains.jsonl` contains synthetic healthcare, finance and operations profiles. Keep its results separate from human-judged live retrieval.

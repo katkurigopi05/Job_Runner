@@ -305,3 +305,38 @@ async def test_cli_regression_is_nonzero_and_preserves_the_reference(tmp_path, c
     report = json.loads(capsys.readouterr().out)["stages"]["match"]
     assert report["delta"]["ndcg_at_10"] < -0.02 and report["errors"]
     assert json.loads(path.read_text()) == baseline
+
+
+async def test_outcomes_requires_a_real_trace_before_application_creation(db_session, application):
+    from datetime import timedelta
+
+    from packages.core.models import Match, Posting
+
+    posting = Posting(url="https://example.invalid/trace-test", title="Trace test")
+    db_session.add(posting)
+    await db_session.flush()
+    application.posting_id = posting.id
+    db_session.add(Match(posting_id=posting.id, profile_id=application.profile_id, score=0.99))
+    await db_session.flush()
+    record = next(row for row in await outcomes(db_session) if row["id"] == application.id)
+    assert record["score"] is None
+
+    for offset, score in ((-2, 0.4), (-1, 0.6), (1, 0.95)):
+        db_session.add(
+            LLMTrace(
+                job_id=posting.id,
+                profile_id=application.profile_id,
+                stage="match",
+                prompt_hash="a" * 64,
+                model_id="test",
+                input_hash="b" * 64,
+                latency_ms=1,
+                score=score,
+                verifier_status="PASS",
+                created_at=application.created_at + timedelta(seconds=offset),
+            )
+        )
+    await db_session.flush()
+    record = next(row for row in await outcomes(db_session) if row["id"] == application.id)
+    assert record["score"] == 0.6
+    assert record["score_at"] < application.created_at
