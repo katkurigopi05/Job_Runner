@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import sys
 import urllib.request
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.util import find_spec
@@ -104,6 +106,8 @@ class _Engine(Protocol):
 #: Quieter than this is the silence before a voice begins.
 _FIRST_SOUND = 0.005
 _lock = Lock()
+#: Held on the event loop, so a clause can be dropped before it takes a thread.
+_in_turn = asyncio.Lock()
 _engine: _Engine | None = None
 
 
@@ -170,6 +174,16 @@ def render(text: str, voice: str) -> bytes:
         wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         wav.writeframes(pcm.tobytes())
     return buffer.getvalue()
+
+
+async def render_in_turn(text: str, voice: str, is_gone: Callable[[], bool]) -> bytes | None:
+    """Speak this after the clauses asked for before it, or None if nobody waits by then.
+
+    A reply the candidate talked over leaves its opening words waiting here. Making
+    them anyway kept the next reply's words waiting for most of a second.
+    """
+    async with _in_turn:
+        return None if is_gone() else await asyncio.to_thread(render, text, voice)
 
 
 def _download(path: Path, url: str, sha256: str) -> None:

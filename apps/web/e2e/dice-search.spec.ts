@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("Dice searches on demand and keeps submitted filters when paging", async ({ page }) => {
   const requests: Record<string, unknown>[] = [];

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Page } from "./silent";
 
 const WAV_FIXTURE = path.resolve(__dirname, "fixtures/answer-sample.wav");
 const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
@@ -7,7 +7,7 @@ const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
 // Launch Chromium with fake media UI and our synthetic 16 kHz WAV fixture.
 base.use({
   launchOptions: {
-    args: [
+    args: ["--mute-audio", 
       "--use-fake-ui-for-media-stream",
       "--use-fake-device-for-media-stream",
       `--use-file-for-fake-audio-capture=${WAV_FIXTURE}`,

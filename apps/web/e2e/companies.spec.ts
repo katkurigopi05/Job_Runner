@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("owner selects a company, reloads a pending edit, and retries a rejected link", async ({ page }) => {
   const active = "https://jobs.lever.co/acme";

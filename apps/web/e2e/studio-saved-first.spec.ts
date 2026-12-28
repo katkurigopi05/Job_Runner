@@ -1,6 +1,6 @@
 // A slow live refresh must never replace what the owner did while it ran.
 // Fictional data only; the live response is held open by the route below.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./silent";
 
 const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
 const SAVED = "Kept a Python service running.";

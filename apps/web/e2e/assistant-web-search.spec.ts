@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("Kaggle web search starts on and can be switched off for the next question", async ({ page }) => {
   const requests: boolean[] = [];

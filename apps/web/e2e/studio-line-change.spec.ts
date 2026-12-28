@@ -1,5 +1,5 @@
 // One line of a draft changed at a time. Fictional data and a scripted answer.
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./silent";
 
 const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
 const HEADING = "Engineer, Northwind Freight  2022 - 2024";

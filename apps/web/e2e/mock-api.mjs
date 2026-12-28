@@ -405,6 +405,15 @@ const server = createServer(async (req, res) => {
   if (key === "GET /interview/any-job/voices") {
     return json({ is_ready: false, detail: "The voices are not installed.", default: "af_heart", voices: [] });
   }
+  if (key === "GET /interview/any-job/example") return json(null);
+  if (key === "GET /interview/any-job/sessions/1/export") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Content-Disposition": 'attachment; filename="practice-2026-12-28.json"',
+    });
+    res.end(JSON.stringify({ format: "jobrunner.practice", version: 1 }));
+    return;
+  }
   if (key === "GET /interview/design/prompts") {
     return json(designPrompts);
   }

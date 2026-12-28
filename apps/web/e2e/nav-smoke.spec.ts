@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 // Excalidraw registers a legacy unload handler. Enable it in this browser so
 // the smoke test can treat every emitted console error as a failure.

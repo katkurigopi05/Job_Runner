@@ -7,6 +7,7 @@ pause holds, so `replies` may be asked several times for one answer.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from atexit import register
@@ -40,12 +41,15 @@ from packages.interview.anyjob.contracts import (
     JobChoice,
     SessionView,
 )
+from packages.interview.anyjob.example import EXAMPLE_PATH, Example, ExampleNotFound, load
+from packages.interview.anyjob.export import export_practice
 from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
 from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
     NoSuchSession,
     NotCurrent,
+    ResumeView,
     Session,
     Sessions,
     get_sessions,
@@ -87,6 +91,7 @@ class ReplyRequest(BaseModel):
     seq: int = Field(ge=0)
     revision: int = Field(ge=0)
     text: str = Field(default="", max_length=MAX_ANSWER_CHARS)
+    resume_revision: int | None = Field(default=None, ge=0)
 
 
 class SpeechRequest(BaseModel):
@@ -136,6 +141,15 @@ async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> Ses
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
 
 
+@router.get("/example", response_model=Example | None)
+def example() -> Example | None:
+    """None until one is recorded. That is no error: a 404 was logged on every visit."""
+    try:
+        return load(EXAMPLE_PATH)
+    except ExampleNotFound:
+        return None
+
+
 @router.get("/voices")
 def voices(background: BackgroundTasks) -> VoicesView:
     detail = speech.unavailable_detail()
@@ -152,20 +166,53 @@ def voices(background: BackgroundTasks) -> VoicesView:
     )
 
 
+async def _page_left(request: Request) -> None:
+    """Returns once the page drops the request.
+
+    `request.is_disconnected()` looks once and gives up at once, and behind
+    `BaseHTTPMiddleware` it never sees the page leave.
+    """
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
 @router.post("/speech", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
-def speak(asked: SpeechRequest) -> Response:
+async def speak(asked: SpeechRequest, request: Request) -> Response:
     if asked.voice not in speech.VOICES:
         raise HTTPException(status_code=400, detail="Unknown interviewer voice.")
+    left = asyncio.create_task(_page_left(request))
     try:
-        wav = speech.render(asked.text, asked.voice)
+        wav = await speech.render_in_turn(asked.text, asked.voice, left.done)
     except speech.SpeechUnavailable as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
-    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    finally:
+        left.cancel()
+    # Nobody reads an empty answer: the page dropped this clause before its turn came.
+    return Response(wav or b"", media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
-@router.get("/sessions/{session_id}", response_model=SessionView)
-async def read(session: FoundDep) -> SessionView:
-    return session.view()
+@router.get("/sessions/{session_id}", response_model=ResumeView)
+async def read(session: FoundDep, response: Response) -> ResumeView:
+    response.headers["Cache-Control"] = "no-store"
+    return session.resume_view()
+
+
+@router.get(
+    "/sessions/{session_id}/export",
+    response_class=Response,
+    responses={200: {"content": {"application/json": {}}}},
+)
+async def download_practice(session: FoundDep) -> Response:
+    practice = export_practice(session)
+    date = practice.started_at.date().isoformat()
+    return Response(
+        practice.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="practice-{date}.json"',
+        },
+    )
 
 
 @router.post("/sessions/{session_id}/finish")
@@ -213,7 +260,7 @@ async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
 
 async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
     place = {"seq": asked.seq, "revision": asked.revision}
-    words = session.reply(asked.seq, asked.revision, asked.text)
+    words = session.reply(asked.seq, asked.revision, asked.text, asked.resume_revision)
     try:
         async with aclosing(words):
             async for piece in words:

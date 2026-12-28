@@ -1,4 +1,4 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect } from "./silent";
 
 // A recurring gap's count opens onto the jobs behind it (`gap-evidence.tsx`).
 // The answer stays short; Evidence details holds the jobs, each with its own

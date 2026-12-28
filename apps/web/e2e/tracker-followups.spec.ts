@@ -1,4 +1,4 @@
-import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type Page } from "./silent";
 
 const apiOrigin = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "18321"}`;
 const BAD_REQUEST = /the server responded with a status of 400/;

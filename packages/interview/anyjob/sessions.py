@@ -14,9 +14,13 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cache
+from itertools import takewhile
 from time import monotonic
 from typing import Any
+
+from pydantic import BaseModel
 
 from packages.interview.anyjob.contracts import (
     CandidateTurn,
@@ -25,14 +29,15 @@ from packages.interview.anyjob.contracts import (
     RoleMap,
     SessionView,
 )
+from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
-from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
+from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach, welcome
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
-from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_TUTOR
+from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_JUDGE, ANY_JOB_TUTOR
 from packages.llm.provider import LLMError, LLMProvider, read_ahead
 
 logger = logging.getLogger(__name__)
@@ -43,6 +48,9 @@ _READING_THE_REST = "Reading what else this job needs."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
+MAX_TURN_CHARS = 1_200
+#: How long the reading of later skills waits for the first question, at most.
+FIRST_QUESTION_SECONDS = 20.0
 
 #: Opens the model for one session, and closes it with the session.
 Opened = Callable[[], AbstractAsyncContextManager[LLMProvider]]
@@ -56,14 +64,44 @@ class NotCurrent(Exception):
     """A later answer or revision replaced this one. The message is for the page."""
 
 
+class PendingReply(BaseModel):
+    text: str
+    partial: InterviewerTurn | None
+
+
+class ResumeView(SessionView):
+    opening_revision: int
+    revision: int
+    pending_reply: PendingReply | None
+
+
 @dataclass
 class Draft:
     answer: CandidateTurn | None
+    #: Said by code before the model's first words. The model is never sent it.
+    welcome: str = ""
     #: The answer as Qwen4 was sent it, after the round's notes.
     sent: str = ""
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
     is_committed: bool = False
+    prior: Draft | None = None
+
+    @property
+    def is_heard(self) -> bool:
+        return bool(self.reply.spoken or self.welcome)
+
+    def heard(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        """The turn with everything the person heard, the welcome included."""
+        turn = self.reply.turn(snapshot, seq, answer)
+        return turn.model_copy(update={"text": f"{self.welcome}{turn.text}"[:MAX_TURN_CHARS]})
+
+    def heard_so_far(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        """The same for a reply that was cut, which may have been only the welcome."""
+        if self.reply.spoken:
+            return self.heard(snapshot, seq, answer)
+        text = self.welcome.strip()
+        return InterviewerTurn(snapshot_id=snapshot.id, seq=seq, move="open", text=text)
 
 
 @dataclass
@@ -91,6 +129,8 @@ class Session:
     #: A lesson's skills so far, and what is set each time there are more.
     skills_read: SkillsRead | None = None
     skills_changed: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set once the tutor's first question is written, or was broken off.
+    has_asked: asyncio.Event = field(default_factory=asyncio.Event)
     #: Reads the job once more, for a lesson that could not begin.
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
@@ -103,6 +143,11 @@ class Session:
     used_at: float = field(default_factory=monotonic)
     checked_at: float = field(default_factory=monotonic)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    started_on: datetime = field(default_factory=lambda: datetime.now(UTC))
+    finished_on: datetime | None = None
+    opening_revision: int = 0
+    grading: Grading | None = None
 
     @property
     def next_seq(self) -> int:
@@ -133,21 +178,38 @@ class Session:
         return self.snapshot.minutes - (monotonic() - self.started_at) / 60
 
     def notes(self) -> str:
-        """What the interviewer is told before an answer: the time, and the skills to come."""
+        """What the interviewer is told before an answer: the time, the step and the skills.
+
+        The step is chosen here. Shown the next skill at every turn, Qwen4 left an
+        answer for it: its question took up what was said in 32 of 72 replies on
+        2026-12-28.
+        """
         left = self.minutes_left
-        heard = {turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)}
-        rest = [
-            skill
-            for skill in (self.role_map.skills if self.role_map else ())
-            if skill.id not in heard
-        ]
-        told = [f"{left:.0f} minutes left" if left >= 1 else "The time is up: close the round"]
+        if left < 1:
+            return "[Round notes, not said by the candidate: The time is up: close the round.]"
+        skills = self.role_map.skills if self.role_map else ()
+        asked = [turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)]
+        on = asked[-1] if asked else None
+        times = len(list(takewhile(lambda skill_id: skill_id == on, reversed(asked))))
+        here = next((skill for skill in skills if skill.id == on), None)
+        rest = [skill for skill in skills if skill.id not in asked]
+        told = [f"{left:.0f} minutes left"]
+        if here:
+            told.append(f"you asked about {here.id} {here.name}")
+        if times <= 1 or not rest:
+            told.append("stay: your question takes up something in this answer")
+        elif times == 2:
+            told.append("stay only if something is still missing, or change")
+        else:
+            told.append("change: go to a new skill")
         if rest:
             told.append(
                 "skills not asked about yet: "
                 + "; ".join(f"{skill.id} {skill.name}" for skill in rest)
             )
-            told.append(f"a real moment for {rest[0].id}: {rest[0].situation}")
+        moment = here if times <= 1 and here else next(iter(rest), None)
+        if moment:
+            told.append(f"a real moment for {moment.id}: {moment.situation}")
         return f"[Round notes, not said by the candidate: {'. '.join(told)}.]"
 
     def _turn(self, text: str) -> str:
@@ -197,34 +259,72 @@ class Session:
             is_finished=self.is_finished,
         )
 
-    def _begin(self, seq: int, revision: int, text: str) -> Draft:
+    def resume_view(self) -> ResumeView:
+        pending = None
+        draft = self.draft
+        if draft is not None and not self.is_finished:
+            text = draft.answer.text if draft.answer else ""
+            partial = None
+            if draft.is_committed:
+                spoken = draft if draft.reply.spoken or draft.prior is None else draft.prior
+                if spoken.is_heard:
+                    partial = spoken.heard_so_far(self.snapshot, self.newest[0], text)
+            pending = PendingReply(text=text, partial=partial)
+        return ResumeView(
+            **self.view().model_dump(),
+            opening_revision=self.opening_revision,
+            revision=self.newest[1],
+            pending_reply=pending,
+        )
+
+    def _begin(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> Draft:
         self.require_talking()
-        if seq != self.next_seq or (seq, revision) <= self.newest:
+        old = self.draft
+        if (seq, revision) <= self.newest:
             raise NotCurrent("A newer answer replaced this one.")
-        self._remember(is_cut_short=True)
-        self.newest, self.used_at = (seq, revision), monotonic()
-        if seq == 0:
-            self.draft = Draft(None)
+        if resume_revision is None:
+            if seq != self.next_seq:
+                raise NotCurrent("A newer answer replaced this one.")
+            self._remember(is_cut_short=True)
         else:
-            answer = CandidateTurn(seq=seq, revision=revision, text=text)
-            self.draft = Draft(answer)
-        return self.draft
+            if old is None or self.newest != (seq, resume_revision):
+                raise NotCurrent("A newer answer replaced this one.")
+            if text != (old.answer.text if old.answer else ""):
+                raise NotCurrent("The answer has changed.")
+        self.newest, self.used_at = (seq, revision), monotonic()
+        answer = CandidateTurn(seq=seq, revision=revision, text=text) if seq else None
+        draft = self.draft = Draft(
+            answer, welcome(self.snapshot) if answer is None and self.is_lesson else ""
+        )
+        if resume_revision is not None and old is not None and old.is_committed:
+            draft.is_committed = True
+            draft.prior = old if old.reply.spoken else old.prior
+        return draft
 
     def _remember(self, *, is_cut_short: bool = False) -> None:
         """Keeps the committed reply once it is finished, or once it was talked over."""
         draft = self.draft
         if draft is None or not draft.is_committed:
             return
-        if draft.turn is None and is_cut_short and draft.reply.spoken:
-            said = draft.answer.text if draft.answer else ""
-            draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
+        if draft.turn is None and is_cut_short:
+            if not draft.reply.spoken and draft.prior is not None:
+                draft.reply, draft.sent = draft.prior.reply, draft.prior.sent
+            if draft.is_heard:
+                said = draft.answer.text if draft.answer else ""
+                draft.turn = draft.heard_so_far(self.snapshot, self.newest[0], said)
         if draft.turn is None:
             return
         if draft.answer is not None:
             # With its notes: from a changed word on, everything would be read again.
-            self.said.append(draft.sent)
+            if draft.sent:
+                self.said.append(draft.sent)
             self.turns.append(draft.answer)
-        self.said.append(draft.reply.raw)
+        else:
+            self.opening_revision = self.newest[1]
+        if draft.reply.spoken:
+            self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
             self.progress = draft.reply.after
@@ -246,9 +346,13 @@ class Session:
             None,
         )
 
-    async def reply(self, seq: int, revision: int, text: str) -> AsyncGenerator[str, None]:
+    async def reply(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> AsyncGenerator[str, None]:
         """Drafts the reply, word by word, and stops the model once it is out of date."""
-        draft = self._begin(seq, revision, text)
+        draft = self._begin(seq, revision, text, resume_revision)
+        if draft.welcome:
+            yield draft.welcome
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
         # Qwen4 goes on from the place where it last read this talk. While a dropped
@@ -280,8 +384,10 @@ class Session:
             if self.is_newest(seq, revision) and draft.answer and not draft.is_committed:
                 self._read_ahead(text)
             raise
+        finally:
+            self.has_asked.set()
         if self.is_newest(seq, revision):
-            draft.turn = draft.reply.turn(self.snapshot, seq, text)
+            draft.turn = draft.heard(self.snapshot, seq, text)
             self._remember()
 
     async def _stop_older(self) -> None:
@@ -294,15 +400,18 @@ class Session:
             await older.aclose()
 
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
-        turns = []
-        if draft.answer is not None:
-            draft.sent = self._turn(draft.answer.text)
+        turns, answered = [], ""
+        # Someone who spoke over the welcome was asked nothing yet, so nothing is judged.
+        is_asked = not self.is_lesson or bool(self.said)
+        if draft.answer is not None and is_asked:
+            answered = draft.answer.text
+            draft.sent = self._turn(answered)
             turns = [*self.said, draft.sent]
         read, (_, first_message) = self.skills_read, self._first_message()
         if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
             return ask(self.provider, first_message, turns, draft.reply)
-        reply = draft.reply = self._lesson(read, draft.answer.text if draft.answer else "")
+        reply = draft.reply = self._lesson(read, answered)
         return teach(self.provider, first_message, turns, reply)
 
     def _lesson(self, read: SkillsRead, answer: str) -> TutorReply:
@@ -339,6 +448,11 @@ class Session:
             return True
         return self._place(self.skills_read).needs_more and self.minutes_left >= 1
 
+    async def _first_question(self) -> None:
+        """Until it is written. A page that never asks for it holds nothing up for long."""
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self.has_asked.wait(), FIRST_QUESTION_SECONDS)
+
     async def _more_skills(self) -> None:
         """Until one more is ready, or the reading has stopped for any reason."""
         assert self.role_map_task is not None
@@ -361,7 +475,12 @@ class Session:
         self.skills_read, self.detail = None, _READING_FIRST_SKILL
         try:
             async with opened() as provider:
-                await read_in_order(protect_provider(provider), self.snapshot, self._take_skills)
+                await read_in_order(
+                    protect_provider(provider),
+                    self.snapshot,
+                    self._take_skills,
+                    self._first_question,
+                )
         except Exception as exc:
             logger.warning("Reading the job's skills failed (%s)", type(exc).__name__)
             read: SkillsRead | None = self.skills_read
@@ -413,11 +532,17 @@ class Session:
             logger.warning("Reading the job failed (%s)", type(exc).__name__)
             self.detail = _JOB_READ_FAILED
 
-    def transcript(self) -> list[Exchange]:
-        questions = {turn.seq + 1: turn for turn in self.turns if isinstance(turn, InterviewerTurn)}
-        answers = [turn for turn in self.turns if isinstance(turn, CandidateTurn)]
+    def recorded_turns(self) -> tuple[InterviewerTurn | CandidateTurn, ...]:
+        # The latest answer may be graded even if its reply was never committed.
+        turns = tuple(self.turns)
         if self.draft is not None and self.draft.answer is not None:
-            answers.append(self.draft.answer)
+            return (*turns, self.draft.answer)
+        return turns
+
+    def transcript(self) -> list[Exchange]:
+        turns = self.recorded_turns()
+        questions = {turn.seq + 1: turn for turn in turns if isinstance(turn, InterviewerTurn)}
+        answers = [turn for turn in turns if isinstance(turn, CandidateTurn)]
 
         exchanges = []
         for answer in answers:
@@ -460,7 +585,7 @@ class Sessions:
         self._starting = 0
         self._quiet = asyncio.Event()
         self._quiet.set()
-        self._judges: set[asyncio.Task[Report]] = set()
+        self._judges: set[asyncio.Task[tuple[Report, Grading]]] = set()
 
     def _update_quiet(self) -> None:
         if self._starting or any(not item.is_finished for item in self._sessions.values()):
@@ -511,6 +636,7 @@ class Sessions:
         """An interview goes to the examiner. A lesson is summed up here, and never does."""
         if session.report is None:
             session.require_talking()
+            session.finished_on = datetime.now(UTC)
             session.close_interviewer()
             if session.is_lesson:
                 session.used_at = monotonic()
@@ -530,6 +656,7 @@ class Sessions:
 
     def _queue_report(self, session: Session) -> None:
         session.used_at = monotonic()
+        session.grading = None
         session.report = Report(state="judging")
         session.run(self._prepare_report(session))
 
@@ -560,7 +687,7 @@ class Sessions:
                 task = asyncio.create_task(self._judge(session.snapshot, rubric, exchanges))
                 self._judges.add(task)
                 try:
-                    session.report = await task
+                    session.report, session.grading = await task
                 except asyncio.CancelledError:
                     if session.is_ended:
                         raise
@@ -577,10 +704,16 @@ class Sessions:
         snapshot: JobSnapshot,
         rubric: Rubric,
         exchanges: list[Exchange],
-    ) -> Report:
+    ) -> tuple[Report, Grading]:
         async with self._opened() as provider:
+            model = getattr(provider, "model", None)
+            grading = Grading(
+                model=model if isinstance(model, str) else provider.name,
+                prompt=ANY_JOB_JUDGE.name,
+                prompt_version=ANY_JOB_JUDGE.version,
+            )
             verdict = await judge(protect_provider(provider), rubric, exchanges, job=snapshot)
-        return practice_report(rubric, verdict)
+        return practice_report(rubric, verdict), grading
 
     async def end(self, session_id: uuid.UUID) -> None:
         session = self._sessions.pop(session_id, None)

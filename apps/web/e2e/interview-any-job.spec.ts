@@ -1,10 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./silent";
+import type { anyJobApi } from "../src/lib/anyjob-api";
 
 test.use({ launchOptions: { args: ["--mute-audio"] } });
 
 const ANSWER = "I moved the stock counts to a scanner because people kept misreading the labels.";
 const ANY_JOB = "**/api/interview/any-job";
 const SESSIONS = `${ANY_JOB}/sessions`;
+type Session = Awaited<ReturnType<typeof anyJobApi.read>>;
 const VOICES = [
   { id: "af_heart", name: "Heart", about: "American, warm" },
   { id: "bm_george", name: "George", about: "British, steady" },
@@ -30,7 +32,7 @@ function silentWav(): Buffer {
   return Buffer.concat([head, Buffer.alloc(size)]);
 }
 
-function view(id: string, choice: Record<string, unknown>) {
+function view(id: string, choice: Record<string, unknown>, turns: Session["turns"] = []) {
   return {
     id,
     snapshot_id: `job-${id}`,
@@ -39,8 +41,10 @@ function view(id: string, choice: Record<string, unknown>) {
       employer: choice.employer, location: "", language: choice.language, round: choice.round,
       minutes: choice.minutes, passages: [], facts: [], unknowns: ["the shift"],
     },
-    role_map: null, detail: "Reading what this job needs.", turns: [], is_finished: false,
-  };
+    role_map: null, detail: "Reading what this job needs.", turns, is_finished: false,
+    opening_revision: 0, pending_reply: null,
+    revision: Math.max(0, ...turns.map((turn) => ("revision" in turn ? turn.revision : 0))),
+  } satisfies Omit<Session, "snapshot"> & { snapshot: unknown };
 }
 
 /** A stand-in for the API. It proves the page, not Qwen4, a real voice or a real microphone. */
@@ -48,6 +52,8 @@ async function mockApi(page: Page, { isReady = true } = {}) {
   const seen = { choices: [] as Record<string, unknown>[], ended: [] as string[], commits: [] as string[], heard: 0,
     spoken: [] as { voice: string; text: string }[] };
   const held: { release: () => Promise<void> }[] = [];
+  const pending = new Map<string, Session["turns"]>();
+  const committed = new Map<string, Session["turns"]>();
   let holdNext = false;
 
   await page.route(`${ANY_JOB}/voices`, (route) => route.fulfill({
@@ -68,7 +74,7 @@ async function mockApi(page: Page, { isReady = true } = {}) {
       seen.ended.push(id);
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: view(id, seen.choices[Number(id) - 1]) });
+    return route.fulfill({ json: view(id, seen.choices[Number(id) - 1], committed.get(id)) });
   });
   await page.route(`${SESSIONS}/*/finish`, (route) => route.fulfill({
     json: { state: "judging" },
@@ -84,7 +90,11 @@ async function mockApi(page: Page, { isReady = true } = {}) {
     },
   }));
   await page.route(`${SESSIONS}/*/replies/*/*/commit`, (route) => {
-    seen.commits.push(new URL(route.request().url()).pathname.split("/sessions/")[1]);
+    const path = new URL(route.request().url()).pathname.split("/sessions/")[1];
+    seen.commits.push(path);
+    const id = path.split("/")[0];
+    const turns = pending.get(path);
+    if (turns) committed.set(id, [...(committed.get(id) ?? []), ...turns]);
     return route.fulfill({ json: null });
   });
   await page.route(`${SESSIONS}/*/audio/*`, (route) => {
@@ -95,10 +105,11 @@ async function mockApi(page: Page, { isReady = true } = {}) {
     const id = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
     const { seq, revision, text } = route.request().postDataJSON() as { seq: number; revision: number; text: string };
     const words = seq === 0 ? `Hello, this is interview ${id}.` : `Reply ${seq} of interview ${id}: how did you check the scanner?`;
-    const turn = {
+    const turn: Extract<Session["turns"][number], { move: string }> = {
       snapshot_id: `job-${id}`, seq, move: seq ? "probe" : "open", text: words,
-      because: text ? "people kept misreading the labels" : "", skill_id: null,
+      because: text ? "people kept misreading the labels" : "", skill_id: null, step: null,
     };
+    pending.set(`${id}/replies/${seq}/${revision}/commit`, seq ? [{ seq, revision, text }, turn] : [turn]);
     const body = [{ type: "words", seq, revision, text: words }, { type: "done", seq, revision, turn }]
       .map((line) => `${JSON.stringify(line)}\n`).join("");
     const release = () => route.fulfill({ contentType: "application/x-ndjson", body }).catch(() => undefined);
@@ -139,6 +150,98 @@ async function describeJob(page: Page, title: string, button: string) {
   await page.getByLabel("Job title").fill(title);
   await page.getByRole("button", { name: button }).click();
 }
+
+async function startAndAnswer(page: Page) {
+  await page.goto("/interview/any-job");
+  await describeJob(page, "Stock clerk", "Start practice");
+  const transcript = page.getByRole("list", { name: "Transcript" });
+  await expect(transcript).toContainText("Hello, this is interview 1.");
+  await page.getByLabel("Your answer").fill(ANSWER);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(transcript).toContainText("Reply 1 of interview 1");
+  return transcript;
+}
+
+test("reloading offers to continue a practice and restores the transcript silently", async ({ page }) => {
+  const { seen } = await mockApi(page);
+  await page.addInitScript(() => {
+    const attempts = { microphone: 0, speech: 0 };
+    Object.assign(window, { attempts });
+    navigator.mediaDevices.getUserMedia = async () => {
+      attempts.microphone += 1;
+      throw new DOMException("Microphone is disabled in this test.", "NotAllowedError");
+    };
+    window.speechSynthesis.speak = () => { attempts.speech += 1; };
+  });
+  const transcript = await startAndAnswer(page);
+  await expect.poll(() => seen.commits).toEqual(["1/replies/0/0/commit", "1/replies/1/1/commit"]);
+  await expect(page.getByRole("status").filter({ hasText: "Your turn" })).toBeVisible();
+  const spoken = seen.spoken.length;
+
+  await page.reload();
+  const resume = page.getByRole("button", { name: "Continue", exact: true });
+  await expect(resume).toBeVisible();
+  await expect(page.getByRole("button", { name: "End it", exact: true })).toBeVisible();
+  await expect(transcript).toHaveCount(0);
+  expect(seen.spoken).toHaveLength(spoken);
+  expect(seen.ended).toEqual([]);
+
+  await resume.click();
+  await expect(transcript).toContainText("Hello, this is interview 1.");
+  await expect(transcript).toContainText(ANSWER);
+  await expect(transcript).toContainText("Reply 1 of interview 1");
+  expect(seen.spoken).toHaveLength(spoken);
+  expect(await page.evaluate(() => Reflect.get(window, "attempts"))).toEqual({ microphone: 0, speech: 0 });
+
+  await page.getByLabel("Your answer").fill("I counted a second shelf by hand to check the scanner.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(transcript).toContainText("Reply 2 of interview 1");
+});
+
+test("ending an open practice after reload sends one DELETE and returns to the form", async ({ page }) => {
+  const { seen } = await mockApi(page);
+  await startAndAnswer(page);
+  await page.reload();
+  const end = page.getByRole("button", { name: "End it", exact: true });
+  await expect(end).toBeVisible();
+  expect(seen.ended).toEqual([]);
+  await end.click();
+  await expect(page.getByLabel("Job title")).toBeVisible();
+  expect(seen.ended).toEqual(["1"]);
+
+  await page.reload();
+  await expect(page.getByLabel("Job title")).toBeVisible();
+  await expect(end).toHaveCount(0);
+  expect(seen.ended).toEqual(["1"]);
+});
+
+test("a missing saved practice shows an explanation and the form", async ({ page }) => {
+  await mockApi(page);
+  await startAndAnswer(page);
+  await page.route(`${SESSIONS}/1`, (route) => route.request().method() === "GET"
+    ? route.fulfill({ status: 404, json: { detail: "Practice not found." } })
+    : route.fallback());
+
+  await page.reload();
+  await expect(page.getByText("That practice is no longer open.")).toBeVisible();
+  await expect(page.getByLabel("Job title")).toBeVisible();
+});
+
+test("a finished practice explains the JSON and downloads it with a dated filename", async ({ page }) => {
+  await mockApi(page);
+  await startAndAnswer(page);
+  await page.getByRole("button", { name: "End practice" }).click();
+
+  const save = page.getByRole("link", { name: "Save this practice" });
+  const description = "The JSON file includes the job, your spoken answers as text, the interviewer’s replies, any résumé lines used, and feedback when available. It contains no audio.";
+  await expect(page.getByText(description, { exact: true })).toBeVisible();
+  await expect(save).toHaveAccessibleDescription(description);
+
+  // The browser downloads by itself, past `page.route`: the stand-in server answers this one.
+  const downloaded = page.waitForEvent("download");
+  await save.click();
+  expect((await downloaded).suggestedFilename()).toMatch(/2026-12-28.*\.json$/);
+});
 
 test("a typed answer gets a follow-up with its reason, and a job change drops a late reply", async ({ page }) => {
   const errors: string[] = [];
@@ -267,9 +370,15 @@ test("ending practice shows the score, evidence, and the original transcript", a
   await expect(results.getByText(ANSWER, { exact: false })).toBeVisible();
   await expect(results.getByText("Scheduling", { exact: true })).toBeVisible();
   await expect(transcript).toContainText(ANSWER);
-  await expect.poll(() => api.seen.ended).toEqual(["1"]);
+
+  // Still on the server, so it can be saved, and shown again after a reload.
+  await page.reload();
+  await page.getByRole("button", { name: "Show the result" }).click();
+  await expect(results.getByText("72 of 100. The pass mark is 70.")).toBeVisible();
+  expect(api.seen.ended).toEqual([]);
 
   await results.getByRole("button", { name: "Practise again" }).click();
+  await expect.poll(() => api.seen.ended).toEqual(["1"]);
   await expect(transcript).toContainText("Hello, this is interview 2.");
   expect(api.seen.choices[1]).toEqual(api.seen.choices[0]);
 });
@@ -307,5 +416,5 @@ test("a lesson ends with what was shown and what to try first, and no score", as
     "Shown without help", "Shown with help", "Not reached in this lesson",
   ]);
   await expect(page.getByText("of 100")).toHaveCount(0);
-  await expect.poll(() => api.seen.ended).toEqual(["1"]);
+  expect(api.seen.ended).toEqual([]);
 });

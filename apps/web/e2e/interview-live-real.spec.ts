@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { chromium, expect, test, type Page } from "@playwright/test";
+import { chromium, expect, test, type Page } from "./silent";
 
 const API_URL = process.env.LIVE_E2E_API_URL ?? "http://127.0.0.1:8100";
 const WEB_URL = process.env.LIVE_E2E_WEB_URL ?? "http://127.0.0.1:3101";

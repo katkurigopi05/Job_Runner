@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import unquote
 
+import structlog
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from packages.llm.provider import LLMProvider
+
+log = structlog.get_logger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 #: What may stand before an address's "@": a word character or one of these.
@@ -424,11 +427,22 @@ class PrivacyProvider:
         try:
             if self.snapshot is not None:
                 return Redactor(self.snapshot)
-            return Redactor(await load_identifiers())
-        except Exception:
+            return Redactor(await self._identifiers())
+        except Exception as exc:
+            # The kind only: the message could hold a contact.
+            log.warning("privacy_guard_refused", kind=type(exc).__name__)
             raise LLMError(
                 "Cloud call refused: privacy guard could not read or mask contacts."
             ) from None
+
+    @staticmethod
+    async def _identifiers() -> Identifiers:
+        """Read twice at most: one lost database connection should not stop an answer."""
+        try:
+            return await load_identifiers()
+        except Exception as exc:
+            log.warning("privacy_guard_read_again", kind=type(exc).__name__)
+            return await load_identifiers()
 
     @staticmethod
     def _check_approved(redactor: Redactor, user: str) -> None:

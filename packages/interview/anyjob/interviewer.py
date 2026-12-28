@@ -67,13 +67,20 @@ class Reply:
 
     @property
     def spoken(self) -> str:
-        return self.raw.partition(MARK)[0].strip()
+        return self._paragraph().strip()
+
+    def _paragraph(self) -> str:
+        """A reply is one paragraph. What Qwen4 writes after it is not for the candidate:
+        once it noted "Wait, they changed the subject", and that was spoken (2026-12-28)."""
+        text = self.raw.partition(MARK)[0].lstrip()
+        end = text.find("\n")
+        return text if end < 0 else text[: end + 1]
 
     def add(self, piece: str) -> str:
         """The new words that can be spoken now. A mark may be half written: hold it."""
         self.raw += piece
-        text = self.raw.partition(MARK)[0]
-        if text == self.raw and text.endswith(MARK[0]):
+        text = self._paragraph()
+        if text == self.raw.lstrip() and text.endswith(MARK[0]):
             text = text[:-1]
         new = text[self._said :]
         self._said = max(self._said, len(text))

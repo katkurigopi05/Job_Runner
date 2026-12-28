@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 import type { CoachReviewRequest } from "../src/lib/interview-coach";
 
 const localWord = "LocalRecordingJuniper";

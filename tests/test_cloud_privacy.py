@@ -288,7 +288,27 @@ async def test_identity_lookup_failure_blocks_before_the_provider(monkeypatch, c
         await privacy.protect_provider(remote).complete("system", EMAIL)
     assert not remote.calls
     assert NAME not in str(raised.value) and EMAIL not in str(raised.value)
-    assert EMAIL not in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert EMAIL not in out and NAME not in out
+    assert "privacy_guard_refused" in out and "RuntimeError" in out
+
+
+async def test_one_lost_read_of_the_contacts_does_not_stop_an_answer(identities, monkeypatch):
+    reads = []
+
+    async def lost_once():
+        reads.append(1)
+        if len(reads) == 1:
+            raise ConnectionError(f"private {NAME} {EMAIL}")
+        return identities
+
+    monkeypatch.setattr(privacy, "load_identifiers", lost_once)
+    remote = Remote()
+
+    assert await privacy.protect_provider(remote).complete("system", EMAIL) == EMAIL
+
+    assert len(reads) == 2
+    assert remote.calls and EMAIL not in str(remote.calls)
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect } from "./silent";
 
 // Automatic fixture observes the whole test, including late hydration/mutation errors.
 const test = base.extend<{ runtimeErrors: string[] }>({

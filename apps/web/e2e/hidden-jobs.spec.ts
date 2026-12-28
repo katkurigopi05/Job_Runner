@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("owner browses hidden jobs by reason and can include non-IT jobs", async ({ page, request }) => {
   const port = process.env.E2E_API_PORT ?? "18321";

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import json
 import logging
 import urllib.request
 import wave
@@ -16,9 +18,11 @@ from typing import BinaryIO
 import httpx
 import numpy as np
 import pytest
+from fastapi import Request
 from numpy.typing import NDArray
 
 from apps.api.main import app
+from apps.api.routers import interview_anyjob
 from packages.interview.anyjob import speech
 
 VOICE_PATH = "/interview/any-job/voices"
@@ -136,6 +140,75 @@ def test_two_clauses_never_overlap(engine: FakeEngine) -> None:
         ("Second.", "af_heart", 0.92, "en-us"),
     ]
     assert engine.load_count == 1
+
+
+async def test_clauses_are_made_in_order_and_dropped_ones_are_not(
+    engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(speech, "_in_turn", asyncio.Lock())
+    gone: set[str] = set()
+
+    async def ask(text: str) -> bytes | None:
+        return await speech.render_in_turn(text, "af_heart", lambda: text in gone)
+
+    asked = [asyncio.create_task(ask(text)) for text in ("One.", "Dropped.", "Two.", "Three.")]
+    await asyncio.sleep(0)
+    gone.add("Dropped.")  # Talked over while it waited.
+    made = await asyncio.gather(*asked)
+
+    assert [text for text, *_ in engine.calls] == ["One.", "Two.", "Three."]
+    assert [wav is None for wav in made] == [False, True, False, False]
+
+
+async def test_a_clause_whose_request_was_dropped_is_never_made(
+    engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the whole app: its middleware hides a dropped request from `is_disconnected`."""
+    busy = asyncio.Lock()
+    monkeypatch.setattr(speech, "_in_turn", busy)
+    body = json.dumps({"text": "Never heard.", "voice": "af_heart"}).encode()
+    messages = [
+        {"type": "http.request", "body": body, "more_body": False},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> dict[str, object]:
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+    async def send(_message: object) -> None:
+        pass
+
+    noticed = asyncio.Event()
+    page_left = interview_anyjob._page_left
+
+    async def watched(request: Request) -> None:
+        await page_left(request)
+        noticed.set()
+
+    monkeypatch.setattr(interview_anyjob, "_page_left", watched)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": SPEECH_PATH,
+        "raw_path": SPEECH_PATH.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("127.0.0.1", 8000),
+    }
+
+    await busy.acquire()
+    request = asyncio.create_task(app(scope, receive, send))
+    async with asyncio.timeout(5):
+        await noticed.wait()
+        busy.release()
+        await asyncio.gather(request, return_exceptions=True)
+
+    assert engine.calls == []
 
 
 @pytest.mark.asyncio

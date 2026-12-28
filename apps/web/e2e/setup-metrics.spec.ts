@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("setup shows the local machine readings with their units", async ({ page }) => {
   await page.goto("/setup");
