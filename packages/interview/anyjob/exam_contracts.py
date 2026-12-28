@@ -21,6 +21,21 @@ from packages.interview.anyjob.contracts import (
     JobSnapshot,
     Move,
 )
+from packages.interview.anyjob.contracts import (
+    Disruption as Disruption,
+)
+from packages.interview.anyjob.contracts import (
+    ExamBrief as ExamBrief,
+)
+from packages.interview.anyjob.contracts import (
+    ExamSkill as ExamSkill,
+)
+from packages.interview.anyjob.contracts import (
+    ExamState as ExamState,
+)
+from packages.interview.anyjob.contracts import (
+    Fault as Fault,
+)
 from packages.interview.anyjob.judge import Report, Rubric
 
 #: Each skill gets its situation, then one change to it. Everyone is asked the same.
@@ -28,8 +43,6 @@ QUESTIONS_PER_SKILL = 2
 #: Every move but `hint`.
 EXAM_MOVES: tuple[Move, ...] = ("open", "probe", "clarify", "challenge", "change", "close")
 
-ExamState = Literal["preparing", "ready", "running", "paused", "grading", "sealed", "failed"]
-Fault = Literal["model", "voice", "listener", "page"]
 EndedBy = Literal["finished", "time", "stopped"]
 
 
@@ -80,31 +93,6 @@ class ExamSpec(Frozen):
         body = self.model_dump(mode="json")
         body["rubric"]["critical_skills"] = sorted(self.rubric.critical_skills)
         return digest_of(body)
-
-
-class ExamSkill(Frozen):
-    name: str
-    weight: int
-    is_must_pass: bool
-
-
-class ExamBrief(Frozen):
-    """What the page may show before the result is sealed: no situation, no good answer."""
-
-    spec_id: str
-    minutes: int
-    pass_mark: int
-    skills: tuple[ExamSkill, ...]
-    rules: tuple[str, ...]
-
-
-class Disruption(Frozen):
-    """A fault that stopped the clock. It is never the candidate's mistake."""
-
-    kind: Fault
-    #: Exam seconds already used when it began, and how long it lasted.
-    at_s: float = Field(ge=0)
-    lasted_s: float = Field(ge=0)
 
 
 class SealedExam(Frozen):

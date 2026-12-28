@@ -34,13 +34,15 @@ from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.routers.interview_live_audio import PCM_BODY, read_pcm
 from packages.core.enums import ErrorCode
-from packages.interview.anyjob import speech
+from packages.interview.anyjob import exam_records, speech
 from packages.interview.anyjob.contracts import (
     MAX_ANSWER_CHARS,
     InterviewerTurn,
     JobChoice,
     SessionView,
 )
+from packages.interview.anyjob.exam_contracts import Fault, SealedExam
+from packages.interview.anyjob.exam_run import ExamList, ExamRun, list_exams
 from packages.interview.anyjob.example import EXAMPLE_PATH, Example, ExampleNotFound, load
 from packages.interview.anyjob.export import export_practice
 from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
@@ -94,6 +96,12 @@ class ReplyRequest(BaseModel):
     resume_revision: int | None = Field(default=None, ge=0)
 
 
+class PauseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Fault
+
+
 class SpeechRequest(BaseModel):
     voice: str
     text: str = Field(min_length=1, max_length=400)
@@ -134,11 +142,74 @@ def _line(kind: str, **fields: Any) -> str:
 @router.post("/sessions", response_model=SessionView, status_code=status.HTTP_201_CREATED)
 async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> SessionView:
     try:
+        if choice.repeat_of is not None:
+            earlier = _sealed(sessions, choice.repeat_of)
+            return (await sessions.start(earlier.spec.job, earlier=earlier)).view()
         return (await sessions.start(await select(db, choice))).view()
     except NotFound as exc:
         raise ApiError(ErrorCode.NOT_FOUND, str(exc)) from None
     except (NotCurrent, LLMError) as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
+def _sealed(sessions: Sessions, exam_id: uuid.UUID) -> SealedExam:
+    try:
+        return exam_records.read(sessions.storage, exam_id)
+    except FileNotFoundError:
+        raise ApiError(ErrorCode.NOT_FOUND, "This sealed exam could not be found.") from None
+    except (ValueError, OSError, RecursionError):
+        raise ApiError(ErrorCode.INVALID_STATE, "This sealed exam could not be read.") from None
+
+
+@router.get("/exams")
+def exams(sessions: SessionsDep) -> ExamList:
+    return list_exams(sessions.storage)
+
+
+@router.get("/exams/{exam_id}")
+def sealed_exam(exam_id: uuid.UUID, sessions: SessionsDep) -> SealedExam:
+    return _sealed(sessions, exam_id)
+
+
+@router.delete("/exams/{exam_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_exam(exam_id: uuid.UUID, sessions: SessionsDep) -> None:
+    exam_records.delete(sessions.storage, exam_id)
+
+
+def _exam(session: FoundDep) -> ExamRun:
+    if session.exam is None:
+        raise ApiError(ErrorCode.INVALID_STATE, "This practice is not an exam.")
+    return session.exam
+
+
+ExamDep = Annotated[ExamRun, Depends(_exam)]
+
+
+@router.post("/sessions/{session_id}/exam/start")
+async def start_exam(session: FoundDep, exam: ExamDep) -> SessionView:
+    try:
+        exam.start(session)
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    return session.view()
+
+
+@router.post("/sessions/{session_id}/exam/pause")
+async def pause_exam(session: FoundDep, exam: ExamDep, request: PauseRequest) -> SessionView:
+    try:
+        exam.pause(request.kind)
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    return session.view()
+
+
+@router.post("/sessions/{session_id}/exam/resume")
+async def resume_exam(session: FoundDep, exam: ExamDep) -> SessionView:
+    try:
+        exam.resume()
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    return session.view()
 
 
 @router.get("/example", response_model=Example | None)
@@ -220,17 +291,24 @@ async def finish(
     session: FoundDep, sessions: SessionsDep, response: Response
 ) -> Report | LessonSummary:
     response.headers["Cache-Control"] = "no-store"
-    if session.report is None:
-        _require_talking(session)
-        _hearing.discard(session.id)
-    return sessions.finish(session)
+    try:
+        result = sessions.finish(session)
+    except NotCurrent as exc:
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    _hearing.discard(session.id)
+    return result
 
 
 @router.get("/sessions/{session_id}/report")
 async def report(session: FoundDep, response: Response) -> Report | LessonSummary:
+    response.headers["Cache-Control"] = "no-store"
+    if session.exam is not None:
+        try:
+            return session.exam.report_view(session)
+        except NotCurrent as exc:
+            raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     if session.report is None:
         raise ApiError(ErrorCode.INVALID_STATE, "Finish the practice before requesting a report.")
-    response.headers["Cache-Control"] = "no-store"
     return session.report
 
 

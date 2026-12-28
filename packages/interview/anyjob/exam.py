@@ -72,6 +72,13 @@ class Clock:
         self._paused = None
         self._running_since = now
 
+    def stop(self) -> None:
+        if self._paused is not None:
+            self._disruptions.append(self._disruption(self._now(), self._paused))
+            self._paused = None
+        self._used_s = self.used_s
+        self._running_since = None
+
     def _disruption(self, now: float, paused: tuple[Fault, float]) -> Disruption:
         kind, since = paused
         return Disruption(kind=kind, at_s=self._used_s, lasted_s=now - since)

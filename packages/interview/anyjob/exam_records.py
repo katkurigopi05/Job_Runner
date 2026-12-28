@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from packages.core.storage import LocalStorage
+from packages.core.storage import StorageBackend
 from packages.interview.anyjob.exam_contracts import SealedExam, digest_of
 
 _DIRECTORY = "interview-exams"
@@ -13,7 +13,7 @@ def _key(exam_id: UUID | str) -> str:
     return f"{_DIRECTORY}/{UUID(str(exam_id))}.json"
 
 
-def seal(storage: LocalStorage, exam: SealedExam) -> str:
+def seal(storage: StorageBackend, exam: SealedExam) -> str:
     key = _key(exam.id)
     if storage.exists(key):
         raise FileExistsError(key)
@@ -27,7 +27,7 @@ def seal(storage: LocalStorage, exam: SealedExam) -> str:
     return key
 
 
-def read(storage: LocalStorage, exam_id: UUID | str) -> SealedExam:
+def read(storage: StorageBackend, exam_id: UUID | str) -> SealedExam:
     record = json.loads(storage.get(_key(exam_id)))
     if not isinstance(record, dict) or "exam" not in record:
         raise ValueError(f"Invalid exam record: {exam_id}")
@@ -40,7 +40,7 @@ def read(storage: LocalStorage, exam_id: UUID | str) -> SealedExam:
     return exam
 
 
-def newest_first(storage: LocalStorage) -> tuple[list[SealedExam], list[str]]:
+def newest_first(storage: StorageBackend) -> tuple[list[SealedExam], list[str]]:
     exams = []
     broken = []
     for path in sorted(storage.path_for(_DIRECTORY).glob("*.json")):
@@ -52,5 +52,5 @@ def newest_first(storage: LocalStorage) -> tuple[list[SealedExam], list[str]]:
     return exams, broken
 
 
-def delete(storage: LocalStorage, exam_id: UUID | str) -> None:
+def delete(storage: StorageBackend, exam_id: UUID | str) -> None:
     storage.delete(_key(exam_id))

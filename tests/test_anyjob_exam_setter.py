@@ -151,7 +151,7 @@ async def test_taking_it_again_keeps_the_marking_and_changes_every_situation() -
     )
     setter, earlier_id = Setter(_exam(), new), uuid.uuid4()
 
-    again = await set_again(setter, first, role_map.skills[:3], earlier_id=earlier_id)
+    again = await set_again(setter, first, earlier_id=earlier_id)
 
     assert len(setter.asked) == 2, "the first answer repeated the old situations"
     assert setter.asked[0]["already_used"] == list(SITUATIONS.values())

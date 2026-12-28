@@ -6,10 +6,11 @@ import json
 import re
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Protocol
 
-from packages.interview.anyjob.contracts import JobSnapshot, RoleMap, Skill
+from packages.interview.anyjob.contracts import JobSnapshot, RoleMap
 from packages.interview.anyjob.exam_contracts import ExamSpec, ExamTask
 from packages.interview.anyjob.judge import Rubric
 from packages.interview.anyjob.role_map import MAX_SKILLS, MIN_SKILLS
@@ -30,6 +31,25 @@ _LONG_WORD = re.compile(r"[^\W\d_]{5,}")
 _QUESTION_MARKS = ("?", "？", "؟")
 _SENTENCE = re.compile(r"(?<=[.!?…])\s+|(?<=[。！？])")
 _ERROR = "Qwen4 could not set this exam. Try again."
+
+
+class _Skill(Protocol):
+    @property
+    def id(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def strong(self) -> str: ...
+    @property
+    def mistake(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class _EarlierSkill:
+    id: str
+    name: str
+    strong: str
+    mistake: str
 
 
 def skill_count(minutes: int) -> int:
@@ -54,13 +74,13 @@ def _is_same(one: str, other: str) -> bool:
     return SequenceMatcher(None, a, b, autojunk=False).ratio() >= SAME_SITUATION
 
 
-def _gives_away(task: ExamTask, skill: Skill) -> bool:
+def _gives_away(task: ExamTask, skill: _Skill) -> bool:
     good = set(_LONG_WORD.findall(skill.strong.casefold()))
     said = " ".join((task.situation, task.plain, task.change)).casefold()
     return bool(good) and len(good & set(_LONG_WORD.findall(said))) / len(good) > GIVEN_AWAY
 
 
-def _read(raw: str, skills: Sequence[Skill], seen: Sequence[str]) -> dict[str, Any]:
+def _read(raw: str, skills: Sequence[_Skill], seen: Sequence[str]) -> dict[str, Any]:
     exam = json.loads(raw[raw.find("{") : raw.rfind("}") + 1])
     tasks: list[ExamTask] = []
     for skill, item in zip(skills, exam["tasks"], strict=True):
@@ -97,31 +117,45 @@ async def set_exam(
 ) -> ExamSpec:
     """A new exam for this job. `seen` are the situations of earlier ones."""
     skills = role_map.skills[: skill_count(snapshot.minutes)]
-    return await _set(provider, snapshot, skills, seen, rubric=None, repeat_of=None)
+    marking = RoleMap(snapshot_id=snapshot.id, skills=skills)
+    return await _set(provider, snapshot, skills, seen, marking=marking, repeat_of=None)
 
 
 async def set_again(
     provider: LLMProvider,
     earlier: ExamSpec,
-    skills: Sequence[Skill],
     *,
     earlier_id: uuid.UUID,
     seen: Sequence[str] = (),
 ) -> ExamSpec:
     """The same skills, weights and pass mark as `earlier`, asked in new situations."""
-    used = (*seen, *(task.situation for task in earlier.tasks))
+    criteria = {criterion.skill_id: criterion for criterion in earlier.rubric.criteria}
+    skills = []
+    for task in earlier.tasks:
+        criterion = criteria[task.skill_id]
+        skills.append(
+            _EarlierSkill(
+                id=criterion.skill_id,
+                name=criterion.name,
+                strong=criterion.levels[3].removeprefix(
+                    "Shows the strong behavior with concrete details: "
+                ),
+                mistake=criterion.levels[0].removeprefix("Demonstrates the mistake: "),
+            )
+        )
+    used = tuple(dict.fromkeys((*seen, *(task.situation for task in earlier.tasks))))
     return await _set(
-        provider, earlier.job, skills, used, rubric=earlier.rubric, repeat_of=earlier_id
+        provider, earlier.job, skills, used, marking=earlier.rubric, repeat_of=earlier_id
     )
 
 
 async def _set(
     provider: LLMProvider,
     snapshot: JobSnapshot,
-    skills: Sequence[Skill],
+    skills: Sequence[_Skill],
     seen: Sequence[str],
     *,
-    rubric: Rubric | None,
+    marking: Rubric | RoleMap,
     repeat_of: uuid.UUID | None,
 ) -> ExamSpec:
     asked = {
@@ -148,11 +182,11 @@ async def _set(
             )
             exam = _read(raw, skills, seen)
             must_pass = exam.pop("must_pass")
-            if rubric is None:
-                rubric = Rubric.from_role_map(
-                    RoleMap(snapshot_id=snapshot.id, skills=tuple(skills)),
-                    critical_skills=must_pass,
-                )
+            rubric = (
+                marking
+                if isinstance(marking, Rubric)
+                else Rubric.from_role_map(marking, critical_skills=must_pass)
+            )
             return ExamSpec(job=snapshot, rubric=rubric, repeat_of=repeat_of, **exam)
         except (LLMError, ValueError, KeyError, TypeError) as exc:
             if attempt == TRIES - 1:
