@@ -49,6 +49,40 @@ export interface SessionView {
   detail: string;
 }
 
+export interface ResumeSession extends SessionView {
+  turns: (InterviewerTurn | { seq: number; revision: number; text: string })[];
+  opening_revision: number;
+  revision: number;
+  is_finished: boolean;
+  pending_reply: { text: string; partial: InterviewerTurn | null } | null;
+}
+
+export type ExampleTurn =
+  | { speaker: "interviewer"; turn: InterviewerTurn }
+  | { speaker: "candidate"; turn: { seq: number; revision: number; text: string } };
+
+export interface ExamplePracticeData {
+  version: 1;
+  is_invented: true;
+  job: JobSnapshot;
+  turns: ExampleTurn[];
+  report: {
+    state: "ready" | "not_enough";
+    detail: string;
+    score: number | null;
+    passed: boolean | null;
+    critical_missed: string[];
+    criteria: {
+      skill: string;
+      level: 0 | 1 | 2 | 3 | 4;
+      quote: string;
+      why: string;
+      next_step: string;
+    }[];
+    not_covered: string[];
+  };
+}
+
 export interface SpeechVoice {
   id: string;
   name: string;
@@ -66,6 +100,7 @@ export interface ReplyAsk {
   seq: number;
   revision: number;
   text: string;
+  resume_revision?: number;
 }
 
 export type ReplyLine =
@@ -80,12 +115,22 @@ export const MAX_ANSWER_CHARS = 8_000;
 const ANY_JOB = "/api/interview/any-job";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+export class AnyJobRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${ANY_JOB}${path}`, { cache: "no-store", ...init });
   if (response.ok) return response;
   const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
   const message = body?.error?.message;
-  throw new Error(
+  throw new AnyJobRequestError(
+    response.status,
     typeof message === "string" && message ? message : `Request failed (${response.status}).`,
   );
 }
@@ -129,13 +174,20 @@ async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
 
 export const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
+export const practiceExportUrl = (id: string) => `${ANY_JOB}${at(id)}/export`;
+
+export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeData> {
+  return (await send("/example", { signal })).json();
+}
+
 export const anyJobApi = {
   start: async (choice: JobChoice): Promise<SessionView> =>
     (await send("/sessions", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(choice) })).json(),
 
-  read: async (id: string): Promise<SessionView> => (await send(at(id))).json(),
+  read: async (id: string, signal?: AbortSignal): Promise<ResumeSession> =>
+    (await send(at(id), { signal })).json(),
 
-  /** `keepalive`, so that it still goes out while the page is being left. */
+  /** An explicit end can finish even if the page closes during the request. */
   end: async (id: string): Promise<void> => {
     await send(at(id), { method: "DELETE", keepalive: true });
   },

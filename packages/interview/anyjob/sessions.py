@@ -14,10 +14,13 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cache
 from itertools import takewhile
 from time import monotonic
 from typing import Any
+
+from pydantic import BaseModel
 
 from packages.interview.anyjob.contracts import (
     CandidateTurn,
@@ -26,6 +29,7 @@ from packages.interview.anyjob.contracts import (
     RoleMap,
     SessionView,
 )
+from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
@@ -33,7 +37,7 @@ from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
-from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_TUTOR
+from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_JUDGE, ANY_JOB_TUTOR
 from packages.llm.provider import LLMError, LLMProvider, read_ahead
 
 logger = logging.getLogger(__name__)
@@ -57,6 +61,17 @@ class NotCurrent(Exception):
     """A later answer or revision replaced this one. The message is for the page."""
 
 
+class PendingReply(BaseModel):
+    text: str
+    partial: InterviewerTurn | None
+
+
+class ResumeView(SessionView):
+    opening_revision: int
+    revision: int
+    pending_reply: PendingReply | None
+
+
 @dataclass
 class Draft:
     answer: CandidateTurn | None
@@ -65,6 +80,7 @@ class Draft:
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
     is_committed: bool = False
+    prior: Draft | None = None
 
 
 @dataclass
@@ -104,6 +120,11 @@ class Session:
     used_at: float = field(default_factory=monotonic)
     checked_at: float = field(default_factory=monotonic)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    started_on: datetime = field(default_factory=lambda: datetime.now(UTC))
+    finished_on: datetime | None = None
+    opening_revision: int = 0
+    grading: Grading | None = None
 
     @property
     def next_seq(self) -> int:
@@ -215,33 +236,67 @@ class Session:
             is_finished=self.is_finished,
         )
 
-    def _begin(self, seq: int, revision: int, text: str) -> Draft:
+    def resume_view(self) -> ResumeView:
+        pending = None
+        draft = self.draft
+        if draft is not None and not self.is_finished:
+            text = draft.answer.text if draft.answer else ""
+            partial = None
+            if draft.is_committed:
+                spoken = draft if draft.reply.spoken else draft.prior
+                if spoken is not None:
+                    partial = spoken.reply.turn(self.snapshot, self.newest[0], text)
+            pending = PendingReply(text=text, partial=partial)
+        return ResumeView(
+            **self.view().model_dump(),
+            opening_revision=self.opening_revision,
+            revision=self.newest[1],
+            pending_reply=pending,
+        )
+
+    def _begin(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> Draft:
         self.require_talking()
-        if seq != self.next_seq or (seq, revision) <= self.newest:
+        old = self.draft
+        if (seq, revision) <= self.newest:
             raise NotCurrent("A newer answer replaced this one.")
-        self._remember(is_cut_short=True)
-        self.newest, self.used_at = (seq, revision), monotonic()
-        if seq == 0:
-            self.draft = Draft(None)
+        if resume_revision is None:
+            if seq != self.next_seq:
+                raise NotCurrent("A newer answer replaced this one.")
+            self._remember(is_cut_short=True)
         else:
-            answer = CandidateTurn(seq=seq, revision=revision, text=text)
-            self.draft = Draft(answer)
-        return self.draft
+            if old is None or self.newest != (seq, resume_revision):
+                raise NotCurrent("A newer answer replaced this one.")
+            if text != (old.answer.text if old.answer else ""):
+                raise NotCurrent("The answer has changed.")
+        self.newest, self.used_at = (seq, revision), monotonic()
+        answer = CandidateTurn(seq=seq, revision=revision, text=text) if seq else None
+        draft = self.draft = Draft(answer)
+        if resume_revision is not None and old is not None and old.is_committed:
+            draft.is_committed = True
+            draft.prior = old if old.reply.spoken else old.prior
+        return draft
 
     def _remember(self, *, is_cut_short: bool = False) -> None:
         """Keeps the committed reply once it is finished, or once it was talked over."""
         draft = self.draft
         if draft is None or not draft.is_committed:
             return
-        if draft.turn is None and is_cut_short and draft.reply.spoken:
-            said = draft.answer.text if draft.answer else ""
-            draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
+        if draft.turn is None and is_cut_short:
+            if not draft.reply.spoken and draft.prior is not None:
+                draft.reply, draft.sent = draft.prior.reply, draft.prior.sent
+            if draft.reply.spoken:
+                said = draft.answer.text if draft.answer else ""
+                draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
         if draft.turn is None:
             return
         if draft.answer is not None:
             # With its notes: from a changed word on, everything would be read again.
             self.said.append(draft.sent)
             self.turns.append(draft.answer)
+        else:
+            self.opening_revision = self.newest[1]
         self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
@@ -264,9 +319,11 @@ class Session:
             None,
         )
 
-    async def reply(self, seq: int, revision: int, text: str) -> AsyncGenerator[str, None]:
+    async def reply(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> AsyncGenerator[str, None]:
         """Drafts the reply, word by word, and stops the model once it is out of date."""
-        draft = self._begin(seq, revision, text)
+        draft = self._begin(seq, revision, text, resume_revision)
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
         # Qwen4 goes on from the place where it last read this talk. While a dropped
@@ -431,11 +488,17 @@ class Session:
             logger.warning("Reading the job failed (%s)", type(exc).__name__)
             self.detail = _JOB_READ_FAILED
 
-    def transcript(self) -> list[Exchange]:
-        questions = {turn.seq + 1: turn for turn in self.turns if isinstance(turn, InterviewerTurn)}
-        answers = [turn for turn in self.turns if isinstance(turn, CandidateTurn)]
+    def recorded_turns(self) -> tuple[InterviewerTurn | CandidateTurn, ...]:
+        # The latest answer may be graded even if its reply was never committed.
+        turns = tuple(self.turns)
         if self.draft is not None and self.draft.answer is not None:
-            answers.append(self.draft.answer)
+            return (*turns, self.draft.answer)
+        return turns
+
+    def transcript(self) -> list[Exchange]:
+        turns = self.recorded_turns()
+        questions = {turn.seq + 1: turn for turn in turns if isinstance(turn, InterviewerTurn)}
+        answers = [turn for turn in turns if isinstance(turn, CandidateTurn)]
 
         exchanges = []
         for answer in answers:
@@ -478,7 +541,7 @@ class Sessions:
         self._starting = 0
         self._quiet = asyncio.Event()
         self._quiet.set()
-        self._judges: set[asyncio.Task[Report]] = set()
+        self._judges: set[asyncio.Task[tuple[Report, Grading]]] = set()
 
     def _update_quiet(self) -> None:
         if self._starting or any(not item.is_finished for item in self._sessions.values()):
@@ -529,6 +592,7 @@ class Sessions:
         """An interview goes to the examiner. A lesson is summed up here, and never does."""
         if session.report is None:
             session.require_talking()
+            session.finished_on = datetime.now(UTC)
             session.close_interviewer()
             if session.is_lesson:
                 session.used_at = monotonic()
@@ -548,6 +612,7 @@ class Sessions:
 
     def _queue_report(self, session: Session) -> None:
         session.used_at = monotonic()
+        session.grading = None
         session.report = Report(state="judging")
         session.run(self._prepare_report(session))
 
@@ -578,7 +643,7 @@ class Sessions:
                 task = asyncio.create_task(self._judge(session.snapshot, rubric, exchanges))
                 self._judges.add(task)
                 try:
-                    session.report = await task
+                    session.report, session.grading = await task
                 except asyncio.CancelledError:
                     if session.is_ended:
                         raise
@@ -595,10 +660,16 @@ class Sessions:
         snapshot: JobSnapshot,
         rubric: Rubric,
         exchanges: list[Exchange],
-    ) -> Report:
+    ) -> tuple[Report, Grading]:
         async with self._opened() as provider:
+            model = getattr(provider, "model", None)
+            grading = Grading(
+                model=model if isinstance(model, str) else provider.name,
+                prompt=ANY_JOB_JUDGE.name,
+                prompt_version=ANY_JOB_JUDGE.version,
+            )
             verdict = await judge(protect_provider(provider), rubric, exchanges, job=snapshot)
-        return practice_report(rubric, verdict)
+        return practice_report(rubric, verdict), grading
 
     async def end(self, session_id: uuid.UUID) -> None:
         session = self._sessions.pop(session_id, None)

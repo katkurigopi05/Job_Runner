@@ -49,10 +49,12 @@ function useApplications(isWanted: boolean) {
   return { options, error };
 }
 
-export function JobForm({ isStarting, isChange, canListen, onStart }: {
+export function JobForm({ isStarting, isChange, canListen, isExampleShown, onToggleExample, onStart }: {
   isStarting: boolean;
   isChange: boolean;
   canListen: boolean;
+  isExampleShown: boolean;
+  onToggleExample?: () => void;
   onStart: (job: JobChoice) => void;
 }) {
   const [mode, setMode] = useState<Mode>("interview");
@@ -169,6 +171,11 @@ export function JobForm({ isStarting, isChange, canListen, onStart }: {
         <Button type="submit" variant="default" size="lg" disabled={!isReady || isStarting}>
           {isStarting ? "Starting…" : isChange ? "Start with this job" : "Start practice"}
         </Button>
+        {onToggleExample ? (
+          <Button type="button" variant="ghost" aria-expanded={isExampleShown} onClick={onToggleExample}>
+            {isExampleShown ? "Hide example" : "See an example"}
+          </Button>
+        ) : null}
         {isChange ? <p className="text-xs text-ink-soft">This ends the current practice and clears its transcript.</p> : null}
       </div>
     </form>

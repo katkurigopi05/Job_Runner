@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { anyJobApi, type JobChoice } from "@/lib/anyjob-api";
+import { Button } from "@/components/ui/button";
+import { AnyJobRequestError, anyJobApi, getExample, type ExamplePracticeData, type JobChoice } from "@/lib/anyjob-api";
 import { finish, report, retry, watchReport, type ReportView, type RequestReport } from "@/lib/anyjob-report";
 import { AnyJobTalk } from "@/lib/anyjob-talk";
 import { createVoice, openSound } from "@/lib/anyjob-voice";
@@ -9,6 +10,7 @@ import { loadVoiceChoice } from "@/lib/anyjob-voice-choice";
 import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
+import { ExamplePractice } from "./example-practice";
 import { JobForm } from "./job-form";
 import { LessonSummary } from "./lesson-summary";
 import { Results } from "./results";
@@ -16,6 +18,33 @@ import { TalkPanel } from "./talk-panel";
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
+
+const SAVED_PRACTICE = "any-job-practice";
+const PRACTICE_GONE = "That practice is no longer open.";
+
+type SavedPractice = { id: string; job: JobChoice; isFinishing: boolean };
+
+function savedPractice(): SavedPractice | null {
+  try {
+    const value = window.sessionStorage.getItem(SAVED_PRACTICE);
+    return value ? JSON.parse(value) as SavedPractice : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePractice(practice: SavedPractice | null, endedId?: string): void {
+  try {
+    if (practice) window.sessionStorage.setItem(SAVED_PRACTICE, JSON.stringify(practice));
+    else if (savedPractice()?.id === endedId) window.sessionStorage.removeItem(SAVED_PRACTICE);
+  } catch {
+    // The current practice still works when the browser blocks storage.
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  return error instanceof AnyJobRequestError && error.status === 404;
+}
 
 const PORTS = {
   api: anyJobApi,
@@ -43,37 +72,119 @@ export function AnyJobPractice() {
   const judging = useRef<AbortController | null>(null);
   const nextRequest = useRef<RequestReport>(finish);
   const [isStarting, setIsStarting] = useState(false);
+  const [isChecking, setIsChecking] = useState(true);
+  const [saved, setSaved] = useState<SavedPractice | null>(null);
+  const page = useRef<AbortController | null>(null);
   const [isChanging, setIsChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [example, setExample] = useState<ExamplePracticeData | null>(null);
+  const [isExampleShown, setIsExampleShown] = useState(false);
   const canListen = useCanListen(talk);
   const current = useRef<AnyJobTalk | null>(null);
   /** Rises with every choice, so a session that opens late for an older one is ended. */
   const choice = useRef(0);
 
   useEffect(() => {
+    const request = new AbortController();
+    void getExample(request.signal).then((found) => {
+      if (!request.signal.aborted && found?.turns.length) setExample(found);
+    }).catch(() => {
+      // The example is optional.
+    });
+    return () => request.abort();
+  }, []);
+
+  useEffect(() => {
+    const lifetime = new AbortController();
+    page.current = lifetime;
     // Chrome loads its voices only after they are first asked for.
     getLocalVoices();
     void loadVoiceChoice();
-    const choices = choice;
-    const open = current;
-    function leave() {
-      judging.current?.abort();
-      choices.current += 1;
-      // The page is gone, so nobody can read a failure; the server ends idle sessions.
-      void open.current?.close().catch(() => undefined);
-      open.current = null;
+
+    async function checkPractice() {
+      const stored = savedPractice();
+      try {
+        if (stored) await anyJobApi.read(stored.id, lifetime.signal);
+        if (!lifetime.signal.aborted) setSaved(stored);
+      } catch (failure) {
+        if (lifetime.signal.aborted || !stored) return;
+        if (isMissing(failure)) {
+          savePractice(null, stored.id);
+          setError(PRACTICE_GONE);
+        } else {
+          setSaved(stored);
+          setError(messageOf(failure));
+        }
+      } finally {
+        if (!lifetime.signal.aborted) setIsChecking(false);
+      }
     }
+
+    function leave() {
+      lifetime.abort();
+      judging.current?.abort();
+      current.current?.detach();
+      current.current = null;
+    }
+
+    function returnToPage(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+
+    queueMicrotask(() => {
+      if (!lifetime.signal.aborted) void checkPractice();
+    });
     window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", returnToPage);
     return () => {
       window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", returnToPage);
       leave();
     };
   }, []);
+
+  async function resolveSaved(shouldContinue: boolean) {
+    const lifetime = page.current;
+    if (!saved || !lifetime || lifetime.signal.aborted || isStarting) return;
+    setIsStarting(true);
+    setError(null);
+    try {
+      if (!shouldContinue) {
+        await anyJobApi.end(saved.id);
+        savePractice(null, saved.id);
+      } else {
+        // Read again because a reply or report may finish while the choice is shown.
+        const session = await anyJobApi.read(saved.id, lifetime.signal);
+        if (lifetime.signal.aborted) return;
+        const active = new AnyJobTalk(session, PORTS);
+        current.current = active;
+        setPractice({ talk: active, job: saved.job });
+        active.resume(saved.isFinishing ? { ...session, is_finished: true } : session);
+        if (session.is_finished || saved.isFinishing) {
+          void readResults(active, saved.job, session.is_finished ? report : finish);
+        }
+      }
+      if (!lifetime.signal.aborted) setSaved(null);
+    } catch (failure) {
+      if (lifetime.signal.aborted) return;
+      if (isMissing(failure)) {
+        savePractice(null, saved.id);
+        setSaved(null);
+        setError(PRACTICE_GONE);
+      } else {
+        setError(messageOf(failure));
+      }
+    } finally {
+      if (!lifetime.signal.aborted) setIsStarting(false);
+    }
+  }
 
   async function start(job: JobChoice) {
     // Made while the press still counts, or the browser may keep it silent.
     openSound();
     void loadVoiceChoice();
+    const lifetime = page.current;
+    if (!lifetime || lifetime.signal.aborted) return;
     choice.current += 1;
     const mine = choice.current;
     const old = current.current;
@@ -83,20 +194,26 @@ export function AnyJobPractice() {
     nextRequest.current = finish;
     setResults(null);
     setPractice(null);
+    setIsExampleShown(false);
     setIsStarting(true);
     setError(null);
     try {
-      await old?.close();
+      if (old) {
+        await old.close();
+        savePractice(null, old.getView().session.id);
+      }
     } catch (failure) {
       if (mine === choice.current) setError(`The last practice was not ended on the server: ${messageOf(failure)}`);
     }
-    if (mine !== choice.current) return;
+    if (mine !== choice.current || lifetime.signal.aborted) return;
     try {
       const session = await anyJobApi.start(job);
+      if (lifetime.signal.aborted) return;
       if (mine !== choice.current) {
         await anyJobApi.end(session.id);
         return;
       }
+      savePractice({ id: session.id, job, isFinishing: false });
       const next = new AnyJobTalk(session, PORTS);
       current.current = next;
       setPractice({ talk: next, job });
@@ -109,23 +226,26 @@ export function AnyJobPractice() {
     }
   }
 
-  async function readResults() {
-    const active = current.current;
-    if (!active || judging.current) return;
+  async function readResults(
+    active = practice?.talk, job = practice?.job, request = nextRequest.current,
+  ) {
+    if (!active || !job || active !== current.current || judging.current) return;
+    const id = active.getView().session.id;
+    savePractice({ id, job, isFinishing: true });
     active.finish();
     setIsChanging(false);
-    setResults({ state: "judging", message: practice?.job.mode === "learn" ? "Summing up the lesson." : "Reading your answers." });
+    setResults({ state: "judging", message: job.mode === "learn" ? "Summing up the lesson." : "Reading your answers." });
     const controller = new AbortController();
     judging.current = controller;
     try {
-      const view = await watchReport(active.getView().session.id, nextRequest.current, controller.signal, () => {
+      const view = await watchReport(id, request, controller.signal, () => {
         nextRequest.current = report;
       });
       if (controller.signal.aborted) return;
       setResults(view);
       if (view.state === "failed") nextRequest.current = retry;
       if (view.state === "ready" || view.state === "not_enough" || view.state === "taught") {
-        void active.close().catch((failure: unknown) => {
+        void active.close().then(() => savePractice(null, id)).catch((failure: unknown) => {
           if (current.current === active) setError(`The practice could not be ended on the server. ${messageOf(failure)}`);
         });
       }
@@ -136,10 +256,23 @@ export function AnyJobPractice() {
     }
   }
 
-  const isFormShown = talk === null || isChanging;
+  const isFormShown = !isChecking && !saved && (talk === null || isChanging);
   return (
     <div className="space-y-6">
       {error ? <p role="alert" className="text-sm text-stop">{error}</p> : null}
+      {isChecking ? <p role="status">Checking for an open practice…</p> : null}
+      {saved ? (
+        <section className="desk-card space-y-3" aria-label="Open practice">
+          <p>You have an open {saved.job.mode === "learn" ? "lesson" : "practice interview"}.</p>
+          <div className="flex flex-wrap gap-3">
+            <Button disabled={isStarting} onClick={() => {
+              openSound();
+              void resolveSaved(true);
+            }}>Continue</Button>
+            <Button variant="outline" disabled={isStarting} onClick={() => void resolveSaved(false)}>End it</Button>
+          </div>
+        </section>
+      ) : null}
       {talk ? (
         <TalkPanel key={talk.getView().session.id} talk={talk} isChanging={isChanging}
           showingResults={results !== null} onEnd={() => void readResults()}
@@ -147,15 +280,20 @@ export function AnyJobPractice() {
       ) : null}
       {practice && results ? (
         results.state === "taught" ? (
-          <LessonSummary view={results} onLearnAgain={() => void start(practice.job)} />
+          <LessonSummary view={results} sessionId={practice.talk.getView().session.id} onLearnAgain={() => void start(practice.job)} />
         ) : (
-          <Results view={results} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
+          <Results view={results} sessionId={practice.talk.getView().session.id} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
         )
       ) : null}
       <div hidden={!isFormShown}>
         <JobForm isStarting={isStarting} isChange={talk !== null} canListen={canListen}
+          isExampleShown={isExampleShown}
+          onToggleExample={example ? () => setIsExampleShown((shown) => !shown) : undefined}
           onStart={(job) => void start(job)} />
       </div>
+      {isFormShown && isExampleShown && example ? (
+        <ExamplePractice example={example} canListen={canListen} />
+      ) : null}
     </div>
   );
 }
