@@ -1,0 +1,170 @@
+[
+  {
+    "family": "hospital nursing",
+    "level": "entry",
+    "title": "Ward Assistant",
+    "description": "You will take vital signs and record temperatures for patients in the ward. Help nurses with basic care tasks like assisting patients to move or adjusting bed positions. Restock medical supply trolleys and prepare bandages. Escort patients to X-ray or lab appointments. Sometimes patients fall or become confused and need immediate help. You must follow infection control protocols and never leave a patient unattended when they are at risk.",
+    "only_here": ["ward", "bandages", "escort", "restock", "infection"]
+  },
+  {
+    "family": "hospital nursing",
+    "level": "senior",
+    "title": "Registered Nurse",
+    "description": "You will assess patient conditions and develop care plans with physicians. Administer medications intravenously and monitor reactions. Train junior staff on proper hygiene procedures. Handle emergencies including cardiac events or severe allergic reactions. Document patient progress in the electronic health record system. You must maintain patient confidentiality and escalate critical changes to the doctor immediately.",
+    "only_here": ["physicians", "intravenously", "medications", "cardiac", "escalate"]
+  },
+  {
+    "family": "commercial kitchen",
+    "level": "entry",
+    "title": "Kitchen Porter",
+    "description": "You will wash dishes and pots continuously throughout service. Prepare vegetables by peeling and chopping for the cooks. Sweep and mop floors during slow periods. Help move heavy supplies from deliveries to storage. Occasionally the dish pit runs out of hot water and service slows down. You must keep work areas free of slip hazards and store chemicals separately from food.",
+    "only_here": ["pots", "dish", "peeling", "mop", "slip"]
+  },
+  {
+    "family": "commercial kitchen",
+    "level": "senior",
+    "title": "Sous Chef",
+    "description": "You will oversee food preparation during service and ensure plates meet standards. Train line cooks on new recipes and cooking techniques. Manage inventory and order supplies from vendors. Handle customer complaints about food quality or timing. Coordinate with the head chef on daily specials. You must enforce food safety temperatures and never serve undercooked items.",
+    "only_here": ["oversee", "line", "vendors", "undercooked", "head"]
+  },
+  {
+    "family": "lorry driving",
+    "level": "entry",
+    "title": "Delivery Driver",
+    "description": "You will drive a small truck to deliver packages to homes and businesses. Check deliveries against the manifest and collect signatures. Load parcels safely to prevent damage in transit. Report vehicle problems like low tire pressure or strange noises. Sometimes customers are not home and packages must be left safely. You must follow all traffic laws and never exceed your daily driving hours.",
+    "only_here": ["signatures", "manifest", "parcels", "transit", "tire"]
+  },
+  {
+    "family": "lorry driving",
+    "level": "senior",
+    "title": "Class A Driver",
+    "description": "You will operate a semi-truck transporting freight across state lines. Inspect the tractor and trailer before departure and after each stop. Secure cargo with straps and chains to prevent shifting. Complete hours-of-service logs accurately to stay compliant. Handle fuel stops and weigh stations along your route. You must perform pre-trip inspections and immediately report brake issues.",
+    "only_here": ["semi", "freight", "tractor", "cargo", "compliant"]
+  },
+  {
+    "family": "primary teaching",
+    "level": "entry",
+    "title": "Teaching Assistant",
+    "description": "You will help students with reading and math exercises in small groups. Prepare classroom materials like worksheets and art supplies. Supervise students during recess and lunch periods. Support the teacher during transitions between subjects. Sometimes a student becomes frustrated or upset and needs comfort. You must maintain student privacy and never discipline students yourself.",
+    "only_here": ["exercises", "worksheets", "recess", "supervise", "frustrated"]
+  },
+  {
+    "family": "primary teaching",
+    "level": "senior",
+    "title": "Classroom Teacher",
+    "description": "You will plan and deliver lessons in reading, writing, and science. Assess student progress through tests and observations. Communicate with parents about behavior and academic performance. Adapt teaching methods for students with different learning needs. Organize field trips and classroom events. You must follow the district curriculum and report any safeguarding concerns immediately.",
+    "only_here": ["curriculum", "safeguarding", "lessons", "district", "parents"]
+  },
+  {
+    "family": "carpentry",
+    "level": "entry",
+    "title": "Carpenter's Helper",
+    "description": "You will carry lumber and hand tools to workers on construction sites. Cut materials to specified lengths using a saw. Clean up scrap wood and nails after work hours. Hold pieces steady while others drill or fasten them. Sometimes a board splits unexpectedly or a tool jams. You must wear protective gear and never operate power tools without training.",
+    "only_here": ["lumber", "saw", "scrap", "fasten", "protective"]
+  },
+  {
+    "family": "carpentry",
+    "level": "senior",
+    "title": "Journeyman Carpenter",
+    "description": "You will read blueprints and build frames, decks, or roof structures. Install doors, windows, and cabinets according to specifications. Measure cuts precisely to minimize waste. Mentor apprentices on proper technique and safety. Coordinate with electricians and plumbers on site. You must ensure all structures meet building codes and use fall protection when working high up.",
+    "only_here": ["blueprints", "frames", "codes", "electricians", "plumbers"]
+  },
+  {
+    "family": "hotel front desk",
+    "level": "entry",
+    "title": "Front Desk Agent",
+    "description": "You will check guests in and assign rooms based on reservations. Answer phone calls about room rates and hotel amenities. Handle payment transactions and issue receipts. Provide local information to guests about restaurants and attractions. Sometimes a guest is unhappy with their room or the wait at check-in. You must protect guest credit card information and never give out other guests' room numbers.",
+    "only_here": ["reservations", "amenities", "guests", "restaurants", "attractions"]
+  },
+  {
+    "family": "hotel front desk",
+    "level": "senior",
+    "title": "Front Office Manager",
+    "description": "You will schedule front desk staff and manage payroll hours. Resolve complex guest complaints about billing or service issues. Train new employees on the reservation system and customer service. Coordinate with housekeeping to prepare rooms for arrivals. Monitor online reviews and address negative feedback. You must comply with privacy laws and authorize room discounts only within your limit.",
+    "only_here": ["payroll", "authorize", "arrivals", "feedback", "negative"]
+  },
+  {
+    "family": "bank branch",
+    "level": "entry",
+    "title": "Bank Teller",
+    "description": "You will process customer deposits, withdrawals, and check cashing at the window. Balance your cash drawer at the end of each shift. Verify customer identification before completing transactions. Sell money orders and answer basic questions about accounts. Sometimes a customer is impatient or disputes a fee on their statement. You must follow dual-control procedures and never share your password.",
+    "only_here": ["deposits", "withdrawals", "drawer", "dual", "cashing"]
+  },
+  {
+    "family": "bank branch",
+    "level": "senior",
+    "title": "Personal Banker",
+    "description": "You will open new accounts and explain loan options to customers. Review customer credit history and recommend financial products. Resolve complaints about overdraft fees or missing statements. Build relationships with local businesses to offer commercial services. Meet monthly sales targets for credit cards and loans. You must follow anti-money laundering regulations and report suspicious activity.",
+    "only_here": ["overdraft", "commercial", "laundering", "loans", "statements"]
+  },
+  {
+    "family": "farm work",
+    "level": "entry",
+    "title": "Farm Hand",
+    "description": "You will feed animals and clean barns early every morning. Plant seeds, water crops, and harvest vegetables by hand. Repair fences and check irrigation equipment. Load produce onto trucks for market delivery. Sometimes an animal is sick or a machine breaks in the field. You must follow pesticide safety rules and never enter a field recently sprayed.",
+    "only_here": ["barns", "harvest", "irrigation", "pesticide", "crops"]
+  },
+  {
+    "family": "farm work",
+    "level": "senior",
+    "title": "Farm Supervisor",
+    "description": "You will plan crop rotations and order seeds and fertilizer. Monitor weather forecasts and decide when to irrigate or harvest. Manage seasonal workers and assign daily tasks. Inspect animals for signs of disease and call the veterinarian. Keep records of yields, expenses, and equipment maintenance. You must comply with environmental regulations and maintain worker housing standards.",
+    "only_here": ["rotations", "fertilizer", "veterinarian", "yields", "seasonal"]
+  },
+  {
+    "family": "laboratory work",
+    "level": "entry",
+    "title": "Lab Technician",
+    "description": "You will prepare chemical solutions and label test samples accurately. Operate microscopes and record observations in notebooks. Clean glassware and sterilize equipment after each use. Follow experimental procedures exactly as written by scientists. Sometimes a sample is contaminated or results seem incorrect. You must wear gloves and goggles at all times and dispose of chemicals properly.",
+    "only_here": ["chemical", "microscopes", "sterilize", "contaminated", "glassware"]
+  },
+  {
+    "family": "laboratory work",
+    "level": "senior",
+    "title": "Research Associate",
+    "description": "You will design experiments and analyze data from multiple trials. Write technical reports summarizing findings for publication. Train junior lab staff on new testing methods. Order reagents and manage the laboratory inventory budget. Present results at scientific meetings and review other researchers' work. You must maintain data integrity and never falsify experimental results.",
+    "only_here": ["reagents", "trials", "falsify", "publication", "experiments"]
+  },
+  {
+    "family": "social care",
+    "level": "entry",
+    "title": "Care Assistant",
+    "description": "You will help elderly residents with bathing, dressing, and eating meals. Accompany clients to doctor appointments and social activities. Record changes in a person's condition or mood. Prepare snacks and assist with light housekeeping in apartments. Sometimes a resident refuses care or becomes agitated. You must respect personal boundaries and report any signs of abuse immediately.",
+    "only_here": ["elderly", "bathing", "agitated", "abuse", "residents"]
+  },
+  {
+    "family": "social care",
+    "level": "senior",
+    "title": "Support Worker",
+    "description": "You will develop care plans for clients with disabilities or mental health issues. Coordinate with families and healthcare professionals about treatment goals. Assist clients with budgeting and accessing community resources. Advocate for clients' rights and help them make independent choices. Write progress notes and attend care team meetings. You must maintain confidentiality and use restraint only as a last resort.",
+    "only_here": ["disabilities", "advocate", "treatment", "restraint", "independent"]
+  },
+  {
+    "family": "aircraft maintenance",
+    "level": "entry",
+    "title": "Aircraft Mechanic",
+    "description": "You will inspect planes for wear and replace damaged parts like tires or filters. Use diagnostic tools to identify engine or electrical problems. Follow maintenance manuals step by step when repairing systems. Document all work performed and parts replaced. Sometimes a component is harder to reach or a tool is missing. You must use torque specifications exactly and never install unapproved parts.",
+    "only_here": ["torque", "diagnostic", "engine", "parts", "manuals"]
+  },
+  {
+    "family": "aircraft maintenance",
+    "level": "senior",
+    "title": "Avionics Technician",
+    "description": "You will repair and calibrate flight navigation and communication systems. Read electrical schematics and test wiring for faults. Update aircraft software and install new avionics equipment. Train apprentices on testing procedures and safety protocols. Coordinate with other mechanics to ensure all systems work together. You must certify each repair and follow FAA regulations strictly.",
+    "only_here": ["avionics", "calibrate", "schematics", "faa", "certify"]
+  },
+  {
+    "family": "software",
+    "level": "entry",
+    "title": "Junior Developer",
+    "description": "You will write code to fix bugs and add small features to applications. Review code written by others and suggest improvements. Test your changes to make sure nothing breaks. Attend daily standup meetings and report progress to your team. Sometimes a bug is hard to reproduce or a feature request is unclear. You must follow the team's coding standards and never push code without review.",
+    "only_here": ["bugs", "standup", "reproduce", "push", "feature"]
+  },
+  {
+    "family": "software",
+    "level": "senior",
+    "title": "Senior Engineer",
+    "description": "You will design system architecture and make technical decisions about frameworks. Mentor junior developers through code reviews and pairing sessions. Optimize database queries and improve application performance. Collaborate with product managers to plan project milestones. Investigate and resolve critical production incidents. You must approve all major changes and take ownership of system reliability.",
+    "only_here": ["architecture", "database", "milestones", "pairing", "incidents"]
+  }
+]

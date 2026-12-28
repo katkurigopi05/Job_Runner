@@ -11,7 +11,12 @@ from packages.interview.anyjob.contracts import JobChoice, JobSnapshot
 from packages.interview.anyjob.interviewer import Reply
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.snapshot import freeze, passages_of
-from packages.llm.prompts import ANY_JOB_ROLE_SKILLS, ANY_JOB_SKILL_DETAILS, identify
+from packages.llm.prompts import (
+    ANY_JOB_LESSON_START,
+    ANY_JOB_ROLE_SKILLS,
+    ANY_JOB_SKILL_DETAILS,
+    identify,
+)
 from packages.llm.provider import LLMError, LLMProvider
 
 FIRST_PASSAGE = "Reconcile all counts before release"
@@ -99,21 +104,71 @@ async def test_map_checks_quotes_and_leaves_out_a_skill_after_two_failures() -> 
     assert fake.calls == {"list": 1, **dict.fromkeys(NAMES, 1), NAMES[2]: 2}
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failed", [set(), {NAMES[0]}, {NAMES[2]}])
-async def test_a_lesson_hears_of_skills_in_the_lists_order(failed: set[str]) -> None:
-    fake = FakeProvider(failed=failed)
+class LessonProvider(FakeProvider):
+    """Also writes a lesson's start: whole lines, up to `lines` of them, in small pieces."""
+
+    def __init__(self, lines: int = 3, failed: set[str] | None = None) -> None:
+        super().__init__(failed=failed)
+        self.lines = lines
+
+    async def stream(self, system: str, asked: str, *, max_tokens: int, temperature: float):
+        assert identify(system) == ANY_JOB_LESSON_START
+        assert json.loads(asked)["passages"] == {"d1": FIRST_PASSAGE, "d2": INSTRUCTION}
+        self.calls["start"] += 1
+        quote = {"quote": FIRST_PASSAGE, "passage_id": "d1"}
+        made_up = {"quote": "A fabricated quote", "passage_id": "d1"}
+        written = [{"names": NAMES}, {**quote, **DETAILS}, {"quotes": [quote, *[made_up] * 3]}]
+        text = "```json\n" + "\n".join(json.dumps(one) for one in written[: self.lines]) + "\n{"
+        for start in range(0, len(text), 9):
+            await asyncio.sleep(0)
+            yield text[start : start + 9]
+
+
+async def _read_lesson(fake: FakeProvider) -> tuple[list[SkillsRead], list[Counter[str]]]:
     told: list[SkillsRead] = []
-    others_asked: list[int] = []
+    asked: list[Counter[str]] = []
 
     def tell(read: SkillsRead) -> None:
         told.append(read)
-        others_asked.append(sum(fake.calls[name] for name in NAMES[1:]))
+        asked.append(Counter(fake.calls))
 
-    await read_in_order(cast(LLMProvider, fake), _snapshot(), tell)
+    async def first_question() -> None:
+        assert len(told) == 1
+        assert sum(fake.calls[name] for name in NAMES[1:]) == 0
+        fake.calls["waited"] += 1
+
+    await read_in_order(cast(LLMProvider, fake), _snapshot(), tell, first_question)
+    assert fake.calls.pop("waited") == 1
+    return told, asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", [2, 3])
+async def test_a_lesson_has_its_first_skill_after_one_call(lines: int) -> None:
+    fake = LessonProvider(lines)
+    told, asked = await _read_lesson(fake)
+
+    assert asked[0] == {"start": 1}
+    assert [skill.name for skill in told[0].skills] == NAMES[:1]
+    assert list(told[0].names.values()) == NAMES
+    assert [skill.name for skill in told[-1].skills] == NAMES
+    assert [skill.is_inferred for skill in told[-1].skills] == [False, lines == 2, *[True] * 3]
+    assert (told[0].is_whole, told[-1].is_whole) == (False, True)
+    assert fake.calls == {"start": 1, **dict.fromkeys(NAMES[1:], 1)}
+    assert fake.peak <= 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", [0, 1])
+@pytest.mark.parametrize("failed", [set(), {NAMES[0]}, {NAMES[2]}])
+async def test_a_lesson_whose_start_cannot_be_used_reads_the_skills_one_by_one(
+    lines: int, failed: set[str]
+) -> None:
+    fake = LessonProvider(lines, failed)
+    told, asked = await _read_lesson(fake)
 
     wanted = [name for name in NAMES if name not in failed]
-    assert others_asked[0] == 0
+    assert sum(asked[0][name] for name in NAMES[1:]) == 0
     assert [len(read.skills) for read in told] == sorted(len(read.skills) for read in told)
     assert all([one.name for one in read.skills] == wanted[: len(read.skills)] for read in told)
     assert [skill.name for skill in told[-1].skills] == wanted

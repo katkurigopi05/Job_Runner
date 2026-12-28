@@ -57,6 +57,23 @@ def _told(progress: Progress, names: Mapping[str, str]) -> str:
     return f"{told} (the moment must be one where {names[skill_id]} decides the outcome{apart})"
 
 
+def welcome(snapshot: JobSnapshot) -> str:
+    """What the learner hears while Qwen4 still reads the job, from what they chose alone.
+
+    It is written in English, so a lesson in another language begins without it. The
+    space at the end lets the page speak the last sentence at once.
+    """
+    if snapshot.language != "English":
+        return ""
+    title, chosen_round = (
+        " ".join(text.split()).rstrip(".!?") for text in (snapshot.title, snapshot.round)
+    )
+    return (
+        f"This is a lesson for {title}. The round is: {chosen_round}. "
+        "I describe a moment at work, and you say what you would do. "
+    )
+
+
 def lesson_opening(snapshot: JobSnapshot, first: Skill, names: Mapping[str, str]) -> str:
     """The first message. It stays the same while later skills are read.
 

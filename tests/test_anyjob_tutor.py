@@ -37,6 +37,11 @@ SKILLS = tuple(
 NAMES = {skill.id: skill.name for skill in SKILLS}
 START = Progress(("s1", "s2"))
 ANSWER = "I would count again before I touch the sheet."
+WELCOME = (
+    "This is a lesson for Clerk. The round is: first interview. "
+    "I describe a moment at work, and you say what you would do. "
+)
+FIRST_WORDS = WELCOME + "The count is off. What do you do?"
 
 
 def walk(*shown: str) -> Progress:
@@ -172,13 +177,18 @@ class JobReader:
     def __init__(self) -> None:
         self.failures = 0
         self.arrivals: asyncio.Queue[int | None] | None = None
+        self.goes_on = asyncio.Event()
 
-    async def read(self, _provider: Any, _snapshot: JobSnapshot, tell: Any) -> None:
+    async def read(
+        self, _provider: Any, _snapshot: JobSnapshot, tell: Any, first_question: Any
+    ) -> None:
         if self.failures:
             self.failures -= 1
             raise LLMError("not today")
         if self.arrivals is None:
             tell(SkillsRead(NAMES, SKILLS, is_whole=True))
+            await first_question()
+            self.goes_on.set()
             return
         while (count := await self.arrivals.get()) is not None:
             tell(SkillsRead(NAMES, SKILLS[:count], is_whole=count == len(SKILLS)))
@@ -205,8 +215,8 @@ def open_sessions(tutor, job_reads) -> rules.Sessions:
     return rules.Sessions(opened)
 
 
-def lesson(mode: str = "learn", facts: tuple[str, ...] = ()) -> JobSnapshot:
-    choice = JobChoice(title="Clerk", mode=mode)
+def lesson(mode: str = "learn", facts: tuple[str, ...] = (), **chosen: str) -> JobSnapshot:
+    choice = JobChoice(**{"title": "Clerk", "mode": mode, **chosen})
     return freeze(choice, basis="title_only", description="", resume_lines=facts)
 
 
@@ -220,7 +230,7 @@ async def test_the_judgement_is_never_spoken_and_code_sets_the_step(open_session
     tutor.replies.append(verdict("yes") + "You would count again. Now a van is late. What next?")
     session = await open_sessions.start(lesson(facts=("Ran the night desk for Ana",)))
 
-    assert await said(session, 0) == "The count is off. What do you do?"
+    assert await said(session, 0) == FIRST_WORDS
     assert await said(session, 1, ANSWER) == "You would count again. Now a van is late. What next?"
 
     first, last = session.turns[0], session.turns[-1]
@@ -275,7 +285,7 @@ async def test_a_lesson_that_could_not_read_the_job_begins_on_the_second_try(
         await said(session, 0)
 
     words = [piece async for piece in session.reply(0, 1, "")]
-    assert "".join(words) == "The count is off. What do you do?"
+    assert "".join(words) == FIRST_WORDS
 
 
 async def test_a_lesson_starts_with_one_skill_and_reaches_later_ones_in_order(
@@ -331,11 +341,121 @@ async def test_when_the_rest_cannot_be_read_the_lesson_teaches_what_it_has(
 async def test_ending_a_lesson_frees_a_reply_that_waits_for_a_skill(open_sessions, job_reads):
     job_reads.hold()
     session = await open_sessions.start(lesson())
-    waiting = asyncio.create_task(anext(session.reply(0, 0, ""), "nothing"))
+    words = session.reply(0, 0, "")
+    assert await anext(words) == WELCOME
+    waiting = asyncio.create_task(anext(words, "nothing"))
     await asyncio.sleep(0.02)
     await open_sessions.end(session.id)
     async with asyncio.timeout(2):
         assert await waiting == "nothing"
+
+
+async def test_the_welcome_is_heard_while_the_first_skill_is_still_read(
+    open_sessions, tutor, job_reads
+):
+    arrivals = job_reads.hold()
+    session = await open_sessions.start(lesson())
+    words = session.reply(0, 0, "")
+    async with asyncio.timeout(2):
+        assert await anext(words) == WELCOME
+        assert tutor.sent == []
+        session.commit(0, 0)
+        arrivals.put_nowait(1)
+        rest = "".join([piece async for piece in words])
+
+    assert rest == "The count is off. What do you do?"
+    assert session.turns[0].text == FIRST_WORDS
+    assert session.said == ["The count is off. What do you do?"], "Qwen4 never wrote the welcome"
+    await open_sessions.end(session.id)
+
+
+async def test_the_other_skills_wait_until_the_first_question_is_written(open_sessions, job_reads):
+    session = await open_sessions.start(lesson())
+    words = session.reply(0, 0, "")
+    async with asyncio.timeout(2):
+        assert [await anext(words), await anext(words)] == [WELCOME, "The cou"]
+        await asyncio.sleep(0.02)
+        assert not job_reads.goes_on.is_set()
+        _ = [piece async for piece in words]
+        await job_reads.goes_on.wait()
+
+
+async def test_the_other_skills_are_read_even_if_nobody_asks_for_a_question(
+    open_sessions, job_reads, monkeypatch
+):
+    monkeypatch.setattr(rules, "FIRST_QUESTION_SECONDS", 0.01)
+    await open_sessions.start(lesson())
+    async with asyncio.timeout(2):
+        await job_reads.goes_on.wait()
+
+
+async def test_talking_over_the_welcome_leads_to_the_first_question(
+    open_sessions, tutor, job_reads
+):
+    arrivals = job_reads.hold()
+    tutor.replies.append(verdict("yes") + "A van is late?")
+    session = await open_sessions.start(lesson())
+    welcome = session.reply(0, 0, "")
+    async with asyncio.timeout(2):
+        await anext(welcome)
+    session.commit(0, 0)
+    await welcome.aclose()
+
+    arrivals.put_nowait(1)
+    async with asyncio.timeout(2):
+        assert await said(session, 1, "Hello, I am ready.") == "The count is off. What do you do?"
+        assert await said(session, 2, ANSWER) == "A van is late?"
+
+    assert [turn.text for turn in session.turns[:2]] == [WELCOME.strip(), "Hello, I am ready."]
+    assert [turn.step for turn in session.turns[::2]] == [None, "try", "transfer"]
+    assert len(tutor.sent[0]) == 1, "nothing was asked yet, so nothing is judged"
+    assert len(tutor.sent[1]) == 3
+    await open_sessions.end(session.id)
+
+
+async def test_a_reload_during_the_welcome_begins_the_lesson_again_once(open_sessions):
+    session = await open_sessions.start(lesson())
+    opening = session.reply(0, 0, "")
+    welcome = await anext(opening)
+    session.commit(0, 0)
+    await opening.aclose()
+
+    heard = session.resume_view().pending_reply.partial
+    assert heard is not None and heard.text == welcome.strip()
+    text = "".join([piece async for piece in session.reply(0, 1, "", resume_revision=0)])
+
+    assert text.startswith(welcome)
+    assert [turn.text for turn in session.turns] == [text.strip()]
+
+
+async def test_a_reading_that_fails_after_the_welcome_can_be_tried_again(open_sessions, job_reads):
+    job_reads.failures = 1
+    session = await open_sessions.start(lesson())
+    words = session.reply(0, 0, "")
+    await anext(words)
+    session.commit(0, 0)
+    with pytest.raises(LLMError, match="Reading the job failed"):
+        await anext(words)
+
+    assert await said(session, 1, "Hello?") == "The count is off. What do you do?"
+    assert session.next_seq == 2
+
+
+async def test_a_tutor_that_says_nothing_after_the_welcome_is_an_error(open_sessions, tutor):
+    tutor.replies = [""]
+    session = await open_sessions.start(lesson())
+    with pytest.raises(LLMError, match="The tutor said nothing"):
+        await said(session, 0)
+    assert session.turns == []
+
+
+async def test_only_an_english_lesson_is_welcomed_and_never_an_interview(open_sessions, tutor):
+    tutor.replies *= 2
+    for snapshot in (lesson(language="Spanish"), lesson("interview")):
+        session = await open_sessions.start(snapshot)
+        words = [piece async for piece in session.reply(0, 0, "")]
+        assert "".join(words) == "The count is off. What do you do?"
+        await open_sessions.end(session.id)
 
 
 async def test_the_notes_bound_the_moment_and_the_length(open_sessions, tutor):

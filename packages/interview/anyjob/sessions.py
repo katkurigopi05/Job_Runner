@@ -34,7 +34,7 @@ from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
-from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
+from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach, welcome
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
 from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_JUDGE, ANY_JOB_TUTOR
@@ -48,6 +48,9 @@ _READING_THE_REST = "Reading what else this job needs."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
+MAX_TURN_CHARS = 1_200
+#: How long the reading of later skills waits for the first question, at most.
+FIRST_QUESTION_SECONDS = 20.0
 
 #: Opens the model for one session, and closes it with the session.
 Opened = Callable[[], AbstractAsyncContextManager[LLMProvider]]
@@ -75,12 +78,30 @@ class ResumeView(SessionView):
 @dataclass
 class Draft:
     answer: CandidateTurn | None
+    #: Said by code before the model's first words. The model is never sent it.
+    welcome: str = ""
     #: The answer as Qwen4 was sent it, after the round's notes.
     sent: str = ""
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
     is_committed: bool = False
     prior: Draft | None = None
+
+    @property
+    def is_heard(self) -> bool:
+        return bool(self.reply.spoken or self.welcome)
+
+    def heard(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        """The turn with everything the person heard, the welcome included."""
+        turn = self.reply.turn(snapshot, seq, answer)
+        return turn.model_copy(update={"text": f"{self.welcome}{turn.text}"[:MAX_TURN_CHARS]})
+
+    def heard_so_far(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        """The same for a reply that was cut, which may have been only the welcome."""
+        if self.reply.spoken:
+            return self.heard(snapshot, seq, answer)
+        text = self.welcome.strip()
+        return InterviewerTurn(snapshot_id=snapshot.id, seq=seq, move="open", text=text)
 
 
 @dataclass
@@ -108,6 +129,8 @@ class Session:
     #: A lesson's skills so far, and what is set each time there are more.
     skills_read: SkillsRead | None = None
     skills_changed: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set once the tutor's first question is written, or was broken off.
+    has_asked: asyncio.Event = field(default_factory=asyncio.Event)
     #: Reads the job once more, for a lesson that could not begin.
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
@@ -243,9 +266,9 @@ class Session:
             text = draft.answer.text if draft.answer else ""
             partial = None
             if draft.is_committed:
-                spoken = draft if draft.reply.spoken else draft.prior
-                if spoken is not None:
-                    partial = spoken.reply.turn(self.snapshot, self.newest[0], text)
+                spoken = draft if draft.reply.spoken or draft.prior is None else draft.prior
+                if spoken.is_heard:
+                    partial = spoken.heard_so_far(self.snapshot, self.newest[0], text)
             pending = PendingReply(text=text, partial=partial)
         return ResumeView(
             **self.view().model_dump(),
@@ -272,7 +295,9 @@ class Session:
                 raise NotCurrent("The answer has changed.")
         self.newest, self.used_at = (seq, revision), monotonic()
         answer = CandidateTurn(seq=seq, revision=revision, text=text) if seq else None
-        draft = self.draft = Draft(answer)
+        draft = self.draft = Draft(
+            answer, welcome(self.snapshot) if answer is None and self.is_lesson else ""
+        )
         if resume_revision is not None and old is not None and old.is_committed:
             draft.is_committed = True
             draft.prior = old if old.reply.spoken else old.prior
@@ -286,18 +311,20 @@ class Session:
         if draft.turn is None and is_cut_short:
             if not draft.reply.spoken and draft.prior is not None:
                 draft.reply, draft.sent = draft.prior.reply, draft.prior.sent
-            if draft.reply.spoken:
+            if draft.is_heard:
                 said = draft.answer.text if draft.answer else ""
-                draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
+                draft.turn = draft.heard_so_far(self.snapshot, self.newest[0], said)
         if draft.turn is None:
             return
         if draft.answer is not None:
             # With its notes: from a changed word on, everything would be read again.
-            self.said.append(draft.sent)
+            if draft.sent:
+                self.said.append(draft.sent)
             self.turns.append(draft.answer)
         else:
             self.opening_revision = self.newest[1]
-        self.said.append(draft.reply.raw)
+        if draft.reply.spoken:
+            self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
             self.progress = draft.reply.after
@@ -324,6 +351,8 @@ class Session:
     ) -> AsyncGenerator[str, None]:
         """Drafts the reply, word by word, and stops the model once it is out of date."""
         draft = self._begin(seq, revision, text, resume_revision)
+        if draft.welcome:
+            yield draft.welcome
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
         # Qwen4 goes on from the place where it last read this talk. While a dropped
@@ -355,8 +384,10 @@ class Session:
             if self.is_newest(seq, revision) and draft.answer and not draft.is_committed:
                 self._read_ahead(text)
             raise
+        finally:
+            self.has_asked.set()
         if self.is_newest(seq, revision):
-            draft.turn = draft.reply.turn(self.snapshot, seq, text)
+            draft.turn = draft.heard(self.snapshot, seq, text)
             self._remember()
 
     async def _stop_older(self) -> None:
@@ -369,15 +400,18 @@ class Session:
             await older.aclose()
 
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
-        turns = []
-        if draft.answer is not None:
-            draft.sent = self._turn(draft.answer.text)
+        turns, answered = [], ""
+        # Someone who spoke over the welcome was asked nothing yet, so nothing is judged.
+        is_asked = not self.is_lesson or bool(self.said)
+        if draft.answer is not None and is_asked:
+            answered = draft.answer.text
+            draft.sent = self._turn(answered)
             turns = [*self.said, draft.sent]
         read, (_, first_message) = self.skills_read, self._first_message()
         if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
             return ask(self.provider, first_message, turns, draft.reply)
-        reply = draft.reply = self._lesson(read, draft.answer.text if draft.answer else "")
+        reply = draft.reply = self._lesson(read, answered)
         return teach(self.provider, first_message, turns, reply)
 
     def _lesson(self, read: SkillsRead, answer: str) -> TutorReply:
@@ -414,6 +448,11 @@ class Session:
             return True
         return self._place(self.skills_read).needs_more and self.minutes_left >= 1
 
+    async def _first_question(self) -> None:
+        """Until it is written. A page that never asks for it holds nothing up for long."""
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self.has_asked.wait(), FIRST_QUESTION_SECONDS)
+
     async def _more_skills(self) -> None:
         """Until one more is ready, or the reading has stopped for any reason."""
         assert self.role_map_task is not None
@@ -436,7 +475,12 @@ class Session:
         self.skills_read, self.detail = None, _READING_FIRST_SKILL
         try:
             async with opened() as provider:
-                await read_in_order(protect_provider(provider), self.snapshot, self._take_skills)
+                await read_in_order(
+                    protect_provider(provider),
+                    self.snapshot,
+                    self._take_skills,
+                    self._first_question,
+                )
         except Exception as exc:
             logger.warning("Reading the job's skills failed (%s)", type(exc).__name__)
             read: SkillsRead | None = self.skills_read

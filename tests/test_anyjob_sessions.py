@@ -414,3 +414,57 @@ async def test_a_new_practice_takes_the_place_of_the_one_unused_longest(open_ses
         open_sessions.get(unused_longest.id)
     for session in (newest, *kept[:-2], kept[-1]):
         assert open_sessions.get(session.id) is session
+
+
+async def test_a_reload_before_the_commit_asks_for_the_same_answer_again(open_sessions):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    waiting = session.reply(1, 0, "The brakes were soft.")
+    await anext(waiting)
+
+    left = session.resume_view()
+    assert (left.revision, left.pending_reply.text) == (0, "The brakes were soft.")
+    assert left.pending_reply.partial is None, "nobody heard any of it yet"
+    text = "".join(
+        [piece async for piece in session.reply(1, 1, "The brakes were soft.", resume_revision=0)]
+    )
+    session.commit(1, 1)
+    await waiting.aclose()
+
+    assert text.strip()
+    assert [turn.seq for turn in session.turns] == [0, 1, 1]
+    assert session.resume_view().pending_reply is None
+
+
+async def test_a_reload_in_a_spoken_reply_keeps_what_was_heard(open_sessions):
+    session = await started(open_sessions)
+    opening = session.reply(0, 0, "")
+    await anext(opening)
+    session.commit(0, 0)
+
+    assert session.resume_view().pending_reply.partial.text == "What"
+    again = session.reply(0, 1, "", resume_revision=0)
+    waiting = asyncio.ensure_future(anext(again))
+    await asyncio.sleep(0)
+    assert session.resume_view().pending_reply.partial.text == "What", "until there is more"
+    await waiting
+    await again.aclose()
+    await opening.aclose()
+
+
+@pytest.mark.parametrize(
+    ("resumed", "text"), [(0, "Something else."), (7, "The brakes were soft.")]
+)
+async def test_a_reload_cannot_change_the_answer_or_revive_an_older_one(
+    open_sessions, resumed, text
+):
+    session = await started(open_sessions)
+    await said(session, 0, 0)
+    session.commit(0, 0)
+    waiting = session.reply(1, 0, "The brakes were soft.")
+    await anext(waiting)
+
+    with pytest.raises(rules.NotCurrent):
+        await anext(session.reply(1, 1, text, resume_revision=resumed))
+    await waiting.aclose()
