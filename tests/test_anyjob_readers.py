@@ -257,6 +257,18 @@ def test_reply_holds_a_partial_notes_marker() -> None:
     assert reply.spoken == "What changed?"
 
 
+def test_a_note_to_itself_after_the_reply_is_never_spoken() -> None:
+    written = (
+        "\nYou agreed a plan, so what was in it?\n\nWait, they changed the subject. "
+        'Let me re-read.\n\nWhen did a lesson last fail?\n@@ {"move":"probe"}'
+    )
+    reply = Reply()
+
+    said = "".join(reply.add(written[at : at + 5]) for at in range(0, len(written), 5))
+
+    assert said.strip() == reply.spoken == "You agreed a plan, so what was in it?"
+
+
 def test_reply_discards_a_quote_the_candidate_never_said() -> None:
     reply = Reply('What changed?\n@@ {"quote":"I released it early","move":"probe"}')
 
