@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import Any
@@ -12,7 +13,8 @@ import pytest
 from apps.api.main import app
 from packages.core.db import get_session
 from packages.interview.anyjob import sessions as rules
-from packages.interview.anyjob.contracts import JobChoice, JobSnapshot, RoleMap, Skill
+from packages.interview.anyjob.contracts import JobChoice, JobSnapshot, Skill
+from packages.interview.anyjob.role_map import SkillsRead
 from packages.interview.anyjob.snapshot import freeze
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.llm.prompts import ANY_JOB_TUTOR
@@ -31,6 +33,7 @@ SKILLS = tuple(
     )
     for number in range(1, 4)
 )
+NAMES = {skill.id: skill.name for skill in SKILLS}
 START = Progress(("s1", "s2"))
 ANSWER = "I would count again before I touch the sheet."
 
@@ -101,7 +104,7 @@ def test_the_summary_starts_next_time_at_the_weakest_skill():
     progress = Progress(("s1", "s2", "s3"))
     for shown in ("yes", "yes", "no", "yes", "no"):
         progress = progress.after(shown)
-    summary = summarise(progress, SKILLS)
+    summary = summarise(progress, NAMES)
 
     assert [item.skill for item in summary.without_help] == ["Skill 1"]
     assert [(item.skill, bool(item.note)) for item in summary.with_help] == [("Skill 2", True)]
@@ -109,7 +112,21 @@ def test_the_summary_starts_next_time_at_the_weakest_skill():
     assert summary.not_reached == ("Skill 3",)
     assert summary.try_first == "Skill 2"
     assert "score" not in LessonSummary.model_fields
-    assert summarise(None, SKILLS).try_first == "Skill 1"
+    assert summarise(None, NAMES).try_first == "Skill 1"
+
+
+def test_a_skill_that_arrives_later_is_next_and_the_lesson_never_closes_early():
+    progress = Progress(("s1",), is_whole=False).after("yes")
+    assert progress.needs_more
+    with pytest.raises(ValueError, match="still being read"):
+        progress.after("yes")
+
+    longer = progress.knowing(("s1", "s2"), is_whole=False)
+    assert not longer.needs_more
+    moved = longer.after("yes")
+    assert (moved.step, moved.skill_id, moved.is_whole) == ("try", "s2", False)
+    assert progress.knowing(("s1",), is_whole=True).after("yes").step == "close"
+    assert progress.after("yes", is_time_up=True).step == "close"
 
 
 def verdict(shown: str, quote: str = "count again") -> str:
@@ -144,18 +161,34 @@ def tutor() -> Tutor:
     return Tutor()
 
 
-@pytest.fixture
-def job_reads(monkeypatch) -> list[str]:
-    """What reading the job does each time: fail, or give the skills."""
-    outcomes: list[str] = []
+class JobReader:
+    """Stands in for `read_in_order`. Once held, each skill waits to be let out."""
 
-    async def read_map(_provider: Any, snapshot: JobSnapshot) -> RoleMap:
-        if outcomes and outcomes.pop(0) == "fail":
+    def __init__(self) -> None:
+        self.failures = 0
+        self.arrivals: asyncio.Queue[int | None] | None = None
+
+    async def read(self, _provider: Any, _snapshot: JobSnapshot, tell: Any) -> None:
+        if self.failures:
+            self.failures -= 1
             raise LLMError("not today")
-        return RoleMap(snapshot_id=snapshot.id, skills=SKILLS)
+        if self.arrivals is None:
+            tell(SkillsRead(NAMES, SKILLS, is_whole=True))
+            return
+        while (count := await self.arrivals.get()) is not None:
+            tell(SkillsRead(NAMES, SKILLS[:count], is_whole=count == len(SKILLS)))
+        raise LLMError("the rest could not be read")
 
-    monkeypatch.setattr(rules, "make_map", read_map)
-    return outcomes
+    def hold(self) -> asyncio.Queue[int | None]:
+        self.arrivals = asyncio.Queue()
+        return self.arrivals
+
+
+@pytest.fixture
+def job_reads(monkeypatch) -> JobReader:
+    reader = JobReader()
+    monkeypatch.setattr(rules, "read_in_order", reader.read)
+    return reader
 
 
 @pytest.fixture
@@ -231,13 +264,87 @@ async def test_a_dropped_revision_leaves_the_lesson_where_it_was(open_sessions, 
 async def test_a_lesson_that_could_not_read_the_job_begins_on_the_second_try(
     open_sessions, job_reads
 ):
-    job_reads.append("fail")
+    job_reads.failures = 1
     session = await open_sessions.start(lesson())
     with pytest.raises(LLMError, match="Reading the job failed"):
         await said(session, 0)
 
     words = [piece async for piece in session.reply(0, 1, "")]
     assert "".join(words) == "The count is off. What do you do?"
+
+
+async def test_a_lesson_starts_with_one_skill_and_reaches_later_ones_in_order(
+    open_sessions, tutor, job_reads
+):
+    arrivals = job_reads.hold()
+    tutor.replies += [verdict("yes") + "A van is late?", verdict("yes") + "Next skill?"]
+    session = await open_sessions.start(lesson())
+    assert session.view().detail == "Reading the job to choose your first skill."
+    arrivals.put_nowait(1)
+    async with asyncio.timeout(2):
+        await said(session, 0)
+        await said(session, 1, ANSWER)
+    assert session.turns[-1].step == "transfer"
+    assert [skill.id for skill in session.view().role_map.skills] == ["s1"]
+    assert session.view().detail
+
+    waiting = asyncio.create_task(said(session, 2, ANSWER))
+    await asyncio.sleep(0.02)
+    assert not waiting.done()
+    assert len(tutor.sent) == 2
+    arrivals.put_nowait(2)
+    async with asyncio.timeout(2):
+        assert await waiting == "Next skill?"
+
+    assert (session.turns[-1].step, session.turns[-1].skill_id) == ("try", "s2")
+    assert len({sent[0] for sent in tutor.sent}) == 1
+    await open_sessions.end(session.id)
+
+
+async def test_when_the_rest_cannot_be_read_the_lesson_teaches_what_it_has(
+    open_sessions, tutor, job_reads
+):
+    arrivals = job_reads.hold()
+    tutor.replies += [verdict("yes") + "A van is late?", verdict("yes") + "That is the lesson."]
+    session = await open_sessions.start(lesson())
+    arrivals.put_nowait(1)
+    async with asyncio.timeout(2):
+        await said(session, 0)
+        await said(session, 1, ANSWER)
+        arrivals.put_nowait(None)
+        await said(session, 2, ANSWER)
+
+    assert session.turns[-1].step == "close"
+    assert session.view().detail == ""
+    summary = open_sessions.finish(session)
+    assert summary.not_reached == ("Skill 2", "Skill 3")
+
+
+async def test_ending_a_lesson_frees_a_reply_that_waits_for_a_skill(open_sessions, job_reads):
+    job_reads.hold()
+    session = await open_sessions.start(lesson())
+    waiting = asyncio.create_task(anext(session.reply(0, 0, ""), "nothing"))
+    await asyncio.sleep(0.02)
+    await open_sessions.end(session.id)
+    async with asyncio.timeout(2):
+        assert await waiting == "nothing"
+
+
+async def test_the_notes_bound_the_moment_and_the_length(open_sessions, tutor):
+    tutor.replies.append(verdict("yes") + "A van is late?")
+    session = await open_sessions.start(lesson())
+    await said(session, 0)
+    await said(session, 1, ANSWER)
+
+    bound = (
+        "in 60 words at most (the moment must be one where Skill 1 decides the outcome, "
+        "and it must not be about these other skills: Skill 2; Skill 3)"
+    )
+    first, notes = tutor.sent[0][0], tutor.sent[1][-1]
+    assert f"try for s1 Skill 1, {bound}" in first
+    assert f"if yes, transfer for s1 Skill 1, {bound}" in notes
+    assert "if no, example for s1 Skill 1, in 80 words at most." in notes
+    assert SKILLS[0].strong in notes
 
 
 async def test_a_mode_switch_starts_fresh(open_sessions, tutor):

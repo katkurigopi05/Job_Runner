@@ -6,11 +6,11 @@ then dropped leaves the lesson where it was.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from packages.interview.anyjob.contracts import Frozen, Skill, Step
+from packages.interview.anyjob.contracts import Frozen, Step
 
 Shown = Literal["yes", "partly", "no"]
 Result = Literal["without_help", "with_help", "not_yet"]
@@ -41,6 +41,19 @@ class Progress:
     tries: int = 1
     has_had_help: bool = False
     outcomes: tuple[Outcome, ...] = ()
+    #: False while later skills are still being read.
+    is_whole: bool = True
+
+    @property
+    def needs_more(self) -> bool:
+        """An answer now could end the last skill known, and more are being read."""
+        is_last = self.at + 1 >= len(self.skill_ids)
+        can_move_on = self.step == "transfer" or self.tries >= MAX_TRIES
+        return not self.is_whole and self.step != "close" and is_last and can_move_on
+
+    def knowing(self, skill_ids: Sequence[str], *, is_whole: bool) -> Progress:
+        """The same place, with the skills read since. They only ever join at the end."""
+        return replace(self, skill_ids=tuple(skill_ids), is_whole=is_whole)
 
     @property
     def skill_id(self) -> str | None:
@@ -76,9 +89,13 @@ class Progress:
         return replace(self, step=step, tries=self.tries + 1, has_had_help=True)
 
     def _next_skill(self) -> Progress:
-        if self.at + 1 >= len(self.skill_ids):
-            return replace(self, step="close")
-        return Progress(self.skill_ids, at=self.at + 1, outcomes=self.outcomes)
+        if self.at + 1 < len(self.skill_ids):
+            return Progress(
+                self.skill_ids, at=self.at + 1, outcomes=self.outcomes, is_whole=self.is_whole
+            )
+        if not self.is_whole:
+            raise ValueError("The next skill is still being read.")
+        return replace(self, step="close")
 
 
 class TaughtSkill(Frozen):
@@ -98,8 +115,8 @@ class LessonSummary(Frozen):
     try_first: str = ""
 
 
-def summarise(progress: Progress | None, skills: Sequence[Skill]) -> LessonSummary:
-    names = {skill.id: skill.name for skill in skills}
+def summarise(progress: Progress | None, names: Mapping[str, str]) -> LessonSummary:
+    """`names` holds every skill the job was found to need, by ID, in order."""
     outcomes = progress.outcomes if progress else ()
     answered = {outcome.skill_id for outcome in outcomes}
 

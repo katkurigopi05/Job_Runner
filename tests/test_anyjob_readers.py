@@ -9,7 +9,7 @@ import pytest
 
 from packages.interview.anyjob.contracts import JobChoice, JobSnapshot
 from packages.interview.anyjob.interviewer import Reply
-from packages.interview.anyjob.role_map import make_map
+from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.snapshot import freeze, passages_of
 from packages.llm.prompts import ANY_JOB_ROLE_SKILLS, ANY_JOB_SKILL_DETAILS, identify
 from packages.llm.provider import LLMError, LLMProvider
@@ -97,6 +97,29 @@ async def test_map_checks_quotes_and_leaves_out_a_skill_after_two_failures() -> 
     assert (quoted.quote, quoted.passage_id, quoted.is_inferred) == (FIRST_PASSAGE, "d1", False)
     assert (inferred.quote, inferred.passage_id, inferred.is_inferred) == ("", None, True)
     assert fake.calls == {"list": 1, **dict.fromkeys(NAMES, 1), NAMES[2]: 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [set(), {NAMES[0]}, {NAMES[2]}])
+async def test_a_lesson_hears_of_skills_in_the_lists_order(failed: set[str]) -> None:
+    fake = FakeProvider(failed=failed)
+    told: list[SkillsRead] = []
+    others_asked: list[int] = []
+
+    def tell(read: SkillsRead) -> None:
+        told.append(read)
+        others_asked.append(sum(fake.calls[name] for name in NAMES[1:]))
+
+    await read_in_order(cast(LLMProvider, fake), _snapshot(), tell)
+
+    wanted = [name for name in NAMES if name not in failed]
+    assert others_asked[0] == 0
+    assert [len(read.skills) for read in told] == sorted(len(read.skills) for read in told)
+    assert all([one.name for one in read.skills] == wanted[: len(read.skills)] for read in told)
+    assert [skill.name for skill in told[-1].skills] == wanted
+    assert list(told[0].names.values()) == NAMES
+    assert [read.is_whole for read in told] == [False] * (len(told) - 1) + [True]
+    assert fake.peak <= 3
 
 
 @pytest.mark.asyncio

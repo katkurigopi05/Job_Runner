@@ -122,8 +122,10 @@ class Skill(Frozen):
 
 
 class RoleMap(Frozen):
+    """An interview's map has three skills or more (`role_map.MIN_SKILLS`). A lesson's grows."""
+
     snapshot_id: str
-    skills: tuple[Skill, ...] = Field(min_length=3, max_length=8)
+    skills: tuple[Skill, ...] = Field(min_length=1, max_length=8)
 
 
 class InterviewerTurn(Frozen):

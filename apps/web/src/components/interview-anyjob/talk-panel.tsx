@@ -37,9 +37,10 @@ function stepLine({ exchanges, session }: TalkView): string | null {
   return skill ? `${skill.name}: ${STEPS[now.step]}` : STEPS[now.step];
 }
 
-function jobLine({ title, level, employer, round, minutes }: JobSnapshot): string {
+function jobLine({ mode, title, level, employer, round, minutes }: JobSnapshot): string {
   const job = [level, title].filter(Boolean).join(" ");
-  return `${employer ? `${job} at ${employer}` : job}, ${round}, ${minutes} minutes`;
+  const place = employer ? `${job} at ${employer}` : job;
+  return [place, ...(mode === "learn" ? [] : [round]), `${minutes} minutes`].join(", ");
 }
 
 export function TalkPanel({ talk, isChanging, showingResults, onEnd, onChangeJob }: {

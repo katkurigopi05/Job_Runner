@@ -394,7 +394,9 @@ export class AnyJobTalk {
     }
     if (!reply.words) this.step({ type: "replyWords", at, revision, text: line.turn.text });
     this.step({ type: "replyDone", at, revision });
-    if (!this.view.session.role_map) void this.refresh();
+    // A lesson's skills go on arriving, and the detail is empty once all are there.
+    const { role_map: roleMap, detail } = this.view.session;
+    if (!roleMap || detail) void this.refresh();
   }
 
   /** Once the pause has held: show the exchange, and have the server remember it. */

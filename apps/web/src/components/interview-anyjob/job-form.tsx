@@ -21,7 +21,7 @@ function toChoice(mode: Mode, source: Source, fields: Fields): JobChoice {
     mode,
     level: fields.level.trim(),
     employer: fields.employer.trim(),
-    round: fields.round.trim() || EMPTY.round,
+    round: (mode === "interview" && fields.round.trim()) || EMPTY.round,
     minutes: Number(fields.minutes),
     language: fields.language,
   };
@@ -146,10 +146,12 @@ export function JobForm({ isStarting, isChange, canListen, onStart }: {
           Employer, if you know it
           <input type="text" maxLength={200} {...bind("employer")} />
         </label>
-        <label className="block text-sm text-ink">
-          Round
-          <input type="text" maxLength={200} {...bind("round")} />
-        </label>
+        {mode === "interview" ? (
+          <label className="block text-sm text-ink">
+            Round
+            <input type="text" maxLength={200} {...bind("round")} />
+          </label>
+        ) : null}
         <label className="block text-sm text-ink">
           Minutes
           <input type="number" required min={5} max={120} step={1} {...bind("minutes")} />

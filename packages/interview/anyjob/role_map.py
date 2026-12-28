@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any
 from weakref import WeakValueDictionary
@@ -140,15 +142,24 @@ async def _details(
         return None
 
 
-async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
-    """Read the job, then describe each skill while leaving a slot for the interviewer."""
-    loop = asyncio.get_running_loop()
-    slots = _MAP_SLOTS.setdefault(loop, asyncio.Semaphore(3))
+def _slots() -> asyncio.Semaphore:
+    return _MAP_SLOTS.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(3))
+
+
+def _job(snapshot: JobSnapshot) -> tuple[dict[str, Any], dict[str, str]]:
     job = snapshot.model_dump(
         mode="json", include={"title", "level", "employer", "location", "round", "language"}
     )
-    passages = {passage.id: passage.text for passage in snapshot.passages}
-    items = await _read(
+    return job, {passage.id: passage.text for passage in snapshot.passages}
+
+
+async def _listed(
+    provider: LLMProvider,
+    slots: asyncio.Semaphore,
+    job: dict[str, Any],
+    passages: dict[str, str],
+) -> list[dict[str, Any]]:
+    return await _read(
         provider,
         slots,
         ANY_JOB_ROLE_SKILLS,
@@ -156,6 +167,47 @@ async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
         SKILL_LIST_TOKENS,
         lambda answer: _distinct(answer["skills"], 5),
     )
+
+
+@dataclass(frozen=True)
+class SkillsRead:
+    """How far a lesson's reading of the job has got."""
+
+    #: Every listed skill by its ID, in order, ready or not.
+    names: Mapping[str, str]
+    #: The ready ones in the same order, up to the first that is still being read.
+    skills: tuple[Skill, ...]
+    is_whole: bool
+
+
+async def read_in_order(
+    provider: LLMProvider, snapshot: JobSnapshot, tell: Callable[[SkillsRead], None]
+) -> None:
+    """The first skill, then the others, telling each time one more can be taught."""
+    slots = _slots()
+    job, passages = _job(snapshot)
+    items = dict(enumerate(await _listed(provider, slots, job, passages), 1))
+    names = {f"s{index}": _text(item, "name", 120) for index, item in items.items()}
+    read: dict[int, Skill | None] = {}
+
+    async def describe(index: int) -> None:
+        nonlocal read
+        skill = await _details(provider, slots, job, passages, index, items[index])
+        read = {**read, index: skill}
+        settled = list(itertools.takewhile(read.__contains__, items))
+        ready = tuple(skill for one in settled if (skill := read[one]) is not None)
+        tell(SkillsRead(names, ready, is_whole=len(settled) == len(items)))
+
+    first, *others = items
+    await describe(first)
+    await asyncio.gather(*(describe(index) for index in others))
+
+
+async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
+    """Read the job, then describe each skill while leaving a slot for the interviewer."""
+    slots = _slots()
+    job, passages = _job(snapshot)
+    items = await _listed(provider, slots, job, passages)
     results = await asyncio.gather(
         *(
             _details(provider, slots, job, passages, index, item)

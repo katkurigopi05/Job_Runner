@@ -279,7 +279,9 @@ test("choosing Teach me starts a lesson and shows its step", async ({ page }) =>
   await mockLesson(page);
   await page.goto("/interview/any-job");
   await expect(page.getByRole("radio", { name: "Interview me" })).toBeChecked();
+  await expect(page.getByLabel("Round")).toBeVisible();
   await page.getByRole("radio", { name: "Teach me" }).check();
+  await expect(page.getByLabel("Round")).toHaveCount(0);
   await describeJob(page, "Stock clerk", "Start practice");
 
   await expect(page.getByText("Stock checks: Try it without help")).toBeVisible();

@@ -13,7 +13,7 @@ import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from time import monotonic
 from typing import Any
@@ -27,7 +27,7 @@ from packages.interview.anyjob.contracts import (
 )
 from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
-from packages.interview.anyjob.role_map import make_map
+from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
@@ -37,6 +37,8 @@ from packages.llm.provider import LLMError, LLMProvider
 logger = logging.getLogger(__name__)
 
 _JOB_READ_FAILED = "Reading the job failed. Request a retry."
+_READING_FIRST_SKILL = "Reading the job to choose your first skill."
+_READING_THE_REST = "Reading what else this job needs."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
@@ -85,6 +87,9 @@ class Session:
     progress: Progress | None = None
     rubric: Rubric | None = None
     role_map_task: asyncio.Task[None] | None = None
+    #: A lesson's skills so far, and what is set each time there are more.
+    skills_read: SkillsRead | None = None
+    skills_changed: asyncio.Event = field(default_factory=asyncio.Event)
     #: Reads the job once more, for a lesson that could not begin.
     read_again: Callable[[], Coroutine[Any, Any, None]] | None = None
     closing: asyncio.Task[None] | None = None
@@ -221,38 +226,86 @@ class Session:
 
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
         turns = [*self.said, draft.sent] if draft.answer else []
-        if not self.is_lesson or self.role_map is None:
+        read = self.skills_read
+        if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
             first_message = opening(self.snapshot, self.role_map)
             return ask(self.provider, first_message, turns, draft.reply)
-        skills = self.role_map.skills
         reply = TutorReply(
-            skills,
-            self.progress or Progress(tuple(skill.id for skill in skills)),
+            read.skills,
+            read.names,
+            self._place(read),
             answer=draft.answer.text if draft.answer else "",
             is_time_up=self.minutes_left < 1,
         )
         draft.reply = reply
         if turns:
             turns[-1] += reply.notes()
-        return teach(self.provider, lesson_opening(self.snapshot, skills), turns, reply)
+        first_message = lesson_opening(self.snapshot, read.skills[0], read.names)
+        return teach(self.provider, first_message, turns, reply)
+
+    def _place(self, read: SkillsRead) -> Progress:
+        """Where the lesson is, with every skill that can be taught by now."""
+        ids = tuple(skill.id for skill in read.skills)
+        return (self.progress or Progress(ids)).knowing(ids, is_whole=read.is_whole)
 
     async def _has_skills(self, seq: int, revision: int) -> bool:
-        """Waits for the job to be read: a lesson has nothing to teach before that."""
-        if self.role_map is None and self.read_again is not None:
-            if self.role_map_task is None or self.role_map_task.done():
-                self.role_map_task = self.run(self.read_again())
-            await asyncio.wait({self.role_map_task})
+        """Waits only for a skill this turn could need: the first, or the one after the last."""
+        is_reading = self.role_map_task is not None and not self.role_map_task.done()
+        if self.role_map is None and not is_reading and self.read_again is not None:
+            self.role_map_task = self.run(self.read_again())
+        while self.is_newest(seq, revision) and self._is_short_of_skills():
+            await self._more_skills()
         if not self.is_newest(seq, revision):
             return False
         if self.role_map is None:
             raise LLMError(self.detail)
         return True
 
+    def _is_short_of_skills(self) -> bool:
+        if self.role_map_task is None or self.role_map_task.done():
+            return False
+        if self.skills_read is None or not self.skills_read.skills:
+            return True
+        return self._place(self.skills_read).needs_more and self.minutes_left >= 1
+
+    async def _more_skills(self) -> None:
+        """Until one more is ready, or the reading has stopped for any reason."""
+        assert self.role_map_task is not None
+        changed = asyncio.ensure_future(self.skills_changed.wait())
+        try:
+            await asyncio.wait({self.role_map_task, changed}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            changed.cancel()
+
+    def _take_skills(self, read: SkillsRead) -> None:
+        self.skills_read = read
+        if read.skills:
+            self.role_map = RoleMap(snapshot_id=self.snapshot.id, skills=read.skills)
+            self.detail = "" if read.is_whole else _READING_THE_REST
+        self.skills_changed.set()
+        self.skills_changed = asyncio.Event()
+
+    async def read_skills(self, opened: Opened) -> None:
+        """A lesson's reading. If it breaks off, the lesson teaches what is there."""
+        self.skills_read, self.detail = None, _READING_FIRST_SKILL
+        try:
+            async with opened() as provider:
+                await read_in_order(protect_provider(provider), self.snapshot, self._take_skills)
+        except Exception as exc:
+            logger.warning("Reading the job's skills failed (%s)", type(exc).__name__)
+            read: SkillsRead | None = self.skills_read
+            if read is not None:
+                self._take_skills(replace(read, is_whole=True))
+        if self.role_map is None:
+            self.detail = _JOB_READ_FAILED
+
     def lesson_summary(self) -> LessonSummary:
         reply = self.draft.reply if self.draft is not None else None
         judged = reply.after if isinstance(reply, TutorReply) else None
-        return summarise(judged or self.progress, self.role_map.skills if self.role_map else ())
+        return summarise(
+            judged or self.progress, self.skills_read.names if self.skills_read else {}
+        )
 
     def commit(self, seq: int, revision: int) -> InterviewerTurn | None:
         """The pause held, so this reply is the one. None while it is still being written."""
@@ -365,7 +418,10 @@ class Sessions:
         )
         self._sessions[session.id] = session
         self._update_quiet()
-        session.read_again = lambda: session.read_job(self._opened)
+        read = session.read_skills if session.is_lesson else session.read_job
+        if session.is_lesson:
+            session.detail = _READING_FIRST_SKILL
+        session.read_again = lambda: read(self._opened)
         session.role_map_task = session.run(session.read_again())
         return session
 

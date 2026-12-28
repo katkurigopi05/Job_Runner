@@ -8,7 +8,7 @@ cannot be used counts as partly, and the words are asked for again to fit.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, get_args
@@ -19,16 +19,43 @@ from packages.interview.anyjob.tutor import Progress, Shown
 from packages.llm.prompts import ANY_JOB_TUTOR
 from packages.llm.provider import LLMError, LLMProvider, stream_text
 
-#: The unspoken line and 60 spoken words, in a language that needs more tokens too.
-LESSON_TOKENS = 260
+#: An example says what happened and then asks, so it has more room.
+MAX_WORDS, MAX_EXAMPLE_WORDS = 60, 80
+#: The unspoken line and the longest step, in a language that needs more tokens too.
+LESSON_TOKENS = 320
 #: A first line longer than this is not one.
 MAX_VERDICT_CHARS = 600
 _QUOTE_EDGES = " .,;:!?…\"'“”‘’"
 _MOVES: dict[Step, Move] = {"hint": "hint", "example": "clarify", "close": "close"}
 
 
-def lesson_opening(snapshot: JobSnapshot, skills: Sequence[Skill]) -> str:
-    """The first message. It leaves the résumé out, so no example can be drawn from it."""
+def _details(skills: Sequence[Skill]) -> str:
+    """The skills a turn is about, as data."""
+    fields = {"name", "situation", "strong", "mistake"}
+    return json.dumps(
+        {one.id: one.model_dump(include=fields) for one in skills}, ensure_ascii=False
+    )
+
+
+def _told(progress: Progress, names: Mapping[str, str]) -> str:
+    """One step as the tutor is told it: the skill, its bounds and its length."""
+    skill_id = progress.skill_id
+    if skill_id is None:
+        return f"close, in {MAX_WORDS} words at most"
+    limit = MAX_EXAMPLE_WORDS if progress.step == "example" else MAX_WORDS
+    told = f"{progress.step} for {skill_id} {names[skill_id]}, in {limit} words at most"
+    if progress.step not in ("try", "transfer"):
+        return told
+    others = "; ".join(name for one, name in names.items() if one != skill_id)
+    apart = f", and it must not be about these other skills: {others}" if others else ""
+    return f"{told} (the moment must be one where {names[skill_id]} decides the outcome{apart})"
+
+
+def lesson_opening(snapshot: JobSnapshot, first: Skill, names: Mapping[str, str]) -> str:
+    """The first message. It stays the same while later skills are read.
+
+    It leaves the résumé out, so no example can be drawn from it.
+    """
     job = {
         "title": snapshot.title,
         "level": snapshot.level,
@@ -36,14 +63,12 @@ def lesson_opening(snapshot: JobSnapshot, skills: Sequence[Skill]) -> str:
         "location": snapshot.location,
         "language": snapshot.language,
         "job_text": {passage.id: passage.text for passage in snapshot.passages},
-        "skills": [
-            skill.model_dump(include={"id", "name", "situation", "strong", "mistake"})
-            for skill in skills
-        ],
+        "skills": dict(names),
     }
     return (
         json.dumps(job, ensure_ascii=False, indent=1)
-        + f"\n\nBegin the lesson with the step try, for {skills[0].id} {skills[0].name}."
+        + f"\n\n[Tutor notes: begin the lesson with {_told(Progress((first.id,)), names)}. "
+        f"Skill details: {_details([first])}]"
     )
 
 
@@ -52,6 +77,8 @@ class TutorReply:
     """A reply as it arrives. `after` is where the lesson goes if the reply is kept."""
 
     skills: Sequence[Skill]
+    #: Every skill of the job by ID, those still being read included.
+    names: Mapping[str, str]
     before: Progress
     answer: str = ""
     is_time_up: bool = False
@@ -136,12 +163,17 @@ class TutorReply:
 
     def notes(self) -> str:
         """What the tutor is told beside an answer: the step for each judgement."""
-        steps = "; ".join(
-            f"if {shown}, {self._told(self._after(shown))}" for shown in get_args(Shown)
-        )
+        after = {shown: self._after(shown) for shown in get_args(Shown)}
+        judged_as: dict[str, list[str]] = {}
+        for shown, progress in after.items():
+            judged_as.setdefault(_told(progress, self.names), []).append(shown)
+        steps = "; ".join(f"if {' or '.join(shown)}, {told}" for told, shown in judged_as.items())
+        about = {self.before.skill_id, *(progress.skill_id for progress in after.values())}
+        judged = self.before.skill_id
         return (
             f"\n\n[Tutor notes, not said by the learner: the answer was about "
-            f"{self._name(self.before)}. Next step: {steps}.]"
+            f"{f'{judged} {self.names[judged]}' if judged else 'no skill'}. Next step: {steps}. "
+            f"Skill details: {_details([one for one in self.skills if one.id in about])}]"
         )
 
     def settle(self) -> str:
@@ -149,18 +181,8 @@ class TutorReply:
         self.after = self._after("partly")
         self.raw, self.is_refused, self._words_from, self._said = "", False, None, 0
         return (
-            f"\n\n[Tutor notes: this answer counts as partly. Next step: {self._told(self.after)}.]"
-        )
-
-    def _told(self, progress: Progress) -> str:
-        if progress.step == "close":
-            return "close"
-        return f"{progress.step} for {self._name(progress)}"
-
-    def _name(self, progress: Progress) -> str:
-        return next(
-            (f"{skill.id} {skill.name}" for skill in self.skills if skill.id == progress.skill_id),
-            "no skill",
+            "\n\n[Tutor notes: this answer counts as partly. "
+            f"Next step: {_told(self.after, self.names)}.]"
         )
 
     def turn(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
