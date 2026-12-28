@@ -6,9 +6,10 @@ from collections.abc import Iterator
 import pytest
 
 from packages.interview.anyjob.contracts import RoleMap, Skill
-from packages.interview.anyjob.judge import Exchange, Rubric, judge, spread
+from packages.interview.anyjob.judge import Exchange, Rubric, judge, practice_report, spread
 from packages.llm.provider import StubProvider
 
+BRAG = "I'm the best, I always do it right."
 EXCHANGES = (
     Exchange(question="What did you do?", answer="I checked\n the record.", answer_id="a1"),
     Exchange(question="What happened next?", answer="I logged the result.", answer_id="a2"),
@@ -202,3 +203,110 @@ async def test_spread_across_three_repeats(role_map: RoleMap) -> None:
     comparison = spread(verdicts)
     assert comparison.score_spread == 12.5
     assert comparison.pass_fail_flip
+
+
+def _asked(
+    *answers: str, labels: tuple[str, ...] = ("s1", "s2", "s3", "s4", "s5")
+) -> list[Exchange]:
+    return [
+        Exchange(question="How do you do it?", answer=answer, answer_id=f"a{index}", skill_id=label)
+        for index, (answer, label) in enumerate(zip(answers, labels, strict=False), start=1)
+    ]
+
+
+def _five_skills(role_map: RoleMap) -> Rubric:
+    fifth = role_map.skills[0].model_copy(update={"id": "s5", "name": "Safety"})
+    return Rubric.from_role_map(role_map.model_copy(update={"skills": (*role_map.skills, fifth)}))
+
+
+@pytest.mark.asyncio
+async def test_five_bragging_answers_score_low_with_a_reason_for_each(role_map: RoleMap) -> None:
+    rubric = _five_skills(role_map)
+    grades = _grades(0, 0, "unobserved", "unobserved", "unobserved")
+    for index in (1, 2):
+        grades[f"s{index}"] = _grade(0, quote=BRAG, answer_id=f"a{index}")
+    grades["s5"] = _grade(0, quote=BRAG, answer_id="a5", reason="Confident, with no detail.")
+    provider = FakeProvider(grades, {"s5": grades["s5"]})
+    verdict = await judge(provider, rubric, _asked(*[BRAG] * 5))
+    report = practice_report(rubric, verdict)
+    assert (report.state, report.score, report.passed) == ("ready", 0, False)
+    assert verdict.outcome == "fail"
+    assert report.not_covered == ()
+    assert [item.level for item in report.criteria] == [0] * 5
+    assert all(item.quote == BRAG and item.why and item.next_step for item in report.criteria)
+
+
+@pytest.mark.asyncio
+async def test_a_round_stopped_after_one_answer_is_not_enough(role_map: RoleMap) -> None:
+    rubric = _five_skills(role_map)
+    provider = FakeProvider(_grades(*["unobserved"] * 5))
+    report = practice_report(rubric, await judge(provider, rubric, _asked(BRAG)))
+    assert (report.state, report.score) == ("not_enough", None)
+    assert [item.skill for item in report.criteria] == ["Scope"]
+    assert len(report.not_covered) == 4
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_label_neither_loses_evidence_nor_costs_a_skill(role_map: RoleMap) -> None:
+    exchanges = _asked("I checked\n the record.", "I logged the result.", labels=("s3", "s4"))
+    grades = _grades(4, 3, "unobserved", "unobserved")
+    grades["s2"] = _grade(3, quote="logged the result", answer_id="a2")
+    verdict = await judge(FakeProvider(grades), Rubric.from_role_map(role_map), exchanges)
+    assert [grade.level for grade in verdict.skills] == [4, 3, "unobserved", "unobserved"]
+    assert verdict.score == 87.5
+
+
+@pytest.mark.asyncio
+async def test_concrete_answers_keep_their_score_when_labelled(role_map: RoleMap) -> None:
+    rubric = Rubric.from_role_map(role_map)
+    plain = await judge(FakeProvider(_grades(3, 3, 2, 3)), rubric, EXCHANGES)
+    labelled = await judge(
+        FakeProvider(_grades(3, 3, 2, 3)),
+        rubric,
+        _asked(*[exchange.answer for exchange in EXCHANGES]),
+    )
+    assert labelled == plain
+    assert labelled.score == 68.75
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answer", "level"), [("Yes.", 0), ("是", 0), ("  ", "unobserved")])
+async def test_an_empty_or_one_word_answer_is_not_evidence(
+    role_map: RoleMap, answer: str, level: int | str
+) -> None:
+    grades = _grades(*["unobserved"] * 4)
+    claimed = {**grades, "s1": _grade(4, quote=answer)}
+    provider = FakeProvider(claimed, {"s1": grades["s1"]})
+    verdict = await judge(provider, Rubric.from_role_map(role_map), _asked(answer))
+    assert len(provider.calls) == 2
+    assert verdict.skills[0].level == level
+
+
+@pytest.mark.asyncio
+async def test_a_short_answer_without_spaces_can_be_evidence(role_map: RoleMap) -> None:
+    grades = {**_grades(*["unobserved"] * 4), "s1": _grade(3, quote="我核对了记录")}
+    verdict = await judge(
+        FakeProvider(grades), Rubric.from_role_map(role_map), _asked("我核对了记录")
+    )
+    assert verdict.skills[0].level == 3
+
+
+@pytest.mark.asyncio
+async def test_evidence_the_judge_misquoted_is_not_counted_as_nothing(role_map: RoleMap) -> None:
+    grades = {**_grades(*["unobserved"] * 4), "s1": _grade(4, quote="I invented this")}
+    verdict = await judge(
+        FakeProvider(grades, {"s1": grades["s1"]}),
+        Rubric.from_role_map(role_map),
+        _asked("I checked the record."),
+    )
+    assert verdict.skills[0].level == "unobserved"
+
+
+@pytest.mark.asyncio
+async def test_a_long_answer_is_quoted_in_part_and_in_its_own_words(role_map: RoleMap) -> None:
+    answer = "I am simply the best there is. " * 40
+    provider = FakeProvider(_grades(*["unobserved"] * 4))
+    verdict = await judge(provider, Rubric.from_role_map(role_map), _asked(answer))
+    quote = verdict.skills[0].quote
+    assert quote and quote in answer and len(quote) <= 200
+    assert "skill_id" not in json.loads(provider.calls[0][1])["exchanges"][0]
