@@ -94,11 +94,12 @@ export function createKokoroVoice(ports: KokoroPorts, events: VoiceEvents): Voic
     else events.onIdle();
   }
 
-  function sayInstead({ text, request }: Clause): void {
+  function sayInstead({ text, request, sound }: Clause): void {
     takeStep();
     stopSource();
     request.abort();
-    fallback.say(text);
+    if (sound && events.onError) events.onError();
+    else fallback.say(text);
   }
 
   async function speak(clause: Clause): Promise<void> {
@@ -131,7 +132,7 @@ export function createKokoroVoice(ports: KokoroPorts, events: VoiceEvents): Voic
     playing.start();
     source = playing;
     takeStep();
-    timer = setTimeout(next, buffer.duration * 1_000 + SLOWEST_END_MS);
+    timer = setTimeout(events.onError ?? next, buffer.duration * 1_000 + SLOWEST_END_MS);
     events.onStart(true);
   }
 

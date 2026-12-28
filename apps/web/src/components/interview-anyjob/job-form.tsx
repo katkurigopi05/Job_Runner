@@ -21,7 +21,7 @@ function toChoice(mode: Mode, source: Source, fields: Fields): JobChoice {
     mode,
     level: fields.level.trim(),
     employer: fields.employer.trim(),
-    round: (mode === "interview" && fields.round.trim()) || EMPTY.round,
+    round: (mode !== "learn" && fields.round.trim()) || EMPTY.round,
     minutes: Number(fields.minutes),
     language: fields.language,
   };
@@ -91,12 +91,20 @@ export function JobForm({ isStarting, isChange, canListen, isExampleShown, onTog
           <input type="radio" name="mode" checked={mode === "learn"} onChange={() => setMode("learn")} />
           Teach me
         </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="mode" checked={mode === "exam"} onChange={() => setMode("exam")}
+            aria-describedby="any-job-exam-description" />
+          Test me
+        </label>
       </fieldset>
       {mode === "learn" ? (
         <p className="text-sm text-ink-soft">
           One skill at a time. You try first, and get a hint or an example if you need one. There is no score.
         </p>
       ) : null}
+      <p id="any-job-exam-description" className="text-sm text-ink-soft" hidden={mode !== "exam"}>
+        A set exam. No hints, no comments, and a result that cannot be changed.
+      </p>
       <fieldset className="flex flex-wrap gap-4 text-sm text-ink">
         <legend className="sr-only">Where the job comes from</legend>
         <label className="flex items-center gap-2">
@@ -148,7 +156,7 @@ export function JobForm({ isStarting, isChange, canListen, isExampleShown, onTog
           Employer, if you know it
           <input type="text" maxLength={200} {...bind("employer")} />
         </label>
-        {mode === "interview" ? (
+        {mode !== "learn" ? (
           <label className="block text-sm text-ink">
             Round
             <input type="text" maxLength={200} {...bind("round")} />
@@ -169,7 +177,7 @@ export function JobForm({ isStarting, isChange, canListen, isExampleShown, onTog
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="default" size="lg" disabled={!isReady || isStarting}>
-          {isStarting ? "Starting…" : isChange ? "Start with this job" : "Start practice"}
+          {isStarting ? "Starting…" : mode === "exam" ? "Prepare the exam" : isChange ? "Start with this job" : "Start practice"}
         </Button>
         {onToggleExample ? (
           <Button type="button" variant="ghost" aria-expanded={isExampleShown} onClick={onToggleExample}>

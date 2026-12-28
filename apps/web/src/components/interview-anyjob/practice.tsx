@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { AnyJobRequestError, anyJobApi, getExample, type ExamplePracticeData, type JobChoice } from "@/lib/anyjob-api";
+import { AnyJobRequestError, anyJobApi, getExample, type ExamplePracticeData, type JobChoice, type SessionView } from "@/lib/anyjob-api";
+import { saveExam, savedExam, type ExamChoice } from "@/lib/anyjob-exam";
 import { finish, report, retry, watchReport, type ReportView, type RequestReport } from "@/lib/anyjob-report";
 import { AnyJobTalk } from "@/lib/anyjob-talk";
 import { createVoice, openSound } from "@/lib/anyjob-voice";
@@ -10,6 +11,8 @@ import { loadVoiceChoice } from "@/lib/anyjob-voice-choice";
 import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
+import { ExamHistory } from "./exam-history";
+import { ExamRun } from "./exam-run";
 import { ExamplePractice } from "./example-practice";
 import { JobForm } from "./job-form";
 import { LessonSummary } from "./lesson-summary";
@@ -21,6 +24,8 @@ const messageOf = (error: unknown) =>
 
 const SAVED_PRACTICE = "any-job-practice";
 const PRACTICE_GONE = "That practice is no longer open.";
+
+type ActiveExam = { id: string; session?: SessionView; job?: ExamChoice };
 
 type SavedPractice = { id: string; job: JobChoice; isFinishing: boolean };
 
@@ -66,6 +71,7 @@ function useCanListen(talk: AnyJobTalk | null): boolean {
 }
 
 export function AnyJobPractice() {
+  const [exam, setExam] = useState<ActiveExam | null>(null);
   const [practice, setPractice] = useState<{ talk: AnyJobTalk; job: JobChoice } | null>(null);
   const talk = practice?.talk ?? null;
   const [results, setResults] = useState<ReportView | null>(null);
@@ -102,6 +108,12 @@ export function AnyJobPractice() {
     void loadVoiceChoice();
 
     async function checkPractice() {
+      const storedExam = savedExam();
+      if (storedExam && !lifetime.signal.aborted) {
+        setExam(storedExam);
+        setIsChecking(false);
+        return;
+      }
       const stored = savedPractice();
       try {
         if (stored) await anyJobApi.read(stored.id, lifetime.signal);
@@ -179,9 +191,9 @@ export function AnyJobPractice() {
     }
   }
 
-  async function start(job: JobChoice) {
+  async function start(job: ExamChoice) {
     // Made while the press still counts, or the browser may keep it silent.
-    openSound();
+    if (job.mode !== "exam") openSound();
     void loadVoiceChoice();
     const lifetime = page.current;
     if (!lifetime || lifetime.signal.aborted) return;
@@ -211,6 +223,11 @@ export function AnyJobPractice() {
       if (lifetime.signal.aborted) return;
       if (mine !== choice.current) {
         await anyJobApi.end(session.id);
+        return;
+      }
+      if (job.mode === "exam") {
+        saveExam(session.id, job);
+        setExam({ id: session.id, session, job });
         return;
       }
       savePractice({ id: session.id, job, isFinishing: false });
@@ -252,6 +269,16 @@ export function AnyJobPractice() {
     }
   }
 
+  const repeat = (id: string) => void start({ mode: "exam", repeat_of: id });
+  if (exam) return (
+    <div className="space-y-4">
+      {error ? <p role="status">{error}</p> : null}
+      <ExamRun key={exam.id} id={exam.id} initial={exam.session} ports={PORTS} changing={isStarting}
+        onLeave={() => { setExam(null); setIsChanging(false); setError(null); }} onRepeat={repeat}
+        onRetry={exam.job ? () => { if (exam.job) void start(exam.job); } : undefined} />
+    </div>
+  );
+
   const isFormShown = !isChecking && !saved && (talk === null || isChanging);
   return (
     <div className="space-y-6">
@@ -291,6 +318,7 @@ export function AnyJobPractice() {
           isExampleShown={isExampleShown}
           onToggleExample={example ? () => setIsExampleShown((shown) => !shown) : undefined}
           onStart={(job) => void start(job)} />
+        {isFormShown ? <ExamHistory busy={isStarting} onRepeat={repeat} /> : null}
       </div>
       {isFormShown && isExampleShown && example ? (
         <ExamplePractice example={example} canListen={canListen} />
