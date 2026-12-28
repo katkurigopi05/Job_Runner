@@ -140,7 +140,7 @@ async def main() -> None:
 
             results_by_mode: dict[str, Any] = {}
             for mode in modes_to_run:
-                per_q = []
+                per_q: list[dict[str, Any]] = []
                 with judged.searching_as(mode):
                     for q in held_out_questions:
                         t0 = time.perf_counter()

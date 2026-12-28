@@ -25,7 +25,7 @@ WINDOW = timedelta(days=14)
 async def evaluate(session: AsyncSession) -> dict[str, Any]:
     now = await session.scalar(text("SELECT now()"))
     if await session.scalar(text("SELECT to_regclass('llm_traces')")) is None:
-        submitted = (
+        submitted_ids = (
             await session.scalars(
                 select(Application.id).where(Application.status == ApplicationStatus.SUBMITTED)
             )
@@ -33,7 +33,7 @@ async def evaluate(session: AsyncSession) -> dict[str, Any]:
         return {
             "status": "blocked",
             "reasons": ["Historical score traces are unavailable"],
-            "submitted": len(submitted),
+            "submitted": len(submitted_ids),
             "follow_up_days": WINDOW.days,
         }
 
