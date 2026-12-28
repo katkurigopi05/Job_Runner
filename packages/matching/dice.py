@@ -15,13 +15,17 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx2
+import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from packages.core.posting_identity import dice_detail_key
 
+log = structlog.get_logger(__name__)
+
 DICE_MCP = "https://mcp.dice.com/mcp"
 PAGE_SIZE = 20
-TIMEOUT_S = 12
+#: Dice answered in 2 to 7 s on 2026-12-28, on a busy Mac. 12 s left little room.
+TIMEOUT_S = 25
 SearchText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 
 
@@ -334,6 +338,15 @@ def _retry_after(error: BaseException) -> int | None:
             return 0
 
 
+def _kinds(error: BaseException) -> list[str]:
+    """What went wrong, by name only: a message may hold the query or remote text."""
+    if isinstance(error, BaseExceptionGroup):
+        return sorted({kind for item in error.exceptions for kind in _kinds(item)})
+    if isinstance(error, httpx2.HTTPStatusError):
+        return [f"HTTP {error.response.status_code}"]
+    return [type(error).__name__]
+
+
 async def _call_search(arguments: dict[str, Any]) -> Any:
     global _search_after, _search_failures
     now = time.monotonic()
@@ -347,6 +360,7 @@ async def _call_search(arguments: dict[str, Any]) -> Any:
             _search_failures = min(_search_failures + 1, 6)
             delay = min(300, 5 * 2 ** (_search_failures - 1))
             retry_after = _retry_after(exc)
+            log.warning("dice_search_failed", kinds=_kinds(exc), wait_s=delay)
             _search_after = max(_search_after, time.monotonic() + max(delay, retry_after or 0))
             if retry_after is not None:
                 raise DiceRateLimited(max(delay, retry_after)) from None
