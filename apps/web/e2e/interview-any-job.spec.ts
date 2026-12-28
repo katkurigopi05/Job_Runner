@@ -370,9 +370,15 @@ test("ending practice shows the score, evidence, and the original transcript", a
   await expect(results.getByText(ANSWER, { exact: false })).toBeVisible();
   await expect(results.getByText("Scheduling", { exact: true })).toBeVisible();
   await expect(transcript).toContainText(ANSWER);
-  await expect.poll(() => api.seen.ended).toEqual(["1"]);
+
+  // Still on the server, so it can be saved, and shown again after a reload.
+  await page.reload();
+  await page.getByRole("button", { name: "Show the result" }).click();
+  await expect(results.getByText("72 of 100. The pass mark is 70.")).toBeVisible();
+  expect(api.seen.ended).toEqual([]);
 
   await results.getByRole("button", { name: "Practise again" }).click();
+  await expect.poll(() => api.seen.ended).toEqual(["1"]);
   await expect(transcript).toContainText("Hello, this is interview 2.");
   expect(api.seen.choices[1]).toEqual(api.seen.choices[0]);
 });
@@ -410,5 +416,5 @@ test("a lesson ends with what was shown and what to try first, and no score", as
     "Shown without help", "Shown with help", "Not reached in this lesson",
   ]);
   await expect(page.getByText("of 100")).toHaveCount(0);
-  await expect.poll(() => api.seen.ended).toEqual(["1"]);
+  expect(api.seen.ended).toEqual([]);
 });

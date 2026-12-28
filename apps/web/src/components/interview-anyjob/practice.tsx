@@ -243,12 +243,8 @@ export function AnyJobPractice() {
       });
       if (controller.signal.aborted) return;
       setResults(view);
+      // The server keeps a finished practice until the next one, for a reload and to be saved.
       if (view.state === "failed") nextRequest.current = retry;
-      if (view.state === "ready" || view.state === "not_enough" || view.state === "taught") {
-        void active.close().then(() => savePractice(null, id)).catch((failure: unknown) => {
-          if (current.current === active) setError(`The practice could not be ended on the server. ${messageOf(failure)}`);
-        });
-      }
     } catch (failure) {
       if (!controller.signal.aborted) setResults({ state: "failed", message: messageOf(failure) });
     } finally {
@@ -263,13 +259,18 @@ export function AnyJobPractice() {
       {isChecking ? <p role="status">Checking for an open practice…</p> : null}
       {saved ? (
         <section className="desk-card space-y-3" aria-label="Open practice">
-          <p>You have an open {saved.job.mode === "learn" ? "lesson" : "practice interview"}.</p>
+          <p>
+            You have {saved.isFinishing ? "a finished" : "an open"}{" "}
+            {saved.job.mode === "learn" ? "lesson" : "practice interview"}.
+          </p>
           <div className="flex flex-wrap gap-3">
             <Button disabled={isStarting} onClick={() => {
               openSound();
               void resolveSaved(true);
-            }}>Continue</Button>
-            <Button variant="outline" disabled={isStarting} onClick={() => void resolveSaved(false)}>End it</Button>
+            }}>{saved.isFinishing ? "Show the result" : "Continue"}</Button>
+            <Button variant="outline" disabled={isStarting} onClick={() => void resolveSaved(false)}>
+              {saved.isFinishing ? "Forget it" : "End it"}
+            </Button>
           </div>
         </section>
       ) : null}
