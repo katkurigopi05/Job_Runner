@@ -26,7 +26,7 @@ export const CONFIRM_FINISHED_MS = 1350;
 export const CONFIRM_UNFINISHED_MS = 1800;
 export const CONFIRM_SHORT_MS = 1600;
 export const SHORT_ANSWER_WORDS = 4;
-export const FIRST_CLAUSE_WORDS = 4;
+export const FIRST_CLAUSE_WORDS = 3;
 
 export type TurnEvent =
   | { type: "speech"; at: number }
