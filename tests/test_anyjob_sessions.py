@@ -12,7 +12,13 @@ import pytest
 from apps.api.main import app
 from packages.core.db import get_session
 from packages.interview.anyjob import sessions as rules
-from packages.interview.anyjob.contracts import CandidateTurn, JobChoice, RoleMap, Skill
+from packages.interview.anyjob.contracts import (
+    CandidateTurn,
+    InterviewerTurn,
+    JobChoice,
+    RoleMap,
+    Skill,
+)
 from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.snapshot import freeze
 from packages.llm.provider import LLMError
@@ -175,6 +181,41 @@ async def test_the_first_message_stays_the_same_once_the_skills_are_known(open_s
     assert first == again
     assert "s1 Fault logging; s2 Night driving" in last
     assert "a real moment for s1: The doors stick at the last stop." in last
+
+
+@pytest.mark.parametrize(
+    ("asked", "step", "moment"),
+    [
+        (["s1"], "stay: your question takes up", "s1: The doors stick at the last stop."),
+        (["s1", "s1"], "stay only if something is still missing", "s2: It is dark."),
+        (["s1", "s1", "s1"], "change: go to a new skill", "s2: It is dark."),
+        (["s1", "s1", "s2"], "stay: your question takes up", "s2: It is dark."),
+        ([None], "stay: your question takes up", "s1: The doors stick at the last stop."),
+    ],
+)
+async def test_the_notes_say_when_to_stay_with_an_answer(open_sessions, asked, step, moment):
+    session = await started(open_sessions)
+    session.role_map = role_map(session.snapshot)
+    session.turns = [
+        InterviewerTurn(
+            snapshot_id=session.snapshot.id, seq=seq, move="probe", text="Why?", skill_id=skill_id
+        )
+        for seq, skill_id in enumerate(asked)
+    ]
+
+    notes = session.notes()
+
+    assert step in notes
+    assert f"a real moment for {moment}" in notes
+
+
+async def test_when_the_time_is_up_the_notes_only_close(open_sessions):
+    session = await started(open_sessions)
+    session.role_map = role_map(session.snapshot)
+    session.started_at -= 60 * session.snapshot.minutes
+
+    assert "close the round" in session.notes()
+    assert "s1" not in session.notes()
 
 
 async def test_a_reply_that_was_talked_over_is_remembered_as_far_as_it_got(open_sessions):

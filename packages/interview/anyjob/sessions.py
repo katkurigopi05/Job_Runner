@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field, replace
 from functools import cache
+from itertools import takewhile
 from time import monotonic
 from typing import Any
 
@@ -133,21 +134,38 @@ class Session:
         return self.snapshot.minutes - (monotonic() - self.started_at) / 60
 
     def notes(self) -> str:
-        """What the interviewer is told before an answer: the time, and the skills to come."""
+        """What the interviewer is told before an answer: the time, the step and the skills.
+
+        The step is chosen here. Shown the next skill at every turn, Qwen4 left an
+        answer for it: its question took up what was said in 32 of 72 replies on
+        2026-12-28.
+        """
         left = self.minutes_left
-        heard = {turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)}
-        rest = [
-            skill
-            for skill in (self.role_map.skills if self.role_map else ())
-            if skill.id not in heard
-        ]
-        told = [f"{left:.0f} minutes left" if left >= 1 else "The time is up: close the round"]
+        if left < 1:
+            return "[Round notes, not said by the candidate: The time is up: close the round.]"
+        skills = self.role_map.skills if self.role_map else ()
+        asked = [turn.skill_id for turn in self.turns if isinstance(turn, InterviewerTurn)]
+        on = asked[-1] if asked else None
+        times = len(list(takewhile(lambda skill_id: skill_id == on, reversed(asked))))
+        here = next((skill for skill in skills if skill.id == on), None)
+        rest = [skill for skill in skills if skill.id not in asked]
+        told = [f"{left:.0f} minutes left"]
+        if here:
+            told.append(f"you asked about {here.id} {here.name}")
+        if times <= 1 or not rest:
+            told.append("stay: your question takes up something in this answer")
+        elif times == 2:
+            told.append("stay only if something is still missing, or change")
+        else:
+            told.append("change: go to a new skill")
         if rest:
             told.append(
                 "skills not asked about yet: "
                 + "; ".join(f"{skill.id} {skill.name}" for skill in rest)
             )
-            told.append(f"a real moment for {rest[0].id}: {rest[0].situation}")
+        moment = here if times <= 1 and here else next(iter(rest), None)
+        if moment:
+            told.append(f"a real moment for {moment.id}: {moment.situation}")
         return f"[Round notes, not said by the candidate: {'. '.join(told)}.]"
 
     def _turn(self, text: str) -> str:
