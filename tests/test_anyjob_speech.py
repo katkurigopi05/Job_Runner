@@ -98,6 +98,28 @@ async def test_voices_warms_once_and_speech_returns_a_wav(
     assert engine.load_count == 1
 
 
+def test_leading_silence_is_trimmed() -> None:
+    rate = 24_000
+    samples = np.zeros(rate // 10, dtype=np.float32)
+    samples[1200:1440] = -0.25
+
+    np.testing.assert_array_equal(speech._from_first_sound(samples, rate), samples[960:])
+
+
+def test_all_silent_audio_is_left_alone() -> None:
+    samples = np.zeros(2400, dtype=np.float32)
+
+    np.testing.assert_array_equal(speech._from_first_sound(samples, 24_000), samples)
+
+
+def test_soft_onset_before_louder_audio_is_kept() -> None:
+    samples = np.zeros(2400, dtype=np.float32)
+    samples[960:1200] = 0.001
+    samples[1200:1440] = 0.25
+
+    np.testing.assert_array_equal(speech._from_first_sound(samples, 24_000), samples[960:])
+
+
 def test_two_clauses_never_overlap(engine: FakeEngine) -> None:
     start = Barrier(2, timeout=5)
 

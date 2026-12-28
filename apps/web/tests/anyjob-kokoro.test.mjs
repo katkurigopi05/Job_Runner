@@ -58,6 +58,54 @@ test("clauses are asked for at once and play in order when the second answer com
   assert.equal(env.idles, 1);
 });
 
+test("saying a readied clause uses the same server request", async (t) => {
+  const { env, voice } = setup(t);
+  voice.ready("What happened next?");
+  assert.deepEqual(env.asked.map(({ text }) => text), ["What happened next?"]);
+  env.asked[0].answer();
+  await tick();
+  assert.deepEqual([env.played, env.fallbackSaid, env.starts, env.idles], [[], [], [], 0]);
+
+  voice.say("What happened next?");
+  await tick();
+  assert.deepEqual(env.asked.map(({ text }) => text), ["What happened next?"]);
+  assert.deepEqual([env.played, env.starts], [["What happened next?"], [true]]);
+});
+
+test("saying different words makes a new request and plays only those words", async (t) => {
+  const { env, voice } = setup(t);
+  voice.ready("What happened next?");
+  voice.say("Why did you change it?");
+  assert.deepEqual(env.asked.map(({ text }) => text), ["What happened next?", "Why did you change it?"]);
+  env.asked[0].answer();
+  await tick();
+  assert.deepEqual([env.played, env.fallbackSaid, env.starts], [[], [], []]);
+  env.asked[1].answer();
+  await tick();
+  assert.deepEqual([env.played, env.starts], [["Why did you change it?"], [true]]);
+});
+
+test("dropping a draft aborts its in-flight sound and discards a late answer", async (t) => {
+  const { env, voice } = setup(t);
+  const clause = "What happened next?";
+  voice.ready(clause);
+  const [draft] = env.asked;
+  assert.equal(draft.signal.aborted, false);
+
+  voice.cancel();
+  assert.equal(draft.signal.aborted, true);
+  draft.answer();
+  await tick();
+  t.mock.timers.tick(SLOWEST_SOUND_MS);
+  assert.deepEqual([env.played, env.fallbackSaid, env.starts, env.idles], [[], [], [], 0]);
+
+  voice.say(clause);
+  assert.deepEqual(env.asked.map(({ text }) => text), [clause, clause]);
+  env.asked[1].answer();
+  await tick();
+  assert.deepEqual([env.played, env.starts], [[clause], [true]]);
+});
+
 test("cancel while waiting aborts every request, and a late answer never plays", async (t) => {
   const { env, voice } = setup(t);
   voice.say("one");
