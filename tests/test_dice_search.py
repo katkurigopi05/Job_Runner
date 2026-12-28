@@ -184,6 +184,22 @@ async def test_dice_mcp_search_uses_official_endpoint_and_fixed_tool(monkeypatch
     )
 
 
+async def test_a_failed_search_logs_the_kind_of_error_and_never_its_text(monkeypatch, capsys):
+    async def broken(_arguments):
+        raise ExceptionGroup("secret query", [TimeoutError("secret"), ValueError("secret")])
+
+    monkeypatch.setattr(dice, "_search_after", 0)
+    monkeypatch.setattr(dice, "_search_failures", 0)
+    monkeypatch.setattr(dice, "_mcp_search", broken)
+
+    with pytest.raises(dice.DiceUnavailable):
+        await dice.search(dice.DiceSearch(keyword="secret keyword"))
+
+    out = capsys.readouterr().out
+    assert "dice_search_failed" in out and "TimeoutError" in out and "ValueError" in out
+    assert "secret" not in out
+
+
 @pytest.mark.parametrize("mode", ["selection", "search"])
 async def test_dice_import_persists_scores_and_blocks_application(
     client, bare_candidate, committing_sessionmaker, monkeypatch, mode
