@@ -15,7 +15,7 @@ from packages.interview.anyjob.contracts import ExamView, Frozen, InterviewerTur
 from packages.interview.anyjob.exam import (
     CLOSING_S,
     Clock,
-    Readiness,
+    ExamReadiness,
     brief_of,
     can_ask_again,
     next_step,
@@ -206,6 +206,16 @@ class ExamRun:
         session.used_at = monotonic()
         session.run(self._grade(session, judge))
 
+    @staticmethod
+    def _answers(session: Session) -> list[Exchange]:
+        """What is marked. Asking to hear a question again is no answer to it."""
+        asked_again = {
+            str(turn.seq)
+            for turn in session.recorded_turns()
+            if isinstance(turn, InterviewerTurn) and turn.move == "clarify"
+        }
+        return [said for said in session.transcript() if said.answer_id not in asked_again]
+
     async def _grade(self, session: Session, judge: Judge) -> None:
         assert (
             self.spec is not None and self.ended_by is not None and session.finished_on is not None
@@ -215,7 +225,7 @@ class ExamRun:
             try:
                 saved = exam_records.read(self.storage, session.id)
             except FileNotFoundError:
-                exchanges = session.transcript()
+                exchanges = self._answers(session)
                 grading = None
                 if len(exchanges) < 3:
                     report = Report(
@@ -262,7 +272,7 @@ class ExamListItem(Frozen):
 
 class ExamList(Frozen):
     exams: list[ExamListItem]
-    readiness: Readiness | None
+    readiness: ExamReadiness | None
     broken: list[str]
 
 

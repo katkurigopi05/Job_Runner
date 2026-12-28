@@ -140,13 +140,13 @@ def words(spec: ExamSpec, step: ExamStep) -> str:
     return f"{spec.welcome} {task.situation}" if is_first else task.situation
 
 
-class Readiness(Frozen):
+class ExamReadiness(Frozen):
     state: Literal["not_enough", "not_ready", "ready", "borderline"]
     why: str
     next_action: str
 
 
-def readiness(exams: Iterable[SealedExam], job_id: str, now: datetime) -> Readiness:
+def readiness(exams: Iterable[SealedExam], job_id: str, now: datetime) -> ExamReadiness:
     cutoff = now - timedelta(days=14)
     recent = sorted(
         (
@@ -171,30 +171,30 @@ def readiness(exams: Iterable[SealedExam], job_id: str, now: datetime) -> Readin
             break
 
     if len(reports) < 3:
-        return Readiness(
+        return ExamReadiness(
             state="not_enough",
             why="You need three recent exams with different scenarios and finished reports.",
             next_action="Take another exam with new scenarios.",
         )
     if reports[0].critical_missed:
-        return Readiness(
+        return ExamReadiness(
             state="not_ready",
             why="You missed a must-pass skill on your latest exam.",
             next_action="Practice the missed skill and take another exam.",
         )
     if sum(report.passed is False for report in reports) >= 2:
-        return Readiness(
+        return ExamReadiness(
             state="not_ready",
             why="You failed at least two of your last three exams.",
             next_action="Practice the skills flagged in your reports and take another exam.",
         )
     if all(report.passed is True for report in reports):
-        return Readiness(
+        return ExamReadiness(
             state="ready",
             why="You passed your last three exams.",
             next_action="Review your reports before the interview.",
         )
-    return Readiness(
+    return ExamReadiness(
         state="borderline",
         why="Your last three exams show mixed results.",
         next_action="Use your reports to focus your practice and take another exam.",

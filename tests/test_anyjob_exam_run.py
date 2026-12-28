@@ -83,6 +83,7 @@ class Provider:
         if system == ANY_JOB_EXAM_COMPARE.text:
             return json.dumps({"differences": []})
         assert system == ANY_JOB_JUDGE.text
+        self.marked = [exchange["answer"] for exchange in payload["exchanges"]]
         self.judged += 1
         await self.grade_allowed.wait()
         return json.dumps(
@@ -255,6 +256,8 @@ async def test_exam_run(exam_client, monkeypatch, storage_fails):
     assert report["state"] == "ready" and report["passed"] is True
     await client.request("POST", path + "/report")
     assert provider.judged == (2 if storage_fails else 1)
+    # Asked twice to hear it again: the first brought the question back and is not marked.
+    assert provider.marked.count("Could you repeat the question?") == 1
     sealed = (await client.request("GET", f"/exams/{session.id}")).json()
     assert sealed["ended_by"] == "finished"
     assert sealed["used_s"] == 16
