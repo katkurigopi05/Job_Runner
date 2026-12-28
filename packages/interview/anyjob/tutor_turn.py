@@ -1,0 +1,215 @@
+"""One tutor turn: what Qwen4 is told, and what its reply means.
+
+Qwen4 says how the last answer did before it says anything else. Code reads that
+line, takes the step from `tutor.py`, and only then lets the words out. A line that
+cannot be used counts as partly, and the words are asked for again to fit.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
+from dataclasses import dataclass, field
+from typing import Any, get_args
+
+from packages.interview.anyjob.contracts import InterviewerTurn, JobSnapshot, Move, Skill, Step
+from packages.interview.anyjob.interviewer import MARK, TEMPERATURE, quoted
+from packages.interview.anyjob.tutor import Progress, Shown
+from packages.llm.prompts import ANY_JOB_TUTOR
+from packages.llm.provider import LLMError, LLMProvider, stream_text
+
+#: The unspoken line and 60 spoken words, in a language that needs more tokens too.
+LESSON_TOKENS = 260
+#: A first line longer than this is not one.
+MAX_VERDICT_CHARS = 600
+_QUOTE_EDGES = " .,;:!?…\"'“”‘’"
+_MOVES: dict[Step, Move] = {"hint": "hint", "example": "clarify", "close": "close"}
+
+
+def lesson_opening(snapshot: JobSnapshot, skills: Sequence[Skill]) -> str:
+    """The first message. It leaves the résumé out, so no example can be drawn from it."""
+    job = {
+        "title": snapshot.title,
+        "level": snapshot.level,
+        "employer": snapshot.employer,
+        "location": snapshot.location,
+        "language": snapshot.language,
+        "job_text": {passage.id: passage.text for passage in snapshot.passages},
+        "skills": [
+            skill.model_dump(include={"id", "name", "situation", "strong", "mistake"})
+            for skill in skills
+        ],
+    }
+    return (
+        json.dumps(job, ensure_ascii=False, indent=1)
+        + f"\n\nBegin the lesson with the step try, for {skills[0].id} {skills[0].name}."
+    )
+
+
+@dataclass
+class TutorReply:
+    """A reply as it arrives. `after` is where the lesson goes if the reply is kept."""
+
+    skills: Sequence[Skill]
+    before: Progress
+    answer: str = ""
+    is_time_up: bool = False
+    raw: str = ""
+    after: Progress | None = None
+    quote: str = ""
+    #: The first line could not be used, so nothing after it may be spoken.
+    is_refused: bool = False
+    _words_from: int | None = field(default=None, repr=False)
+    _said: int = field(default=0, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.answer:
+            self.after = self.before
+
+    @property
+    def spoken(self) -> str:
+        if self._words_from is None:
+            return ""
+        return self.raw[self._words_from :].partition(MARK)[0].strip()
+
+    def add(self, piece: str) -> str:
+        """The new words that can be spoken now: none until the step is known."""
+        self.raw += piece
+        if self._words_from is None:
+            self._read_verdict(is_whole=False)
+        return self._new_words()
+
+    def end(self) -> str:
+        """The stream stopped, so an unfinished first line will not be finished."""
+        if self._words_from is None:
+            self._read_verdict(is_whole=True)
+        return self._new_words()
+
+    def _new_words(self) -> str:
+        if self._words_from is None or self.is_refused:
+            return ""
+        rest = self.raw[self._words_from :]
+        text = rest.partition(MARK)[0]
+        if text == rest and text.endswith(MARK[0]):
+            text = text[:-1]
+        text = text.lstrip()
+        new = text[self._said :]
+        self._said = max(self._said, len(text))
+        return new
+
+    def _read_verdict(self, *, is_whole: bool) -> None:
+        text = self.raw.lstrip()
+        begins = len(self.raw) - len(text)
+        verdict: dict[str, Any] = {}
+        if text.startswith(MARK):
+            begins_at = text.find("{")
+            try:
+                verdict, length = json.JSONDecoder().raw_decode(text[max(begins_at, 0) :])
+            except ValueError:
+                if not is_whole and len(text) <= MAX_VERDICT_CHARS:
+                    return
+                self._words_from = len(self.raw)
+            else:
+                self._words_from = begins + max(begins_at, 0) + length
+        elif not is_whole and MARK.startswith(text):
+            return
+        else:
+            self._words_from = begins
+        self._decide(verdict)
+
+    def _decide(self, verdict: dict[str, Any]) -> None:
+        quote = str(verdict.get("quote") or "").strip(_QUOTE_EDGES)
+        self.quote = quote if quoted(quote, self.answer) else ""
+        if self.after is not None:
+            return
+        said = verdict.get("shown")
+        shown: Shown | None = next((one for one in get_args(Shown) if one == said), None)
+        # A yes moves the lesson on, so it needs the words that earned it.
+        if shown is None or (shown == "yes" and not self.quote):
+            self.is_refused = True
+        else:
+            self.after = self._after(shown)
+
+    def _after(self, shown: Shown) -> Progress:
+        return self.before.after(shown, is_time_up=self.is_time_up)
+
+    def notes(self) -> str:
+        """What the tutor is told beside an answer: the step for each judgement."""
+        steps = "; ".join(
+            f"if {shown}, {self._told(self._after(shown))}" for shown in get_args(Shown)
+        )
+        return (
+            f"\n\n[Tutor notes, not said by the learner: the answer was about "
+            f"{self._name(self.before)}. Next step: {steps}.]"
+        )
+
+    def settle(self) -> str:
+        """Counts the answer as partly, and says so for a second attempt at the words."""
+        self.after = self._after("partly")
+        self.raw, self.is_refused, self._words_from, self._said = "", False, None, 0
+        return (
+            f"\n\n[Tutor notes: this answer counts as partly. Next step: {self._told(self.after)}.]"
+        )
+
+    def _told(self, progress: Progress) -> str:
+        if progress.step == "close":
+            return "close"
+        return f"{progress.step} for {self._name(progress)}"
+
+    def _name(self, progress: Progress) -> str:
+        return next(
+            (f"{skill.id} {skill.name}" for skill in self.skills if skill.id == progress.skill_id),
+            "no skill",
+        )
+
+    def turn(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        if self.after is None or not self.spoken:
+            raise LLMError("The tutor said nothing.")
+        return InterviewerTurn(
+            snapshot_id=snapshot.id,
+            seq=seq,
+            move=_MOVES.get(self.after.step, "change") if answer else "open",
+            text=self.spoken[:1_200],
+            because=self.quote[:400],
+            skill_id=self.after.skill_id,
+            step=self.after.step,
+        )
+
+
+async def teach(
+    provider: LLMProvider, first_message: str, turns: Sequence[str], reply: TutorReply
+) -> AsyncGenerator[str, None]:
+    """The next reply's spoken words, asked for a second time if the first cannot be used."""
+    async with aclosing(_attempt(provider, first_message, turns, reply)) as pieces:
+        async for words in pieces:
+            yield words
+    if not reply.is_refused:
+        return
+    settled = [*turns[:-1], turns[-1] + reply.settle()]
+    async with aclosing(_attempt(provider, first_message, settled, reply)) as pieces:
+        async for words in pieces:
+            yield words
+
+
+async def _attempt(
+    provider: LLMProvider, first_message: str, turns: Sequence[str], reply: TutorReply
+) -> AsyncGenerator[str, None]:
+    pieces = stream_text(
+        provider,
+        ANY_JOB_TUTOR.text,
+        first_message,
+        max_tokens=LESSON_TOKENS,
+        temperature=TEMPERATURE,
+        turns=turns,
+    )
+    async with aclosing(pieces):
+        async for piece in pieces:
+            words = reply.add(piece)
+            if reply.is_refused:
+                return
+            if words:
+                yield words
+    words = reply.end()
+    if words:
+        yield words

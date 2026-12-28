@@ -162,6 +162,7 @@ def test_snapshot_id_is_stable_and_covers_every_snapshot_field() -> None:
             resume_lines=["Checked every entry before handoff"],
         ).facts,
         "unknowns": (),
+        "mode": "learn",
     }
     assert set(changes) == set(JobSnapshot.model_fields) - {"version"}
     assert all(

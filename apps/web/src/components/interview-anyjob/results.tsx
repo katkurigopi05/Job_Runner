@@ -4,8 +4,10 @@ import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { ReportView } from "@/lib/anyjob-report";
 
+type ScoredView = Exclude<ReportView, { state: "taught" }>;
+
 export function Results({ view, onRetry, onPractiseAgain }: {
-  view: ReportView;
+  view: ScoredView;
   onRetry: () => void;
   onPractiseAgain: () => void;
 }) {

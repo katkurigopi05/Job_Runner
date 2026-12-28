@@ -39,6 +39,7 @@ from packages.interview.anyjob.sessions import (
     Sessions,
     get_sessions,
 )
+from packages.interview.anyjob.tutor import LessonSummary
 from packages.interview.live.speech import AudioBufferError
 from packages.llm.provider import LLMError
 
@@ -135,7 +136,9 @@ async def read(session: FoundDep) -> SessionView:
 
 
 @router.post("/sessions/{session_id}/finish")
-async def finish(session: FoundDep, sessions: SessionsDep, response: Response) -> Report:
+async def finish(
+    session: FoundDep, sessions: SessionsDep, response: Response
+) -> Report | LessonSummary:
     response.headers["Cache-Control"] = "no-store"
     if session.report is None:
         _require_talking(session)
@@ -144,7 +147,7 @@ async def finish(session: FoundDep, sessions: SessionsDep, response: Response) -
 
 
 @router.get("/sessions/{session_id}/report")
-async def report(session: FoundDep, response: Response) -> Report:
+async def report(session: FoundDep, response: Response) -> Report | LessonSummary:
     if session.report is None:
         raise ApiError(ErrorCode.INVALID_STATE, "Finish the practice before requesting a report.")
     response.headers["Cache-Control"] = "no-store"
@@ -152,7 +155,9 @@ async def report(session: FoundDep, response: Response) -> Report:
 
 
 @router.post("/sessions/{session_id}/report")
-async def retry_report(session: FoundDep, sessions: SessionsDep, response: Response) -> Report:
+async def retry_report(
+    session: FoundDep, sessions: SessionsDep, response: Response
+) -> Report | LessonSummary:
     response.headers["Cache-Control"] = "no-store"
     try:
         return sessions.retry_report(session)

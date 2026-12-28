@@ -22,6 +22,9 @@ MAX_FACTS = 60
 #: Where the job's text came from. `title_only` is general practice and says so.
 Basis = Literal["application", "posting", "pasted", "title_only"]
 Move = Literal["open", "probe", "clarify", "challenge", "change", "hint", "close"]
+#: `learn` is a lesson: one skill at a time, and never a score.
+Mode = Literal["interview", "learn"]
+Step = Literal["try", "hint", "example", "transfer", "close"]
 
 
 class Frozen(BaseModel):
@@ -43,6 +46,7 @@ class JobChoice(Frozen):
     round: str = Field(default="first interview", max_length=200)
     minutes: int = Field(default=15, ge=5, le=120)
     resume_id: uuid.UUID | None = None
+    mode: Mode = "interview"
 
     @model_validator(mode="after")
     def _one_source(self) -> Self:
@@ -86,6 +90,8 @@ class JobSnapshot(Frozen):
     facts: tuple[Fact, ...] = Field(max_length=MAX_FACTS)
     #: What the job's text does not say, in words the page can show.
     unknowns: tuple[str, ...] = ()
+    #: Part of the id, so a reply from an interview cannot land in a lesson.
+    mode: Mode = "interview"
 
     @property
     def id(self) -> str:
@@ -130,6 +136,8 @@ class InterviewerTurn(Frozen):
     #: Copied from the candidate's last answer; empty when there was none to react to.
     because: str = Field(default="", max_length=400)
     skill_id: str | None = None
+    #: The lesson's step, chosen by code. None in an interview.
+    step: Step | None = None
 
 
 class CandidateTurn(Frozen):

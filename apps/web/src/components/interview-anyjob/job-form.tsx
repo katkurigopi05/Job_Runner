@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { MAX_DESCRIPTION_CHARS, type JobChoice } from "@/lib/anyjob-api";
+import { MAX_DESCRIPTION_CHARS, type JobChoice, type Mode } from "@/lib/anyjob-api";
 import { LANGUAGES } from "@/lib/anyjob-voice";
 import { fetchApplicationOptions, type ApplicationOption } from "@/lib/companion";
 import { VoicePicker } from "./voice-picker";
@@ -16,8 +16,9 @@ const EMPTY = {
 type Fields = typeof EMPTY;
 type Source = "described" | "saved";
 
-function toChoice(source: Source, fields: Fields): JobChoice {
+function toChoice(mode: Mode, source: Source, fields: Fields): JobChoice {
   const shared = {
+    mode,
     level: fields.level.trim(),
     employer: fields.employer.trim(),
     round: fields.round.trim() || EMPTY.round,
@@ -54,6 +55,7 @@ export function JobForm({ isStarting, isChange, canListen, onStart }: {
   canListen: boolean;
   onStart: (job: JobChoice) => void;
 }) {
+  const [mode, setMode] = useState<Mode>("interview");
   const [source, setSource] = useState<Source>("described");
   const [fields, setFields] = useState<Fields>(EMPTY);
   const applications = useApplications(source === "saved");
@@ -69,7 +71,7 @@ export function JobForm({ isStarting, isChange, canListen, onStart }: {
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (isReady && !isStarting) onStart(toChoice(source, fields));
+    if (isReady && !isStarting) onStart(toChoice(mode, source, fields));
   }
 
   return (
@@ -77,6 +79,22 @@ export function JobForm({ isStarting, isChange, canListen, onStart }: {
       <h2 id="any-job-form" className="text-base font-medium text-ink">
         {isChange ? "Change the job" : "The job"}
       </h2>
+      <fieldset className="flex flex-wrap gap-4 text-sm text-ink">
+        <legend className="sr-only">What you want to do</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="mode" checked={mode === "interview"} onChange={() => setMode("interview")} />
+          Interview me
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="mode" checked={mode === "learn"} onChange={() => setMode("learn")} />
+          Teach me
+        </label>
+      </fieldset>
+      {mode === "learn" ? (
+        <p className="text-sm text-ink-soft">
+          One skill at a time. You try first, and get a hint or an example if you need one. There is no score.
+        </p>
+      ) : null}
       <fieldset className="flex flex-wrap gap-4 text-sm text-ink">
         <legend className="sr-only">Where the job comes from</legend>
         <label className="flex items-center gap-2">

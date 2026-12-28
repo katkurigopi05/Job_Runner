@@ -35,7 +35,7 @@ function view(id: string, choice: Record<string, unknown>) {
     id,
     snapshot_id: `job-${id}`,
     snapshot: {
-      version: 1, basis: choice.description ? "pasted" : "title_only", title: choice.title, level: choice.level,
+      version: 1, mode: choice.mode, basis: choice.description ? "pasted" : "title_only", title: choice.title, level: choice.level,
       employer: choice.employer, location: "", language: choice.language, round: choice.round,
       minutes: choice.minutes, passages: [], facts: [], unknowns: ["the shift"],
     },
@@ -107,6 +107,32 @@ async function mockApi(page: Page, { isReady = true } = {}) {
     held.push({ release });
   });
   return { seen, held, holdNextReply: () => { holdNext = true; } };
+}
+
+/** The lesson's own answers over `mockApi`: Playwright tries the newest route first. */
+async function mockLesson(page: Page) {
+  await page.route(`${SESSIONS}/*`, (route) => {
+    if (route.request().method() === "DELETE") return route.fallback();
+    const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    const skills = [{ id: "s1", name: "Stock checks", is_inferred: true }];
+    return route.fulfill({ json: { ...view(id, { title: "Stock clerk", mode: "learn" }), role_map: { skills }, detail: "" } });
+  });
+  await page.route(`${SESSIONS}/*/replies`, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    const { seq, revision } = route.request().postDataJSON() as { seq: number; revision: number };
+    const text = seq ? "You moved the counts. What would you check first?" : "The count is off. What do you do?";
+    const turn = {
+      snapshot_id: `job-${id}`, seq, move: seq ? "hint" : "open", text, because: "", skill_id: "s1", step: seq ? "hint" : "try",
+    };
+    const lines = [{ type: "words", seq, revision, text }, { type: "done", seq, revision, turn }];
+    return route.fulfill({ contentType: "application/x-ndjson", body: lines.map((line) => `${JSON.stringify(line)}\n`).join("") });
+  });
+  await page.route(`${SESSIONS}/*/finish`, (route) => route.fulfill({
+    json: {
+      state: "taught", without_help: [{ skill: "Labelling", note: "Shown once, but not yet in a new moment." }],
+      with_help: [{ skill: "Stock checks", note: "" }], not_yet: [], not_reached: ["Scheduling"], try_first: "Stock checks",
+    },
+  }));
 }
 
 async function describeJob(page: Page, title: string, button: string) {
@@ -246,4 +272,38 @@ test("ending practice shows the score, evidence, and the original transcript", a
   await results.getByRole("button", { name: "Practise again" }).click();
   await expect(transcript).toContainText("Hello, this is interview 2.");
   expect(api.seen.choices[1]).toEqual(api.seen.choices[0]);
+});
+
+test("choosing Teach me starts a lesson and shows its step", async ({ page }) => {
+  const api = await mockApi(page);
+  await mockLesson(page);
+  await page.goto("/interview/any-job");
+  await expect(page.getByRole("radio", { name: "Interview me" })).toBeChecked();
+  await page.getByRole("radio", { name: "Teach me" }).check();
+  await describeJob(page, "Stock clerk", "Start practice");
+
+  await expect(page.getByText("Stock checks: Try it without help")).toBeVisible();
+  expect(api.seen.choices[0].mode).toBe("learn");
+  await page.getByLabel("Your answer").fill(ANSWER);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Stock checks: Try again with a hint")).toBeVisible();
+});
+
+test("a lesson ends with what was shown and what to try first, and no score", async ({ page }) => {
+  const api = await mockApi(page);
+  await mockLesson(page);
+  await page.goto("/interview/any-job");
+  await page.getByRole("radio", { name: "Teach me" }).check();
+  await describeJob(page, "Stock clerk", "Start practice");
+  await expect(page.getByRole("list", { name: "Transcript" })).toContainText("The count is off.");
+  await page.getByRole("button", { name: "End practice" }).click();
+
+  const summary = page.getByRole("region", { name: "What you practised" });
+  await expect(page.getByRole("heading", { name: "What you practised" })).toBeFocused();
+  await expect(summary.getByText("Next time, try this first: Stock checks.")).toBeVisible();
+  await expect(summary.getByRole("heading", { level: 3 })).toHaveText([
+    "Shown without help", "Shown with help", "Not reached in this lesson",
+  ]);
+  await expect(page.getByText("of 100")).toHaveCount(0);
+  await expect.poll(() => api.seen.ended).toEqual(["1"]);
 });

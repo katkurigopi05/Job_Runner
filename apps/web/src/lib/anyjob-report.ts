@@ -18,7 +18,22 @@ interface Report {
   not_covered: string[];
 }
 
-export type RequestReport = (id: string, signal: AbortSignal) => Promise<Report>;
+interface TaughtSkill {
+  skill: string;
+  note: string;
+}
+
+/** How a lesson ended. It has no score. */
+interface Lesson {
+  state: "taught";
+  without_help: TaughtSkill[];
+  with_help: TaughtSkill[];
+  not_yet: TaughtSkill[];
+  not_reached: string[];
+  try_first: string;
+}
+
+export type RequestReport = (id: string, signal: AbortSignal) => Promise<Report | Lesson>;
 
 export const finish: RequestReport = async (id, signal) =>
   (await send(`${at(id)}/finish`, { method: "POST", signal })).json();
@@ -33,11 +48,28 @@ const LEVELS = ["not shown", "weak", "partly", "good", "strong"] as const;
 type Skill = Omit<Criterion, "level"> & { level: (typeof LEVELS)[number] };
 export type ReportView =
   | { state: "judging" | "failed"; message: string }
+  | { state: "taught"; message: string; groups: { title: string; skills: TaughtSkill[] }[] }
   | { state: "not_enough"; message: string; notCovered: string[] }
   | { state: "ready"; score: string; disclaimer: string; criticalMissed: string[]; skills: Skill[]; notCovered: string[] };
 
-export function reportView(reply: Report): ReportView {
+function lessonView(lesson: Lesson): ReportView {
+  const groups = [
+    { title: "Shown without help", skills: lesson.without_help },
+    { title: "Shown with help", skills: lesson.with_help },
+    { title: "Not yet", skills: lesson.not_yet },
+    { title: "Not reached in this lesson", skills: lesson.not_reached.map((skill) => ({ skill, note: "" })) },
+  ];
+  return {
+    state: "taught",
+    message: lesson.try_first ? `Next time, try this first: ${lesson.try_first}.` : "You showed every skill without help.",
+    groups: groups.filter(({ skills }) => skills.length > 0),
+  };
+}
+
+export function reportView(reply: Report | Lesson): ReportView {
   switch (reply.state) {
+    case "taught":
+      return lessonView(reply);
     case "judging":
       return { state: "judging", message: "Reading your answers." };
     case "failed":

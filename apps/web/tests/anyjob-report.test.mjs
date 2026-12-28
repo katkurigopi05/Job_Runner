@@ -47,6 +47,19 @@ test("not enough evidence has a reason and no mark", () => {
   });
 });
 
+test("a lesson shows what was shown and never a score", () => {
+  const lesson = { state: "taught", without_help: [], with_help: [{ skill: "Stock checks", note: "" }], not_yet: [], not_reached: ["Scheduling"], try_first: "Stock checks" };
+  assert.deepEqual(reportView(lesson), {
+    state: "taught",
+    message: "Next time, try this first: Stock checks.",
+    groups: [
+      { title: "Shown with help", skills: [{ skill: "Stock checks", note: "" }] },
+      { title: "Not reached in this lesson", skills: [{ skill: "Scheduling", note: "" }] },
+    ],
+  });
+  assert.equal(reportView({ ...lesson, with_help: [], not_reached: [], try_first: "" }).message, "You showed every skill without help.");
+});
+
 test("judging and failure have plain status messages", () => {
   assert.deepEqual(reportView(reply("judging")), { state: "judging", message: "Reading your answers." });
   assert.deepEqual(reportView(reply("failed", { detail: "Could not read the answers." })), {
