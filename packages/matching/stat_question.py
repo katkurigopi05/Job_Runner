@@ -223,6 +223,23 @@ def _both_modes(text: str) -> StatPlan | None:
 
 
 _EACH = r"(?: \||,)? (?:how many|the count|count) (?:of|for|in) each"
+_USUAL_HEAD = re.compile(r"^(?:is|are) most (?:of )?(?:the |our )?")
+_USUAL_MODES = ("remote", "hybrid", "on site", "in person", "senior", "junior", "entry level")
+
+
+def _usual(text: str) -> tuple[str, str] | None:
+    """Split 'are most <subject> <mode or in/at place>' without backtracking."""
+    opened = _USUAL_HEAD.match(text)
+    if opened is None:
+        return None
+    said = text[opened.end() :]
+    if (where := re.search(r" (?:in|at) ", said)) and where.start() > 0 and where.end() < len(said):
+        return said[: where.start()], said[where.start() + 1 :]
+    for mode in _USUAL_MODES:
+        suffix = f" {mode}"
+        if said.endswith(suffix) and len(said) > len(suffix):
+            return said[: -len(suffix)], mode
+    return None
 
 
 def _more_of_a_kind(text: str) -> StatPlan | None:
@@ -300,12 +317,8 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
         text,
     ):
         return _portion(f"{turned[1]} are {turned[2]}", previous)
-    if usual := re.fullmatch(
-        r"(?:is|are) most (?:of )?(?:the |our )?(.+?) "
-        r"(remote|hybrid|on site|in person|senior|junior|entry level|(?:in|at) .+)",
-        text,
-    ):
-        return _portion(f"{usual[1]} are {usual[2]}", previous)
+    if usual := _usual(text):
+        return _portion(f"{usual[0]} are {usual[1]}", previous)
     if more := halves(
         text,
         r"(?:(?:are|is) there|do we (?:have|hold|see|get)|have we got) more ",
@@ -315,8 +328,8 @@ def _form(text: str, previous: StatPlan | None) -> StatPlan | None:
     bare = re.fullmatch(rf"(?:what )?{part} (?:(?:is|are) )?(?:for )?(.+)", text)
     if bare and not re.match(rf"{_THEM}(?: |$)", bare[1]):
         return _portion(f"{_THEM_SAID if previous else 'jobs'} are {bare[1]}", previous)
-    if sides := re.fullmatch(r"compare (.+?) (?:and|to|with|vs\.?|versus|against) (.+)", text):
-        return _comparison(sides[1], sides[2])
+    if sides := halves(text, r"compare ", r" (?:and|to|with|vs\.?|versus|against) "):
+        return _comparison(sides[0], sides[1])
     most = re.fullmatch(
         r"(?:(?:which|what) )?(?:companies|employers|firms|company|employer) "
         r"(?:(?:that )?(?:has|have|post|posts|are hiring|is hiring|hire|hires|with) )?the most (.+)"
