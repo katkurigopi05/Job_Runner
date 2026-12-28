@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { anyJobApi, type JobChoice } from "@/lib/anyjob-api";
+import { anyJobApi, getExample, type ExamplePracticeData, type JobChoice } from "@/lib/anyjob-api";
 import { finish, report, retry, watchReport, type ReportView, type RequestReport } from "@/lib/anyjob-report";
 import { AnyJobTalk } from "@/lib/anyjob-talk";
 import { createVoice, openSound } from "@/lib/anyjob-voice";
@@ -9,6 +9,7 @@ import { loadVoiceChoice } from "@/lib/anyjob-voice-choice";
 import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
+import { ExamplePractice } from "./example-practice";
 import { JobForm } from "./job-form";
 import { LessonSummary } from "./lesson-summary";
 import { Results } from "./results";
@@ -45,10 +46,22 @@ export function AnyJobPractice() {
   const [isStarting, setIsStarting] = useState(false);
   const [isChanging, setIsChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [example, setExample] = useState<ExamplePracticeData | null>(null);
+  const [isExampleShown, setIsExampleShown] = useState(false);
   const canListen = useCanListen(talk);
   const current = useRef<AnyJobTalk | null>(null);
   /** Rises with every choice, so a session that opens late for an older one is ended. */
   const choice = useRef(0);
+
+  useEffect(() => {
+    const request = new AbortController();
+    void getExample(request.signal).then((found) => {
+      if (!request.signal.aborted && found?.turns.length) setExample(found);
+    }).catch(() => {
+      // The example is optional.
+    });
+    return () => request.abort();
+  }, []);
 
   useEffect(() => {
     // Chrome loads its voices only after they are first asked for.
@@ -83,6 +96,7 @@ export function AnyJobPractice() {
     nextRequest.current = finish;
     setResults(null);
     setPractice(null);
+    setIsExampleShown(false);
     setIsStarting(true);
     setError(null);
     try {
@@ -154,8 +168,13 @@ export function AnyJobPractice() {
       ) : null}
       <div hidden={!isFormShown}>
         <JobForm isStarting={isStarting} isChange={talk !== null} canListen={canListen}
+          isExampleShown={isExampleShown}
+          onToggleExample={example ? () => setIsExampleShown((shown) => !shown) : undefined}
           onStart={(job) => void start(job)} />
       </div>
+      {isFormShown && isExampleShown && example ? (
+        <ExamplePractice example={example} canListen={canListen} />
+      ) : null}
     </div>
   );
 }

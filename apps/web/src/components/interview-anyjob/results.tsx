@@ -6,18 +6,20 @@ import type { ReportView } from "@/lib/anyjob-report";
 
 type ScoredView = Exclude<ReportView, { state: "taught" }>;
 
-export function Results({ view, onRetry, onPractiseAgain }: {
+export function Results({ view, onRetry, onPractiseAgain, isExample = false }: {
   view: ScoredView;
-  onRetry: () => void;
+  onRetry?: () => void;
+  isExample?: boolean;
   onPractiseAgain: () => void;
 }) {
+  const headingId = isExample ? "any-job-example-results" : "any-job-results";
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
   const notCovered = view.state === "ready" || view.state === "not_enough" ? view.notCovered : [];
   return (
-    <section className="desk-card space-y-4 text-ink" aria-labelledby="any-job-results">
-      <h2 id="any-job-results" ref={heading} tabIndex={-1} className="text-lg font-semibold">Practice results</h2>
+    <section className="desk-card space-y-4 text-ink" aria-labelledby={headingId}>
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="text-lg font-semibold">{isExample ? "Example results" : "Practice results"}</h2>
       <div role="status">
         {view.state === "ready" ? (
           <>
@@ -38,7 +40,7 @@ export function Results({ view, onRetry, onPractiseAgain }: {
             </div>
           ) : null}
           <div className="space-y-3">
-            <h3 className="font-semibold">Skills shown in your answers</h3>
+            <h3 className="font-semibold">{isExample ? "Skills shown in the candidate’s answers" : "Skills shown in your answers"}</h3>
             {view.skills.map((skill) => (
               <div key={skill.skill} className="space-y-1">
                 <h4 className="font-medium">{skill.skill} · {skill.level}</h4>
@@ -53,7 +55,7 @@ export function Results({ view, onRetry, onPractiseAgain }: {
 
       {notCovered.length ? (
         <div className="space-y-1">
-          <h3 className="font-semibold">Not covered in this practice. These don&apos;t count against you.</h3>
+          <h3 className="font-semibold">{isExample ? "Not covered in this example" : "Not covered in this practice. These don’t count against you."}</h3>
           <ul className="list-disc pl-5">
             {notCovered.map((skill) => <li key={skill}>{skill}</li>)}
           </ul>
@@ -62,8 +64,8 @@ export function Results({ view, onRetry, onPractiseAgain }: {
 
       {view.state !== "judging" ? (
         <div className="flex flex-wrap gap-3">
-          {view.state === "failed" ? <Button onClick={onRetry}>Try again</Button> : null}
-          <Button variant="outline" onClick={onPractiseAgain}>Practise again</Button>
+          {view.state === "failed" && onRetry ? <Button onClick={onRetry}>Try again</Button> : null}
+          <Button variant="outline" onClick={onPractiseAgain}>{isExample ? "Restart example" : "Practise again"}</Button>
         </div>
       ) : null}
     </section>

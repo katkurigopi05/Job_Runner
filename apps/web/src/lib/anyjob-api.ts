@@ -49,6 +49,32 @@ export interface SessionView {
   detail: string;
 }
 
+export type ExampleTurn =
+  | { speaker: "interviewer"; turn: InterviewerTurn }
+  | { speaker: "candidate"; turn: { seq: number; revision: number; text: string } };
+
+export interface ExamplePracticeData {
+  version: 1;
+  is_invented: true;
+  job: JobSnapshot;
+  turns: ExampleTurn[];
+  report: {
+    state: "ready" | "not_enough";
+    detail: string;
+    score: number | null;
+    passed: boolean | null;
+    critical_missed: string[];
+    criteria: {
+      skill: string;
+      level: 0 | 1 | 2 | 3 | 4;
+      quote: string;
+      why: string;
+      next_step: string;
+    }[];
+    not_covered: string[];
+  };
+}
+
 export interface SpeechVoice {
   id: string;
   name: string;
@@ -128,6 +154,10 @@ async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
 }
 
 export const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
+
+export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeData> {
+  return (await send("/example", { signal })).json();
+}
 
 export const anyJobApi = {
   start: async (choice: JobChoice): Promise<SessionView> =>
