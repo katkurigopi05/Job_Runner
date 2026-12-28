@@ -16,7 +16,8 @@ from packages.interview.anyjob import sessions as rules
 from packages.interview.anyjob.contracts import JobChoice, JobSnapshot, Skill
 from packages.interview.anyjob.role_map import SkillsRead
 from packages.interview.anyjob.snapshot import freeze
-from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
+from packages.interview.anyjob.tutor import MAX_TRIES, LessonSummary, Progress, summarise
+from packages.interview.anyjob.tutor_turn import TutorReply
 from packages.llm.prompts import ANY_JOB_TUTOR
 from packages.llm.provider import LLMError
 
@@ -343,15 +344,37 @@ async def test_the_notes_bound_the_moment_and_the_length(open_sessions, tutor):
     await said(session, 0)
     await said(session, 1, ANSWER)
 
-    bound = (
-        "in 60 words at most (the moment must be one where Skill 1 decides the outcome, "
+    decides = (
+        "(the moment must be one where Skill 1 decides the outcome, "
         "and it must not be about these other skills: Skill 2; Skill 3)"
     )
     first, notes = tutor.sent[0][0], tutor.sent[1][-1]
-    assert f"try for s1 Skill 1, {bound}" in first
-    assert f"if yes, transfer for s1 Skill 1, {bound}" in notes
+    assert f"try for s1 Skill 1, in 60 words at most {decides}" in first
+    assert (
+        "if yes, transfer for s1 Skill 1, in 60 words at most, in a new moment you make up, "
+        f"in another place and with another problem {decides}"
+    ) in notes
     assert "if no, example for s1 Skill 1, in 80 words at most." in notes
     assert SKILLS[0].strong in notes
+
+
+def test_the_next_skills_moment_is_told_only_when_no_new_moment_is_wanted():
+    now, later = (
+        one.model_copy(update={"situation": f"Moment of {one.id}."}) for one in SKILLS[:2]
+    )
+    names = {one.id: one.name for one in (now, later)}
+
+    def notes(before: Progress) -> str:
+        return TutorReply((now, later), names, before, answer=ANSWER).notes()
+
+    last_try = notes(Progress(tuple(names), tries=MAX_TRIES))
+    assert "if yes, transfer for s1" in last_try
+    assert SKILLS[0].strong in last_try
+    assert "Moment of" not in last_try, "the learner has heard it, or it belongs to the next skill"
+
+    transferred = notes(Progress(tuple(names), step="transfer"))
+    assert "Only for a step about s2: " in transferred
+    assert "Moment of s2." in transferred and "Moment of s1." not in transferred
 
 
 async def test_a_mode_switch_starts_fresh(open_sessions, tutor):

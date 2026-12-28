@@ -29,9 +29,13 @@ _QUOTE_EDGES = " .,;:!?…\"'“”‘’"
 _MOVES: dict[Step, Move] = {"hint": "hint", "example": "clarify", "close": "close"}
 
 
-def _details(skills: Sequence[Skill]) -> str:
-    """The skills a turn is about, as data."""
-    fields = {"name", "situation", "strong", "mistake"}
+def _details(skills: Sequence[Skill], *, is_begun: bool = False) -> str:
+    """The skills a turn is about, as data.
+
+    The moment of a skill already begun was said aloud. Written here again, it came
+    back as the new moment too.
+    """
+    fields = {"name", "strong", "mistake"} | (set() if is_begun else {"situation"})
     return json.dumps(
         {one.id: one.model_dump(include=fields) for one in skills}, ensure_ascii=False
     )
@@ -46,6 +50,8 @@ def _told(progress: Progress, names: Mapping[str, str]) -> str:
     told = f"{progress.step} for {skill_id} {names[skill_id]}, in {limit} words at most"
     if progress.step not in ("try", "transfer"):
         return told
+    if progress.step == "transfer":
+        told += ", in a new moment you make up, in another place and with another problem"
     others = "; ".join(name for one, name in names.items() if one != skill_id)
     apart = f", and it must not be about these other skills: {others}" if others else ""
     return f"{told} (the moment must be one where {names[skill_id]} decides the outcome{apart})"
@@ -168,12 +174,20 @@ class TutorReply:
         for shown, progress in after.items():
             judged_as.setdefault(_told(progress, self.names), []).append(shown)
         steps = "; ".join(f"if {' or '.join(shown)}, {told}" for told, shown in judged_as.items())
-        about = {self.before.skill_id, *(progress.skill_id for progress in after.values())}
         judged = self.before.skill_id
+        details = _details([one for one in self.skills if one.id == judged], is_begun=True)
+        # Told both, the tutor used the next skill's moment as this skill's new one.
+        can_transfer = any(progress.step == "transfer" for progress in after.values())
+        later = set() if can_transfer else {one.skill_id for one in after.values()} - {judged}
+        only_then = "".join(
+            f" Only for a step about {one.id}: {_details([one])}."
+            for one in self.skills
+            if one.id in later
+        )
         return (
             f"[Tutor notes, not said by the learner: the answer is about "
             f"{f'{judged} {self.names[judged]}' if judged else 'no skill'}. Next step: {steps}. "
-            f"Skill details: {_details([one for one in self.skills if one.id in about])}]"
+            f"Skill details: {details}.{only_then}]"
         )
 
     def settle(self) -> str:
