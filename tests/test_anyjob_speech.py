@@ -18,9 +18,11 @@ from typing import BinaryIO
 import httpx
 import numpy as np
 import pytest
+from fastapi import Request
 from numpy.typing import NDArray
 
 from apps.api.main import app
+from apps.api.routers import interview_anyjob
 from packages.interview.anyjob import speech
 
 VOICE_PATH = "/interview/any-job/voices"
@@ -176,6 +178,14 @@ async def test_a_clause_whose_request_was_dropped_is_never_made(
     async def send(_message: object) -> None:
         pass
 
+    noticed = asyncio.Event()
+    page_left = interview_anyjob._page_left
+
+    async def watched(request: Request) -> None:
+        await page_left(request)
+        noticed.set()
+
+    monkeypatch.setattr(interview_anyjob, "_page_left", watched)
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -194,8 +204,7 @@ async def test_a_clause_whose_request_was_dropped_is_never_made(
     await busy.acquire()
     request = asyncio.create_task(app(scope, receive, send))
     async with asyncio.timeout(5):
-        while messages:
-            await asyncio.sleep(0.01)
+        await noticed.wait()
         busy.release()
         await asyncio.gather(request, return_exceptions=True)
 
