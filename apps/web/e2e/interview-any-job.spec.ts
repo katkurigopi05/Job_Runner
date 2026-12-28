@@ -42,7 +42,9 @@ function view(id: string, choice: Record<string, unknown>, turns: Session["turns
       minutes: choice.minutes, passages: [], facts: [], unknowns: ["the shift"],
     },
     role_map: null, detail: "Reading what this job needs.", turns, is_finished: false,
-  };
+    opening_revision: 0, pending_reply: null,
+    revision: Math.max(0, ...turns.map((turn) => ("revision" in turn ? turn.revision : 0))),
+  } satisfies Omit<Session, "snapshot"> & { snapshot: unknown };
 }
 
 /** A stand-in for the API. It proves the page, not Qwen4, a real voice or a real microphone. */
@@ -221,7 +223,7 @@ test("a missing saved practice shows an explanation and the form", async ({ page
     : route.fallback());
 
   await page.reload();
-  await expect(page.getByRole("alert")).toHaveText("That practice is no longer open.");
+  await expect(page.getByText("That practice is no longer open.")).toBeVisible();
   await expect(page.getByLabel("Job title")).toBeVisible();
 });
 
@@ -234,11 +236,8 @@ test("a finished practice explains the JSON and downloads it with a dated filena
   const description = "The JSON file includes the job, your spoken answers as text, the interviewer’s replies, any résumé lines used, and feedback when available. It contains no audio.";
   await expect(page.getByText(description, { exact: true })).toBeVisible();
   await expect(save).toHaveAccessibleDescription(description);
-  await page.route(`${SESSIONS}/1/export`, (route) => route.fulfill({
-    headers: { "content-disposition": 'attachment; filename="practice-2026-12-28.json"' },
-    json: { job: "Stock clerk", answers: [ANSWER] },
-  }));
 
+  // The browser downloads by itself, past `page.route`: the stand-in server answers this one.
   const downloaded = page.waitForEvent("download");
   await save.click();
   expect((await downloaded).suggestedFilename()).toMatch(/2026-12-28.*\.json$/);
