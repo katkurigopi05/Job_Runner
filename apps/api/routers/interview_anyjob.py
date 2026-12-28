@@ -48,6 +48,7 @@ from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
     NoSuchSession,
     NotCurrent,
+    ResumeView,
     Session,
     Sessions,
     get_sessions,
@@ -89,6 +90,7 @@ class ReplyRequest(BaseModel):
     seq: int = Field(ge=0)
     revision: int = Field(ge=0)
     text: str = Field(default="", max_length=MAX_ANSWER_CHARS)
+    resume_revision: int | None = Field(default=None, ge=0)
 
 
 class SpeechRequest(BaseModel):
@@ -173,9 +175,10 @@ def speak(asked: SpeechRequest) -> Response:
     return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
-@router.get("/sessions/{session_id}", response_model=SessionView)
-async def read(session: FoundDep) -> SessionView:
-    return session.view()
+@router.get("/sessions/{session_id}", response_model=ResumeView)
+async def read(session: FoundDep, response: Response) -> ResumeView:
+    response.headers["Cache-Control"] = "no-store"
+    return session.resume_view()
 
 
 @router.get(
@@ -241,7 +244,7 @@ async def end(session_id: uuid.UUID, sessions: SessionsDep) -> None:
 
 async def _lines(session: Session, asked: ReplyRequest) -> AsyncIterator[str]:
     place = {"seq": asked.seq, "revision": asked.revision}
-    words = session.reply(asked.seq, asked.revision, asked.text)
+    words = session.reply(asked.seq, asked.revision, asked.text, asked.resume_revision)
     try:
         async with aclosing(words):
             async for piece in words:

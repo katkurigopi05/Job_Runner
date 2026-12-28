@@ -4,7 +4,8 @@
  * nothing that arrives late for the old job has anywhere to go.
  */
 
-import type { AnyJobApi, InterviewerTurn, ReplyLine, SessionView, Step } from "./anyjob-api.ts";
+import type { AnyJobApi, InterviewerTurn, ReplyAsk, ReplyLine, ResumeSession, SessionView, Step } from "./anyjob-api.ts";
+import { resumePractice } from "./anyjob-resume.ts";
 import { AnswerHearing } from "./anyjob-hearing.ts";
 import { ENGLISH_TURN_WORDS } from "./anyjob-turn-words.ts";
 import { CONFIRM_SHORT_MS, initialTurn, openingTurn, stepTurn, wordsOf } from "./anyjob-turn.ts";
@@ -71,6 +72,8 @@ type Reply = {
   /** What earlier answers left unanswered, once this one has taken it up. */
   before: string;
   seq: number;
+  resumeRevision?: number;
+  hasCommittedPrefix?: boolean;
   isAsked: boolean;
   isConfirmed: boolean;
   hasLine: boolean;
@@ -141,8 +144,25 @@ export class AnyJobTalk {
   /** The interviewer speaks first. Also asked again if the first try failed. */
   open(): void {
     if (this.isOver() || this.seq !== 0 || this.reply) return;
-    this.machine = openingTurn(this.machine.revision);
-    this.reply = this.makeReply(this.machine.revision, "", null);
+    this.askAgain({ seq: 0, revision: this.machine.revision, text: "" });
+  }
+
+  resume(session: ResumeSession): void {
+    const restored = resumePractice(session);
+    this.seq = restored.seq;
+    this.machine = initialTurn(restored.revision);
+    this.publish({
+      session, exchanges: restored.exchanges,
+      status: restored.isFinished ? "finished" : "listening",
+    });
+    if (restored.ask) this.askAgain(restored.ask, session.pending_reply?.partial != null);
+  }
+
+  private askAgain(asked: ReplyAsk, hasCommittedPrefix = false): void {
+    this.machine = openingTurn(asked.revision);
+    this.reply = this.makeReply(asked.revision, asked.text, null);
+    this.reply.resumeRevision = asked.resume_revision;
+    this.reply.hasCommittedPrefix = hasCommittedPrefix;
     this.reply.isConfirmed = true;
     this.publish({ error: null });
     void this.ask(this.reply);
@@ -203,14 +223,19 @@ export class AnyJobTalk {
     this.publish({ status: "finished" });
   }
 
-  /** Stop speech, stop the model, and end the session on the server. */
-  async close(): Promise<void> {
+  /** Release this page's microphone, speech, and reply stream. */
+  detach(): void {
     if (this.closing.signal.aborted) return;
-    this.voice.cancel();
-    this.reply?.controller.abort();
     this.closing.abort();
+    this.reply?.controller.abort();
+    this.voice.cancel();
     void this.audio?.stop();
     this.audio = null;
+  }
+
+  /** End the practice on the server as well. */
+  async close(): Promise<void> {
+    this.detach();
     await this.ports.api.end(this.view.session.id);
   }
 
@@ -360,7 +385,10 @@ export class AnyJobTalk {
     reply.before = this.carry;
     reply.isAsked = true;
     this.confirm(reply);
-    const asked = { seq: reply.seq, revision: reply.revision, text: join(reply.before, reply.heard) };
+    const asked: ReplyAsk = {
+      seq: reply.seq, revision: reply.revision, text: join(reply.before, reply.heard),
+      resume_revision: reply.resumeRevision,
+    };
     try {
       const lines = this.ports.api.reply(this.view.session.id, asked, reply.controller.signal);
       for await (const line of lines) {
@@ -436,6 +464,12 @@ export class AnyJobTalk {
       this.step({ type: "replyDone", at: this.ports.now(), revision: reply.revision });
       return;
     }
+    if (reply.hasCommittedPrefix && this.reply === reply) {
+      this.seq = reply.seq + 1;
+      this.listenAgain();
+      this.publish({});
+      return;
+    }
     const heardSince = this.reply === reply && this.machine.revision !== reply.revision ? this.said() : "";
     this.takeBack(reply, reply.heard);
     this.carry = join(this.carry, heardSince);
@@ -449,6 +483,7 @@ export class AnyJobTalk {
     this.dropDraft();
     reply.isCut = true;
     if (reply.isCommitted) this.show(reply);
+    else if (reply.hasCommittedPrefix) this.seq = reply.seq + 1;
     else this.takeBack(reply, reply.heard);
   }
 
@@ -494,9 +529,10 @@ export class AnyJobTalk {
       responseMs, isAudible, isTyped, isCut,
     };
     const { exchanges } = this.view;
-    const isKnown = exchanges.some((exchange) => exchange.revision === revision);
+    const known = exchanges.find((exchange) => exchange.revision === revision);
+    if (reply.hasCommittedPrefix && !shown.reply) return;
     this.publish({
-      exchanges: isKnown
+      exchanges: known
         ? exchanges.map((exchange) => (exchange.revision === revision ? shown : exchange))
         : [...exchanges, shown],
     });

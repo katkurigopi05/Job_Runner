@@ -19,6 +19,8 @@ from functools import cache
 from time import monotonic
 from typing import Any
 
+from pydantic import BaseModel
+
 from packages.interview.anyjob.contracts import (
     CandidateTurn,
     InterviewerTurn,
@@ -58,6 +60,17 @@ class NotCurrent(Exception):
     """A later answer or revision replaced this one. The message is for the page."""
 
 
+class PendingReply(BaseModel):
+    text: str
+    partial: InterviewerTurn | None
+
+
+class ResumeView(SessionView):
+    opening_revision: int
+    revision: int
+    pending_reply: PendingReply | None
+
+
 @dataclass
 class Draft:
     answer: CandidateTurn | None
@@ -66,6 +79,7 @@ class Draft:
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
     is_committed: bool = False
+    prior: Draft | None = None
 
 
 @dataclass
@@ -204,27 +218,59 @@ class Session:
             is_finished=self.is_finished,
         )
 
-    def _begin(self, seq: int, revision: int, text: str) -> Draft:
+    def resume_view(self) -> ResumeView:
+        pending = None
+        draft = self.draft
+        if draft is not None and not self.is_finished:
+            text = draft.answer.text if draft.answer else ""
+            partial = None
+            if draft.is_committed:
+                spoken = draft if draft.reply.spoken else draft.prior
+                if spoken is not None:
+                    partial = spoken.reply.turn(self.snapshot, self.newest[0], text)
+            pending = PendingReply(text=text, partial=partial)
+        return ResumeView(
+            **self.view().model_dump(),
+            opening_revision=self.opening_revision,
+            revision=self.newest[1],
+            pending_reply=pending,
+        )
+
+    def _begin(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> Draft:
         self.require_talking()
-        if seq != self.next_seq or (seq, revision) <= self.newest:
+        old = self.draft
+        if (seq, revision) <= self.newest:
             raise NotCurrent("A newer answer replaced this one.")
-        self._remember(is_cut_short=True)
-        self.newest, self.used_at = (seq, revision), monotonic()
-        if seq == 0:
-            self.draft = Draft(None)
+        if resume_revision is None:
+            if seq != self.next_seq:
+                raise NotCurrent("A newer answer replaced this one.")
+            self._remember(is_cut_short=True)
         else:
-            answer = CandidateTurn(seq=seq, revision=revision, text=text)
-            self.draft = Draft(answer)
-        return self.draft
+            if old is None or self.newest != (seq, resume_revision):
+                raise NotCurrent("A newer answer replaced this one.")
+            if text != (old.answer.text if old.answer else ""):
+                raise NotCurrent("The answer has changed.")
+        self.newest, self.used_at = (seq, revision), monotonic()
+        answer = CandidateTurn(seq=seq, revision=revision, text=text) if seq else None
+        draft = self.draft = Draft(answer)
+        if resume_revision is not None and old is not None and old.is_committed:
+            draft.is_committed = True
+            draft.prior = old if old.reply.spoken else old.prior
+        return draft
 
     def _remember(self, *, is_cut_short: bool = False) -> None:
         """Keeps the committed reply once it is finished, or once it was talked over."""
         draft = self.draft
         if draft is None or not draft.is_committed:
             return
-        if draft.turn is None and is_cut_short and draft.reply.spoken:
-            said = draft.answer.text if draft.answer else ""
-            draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
+        if draft.turn is None and is_cut_short:
+            if not draft.reply.spoken and draft.prior is not None:
+                draft.reply, draft.sent = draft.prior.reply, draft.prior.sent
+            if draft.reply.spoken:
+                said = draft.answer.text if draft.answer else ""
+                draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
         if draft.turn is None:
             return
         if draft.answer is not None:
@@ -255,9 +301,11 @@ class Session:
             None,
         )
 
-    async def reply(self, seq: int, revision: int, text: str) -> AsyncGenerator[str, None]:
+    async def reply(
+        self, seq: int, revision: int, text: str, resume_revision: int | None = None
+    ) -> AsyncGenerator[str, None]:
         """Drafts the reply, word by word, and stops the model once it is out of date."""
-        draft = self._begin(seq, revision, text)
+        draft = self._begin(seq, revision, text, resume_revision)
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
         # Qwen4 goes on from the place where it last read this talk. While a dropped
