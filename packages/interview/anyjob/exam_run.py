@@ -164,10 +164,13 @@ class ExamRun:
         yield text
 
     def _how_it_ended(self, session: Session) -> EndedBy:
-        """Someone asked everything has finished, however late they press the button."""
+        """The closing words follow the last answer, or come early when time is short."""
         assert self.spec is not None
-        if next_step(self.spec, session.turns, self.clock.duration_s).stage == "close":
-            return "finished"
+        if self.has_closed(session):
+            is_all_asked = (
+                next_step(self.spec, session.turns, self.clock.duration_s).stage == "close"
+            )
+            return "finished" if is_all_asked else "time"
         return "time" if self.clock.left_s < CLOSING_S else "stopped"
 
     def finish(self, session: Session, judge: Judge) -> Report:

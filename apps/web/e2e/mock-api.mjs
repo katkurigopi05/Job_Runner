@@ -406,6 +406,7 @@ const server = createServer(async (req, res) => {
     return json({ is_ready: false, detail: "The voices are not installed.", default: "af_heart", voices: [] });
   }
   if (key === "GET /interview/any-job/example") return json(null);
+  if (key === "GET /interview/any-job/exams") return json({ exams: [], readiness: null, broken: [] });
   if (key === "GET /interview/any-job/sessions/1/export") {
     res.writeHead(200, {
       "Content-Type": "application/json",

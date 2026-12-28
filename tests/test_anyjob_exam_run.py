@@ -279,7 +279,7 @@ async def test_exam_run(exam_client, monkeypatch, storage_fails):
 
 @pytest.mark.parametrize(
     ("answered", "used_s", "ended_by"),
-    [(7, 290, "finished"), (2, 290, "time"), (2, 60, "stopped")],
+    [(7, 290, "finished"), (6, 60, "stopped"), (2, 290, "time"), (2, 60, "stopped")],
 )
 async def test_how_an_exam_ended(exam_client, answered, used_s, ended_by):
     client, sessions, provider, time, _storage = exam_client

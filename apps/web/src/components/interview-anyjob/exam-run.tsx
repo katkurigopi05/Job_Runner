@@ -6,7 +6,7 @@ import { AnyJobRequestError, type ReplyAsk, type SessionView } from "@/lib/anyjo
 import { examApi, faultLabel, saveExam, type ExamFault, type SealedExam } from "@/lib/anyjob-exam";
 import { finish, report, retry } from "@/lib/anyjob-report";
 import { AnyJobTalk, type TalkPorts } from "@/lib/anyjob-talk";
-import { openSound } from "@/lib/anyjob-voice";
+import { hasVoiceFor, openSound } from "@/lib/anyjob-voice";
 import { ExamClock, ExamResult, ExamRules, ExamTalk } from "./exam-panels";
 
 export function ExamRun({ id, initial, ports, changing, onLeave, onRetry, onRepeat }: {
@@ -132,6 +132,7 @@ export function ExamRun({ id, initial, ports, changing, onLeave, onRetry, onRepe
   function attach(session: SessionView) {
     const next = new AnyJobTalk(session, {
       ...ports,
+      hasVoice: hasVoiceFor,
       onExamFault(kind, ask) {
         if (active.current !== next) return;
         missedAsk.current = ask;

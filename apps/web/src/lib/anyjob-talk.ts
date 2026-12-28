@@ -35,6 +35,8 @@ export interface TalkPorts {
   newId: () => string;
   now: () => number;
   onExamFault?: (kind: ExamFault, ask?: ReplyAsk) => void;
+  /** False when this computer cannot speak the language: silence is then no fault. */
+  hasVoice?: (language: string) => boolean;
 }
 
 export interface Exchange {
@@ -125,7 +127,8 @@ export class AnyJobTalk {
     };
     this.voice = ports.createVoice(session.snapshot.language, {
       onStart: (isAudible) => {
-        if (!isAudible && ports.onExamFault) this.examFault("voice", this.reply);
+        const isExpected = ports.hasVoice?.(session.snapshot.language) === false;
+        if (!isAudible && !isExpected && ports.onExamFault) this.examFault("voice", this.reply);
         else this.onFirstSpeech(isAudible);
       },
       onError: ports.onExamFault ? () => this.examFault("voice", this.reply) : undefined,
