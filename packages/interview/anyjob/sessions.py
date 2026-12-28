@@ -29,7 +29,7 @@ from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
-from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
+from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach, welcome
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
 from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_TUTOR
@@ -43,6 +43,7 @@ _READING_THE_REST = "Reading what else this job needs."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
+MAX_TURN_CHARS = 1_200
 
 #: Opens the model for one session, and closes it with the session.
 Opened = Callable[[], AbstractAsyncContextManager[LLMProvider]]
@@ -59,11 +60,18 @@ class NotCurrent(Exception):
 @dataclass
 class Draft:
     answer: CandidateTurn | None
+    #: Said by code before the model's first words. The model is never sent it.
+    welcome: str = ""
     #: The answer as Qwen4 was sent it, after the round's notes.
     sent: str = ""
     reply: Reply | TutorReply = field(default_factory=Reply)
     turn: InterviewerTurn | None = None
     is_committed: bool = False
+
+    def heard(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
+        """The turn with everything the person heard, the welcome included."""
+        turn = self.reply.turn(snapshot, seq, answer)
+        return turn.model_copy(update={"text": f"{self.welcome}{turn.text}"[:MAX_TURN_CHARS]})
 
 
 @dataclass
@@ -204,7 +212,7 @@ class Session:
         self._remember(is_cut_short=True)
         self.newest, self.used_at = (seq, revision), monotonic()
         if seq == 0:
-            self.draft = Draft(None)
+            self.draft = Draft(None, welcome(self.snapshot) if self.is_lesson else "")
         else:
             answer = CandidateTurn(seq=seq, revision=revision, text=text)
             self.draft = Draft(answer)
@@ -217,14 +225,20 @@ class Session:
             return
         if draft.turn is None and is_cut_short and draft.reply.spoken:
             said = draft.answer.text if draft.answer else ""
-            draft.turn = draft.reply.turn(self.snapshot, self.newest[0], said)
+            draft.turn = draft.heard(self.snapshot, self.newest[0], said)
+        elif draft.turn is None and is_cut_short and draft.welcome:
+            draft.turn = InterviewerTurn(
+                snapshot_id=self.snapshot.id, seq=0, move="open", text=draft.welcome.strip()
+            )
         if draft.turn is None:
             return
         if draft.answer is not None:
             # With its notes: from a changed word on, everything would be read again.
-            self.said.append(draft.sent)
+            if draft.sent:
+                self.said.append(draft.sent)
             self.turns.append(draft.answer)
-        self.said.append(draft.reply.raw)
+        if draft.reply.spoken:
+            self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
             self.progress = draft.reply.after
@@ -249,6 +263,8 @@ class Session:
     async def reply(self, seq: int, revision: int, text: str) -> AsyncGenerator[str, None]:
         """Drafts the reply, word by word, and stops the model once it is out of date."""
         draft = self._begin(seq, revision, text)
+        if draft.welcome:
+            yield draft.welcome
         if self.is_lesson and not await self._has_skills(seq, revision):
             return
         # Qwen4 goes on from the place where it last read this talk. While a dropped
@@ -281,7 +297,7 @@ class Session:
                 self._read_ahead(text)
             raise
         if self.is_newest(seq, revision):
-            draft.turn = draft.reply.turn(self.snapshot, seq, text)
+            draft.turn = draft.heard(self.snapshot, seq, text)
             self._remember()
 
     async def _stop_older(self) -> None:
@@ -294,15 +310,18 @@ class Session:
             await older.aclose()
 
     def _words(self, draft: Draft) -> AsyncGenerator[str, None]:
-        turns = []
-        if draft.answer is not None:
-            draft.sent = self._turn(draft.answer.text)
+        turns, answered = [], ""
+        # Someone who spoke over the welcome was asked nothing yet, so nothing is judged.
+        is_asked = not self.is_lesson or bool(self.said)
+        if draft.answer is not None and is_asked:
+            answered = draft.answer.text
+            draft.sent = self._turn(answered)
             turns = [*self.said, draft.sent]
         read, (_, first_message) = self.skills_read, self._first_message()
         if not self.is_lesson or read is None:
             assert isinstance(draft.reply, Reply)
             return ask(self.provider, first_message, turns, draft.reply)
-        reply = draft.reply = self._lesson(read, draft.answer.text if draft.answer else "")
+        reply = draft.reply = self._lesson(read, answered)
         return teach(self.provider, first_message, turns, reply)
 
     def _lesson(self, read: SkillsRead, answer: str) -> TutorReply:

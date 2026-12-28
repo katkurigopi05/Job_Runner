@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any
@@ -14,11 +16,19 @@ from weakref import WeakValueDictionary
 
 from packages.interview.anyjob.contracts import JobSnapshot, RoleMap, Skill
 from packages.interview.anyjob.interviewer import quoted
-from packages.llm.prompts import ANY_JOB_ROLE_SKILLS, ANY_JOB_SKILL_DETAILS, Prompt
-from packages.llm.provider import LLMError, LLMProvider
+from packages.llm.prompts import (
+    ANY_JOB_LESSON_START,
+    ANY_JOB_ROLE_SKILLS,
+    ANY_JOB_SKILL_DETAILS,
+    Prompt,
+)
+from packages.llm.provider import LLMError, LLMProvider, stream_text
+
+logger = logging.getLogger(__name__)
 
 MIN_SKILLS, MAX_SKILLS = 3, 8
 SKILL_LIST_TOKENS, SKILL_DETAILS_TOKENS = 300, 400
+READ_TEMPERATURE = 0.2
 _MAP_ERROR = "Qwen4's reading of this job could not be used."
 _WORD = re.compile(r"[^\W_]+")
 _MAP_SLOTS: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
@@ -97,6 +107,10 @@ def read_map(raw: str, snapshot: JobSnapshot) -> RoleMap:
         raise LLMError(_MAP_ERROR) from exc
 
 
+def _compact(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
 async def _read[T](
     provider: LLMProvider,
     slots: asyncio.Semaphore,
@@ -105,12 +119,12 @@ async def _read[T](
     max_tokens: int,
     parse: Callable[[dict[str, Any]], T],
 ) -> T:
-    asked = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    asked = _compact(data)
     for attempt in range(2):
         try:
             async with slots:
                 raw = await provider.complete(
-                    prompt.text, asked, max_tokens=max_tokens, temperature=0.2
+                    prompt.text, asked, max_tokens=max_tokens, temperature=READ_TEMPERATURE
                 )
             return parse(_object(raw))
         except (LLMError, ValueError, KeyError, TypeError) as exc:
@@ -180,15 +194,74 @@ class SkillsRead:
     is_whole: bool
 
 
+def _names(items: list[dict[str, Any]]) -> dict[str, str]:
+    return {f"s{index}": _text(item, "name", 120) for index, item in enumerate(items, 1)}
+
+
+async def _objects(pieces: AsyncGenerator[str, None]) -> AsyncGenerator[dict[str, Any], None]:
+    """Each JSON object of an answer as soon as its last bracket is written."""
+    held = ""
+    async with aclosing(pieces):
+        async for piece in pieces:
+            held += piece
+            while (start := held.find("{")) >= 0:
+                try:
+                    value, end = json.JSONDecoder().raw_decode(held, start)
+                except ValueError:
+                    break
+                held = held[end:]
+                yield value
+
+
+async def _begun(
+    provider: LLMProvider,
+    slots: asyncio.Semaphore,
+    job: dict[str, Any],
+    passages: dict[str, str],
+    tell: Callable[[SkillsRead], None],
+) -> tuple[list[dict[str, Any]], Skill | None]:
+    """Every skill's name and the first skill in one call, told before that call ends.
+
+    Listing the skills with their quotes and then describing the first took two calls,
+    and the lesson waited for both. What this call leaves out is asked for on its own.
+    """
+    items: list[dict[str, Any]] = []
+    first: Skill | None = None
+    missing: dict[str, Any] = {}
+    pieces = stream_text(
+        provider,
+        ANY_JOB_LESSON_START.text,
+        _compact({**job, "passages": passages}),
+        max_tokens=SKILL_LIST_TOKENS + SKILL_DETAILS_TOKENS,
+        temperature=READ_TEMPERATURE,
+    )
+    try:
+        async with slots, aclosing(_objects(pieces)) as found:
+            named = [{"name": name} for name in (await anext(found, missing))["names"]]
+            items = _distinct(named, 5)
+            first = _skill(1, {**await anext(found, missing), **items[0]}, passages)
+            tell(SkillsRead(_names(items), (first,), is_whole=False))
+            sources: list[Any] = [{}, *(await anext(found, missing))["quotes"]]
+            quoted_by_name = {
+                item["name"]: source
+                for item, source in zip(named, sources, strict=False)
+                if isinstance(source, dict)
+            }
+            items = [{**quoted_by_name.get(item["name"], {}), **item} for item in items]
+    except (LLMError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("A lesson's start was not whole (%s)", type(exc).__name__)
+    return items or await _listed(provider, slots, job, passages), first
+
+
 async def read_in_order(
     provider: LLMProvider, snapshot: JobSnapshot, tell: Callable[[SkillsRead], None]
 ) -> None:
     """The first skill, then the others, telling each time one more can be taught."""
     slots = _slots()
     job, passages = _job(snapshot)
-    items = dict(enumerate(await _listed(provider, slots, job, passages), 1))
-    names = {f"s{index}": _text(item, "name", 120) for index, item in items.items()}
-    read: dict[int, Skill | None] = {}
+    listed, begun = await _begun(provider, slots, job, passages, tell)
+    items, names = dict(enumerate(listed, 1)), _names(listed)
+    read: dict[int, Skill | None] = {} if begun is None else {1: begun}
 
     async def describe(index: int) -> None:
         nonlocal read
@@ -198,9 +271,9 @@ async def read_in_order(
         ready = tuple(skill for one in settled if (skill := read[one]) is not None)
         tell(SkillsRead(names, ready, is_whole=len(settled) == len(items)))
 
-    first, *others = items
-    await describe(first)
-    await asyncio.gather(*(describe(index) for index in others))
+    if begun is None:
+        await describe(1)
+    await asyncio.gather(*(describe(index) for index in items if index != 1))
 
 
 async def make_map(provider: LLMProvider, snapshot: JobSnapshot) -> RoleMap:
