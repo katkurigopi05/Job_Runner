@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./silent";
 
 const model = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS";
 const sample = {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./silent";
 
 test("a status event updates the Desk and its shell at mobile width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

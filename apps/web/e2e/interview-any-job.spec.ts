@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./silent";
 
 test.use({ launchOptions: { args: ["--mute-audio"] } });
 

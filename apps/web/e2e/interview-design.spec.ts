@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect } from "./silent";
 
 function isAllowedLocalUrl(rawUrl: string): boolean {
   if (rawUrl.startsWith("data:") || rawUrl.startsWith("blob:") || rawUrl.startsWith("about:")) {
