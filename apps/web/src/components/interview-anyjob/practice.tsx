@@ -161,9 +161,9 @@ export function AnyJobPractice() {
       ) : null}
       {practice && results ? (
         results.state === "taught" ? (
-          <LessonSummary view={results} onLearnAgain={() => void start(practice.job)} />
+          <LessonSummary view={results} sessionId={practice.talk.getView().session.id} onLearnAgain={() => void start(practice.job)} />
         ) : (
-          <Results view={results} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
+          <Results view={results} sessionId={practice.talk.getView().session.id} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
         )
       ) : null}
       <div hidden={!isFormShown}>

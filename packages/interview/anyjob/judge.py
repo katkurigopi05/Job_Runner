@@ -106,6 +106,7 @@ class ReportCriterion(Frozen):
     quote: str
     why: str
     next_step: str
+    answer_id: str | None = None
 
 
 class Report(Frozen):
@@ -367,6 +368,7 @@ def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
                 skill=criterion.name,
                 level=grade.level,
                 quote=grade.quote,
+                answer_id=grade.answer_id,
                 why=grade.reason,
                 next_step=grade.next_step,
             )

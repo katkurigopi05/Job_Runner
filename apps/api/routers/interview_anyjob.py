@@ -41,6 +41,7 @@ from packages.interview.anyjob.contracts import (
     SessionView,
 )
 from packages.interview.anyjob.example import EXAMPLE_PATH, Example, ExampleNotFound, load
+from packages.interview.anyjob.export import export_practice
 from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
 from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.selection import NotFound, select
@@ -175,6 +176,24 @@ def speak(asked: SpeechRequest) -> Response:
 @router.get("/sessions/{session_id}", response_model=SessionView)
 async def read(session: FoundDep) -> SessionView:
     return session.view()
+
+
+@router.get(
+    "/sessions/{session_id}/export",
+    response_class=Response,
+    responses={200: {"content": {"application/json": {}}}},
+)
+async def download_practice(session: FoundDep) -> Response:
+    practice = export_practice(session)
+    date = practice.started_at.date().isoformat()
+    return Response(
+        practice.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="practice-{date}.json"',
+        },
+    )
 
 
 @router.post("/sessions/{session_id}/finish")

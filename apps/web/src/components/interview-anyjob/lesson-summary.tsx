@@ -2,11 +2,16 @@
 
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { SavePractice } from "./save-practice";
 import type { ReportView } from "@/lib/anyjob-report";
 
 type Lesson = Extract<ReportView, { state: "taught" }>;
 
-export function LessonSummary({ view, onLearnAgain }: { view: Lesson; onLearnAgain: () => void }) {
+export function LessonSummary({ view, onLearnAgain, sessionId }: {
+  view: Lesson;
+  onLearnAgain: () => void;
+  sessionId: string;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
@@ -27,6 +32,7 @@ export function LessonSummary({ view, onLearnAgain }: { view: Lesson; onLearnAga
           </ul>
         </div>
       ))}
+      <SavePractice sessionId={sessionId} />
       <Button variant="outline" onClick={onLearnAgain}>Learn again</Button>
     </section>
   );

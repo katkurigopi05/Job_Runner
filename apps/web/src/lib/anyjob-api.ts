@@ -155,6 +155,8 @@ async function* readLines(response: Response): AsyncGenerator<ReplyLine> {
 
 export const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
+export const practiceExportUrl = (id: string) => `${ANY_JOB}${at(id)}/export`;
+
 export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeData> {
   return (await send("/example", { signal })).json();
 }

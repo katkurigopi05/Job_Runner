@@ -14,6 +14,7 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cache
 from time import monotonic
 from typing import Any
@@ -25,6 +26,7 @@ from packages.interview.anyjob.contracts import (
     RoleMap,
     SessionView,
 )
+from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
@@ -32,7 +34,7 @@ from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach
 from packages.llm.kaggle import QWEN4_MODEL, KaggleProvider
 from packages.llm.privacy import protect_provider
-from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_TUTOR
+from packages.llm.prompts import ANY_JOB_INTERVIEWER, ANY_JOB_JUDGE, ANY_JOB_TUTOR
 from packages.llm.provider import LLMError, LLMProvider, read_ahead
 
 logger = logging.getLogger(__name__)
@@ -103,6 +105,11 @@ class Session:
     used_at: float = field(default_factory=monotonic)
     checked_at: float = field(default_factory=monotonic)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    started_on: datetime = field(default_factory=lambda: datetime.now(UTC))
+    finished_on: datetime | None = None
+    opening_revision: int = 0
+    grading: Grading | None = None
 
     @property
     def next_seq(self) -> int:
@@ -224,6 +231,8 @@ class Session:
             # With its notes: from a changed word on, everything would be read again.
             self.said.append(draft.sent)
             self.turns.append(draft.answer)
+        else:
+            self.opening_revision = self.newest[1]
         self.said.append(draft.reply.raw)
         self.turns.append(draft.turn)
         if isinstance(draft.reply, TutorReply):
@@ -413,11 +422,17 @@ class Session:
             logger.warning("Reading the job failed (%s)", type(exc).__name__)
             self.detail = _JOB_READ_FAILED
 
-    def transcript(self) -> list[Exchange]:
-        questions = {turn.seq + 1: turn for turn in self.turns if isinstance(turn, InterviewerTurn)}
-        answers = [turn for turn in self.turns if isinstance(turn, CandidateTurn)]
+    def recorded_turns(self) -> tuple[InterviewerTurn | CandidateTurn, ...]:
+        # The latest answer may be graded even if its reply was never committed.
+        turns = tuple(self.turns)
         if self.draft is not None and self.draft.answer is not None:
-            answers.append(self.draft.answer)
+            return (*turns, self.draft.answer)
+        return turns
+
+    def transcript(self) -> list[Exchange]:
+        turns = self.recorded_turns()
+        questions = {turn.seq + 1: turn for turn in turns if isinstance(turn, InterviewerTurn)}
+        answers = [turn for turn in turns if isinstance(turn, CandidateTurn)]
 
         exchanges = []
         for answer in answers:
@@ -460,7 +475,7 @@ class Sessions:
         self._starting = 0
         self._quiet = asyncio.Event()
         self._quiet.set()
-        self._judges: set[asyncio.Task[Report]] = set()
+        self._judges: set[asyncio.Task[tuple[Report, Grading]]] = set()
 
     def _update_quiet(self) -> None:
         if self._starting or any(not item.is_finished for item in self._sessions.values()):
@@ -511,6 +526,7 @@ class Sessions:
         """An interview goes to the examiner. A lesson is summed up here, and never does."""
         if session.report is None:
             session.require_talking()
+            session.finished_on = datetime.now(UTC)
             session.close_interviewer()
             if session.is_lesson:
                 session.used_at = monotonic()
@@ -530,6 +546,7 @@ class Sessions:
 
     def _queue_report(self, session: Session) -> None:
         session.used_at = monotonic()
+        session.grading = None
         session.report = Report(state="judging")
         session.run(self._prepare_report(session))
 
@@ -560,7 +577,7 @@ class Sessions:
                 task = asyncio.create_task(self._judge(session.snapshot, rubric, exchanges))
                 self._judges.add(task)
                 try:
-                    session.report = await task
+                    session.report, session.grading = await task
                 except asyncio.CancelledError:
                     if session.is_ended:
                         raise
@@ -577,10 +594,16 @@ class Sessions:
         snapshot: JobSnapshot,
         rubric: Rubric,
         exchanges: list[Exchange],
-    ) -> Report:
+    ) -> tuple[Report, Grading]:
         async with self._opened() as provider:
+            model = getattr(provider, "model", None)
+            grading = Grading(
+                model=model if isinstance(model, str) else provider.name,
+                prompt=ANY_JOB_JUDGE.name,
+                prompt_version=ANY_JOB_JUDGE.version,
+            )
             verdict = await judge(protect_provider(provider), rubric, exchanges, job=snapshot)
-        return practice_report(rubric, verdict)
+        return practice_report(rubric, verdict), grading
 
     async def end(self, session_id: uuid.UUID) -> None:
         session = self._sessions.pop(session_id, None)

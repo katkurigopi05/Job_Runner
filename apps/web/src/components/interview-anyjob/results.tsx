@@ -2,14 +2,16 @@
 
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { SavePractice } from "./save-practice";
 import type { ReportView } from "@/lib/anyjob-report";
 
 type ScoredView = Exclude<ReportView, { state: "taught" }>;
 
-export function Results({ view, onRetry, onPractiseAgain, isExample = false }: {
+export function Results({ view, onRetry, onPractiseAgain, sessionId, isExample = false }: {
   view: ScoredView;
   onRetry?: () => void;
   isExample?: boolean;
+  sessionId?: string;
   onPractiseAgain: () => void;
 }) {
   const headingId = isExample ? "any-job-example-results" : "any-job-results";
@@ -61,6 +63,8 @@ export function Results({ view, onRetry, onPractiseAgain, isExample = false }: {
           </ul>
         </div>
       ) : null}
+
+      {sessionId ? <SavePractice sessionId={sessionId} /> : null}
 
       {view.state !== "judging" ? (
         <div className="flex flex-wrap gap-3">
