@@ -4,7 +4,7 @@
  * nothing that arrives late for the old job has anywhere to go.
  */
 
-import type { AnyJobApi, InterviewerTurn, ReplyLine, SessionView } from "./anyjob-api.ts";
+import type { AnyJobApi, InterviewerTurn, ReplyLine, SessionView, Step } from "./anyjob-api.ts";
 import { AnswerHearing } from "./anyjob-hearing.ts";
 import { ENGLISH_TURN_WORDS } from "./anyjob-turn-words.ts";
 import { CONFIRM_SHORT_MS, initialTurn, openingTurn, stepTurn, wordsOf } from "./anyjob-turn.ts";
@@ -39,6 +39,9 @@ export interface Exchange {
   answer: string;
   reply: string;
   because: string;
+  /** What a lesson asks for now, and for which skill. Null in an interview. */
+  step: Step | null;
+  skillId: string | null;
   /** From the last sound (or Send) to the first speech (or first words shown). */
   responseMs: number | null;
   isAudible: boolean;
@@ -391,7 +394,9 @@ export class AnyJobTalk {
     }
     if (!reply.words) this.step({ type: "replyWords", at, revision, text: line.turn.text });
     this.step({ type: "replyDone", at, revision });
-    if (!this.view.session.role_map) void this.refresh();
+    // A lesson's skills go on arriving, and the detail is empty once all are there.
+    const { role_map: roleMap, detail } = this.view.session;
+    if (!roleMap || detail) void this.refresh();
   }
 
   /** Once the pause has held: show the exchange, and have the server remember it. */
@@ -473,6 +478,7 @@ export class AnyJobTalk {
     const { revision, before, heard, words, turn, responseMs, isAudible, isTyped, isCut } = reply;
     const shown: Exchange = {
       revision, answer: join(before, heard), reply: turn?.text ?? words, because: turn?.because ?? "",
+      step: turn?.step ?? null, skillId: turn?.skill_id ?? null,
       responseMs, isAudible, isTyped, isCut,
     };
     const { exchanges } = this.view;

@@ -7,7 +7,7 @@ function timing({ responseMs, isTyped, isAudible }: Exchange): string | null {
   return `${responseMs.toLocaleString("en-US")} ms ${from} ${to}`;
 }
 
-export function Transcript({ exchanges }: { exchanges: readonly Exchange[] }) {
+export function Transcript({ exchanges, speaker }: { exchanges: readonly Exchange[]; speaker: string }) {
   return (
     <ol className="space-y-5" aria-label="Transcript">
       {exchanges.map((exchange) => {
@@ -22,7 +22,7 @@ export function Transcript({ exchanges }: { exchanges: readonly Exchange[] }) {
             {exchange.reply ? (
               <div className="max-w-prose space-y-1">
                 <p className="whitespace-pre-wrap text-ink">
-                  <span className="block text-xs text-ink-soft">Interviewer</span>{exchange.reply}
+                  <span className="block text-xs text-ink-soft">{speaker}</span>{exchange.reply}
                 </p>
                 {exchange.because ? <p className="text-sm text-ink-soft">Because you said: “{exchange.because}”</p> : null}
                 {exchange.isCut ? <p className="text-xs text-ink-soft">Cut short</p> : null}

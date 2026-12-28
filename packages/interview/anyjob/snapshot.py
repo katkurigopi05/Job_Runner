@@ -73,4 +73,5 @@ def freeze(
         passages=passages,
         facts=facts_of(resume_lines),
         unknowns=tuple(unknowns),
+        mode=choice.mode,
     )

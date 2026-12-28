@@ -10,6 +10,7 @@ import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
 import { JobForm } from "./job-form";
+import { LessonSummary } from "./lesson-summary";
 import { Results } from "./results";
 import { TalkPanel } from "./talk-panel";
 
@@ -113,7 +114,7 @@ export function AnyJobPractice() {
     if (!active || judging.current) return;
     active.finish();
     setIsChanging(false);
-    setResults({ state: "judging", message: "Reading your answers." });
+    setResults({ state: "judging", message: practice?.job.mode === "learn" ? "Summing up the lesson." : "Reading your answers." });
     const controller = new AbortController();
     judging.current = controller;
     try {
@@ -123,7 +124,7 @@ export function AnyJobPractice() {
       if (controller.signal.aborted) return;
       setResults(view);
       if (view.state === "failed") nextRequest.current = retry;
-      if (view.state === "ready" || view.state === "not_enough") {
+      if (view.state === "ready" || view.state === "not_enough" || view.state === "taught") {
         void active.close().catch((failure: unknown) => {
           if (current.current === active) setError(`The practice could not be ended on the server. ${messageOf(failure)}`);
         });
@@ -145,7 +146,11 @@ export function AnyJobPractice() {
           onChangeJob={() => setIsChanging((shown) => !shown)} />
       ) : null}
       {practice && results ? (
-        <Results view={results} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
+        results.state === "taught" ? (
+          <LessonSummary view={results} onLearnAgain={() => void start(practice.job)} />
+        ) : (
+          <Results view={results} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
+        )
       ) : null}
       <div hidden={!isFormShown}>
         <JobForm isStarting={isStarting} isChange={talk !== null} canListen={canListen}

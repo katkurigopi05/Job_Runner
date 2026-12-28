@@ -253,7 +253,7 @@ async def judge(
         "exchanges": [exchange.model_dump(mode="json") for exchange in exchanges],
     }
     if job is not None:
-        payload["job"] = job.model_dump(mode="json")
+        payload["job"] = job.model_dump(mode="json", exclude={"mode"})
     response = await provider.complete(
         ANY_JOB_JUDGE.text,
         json.dumps(payload, ensure_ascii=False),

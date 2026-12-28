@@ -3,7 +3,11 @@
  * and calls to `/api/interview/any-job`.
  */
 
+export type Mode = "interview" | "learn";
+export type Step = "try" | "hint" | "example" | "transfer" | "close";
+
 export interface JobChoice {
+  mode: Mode;
   application_id?: string;
   title?: string;
   description?: string;
@@ -15,6 +19,7 @@ export interface JobChoice {
 }
 
 export interface JobSnapshot {
+  mode: Mode;
   basis: "application" | "posting" | "pasted" | "title_only";
   title: string;
   level: string;
@@ -32,6 +37,8 @@ export interface InterviewerTurn {
   text: string;
   because: string;
   skill_id: string | null;
+  /** The lesson's step; null in an interview. */
+  step: Step | null;
 }
 
 export interface SessionView {
