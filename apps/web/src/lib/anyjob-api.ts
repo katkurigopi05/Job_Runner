@@ -176,7 +176,7 @@ export const at = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
 export const practiceExportUrl = (id: string) => `${ANY_JOB}${at(id)}/export`;
 
-export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeData> {
+export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeData | null> {
   return (await send("/example", { signal })).json();
 }
 

@@ -141,12 +141,13 @@ async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> Ses
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
 
 
-@router.get("/example", response_model=Example)
-def example() -> Example:
+@router.get("/example", response_model=Example | None)
+def example() -> Example | None:
+    """None until one is recorded. That is no error: a 404 was logged on every visit."""
     try:
         return load(EXAMPLE_PATH)
     except ExampleNotFound:
-        raise ApiError(ErrorCode.NOT_FOUND, "No example practice is available.") from None
+        return None
 
 
 @router.get("/voices")

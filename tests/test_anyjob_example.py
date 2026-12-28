@@ -118,5 +118,5 @@ async def test_example_route_without_sessions(tmp_path, example_data, monkeypatc
 
         path.unlink()
         response = await client.get("/interview/any-job/example")
-        assert response.status_code == 404
-        assert response.json()["error"]["code"] == "not_found"
+        assert response.status_code == 200
+        assert response.json() is None
