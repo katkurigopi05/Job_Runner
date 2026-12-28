@@ -148,6 +148,11 @@ class Spread(Frozen):
     pass_fail_flip: bool
 
 
+def is_answer_quote(quote: str, answer: str) -> bool:
+    """Check that evidence is a nonblank, verbatim excerpt from an answer."""
+    return bool(quote.strip()) and quote in answer
+
+
 def _read_grade(
     skill_id: str,
     grade: object,
@@ -170,7 +175,7 @@ def _read_grade(
         return None, "Unknown answer ID."
     if not isinstance(quote, str) or not quote.strip():
         return None, "Missing quote."
-    if quote not in answers[answer_id]:
+    if not is_answer_quote(quote, answers[answer_id]):
         return None, "Quote does not occur in the named answer."
     if level > 0 and len(_WORD.findall(answers[answer_id])) < 2:
         return None, "A one-word answer is not evidence."
@@ -198,9 +203,8 @@ def _found_nothing(grade: object, answers: Mapping[str, str]) -> bool:
         type(level) is int
         and level == 0
         and isinstance(quote, str)
-        and bool(quote.strip())
         and isinstance(answer_id, str)
-        and quote in answers.get(answer_id, "")
+        and is_answer_quote(quote, answers.get(answer_id, ""))
     )
 
 

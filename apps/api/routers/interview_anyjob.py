@@ -40,6 +40,7 @@ from packages.interview.anyjob.contracts import (
     JobChoice,
     SessionView,
 )
+from packages.interview.anyjob.example import EXAMPLE_PATH, Example, ExampleNotFound, load
 from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
 from packages.interview.anyjob.judge import Report
 from packages.interview.anyjob.selection import NotFound, select
@@ -134,6 +135,14 @@ async def start(choice: JobChoice, db: SessionDep, sessions: SessionsDep) -> Ses
         raise ApiError(ErrorCode.NOT_FOUND, str(exc)) from None
     except (NotCurrent, LLMError) as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+
+
+@router.get("/example", response_model=Example)
+def example() -> Example:
+    try:
+        return load(EXAMPLE_PATH)
+    except ExampleNotFound:
+        raise ApiError(ErrorCode.NOT_FOUND, "No example practice is available.") from None
 
 
 @router.get("/voices")
