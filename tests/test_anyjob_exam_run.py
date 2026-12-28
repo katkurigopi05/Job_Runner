@@ -273,3 +273,28 @@ async def test_exam_run(exam_client, monkeypatch, storage_fails):
     await client.request("GET", f"/sessions/{repeated.id}")
     await client.request("DELETE", f"/exams/{session.id}", status=204)
     await client.request("GET", f"/exams/{session.id}", status=404)
+
+
+@pytest.mark.parametrize(
+    ("answered", "used_s", "ended_by"),
+    [(7, 290, "finished"), (2, 290, "time"), (2, 60, "stopped")],
+)
+async def test_how_an_exam_ended(exam_client, answered, used_s, ended_by):
+    client, sessions, provider, time, _storage = exam_client
+    session = await prepare(
+        client, sessions, {"title": "Site technician", "minutes": 5, "mode": "exam"}
+    )
+    path = f"/sessions/{session.id}"
+    await client.request("POST", path + "/exam/start")
+    client.hidden.clear()
+    for seq in range(answered):
+        body = {"seq": seq, "revision": 0, "text": "I would stop the work." if seq else ""}
+        await client.request("POST", path + "/replies", json=body)
+        await client.request("POST", f"{path}/replies/{seq}/0/commit")
+
+    time[0] += used_s
+    provider.grade_allowed.set()
+    await client.request("POST", path + "/finish")
+    await asyncio.gather(*session.tasks)
+
+    assert (await client.request("GET", f"/exams/{session.id}")).json()["ended_by"] == ended_by

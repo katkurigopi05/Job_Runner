@@ -16,6 +16,9 @@ from packages.interview.anyjob.exam_contracts import (
     SealedExam,
 )
 
+#: With less than this left, no new question is asked.
+CLOSING_S = 60
+
 _RULES = (
     "You will get no hints.",
     "You will get no praise.",
@@ -45,7 +48,7 @@ def brief_of(spec: ExamSpec) -> ExamBrief:
 
 class Clock:
     def __init__(self, minutes: int, now: Callable[[], float] = monotonic) -> None:
-        self._duration_s = minutes * 60
+        self.duration_s = minutes * 60
         self._now = now
         self._running_since: float | None = None
         self._used_s = 0.0
@@ -91,7 +94,7 @@ class Clock:
 
     @property
     def left_s(self) -> float:
-        return max(0.0, self._duration_s - self.used_s)
+        return max(0.0, self.duration_s - self.used_s)
 
     @property
     def disruptions(self) -> tuple[Disruption, ...]:
@@ -111,7 +114,7 @@ def next_step(
 ) -> ExamStep:
     asked = sum(isinstance(turn, InterviewerTurn) and turn.move != "clarify" for turn in turns)
     task_index, question_index = divmod(asked, QUESTIONS_PER_SKILL)
-    if left_s < 60 or task_index >= len(spec.tasks):
+    if left_s < CLOSING_S or task_index >= len(spec.tasks):
         return ExamStep(skill_id=None, stage="close")
     return ExamStep(
         skill_id=spec.tasks[task_index].skill_id,

@@ -13,6 +13,7 @@ from packages.core.storage import StorageBackend
 from packages.interview.anyjob import exam_records
 from packages.interview.anyjob.contracts import ExamView, Frozen, InterviewerTurn, JobSnapshot, Move
 from packages.interview.anyjob.exam import (
+    CLOSING_S,
     Clock,
     Readiness,
     brief_of,
@@ -161,17 +162,18 @@ class ExamRun:
         )
         yield text
 
+    def _how_it_ended(self, session: Session) -> EndedBy:
+        """Someone asked everything has finished, however late they press the button."""
+        assert self.spec is not None
+        if next_step(self.spec, session.turns, self.clock.duration_s).stage == "close":
+            return "finished"
+        return "time" if self.clock.left_s < CLOSING_S else "stopped"
+
     def finish(self, session: Session, judge: Judge) -> Report:
         if self.ended_by is None:
             if self.state not in ("running", "paused"):
                 raise NotCurrent("Start the exam before finishing it.")
-            self.ended_by = (
-                "time"
-                if self.clock.left_s < 60
-                else "finished"
-                if self.has_closed(session)
-                else "stopped"
-            )
+            self.ended_by = self._how_it_ended(session)
             self.clock.stop()
             session.finished_on = datetime.now(UTC)
             self._queue_grade(session, judge)
