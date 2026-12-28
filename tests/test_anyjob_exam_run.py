@@ -16,6 +16,7 @@ from packages.interview.anyjob.contracts import RoleMap, Skill
 from packages.interview.anyjob.exam_setter import skill_count
 from packages.interview.anyjob.sessions import Sessions, get_sessions
 from packages.llm.prompts import ANY_JOB_EXAM_SETTER, ANY_JOB_JUDGE
+from packages.llm.provider import LLMError
 
 BASE = "/interview/any-job"
 SITUATIONS = (
@@ -144,7 +145,8 @@ async def exam_client(monkeypatch, tmp_path):
             ),
         )
 
-    async def asks_again(text):
+    async def asks_again(question, text):
+        assert question.removeprefix("Welcome. ") in SITUATIONS
         return text == "Could you repeat the question?"
 
     monkeypatch.setattr(exam_run, "make_map", make_map)
@@ -298,3 +300,32 @@ async def test_how_an_exam_ended(exam_client, answered, used_s, ended_by):
     await asyncio.gather(*session.tasks)
 
     assert (await client.request("GET", f"/exams/{session.id}")).json()["ended_by"] == ended_by
+
+
+async def test_a_fault_while_listening_stops_the_clock_and_keeps_the_question(exam_client):
+    client, sessions, _provider, time, _storage = exam_client
+    session = await prepare(
+        client, sessions, {"title": "Site technician", "minutes": 5, "mode": "exam"}
+    )
+    path = f"/sessions/{session.id}"
+    await client.request("POST", path + "/exam/start")
+    await client.play(session, 0, "", f"Welcome. {SITUATIONS[0]}", "open")
+    working = session.exam.asks_again
+
+    async def broken(_question, _text):
+        raise LLMError("The examiner could not follow that. Try again.")
+
+    session.exam.asks_again = broken
+    ask = {"seq": 1, "revision": 0, "text": "Could you repeat the question?"}
+    failed = await client.request("POST", path + "/replies", json=ask)
+    assert json.loads(failed.text)["type"] == "error"
+    paused = await client.request("POST", path + "/exam/pause", json={"kind": "model"})
+    left = paused.json()["exam"]["seconds_left"]
+    time[0] += 40
+    resumed = (await client.request("POST", path + "/exam/resume")).json()
+    assert resumed["exam"]["seconds_left"] == left
+
+    session.exam.asks_again = working
+    client.hidden.discard(PLAIN[0])
+    again = await client.request("POST", path + "/replies", json={**ask, "revision": 1})
+    assert json.loads(again.text.splitlines()[0])["text"] == PLAIN[0]

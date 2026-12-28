@@ -31,7 +31,8 @@ from packages.interview.anyjob.contracts import (
     SessionView,
 )
 from packages.interview.anyjob.exam_contracts import SealedExam
-from packages.interview.anyjob.exam_run import AsksAgain, ExamRun, never_asks_again
+from packages.interview.anyjob.exam_listen import AsksAgain
+from packages.interview.anyjob.exam_run import ExamRun
 from packages.interview.anyjob.exam_run import NotCurrent as NotCurrent
 from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
@@ -598,7 +599,7 @@ class Sessions:
         opened: Opened = open_qwen4,
         *,
         storage: StorageBackend | None = None,
-        asks_again: AsksAgain = never_asks_again,
+        asks_again: AsksAgain | None = None,
     ) -> None:
         self._opened = opened
         self._storage = storage
@@ -623,8 +624,8 @@ class Sessions:
         await self._drop_idle()
         await self._make_room()
         if snapshot.mode == "exam":
-            exam = ExamRun(snapshot.minutes, self.storage, self._asks_again)
-            session = exam.session(snapshot, self._opened, earlier)
+            exam = ExamRun(snapshot.minutes, self.storage, self._opened, self._asks_again)
+            session = exam.session(snapshot, earlier)
             self._sessions[session.id] = session
             self._update_quiet()
             return session

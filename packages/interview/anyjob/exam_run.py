@@ -23,6 +23,7 @@ from packages.interview.anyjob.exam import (
     words,
 )
 from packages.interview.anyjob.exam_contracts import EndedBy, ExamSpec, ExamState, Fault, SealedExam
+from packages.interview.anyjob.exam_listen import AsksAgain, listener
 from packages.interview.anyjob.exam_setter import set_again, set_exam, skill_count
 from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.judge import Exchange, Report, Rubric
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
     from packages.interview.anyjob.sessions import Draft, Opened, Session
 
 logger = logging.getLogger(__name__)
-AsksAgain = Callable[[str], Awaitable[bool]]
 Judge = Callable[[JobSnapshot, Rubric, list[Exchange]], Awaitable[tuple[Report, Grading]]]
 
 
@@ -41,29 +41,28 @@ class NotCurrent(Exception):
     """The request does not match the current practice state."""
 
 
-async def never_asks_again(_text: str) -> bool:
-    return False
-
-
 class ExamRun:
-    def __init__(self, minutes: int, storage: StorageBackend, asks_again: AsksAgain) -> None:
+    def __init__(
+        self, minutes: int, storage: StorageBackend, opened: Opened, asks_again: AsksAgain | None
+    ) -> None:
         self.state: ExamState = "preparing"
         self.clock = Clock(minutes, now=monotonic)
         self.storage = storage
-        self.asks_again = asks_again
+        self.opened = opened
+        self.asks_again = asks_again or listener(opened)
         self.spec: ExamSpec | None = None
         self.ended_by: EndedBy | None = None
         self.sealed_id: UUID | None = None
         self.pauses = 0
 
-    def session(self, snapshot: JobSnapshot, opened: Opened, earlier: SealedExam | None) -> Session:
+    def session(self, snapshot: JobSnapshot, earlier: SealedExam | None) -> Session:
         from packages.interview.anyjob.sessions import Session
 
         async def close() -> None:
             pass
 
         session = Session(uuid4(), snapshot, None, close, exam=self)
-        session.role_map_task = session.run(self.prepare(session, opened, earlier))
+        session.role_map_task = session.run(self.prepare(session, earlier))
         return session
 
     def view(self) -> ExamView:
@@ -75,7 +74,7 @@ class ExamRun:
             sealed_id=self.sealed_id,
         )
 
-    async def prepare(self, session: Session, opened: Opened, earlier: SealedExam | None) -> None:
+    async def prepare(self, session: Session, earlier: SealedExam | None) -> None:
         try:
             snapshot = session.snapshot
             exams, _ = exam_records.newest_first(self.storage)
@@ -85,7 +84,7 @@ class ExamRun:
                 if exam.spec.job.title.casefold() == snapshot.title.casefold()
                 for task in exam.spec.tasks
             )
-            async with opened() as opened_provider:
+            async with self.opened() as opened_provider:
                 provider = protect_provider(opened_provider)
                 if earlier is None:
                     role_map = await make_map(
@@ -131,6 +130,10 @@ class ExamRun:
             isinstance(turn, InterviewerTurn) and turn.move == "close" for turn in session.turns
         )
 
+    @staticmethod
+    def _last_asked(session: Session) -> InterviewerTurn:
+        return next(turn for turn in reversed(session.turns) if isinstance(turn, InterviewerTurn))
+
     async def reply(self, session: Session, draft: Draft) -> AsyncGenerator[str, None]:
         assert self.spec is not None
         pauses = self.pauses
@@ -138,17 +141,15 @@ class ExamRun:
         step = next_step(self.spec, session.turns, self.clock.left_s)
         again = False
         if draft.answer is not None and step.stage != "close" and can_ask_again(session.turns):
-            again = await self.asks_again(draft.answer.text)
+            again = await self.asks_again(self._last_asked(session).text, draft.answer.text)
             step = next_step(self.spec, session.turns, self.clock.left_s)
         if pauses != self.pauses or not session.is_newest(seq, revision):
             return
         move: Move
         skill_id: str | None
         if again and step.stage != "close":
-            previous = next(
-                turn for turn in reversed(session.turns) if isinstance(turn, InterviewerTurn)
-            )
-            task = next(task for task in self.spec.tasks if task.skill_id == previous.skill_id)
+            skill = self._last_asked(session).skill_id
+            task = next(task for task in self.spec.tasks if task.skill_id == skill)
             move, skill_id, text = "clarify", task.skill_id, task.plain
         else:
             moves: dict[str, Move] = {
