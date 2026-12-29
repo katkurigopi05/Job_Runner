@@ -743,6 +743,19 @@ about 21 passes to reach every refused posting; the count of unmatched, unchecke
 open postings should then stay near the size of a crawl.
 `tests/test_scoring_backlog.py` (gate 5).
 
+## A rescore scores as the crawler does, and gives way (2026-12-28)
+
+The Rescore button failed three times on 88,126 postings. What a later change could undo:
+
+- **Every path that writes a `Match` asks `incremental.scoring_embedder`.** The button, `make
+  rescore` and a job imported from Dice or by hand each picked another embedder, so their
+  scores were on another scale than the feed they were sorted into.
+- **Scoring and embedding give other tasks a turn every `score.YIELD_EVERY` postings.** All
+  claimants share one event loop with the task that renews the lease. On a copy of the owner's
+  database the whole feed then took 3.8 minutes, one try, 6.7 s the longest wait.
+
+`tests/test_rescore_whole_feed.py`.
+
 ## A match is scored again when its text changes (2026-11-30)
 
 The other half of the selection above: it took only postings with no `Match`, so a

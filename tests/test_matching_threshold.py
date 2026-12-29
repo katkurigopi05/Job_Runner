@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from packages.core.models import Candidate, Match, Posting, Profile, Project, User
 from packages.matching.idf import MIN_DOCUMENTS, DocumentFrequencies, refresh_corpus_stats
-from packages.matching.incremental import _embedder_for, run_matching_pass
+from packages.matching.incremental import keyword_embedder, run_matching_pass
 
 
 async def _profile(db_session, label: str = "primary") -> Profile:
@@ -105,7 +105,7 @@ async def test_below_the_threshold_the_unweighted_embedder_is_used(db_session) -
 
     view = await refresh_corpus_stats(db_session)
     assert view.frequencies.usable is False
-    assert _embedder_for(view) is None, "no weighted embedder below the threshold"
+    assert keyword_embedder(view.frequencies) is None, "no weighted embedder below the threshold"
 
     await run_matching_pass(db_session)
     stamps = set((await db_session.scalars(select(Posting.embedding_model))).all())
@@ -119,7 +119,7 @@ async def test_at_the_threshold_the_weighted_embedder_takes_over(db_session) -> 
 
     view = await refresh_corpus_stats(db_session)
     assert view.frequencies.usable is True
-    assert _embedder_for(view) is not None
+    assert keyword_embedder(view.frequencies) is not None
 
     report = await run_matching_pass(db_session)
 

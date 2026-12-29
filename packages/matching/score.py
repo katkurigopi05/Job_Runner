@@ -11,6 +11,7 @@ cannot interrogate is one you end up ignoring.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections.abc import Sequence
@@ -333,6 +334,13 @@ async def closed_listings(session: AsyncSession, postings: Sequence[Posting]) ->
     return found.all()
 
 
+#: Postings handled before other work gets a turn. Scoring is plain arithmetic, about
+#: 7 ms a posting, and every claimant shares one event loop with the task that renews
+#: this one's lease. On 2026-12-28 a rescore of 88,126 postings held the loop past the
+#: five-minute lease three times and was failed.
+YIELD_EVERY = 20
+
+
 async def score_and_store(
     session: AsyncSession,
     profile: Profile,
@@ -408,6 +416,8 @@ async def score_and_store(
     indexed_siblings = sibling_index(await closed_listings(session, postings))
     scored: list[ScoredPosting] = []
     for index, posting in enumerate(postings):
+        if index % YIELD_EVERY == 0:
+            await asyncio.sleep(0)
         if isinstance(active, qwen_scoring.QwenBatch) and index % 32 == 0:
             # Release document vectors between groups, even on a full rescore.
             await active.prepare(
@@ -603,11 +613,14 @@ async def embed_postings(
             revision=revision,
         )
 
-    vectors = active.encode([f"{p.title or ''}\n{p.description_raw or ''}" for p in pending])
-    for posting, vector in zip(pending, vectors, strict=True):
-        posting.description_embedding = vector
-        posting.embedding_model = stamp
-        posting.embedding_revision = revision
+    for start in range(0, len(pending), YIELD_EVERY):
+        await asyncio.sleep(0)
+        group = pending[start : start + YIELD_EVERY]
+        vectors = active.encode([f"{p.title or ''}\n{p.description_raw or ''}" for p in group])
+        for posting, vector in zip(group, vectors, strict=True):
+            posting.description_embedding = vector
+            posting.embedding_model = stamp
+            posting.embedding_revision = revision
 
     await session.flush()
     return len(pending)

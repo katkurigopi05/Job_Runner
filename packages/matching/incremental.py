@@ -54,7 +54,7 @@ from packages.core.config import get_settings
 from packages.core.models import Match, MatchCheck, Posting, Profile
 from packages.crawler.retention import prune
 from packages.matching.embed import Embedder, LexicalEmbedder, get_embedder
-from packages.matching.idf import CorpusView, refresh_corpus_stats
+from packages.matching.idf import DocumentFrequencies, refresh_corpus_stats
 from packages.matching.match_checks import filters_digest
 from packages.matching.score import embed_postings, score_and_store
 
@@ -94,8 +94,20 @@ class MatchingReport:
         )
 
 
-def _embedder_for(view: CorpusView) -> Embedder | None:
-    return LexicalEmbedder(frequencies=view.frequencies) if view.frequencies.usable else None
+def keyword_embedder(frequencies: DocumentFrequencies) -> Embedder | None:
+    """Writes `Posting.description_embedding`, weighted by the corpus once there is one."""
+    return LexicalEmbedder(frequencies=frequencies) if frequencies.usable else None
+
+
+def scoring_embedder(frequencies: DocumentFrequencies) -> Embedder | None:
+    """What the feed is scored with. None is Qwen, which `score_and_store` batches itself.
+
+    Every path that writes a `Match` asks here. Two embedders give two scales, and the
+    feed sorts them together without a word.
+    """
+    from packages.matching import qwen_scoring
+
+    return None if qwen_scoring.enabled() else keyword_embedder(frequencies) or get_embedder()
 
 
 async def postings_needing_embedding(
@@ -217,12 +229,10 @@ async def run_matching_pass(
     )
     if pending:
         report.embedded = await embed_postings(
-            session, pending, embedder=_embedder_for(view), revision=view.revision
+            session, pending, embedder=keyword_embedder(view.frequencies), revision=view.revision
         )
 
-    from packages.matching import qwen_scoring
-
-    embedder = None if qwen_scoring.enabled() else _embedder_for(view) or get_embedder()
+    embedder = scoring_embedder(view.frequencies)
     profiles = list((await session.scalars(select(Profile))).all())
     for profile in profiles:
         batch = await postings_needing_scoring(session, profile, limit=limit, full=full)

@@ -21,7 +21,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Match, Posting, Profile
-from packages.matching.embed import Embedder
+from packages.matching.idf import load_active
+from packages.matching.incremental import keyword_embedder, scoring_embedder
 from packages.matching.score import embed_postings, score_and_store
 
 log = structlog.get_logger(__name__)
@@ -96,7 +97,6 @@ async def rescore(
     session: AsyncSession,
     *,
     label: str | None = None,
-    embedder: Embedder | None = None,
     re_embed: bool = False,
     posting_ids: list[uuid.UUID] | None = None,
 ) -> RescoreReport:
@@ -117,7 +117,16 @@ async def rescore(
     if not postings:
         return report
 
-    report.embedded = await embed_postings(session, postings, embedder=embedder, force=re_embed)
+    # As the crawler scores: the same embedder, weights and revision (`run_matching_pass`).
+    # The statistics are read, never rebuilt here: a rebuild restamps the whole corpus.
+    frequencies, revision = await load_active(session)
+    report.embedded = await embed_postings(
+        session,
+        postings,
+        embedder=keyword_embedder(frequencies),
+        revision=revision,
+        force=re_embed,
+    )
 
     stmt = select(Profile)
     if label is not None:
@@ -137,7 +146,13 @@ async def rescore(
             ).all()
         }
 
-        scored = await score_and_store(session, profile, postings, embedder=embedder)
+        scored = await score_and_store(
+            session,
+            profile,
+            postings,
+            embedder=scoring_embedder(frequencies),
+            frequencies=frequencies if frequencies.usable else None,
+        )
         entry.scored = len(scored)
         for result in scored:
             # An excluded posting is scored but not stored — counting it as a
