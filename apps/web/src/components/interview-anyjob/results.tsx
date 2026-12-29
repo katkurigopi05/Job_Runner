@@ -7,8 +7,10 @@ import type { ReportView } from "@/lib/anyjob-report";
 
 type ScoredView = Exclude<ReportView, { state: "taught" }>;
 
-export function Results({ view, onRetry, onPractiseAgain, sessionId, isExample = false }: {
+export function Results({ view, onRetry, onPractiseAgain, sessionId, isExample = false, exam, practiseAgainDisabled }: {
   view: ScoredView;
+  exam?: React.ReactNode;
+  practiseAgainDisabled?: boolean;
   onRetry?: () => void;
   isExample?: boolean;
   sessionId?: string;
@@ -21,15 +23,17 @@ export function Results({ view, onRetry, onPractiseAgain, sessionId, isExample =
   const notCovered = view.state === "ready" || view.state === "not_enough" ? view.notCovered : [];
   return (
     <section className="desk-card space-y-4 text-ink" aria-labelledby={headingId}>
-      <h2 id={headingId} ref={heading} tabIndex={-1} className="text-lg font-semibold">{isExample ? "Example results" : "Practice results"}</h2>
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="text-lg font-semibold">{exam ? "Exam result" : isExample ? "Example results" : "Practice results"}</h2>
       <div role="status">
         {view.state === "ready" ? (
           <>
             <p className="font-semibold">{view.score}</p>
-            <p className="text-sm text-ink-soft">{view.disclaimer}</p>
+            {exam ? null : <p className="text-sm text-ink-soft">{view.disclaimer}</p>}
           </>
         ) : view.message}
       </div>
+
+      {exam}
 
       {view.state === "ready" ? (
         <>
@@ -69,7 +73,7 @@ export function Results({ view, onRetry, onPractiseAgain, sessionId, isExample =
       {view.state !== "judging" ? (
         <div className="flex flex-wrap gap-3">
           {view.state === "failed" && onRetry ? <Button onClick={onRetry}>Try again</Button> : null}
-          <Button variant="outline" onClick={onPractiseAgain}>{isExample ? "Restart example" : "Practise again"}</Button>
+          <Button variant="outline" disabled={practiseAgainDisabled} onClick={onPractiseAgain}>{exam ? "Take it again" : isExample ? "Restart example" : "Practise again"}</Button>
         </div>
       ) : null}
     </section>

@@ -41,6 +41,16 @@ PINNED = [
         "218e6ff08c8994dfe4f464d5204ac20ecddb7d5031033b17e21cae538111aba9",
     ),
     (
+        "any_job_exam_listener",
+        1,
+        "7990c593958007d54dc91fbe722394bb77a021dbee323d6a869d63cb9bbc0730",
+    ),
+    (
+        "any_job_exam_setter",
+        1,
+        "5a7a8034ad8d914ae6f26237aac65d7ddb639d011d7ac75d47c750f6cc55b331",
+    ),
+    (
         "any_job_tutor",
         2,
         "107aefa7e8d1c0dcdb07984dcbcc3f478ef0d95f961e987e24854e80b22ff76c",

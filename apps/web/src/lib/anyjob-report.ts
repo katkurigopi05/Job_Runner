@@ -8,7 +8,7 @@ interface Criterion {
   next_step: string;
 }
 
-interface Report {
+export interface Report {
   state: "judging" | "ready" | "not_enough" | "failed";
   detail: string;
   score: number | null;
@@ -66,7 +66,9 @@ function lessonView(lesson: Lesson): ReportView {
   };
 }
 
-export function reportView(reply: Report | Lesson): ReportView {
+export function reportView(reply: Report, passMark: number): Exclude<ReportView, { state: "taught" }>;
+export function reportView(reply: Report | Lesson, passMark?: number): ReportView;
+export function reportView(reply: Report | Lesson, passMark = 70): ReportView {
   switch (reply.state) {
     case "taught":
       return lessonView(reply);
@@ -83,7 +85,7 @@ export function reportView(reply: Report | Lesson): ReportView {
     case "ready":
       return {
         state: "ready",
-        score: `${reply.score} of 100. The pass mark is 70.`,
+        score: `${reply.score} of 100. The pass mark is ${passMark}.`,
         disclaimer: "A practice score from a model. It is not a prediction of a real interview.",
         criticalMissed: reply.critical_missed,
         skills: [...reply.criteria]

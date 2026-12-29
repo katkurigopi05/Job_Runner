@@ -3,12 +3,15 @@
  * and calls to `/api/interview/any-job`.
  */
 
-export type Mode = "interview" | "learn";
+import type { ExamView } from "./anyjob-exam.ts";
+
+export type Mode = "interview" | "learn" | "exam";
 export type Step = "try" | "hint" | "example" | "transfer" | "close";
 
 export interface JobChoice {
   mode: Mode;
   application_id?: string;
+  repeat_of?: string;
   title?: string;
   description?: string;
   level: string;
@@ -47,6 +50,8 @@ export interface SessionView {
   snapshot: JobSnapshot;
   role_map: { skills: { id: string; name: string; is_inferred: boolean }[] } | null;
   detail: string;
+  exam?: ExamView | null;
+  is_finished?: boolean;
 }
 
 export interface ResumeSession extends SessionView {
@@ -181,7 +186,7 @@ export async function getExample(signal?: AbortSignal): Promise<ExamplePracticeD
 }
 
 export const anyJobApi = {
-  start: async (choice: JobChoice): Promise<SessionView> =>
+  start: async (choice: JobChoice | { mode: "exam"; repeat_of: string }): Promise<SessionView> =>
     (await send("/sessions", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(choice) })).json(),
 
   read: async (id: string, signal?: AbortSignal): Promise<ResumeSession> =>

@@ -5,6 +5,7 @@
  */
 
 import type { AnyJobApi, InterviewerTurn, ReplyAsk, ReplyLine, ResumeSession, SessionView, Step } from "./anyjob-api.ts";
+import type { ExamFault } from "./anyjob-exam.ts";
 import { resumePractice } from "./anyjob-resume.ts";
 import { AnswerHearing } from "./anyjob-hearing.ts";
 import { ENGLISH_TURN_WORDS } from "./anyjob-turn-words.ts";
@@ -33,6 +34,9 @@ export interface TalkPorts {
   createAudio: () => TalkAudio;
   newId: () => string;
   now: () => number;
+  onExamFault?: (kind: ExamFault, ask?: ReplyAsk) => void;
+  /** False when this computer cannot speak the language: silence is then no fault. */
+  hasVoice?: (language: string) => boolean;
 }
 
 export interface Exchange {
@@ -122,7 +126,12 @@ export class AnyJobTalk {
       session, status: "thinking", heard: "", canAnswer: false, exchanges: [], error: null, isMicOn: false,
     };
     this.voice = ports.createVoice(session.snapshot.language, {
-      onStart: (isAudible) => this.onFirstSpeech(isAudible),
+      onStart: (isAudible) => {
+        const isExpected = ports.hasVoice?.(session.snapshot.language) === false;
+        if (!isAudible && !isExpected && ports.onExamFault) this.examFault("voice", this.reply);
+        else this.onFirstSpeech(isAudible);
+      },
+      onError: ports.onExamFault ? () => this.examFault("voice", this.reply) : undefined,
       onIdle: () => this.step({ type: "spoken", at: ports.now() }),
     });
     this.hearing = new AnswerHearing({
@@ -147,7 +156,7 @@ export class AnyJobTalk {
     this.askAgain({ seq: 0, revision: this.machine.revision, text: "" });
   }
 
-  resume(session: ResumeSession): void {
+  resume(session: ResumeSession, missedAsk?: ReplyAsk): void {
     const restored = resumePractice(session);
     this.seq = restored.seq;
     this.machine = initialTurn(restored.revision);
@@ -155,7 +164,10 @@ export class AnyJobTalk {
       session, exchanges: restored.exchanges,
       status: restored.isFinished ? "finished" : "listening",
     });
-    if (restored.ask) this.askAgain(restored.ask, session.pending_reply?.partial != null);
+    const ask = restored.ask ?? (missedAsk?.seq === restored.seq && {
+      seq: restored.seq, revision: restored.revision, text: missedAsk.text,
+    });
+    if (!restored.isFinished && ask) this.askAgain(ask, session.pending_reply?.partial != null);
   }
 
   private askAgain(asked: ReplyAsk, hasCommittedPrefix = false): void {
@@ -170,7 +182,7 @@ export class AnyJobTalk {
 
   /** Send what was heard and typed as a finished answer. Talks over a reply that is playing. */
   answer(typed: string): void {
-    if (this.isOver() || !this.canAnswer()) return;
+    if (this.isOver() || !this.canAnswer() || (this.ports.onExamFault && this.machine.phase !== "listening")) return;
     this.publish({ error: null });
     this.send(typed, this.ports.now(), true);
   }
@@ -190,6 +202,7 @@ export class AnyJobTalk {
     } catch (error) {
       if (this.audio !== audio) return;
       this.audio = null;
+      this.examFault("listener", this.reply);
       this.publish({ error: `The microphone did not start: ${messageOf(error)} You can type instead.` });
       return;
     }
@@ -265,7 +278,7 @@ export class AnyJobTalk {
   }
 
   private onFrame(isSpeech: boolean, at: number): void {
-    if (this.isOver()) return;
+    if (this.isOver() || (this.ports.onExamFault && this.machine.hasSpoken && this.machine.phase === "replying")) return;
     this.isSpeaking = isSpeech;
     if (isSpeech) this.lastSoundAt = this.ports.now();
     if (!this.canAnswer()) return;
@@ -295,6 +308,7 @@ export class AnyJobTalk {
   private onHearingFailed(error: unknown): void {
     if (this.isOver() || !this.audio) return;
     this.stopMicrophone();
+    this.examFault("listener", this.reply);
     this.publish({ error: `Your last words were not written down: ${messageOf(error)} You can type instead.` });
   }
 
@@ -319,7 +333,11 @@ export class AnyJobTalk {
       this.isStepping = false;
     }
     this.syncMode();
-    if (this.reply?.isCommitted && this.reply.turn?.move === "close" && this.machine.phase === "listening") this.finish();
+    if (this.ports.onExamFault && this.reply && this.machine.phase === "listening") this.confirm(this.reply);
+    if (this.reply?.isCommitted && this.reply.turn?.move === "close" && this.machine.phase === "listening") {
+      if (this.ports.onExamFault) void this.lastCommit.then(() => this.finish());
+      else this.finish();
+    }
   }
 
   private act(action: TurnAction): void {
@@ -430,7 +448,7 @@ export class AnyJobTalk {
     this.step({ type: "replyDone", at, revision });
     // A lesson's skills go on arriving, and the detail is empty once all are there.
     const { role_map: roleMap, detail } = this.view.session;
-    if (!roleMap || detail) void this.refresh();
+    if (!this.ports.onExamFault && (!roleMap || detail)) void this.refresh();
   }
 
   /** Once the pause has held: show the exchange, and have the server remember it. */
@@ -440,6 +458,8 @@ export class AnyJobTalk {
     this.show(reply);
     // Until its first sound, someone who goes on talking has not been answered yet.
     if (!reply.hasLine || !reply.isStarted || reply.isCommitted) return;
+    // Keep an exam reply pending until all its words have played, so a voice fault can replay it.
+    if (this.ports.onExamFault && (!reply.turn || this.machine.phase !== "listening")) return;
     reply.isCommitted = true;
     this.lastCommit = this.ports.api.commit(this.view.session.id, reply.seq, reply.revision).then(
       () => {
@@ -455,7 +475,19 @@ export class AnyJobTalk {
     );
   }
 
+  private examFault(kind: ExamFault, reply: Reply | null): void {
+    if (this.isOver() || !this.ports.onExamFault) return;
+    const ask = reply?.isAsked
+      ? { seq: reply.seq, revision: reply.revision, text: join(reply.before, reply.heard) }
+      : undefined;
+    this.ports.onExamFault(kind, ask);
+  }
+
   private failReply(reply: Reply, error: unknown): void {
+    if (this.ports.onExamFault) {
+      this.examFault("model", reply);
+      return;
+    }
     this.publish({ error: `The interviewer could not answer: ${messageOf(error)}` });
     if (reply.isCommitted) {
       // Part of it was said and is remembered: finish saying that much.

@@ -23,7 +23,7 @@ MAX_FACTS = 60
 Basis = Literal["application", "posting", "pasted", "title_only"]
 Move = Literal["open", "probe", "clarify", "challenge", "change", "hint", "close"]
 #: `learn` is a lesson: one skill at a time, and never a score.
-Mode = Literal["interview", "learn"]
+Mode = Literal["interview", "learn", "exam"]
 Step = Literal["try", "hint", "example", "transfer", "close"]
 
 
@@ -47,9 +47,21 @@ class JobChoice(Frozen):
     minutes: int = Field(default=15, ge=5, le=120)
     resume_id: uuid.UUID | None = None
     mode: Mode = "interview"
+    repeat_of: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _one_source(self) -> Self:
+        if self.repeat_of is not None:
+            if self.mode != "exam":
+                raise ValueError("Only an exam can repeat a sealed exam.")
+            if (
+                self.application_id
+                or self.posting_id
+                or self.title.strip()
+                or self.description.strip()
+            ):
+                raise ValueError("Choose a sealed exam or a new job.")
+            return self
         if self.application_id is not None and self.posting_id is not None:
             raise ValueError("Choose an application or a posting, not both.")
         is_saved = self.application_id is not None or self.posting_id is not None
@@ -150,6 +162,43 @@ class CandidateTurn(Frozen):
     text: str = Field(min_length=1, max_length=MAX_ANSWER_CHARS)
 
 
+ExamState = Literal["preparing", "ready", "running", "paused", "grading", "sealed", "failed"]
+Fault = Literal["model", "voice", "listener", "page"]
+
+
+class ExamSkill(Frozen):
+    name: str
+    weight: int
+    is_must_pass: bool
+
+
+class ExamBrief(Frozen):
+    """What the page may show before the result is sealed: no situation, no good answer."""
+
+    spec_id: str
+    minutes: int
+    pass_mark: int
+    skills: tuple[ExamSkill, ...]
+    rules: tuple[str, ...]
+
+
+class Disruption(Frozen):
+    """A fault that stopped the clock. It is never the candidate's mistake."""
+
+    kind: Fault
+    #: Exam seconds already used when it began, and how long it lasted.
+    at_s: float = Field(ge=0)
+    lasted_s: float = Field(ge=0)
+
+
+class ExamView(Frozen):
+    state: ExamState
+    brief: ExamBrief | None
+    seconds_left: float
+    disruptions: tuple[Disruption, ...]
+    sealed_id: uuid.UUID | None
+
+
 class SessionView(Frozen):
     id: uuid.UUID
     snapshot_id: str
@@ -159,3 +208,4 @@ class SessionView(Frozen):
     detail: str
     turns: tuple[InterviewerTurn | CandidateTurn, ...]
     is_finished: bool
+    exam: ExamView | None = None

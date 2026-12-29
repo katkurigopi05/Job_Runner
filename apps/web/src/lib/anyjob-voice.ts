@@ -34,6 +34,7 @@ export interface VoiceEvents {
   onStart: (isAudible: boolean) => void;
   /** Nothing is left to play. */
   onIdle: () => void;
+  onError?: () => void;
 }
 
 export function hasVoiceFor(language: string): boolean {
@@ -63,6 +64,11 @@ function createSystemVoice(language: string, events: VoiceEvents): Voice {
       return;
     }
     const finish = () => { if (mine === playing) next(); };
+    const fail = () => {
+      if (mine !== playing) return;
+      events.onError?.();
+      finish();
+    };
     const voice = findVoice(language);
     const handle = voice
       ? speakLocalQuestion({
@@ -70,11 +76,11 @@ function createSystemVoice(language: string, events: VoiceEvents): Voice {
           voiceURI: voice.voiceURI,
           onStart: () => { if (mine === playing) events.onStart(true); },
           onEnd: finish,
-          onError: finish,
+          onError: fail,
         })
       : null;
     if (handle?.spoken) {
-      timer = setTimeout(finish, SLOWEST_START_MS + clause.length * SLOWEST_MS_PER_CHAR);
+      timer = setTimeout(fail, SLOWEST_START_MS + clause.length * SLOWEST_MS_PER_CHAR);
       return;
     }
     events.onStart(false);

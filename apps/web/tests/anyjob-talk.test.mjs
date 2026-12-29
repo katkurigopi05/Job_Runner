@@ -16,8 +16,8 @@ const turn = (seq, text, over = {}) =>
   ({ snapshot_id: "job-1", seq, move: seq ? "probe" : "open", text, because: seq ? "a scanner" : "", skill_id: null, ...over });
 
 /** A server whose replies are written by the test, line by line. */
-function setup({ commit = async () => undefined } = {}) {
-  const env = { clock: 1000, asked: [], commits: [], ended: [], said: [], cancels: 0, heard: [], modes: [], flushes: 0, stops: 0 };
+function setup({ commit = async () => undefined, ports = {}, isAudible = true } = {}) {
+  const env = { ports, clock: 1000, asked: [], commits: [], ended: [], said: [], cancels: 0, heard: [], modes: [], flushes: 0, stops: 0 };
   let voiceEvents;
   let options;
   const api = {
@@ -49,12 +49,13 @@ function setup({ commit = async () => undefined } = {}) {
     },
   };
   const talk = new AnyJobTalk(JOB, {
+    ...env.ports,
     api,
     now: () => env.clock,
     newId: () => `answer-${(env.ids = (env.ids ?? 0) + 1)}`,
     createVoice: (_language, events) => {
       voiceEvents = events;
-      env.startSound = () => events.onStart(true);
+      env.startSound = () => events.onStart(isAudible);
       return { say: (text) => { env.said.push(text); if (!env.isVoiceSlow) env.startSound(); }, cancel: () => { env.cancels += 1; } };
     },
     createAudio: () => {
@@ -377,4 +378,19 @@ test("the words that cut in on a reply are kept, and a quiet reply sends nothing
   worklet.flush();
   const chunk = worklet.sent.find(({ type }) => type === "chunk");
   assert.ok(chunk.pcm.byteLength >= 0.35 * 16000 * 2);
+});
+
+test("in an exam a silent voice is a fault, unless this computer has none for the language", async () => {
+  for (const [hasVoice, expected] of [[true, [["voice", 0]]], [false, []]]) {
+    const faults = [];
+    const env = setup({
+      isAudible: false,
+      ports: { hasVoice: () => hasVoice, onExamFault: (kind, ask) => faults.push([kind, ask?.seq]) },
+    });
+    env.talk.open();
+    await tick();
+    await env.reply("What do you do when a box is missing from the shelf?");
+    assert.deepEqual(faults, expected, `hasVoice ${hasVoice}`);
+    env.talk.detach();
+  }
 });
