@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Literal, Self, cast
 
 from pydantic import Field, model_validator
@@ -30,7 +30,7 @@ _SHOW_IT = "Describe one time you did this: what you did, why, and what happened
 _WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0eff]|[^\W_]+(?:['’-][^\W_]+)*")
 _DELIVERY = re.compile(
     r"\b(?:accent\w*|pac(?:e[ds]?|ing)|fillers?|nerv(?:es?|ous\w*)|"
-    r"confiden\w*|hesitat\w*|stutter\w*|fluenc\w*|fluent\w*|"
+    r"confiden(?:t|tly|ce)|hesitat\w*|stutter\w*|fluenc\w*|fluent\w*|"
     r"pronunciat\w*|eloquen\w*|delivery)\b",
     re.IGNORECASE,
 )
@@ -158,33 +158,28 @@ def is_answer_quote(quote: str, answer: str) -> bool:
     return bool(quote.strip()) and quote in answer
 
 
-def _word_on_speech(text: str, criterion: Criterion) -> str | None:
-    """A word on how someone spoke, unless the skill itself uses it: a driver's delivery."""
-    about_the_job = _DELIVERY.findall(" ".join((criterion.name, *criterion.levels)).lower())
-    return next((w for w in _DELIVERY.findall(text.lower()) if w not in about_the_job), None)
-
-
-def _wrong_wording(field: str, text: object, criterion: Criterion) -> str:
+def _wrong_wording(field: str, text: object, job_words: Collection[str]) -> str:
+    """A word on how someone spoke is refused, unless it is about the job: a driver's delivery."""
     if not isinstance(text, str) or not text.strip():
         return f"Missing {field}."
-    word = _word_on_speech(text, criterion)
+    word = next((w for w in _DELIVERY.findall(text.lower()) if w not in job_words), None)
     return f'Disallowed {field}: leave out "{word}" and write about the substance.' if word else ""
 
 
 def _read_grade(
-    criterion: Criterion,
+    skill_id: str,
     grade: object,
     answers: Mapping[str, str],
+    job_words: Collection[str],
 ) -> tuple[SkillVerdict | None, str]:
     if not isinstance(grade, dict):
         return None, "Missing or invalid grade."
-    skill_id = criterion.skill_id
     level, quote = grade.get("level"), grade.get("quote")
     reason, answer_id = grade.get("reason"), grade.get("answer_id")
     next_step = grade.get("next_step")
     if error := (
-        _wrong_wording("reason", reason, criterion)
-        or _wrong_wording("next step", next_step, criterion)
+        _wrong_wording("reason", reason, job_words)
+        or _wrong_wording("next step", next_step, job_words)
     ):
         return None, error
     assert isinstance(reason, str) and isinstance(next_step, str)
@@ -232,19 +227,23 @@ def _found_nothing(grade: object, answers: Mapping[str, str]) -> bool:
 def _validate_response(
     response: str,
     criteria: Sequence[Criterion],
-    answers: Mapping[str, str],
+    exchanges: Sequence[Exchange],
 ) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]], frozenset[str]]:
     try:
         parsed = extract_json(response)
     except ValueError:
         parsed = None
     grades = parsed if isinstance(parsed, dict) else {}
+    answers = {exchange.answer_id: exchange.answer for exchange in exchanges}
+    # The judge only reads. A word already in what it read is not about how someone spoke.
+    said = " ".join(text for exchange in exchanges for text in (exchange.question, exchange.answer))
     verified = {}
     rejected = {}
     for criterion in criteria:
         skill_id = criterion.skill_id
         grade = grades.get(skill_id)
-        verdict, error = _read_grade(criterion, grade, answers)
+        job_words = _DELIVERY.findall(" ".join((criterion.name, *criterion.levels, said)).lower())
+        verdict, error = _read_grade(skill_id, grade, answers, job_words)
         if verdict is not None:
             verified[skill_id] = verdict
         else:
@@ -362,7 +361,7 @@ async def judge(
         temperature=0,
         max_tokens=4096,
     )
-    verified, rejected, nothing = _validate_response(response, rubric.criteria, answers)
+    verified, rejected, nothing = _validate_response(response, rubric.criteria, exchanges)
     if rejected:
         retry = {**payload, "rejected_grades": rejected}
         response = await provider.complete(
@@ -372,7 +371,7 @@ async def judge(
             max_tokens=4096,
         )
         again = [criterion for criterion in rubric.criteria if criterion.skill_id in rejected]
-        corrections, _, still_nothing = _validate_response(response, again, answers)
+        corrections, _, still_nothing = _validate_response(response, again, exchanges)
         verified.update(corrections)
         nothing = (nothing - rejected.keys()) | still_nothing
     return _score(rubric, _count_asked(verified, nothing, exchanges))
