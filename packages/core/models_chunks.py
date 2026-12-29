@@ -1,14 +1,5 @@
 """Posting chunks: one vector per 500 characters of a posting, not per posting.
 
-One vector per posting covers what bge-small reads, its first 512 tokens.
-Postings run to a median 5,874 characters and put their requirements last,
-so a skill named there is invisible to the vector: of 143 postings that
-mention RAG, the mention fell inside the embedded window in 27. Chunking the
-way the owner's DP-800 work does (`AI_GENERATE_CHUNKS`, fixed 500-character
-chunks overlapping by 25 characters, as it was read until 2026-11-06; 25 percent
-since) took a semantic search for "RAG" from 0 of the top
-10 to 4. `matching/chunks.py` has the rest.
-
 The text is not stored. A chunk is its offsets into the posting's
 whitespace-normalised description, which the posting already holds once; the
 owner pruned postings to save space, and 80,000 copies of 500 characters
@@ -16,12 +7,7 @@ would have added 40 MB back. `content_hash` says which version of the text
 the offsets point into, so an edited posting is re-chunked rather than read
 at the wrong place.
 
-A chunk carries no vector of its own. Each had a bge-small vector until
-2026-11-22, when the owner replaced bge-small with Qwen3-Embedding-4B for chunk
-search: chat had searched only the Qwen vectors since `CHAT_QWEN_ONLY`, and the
-bge-small vectors and their index took 767 MB (307 MB and 460 MB). A chunk's vectors live in
-`posting_chunk_vectors`, `halfvec`, float16: half of float32's storage. The
-owner's DP-800 notes measured the same top 10 in the same order at 106 rows.
+Chunk vectors live in `posting_chunk_vectors`, stored as 2,560-dimensional halfvecs.
 """
 
 from __future__ import annotations
@@ -91,12 +77,6 @@ class PostingChunk(Base):
 
 class PostingChunkVector(Base):
     """A chunk's vector, made by Qwen3-Embedding-4B on a Colab or Kaggle batch.
-
-    Qwen3-Embedding-4B found the posting a question was written from in its
-    top five for 35 of 56 natural questions and 10 of 56 paraphrased ones over
-    the whole index, where bge-small found 21 and 2 (2026-11-02). It is the
-    only model chunks are searched by: the bge-small vector each chunk also
-    had went on 2026-11-22.
 
     A row belongs to one chunk and goes with it: a re-chunked posting loses
     its old chunks and their vectors together, so a vector never outlives the

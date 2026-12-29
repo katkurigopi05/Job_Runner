@@ -482,19 +482,11 @@ class Settings(BaseSettings):
     #: on the next poll. Uses the standing search settings, never deletes rows.
     crawler_store_search_area_only: bool = False
 
-    #: Which embedder scores the feed — "lexical" or "sentence-transformers".
-    #: Read here rather than from os.environ for the same reason the provider
-    #: credentials above are: `.env` is loaded into *this object*, never into
-    #: the process environment, so `packages/matching/embed.py` calling
-    #: `os.environ.get` could not see a value the owner had put in the place
-    #: `.env.example` documents. It silently kept scoring lexically, which is
-    #: the failure this setting exists to end. A real environment variable
-    #: still wins.
+    #: Feed scoring accepts "lexical" (offline) or "qwen" (local Ollama).
+    #: The legacy semantic selector is mapped to Qwen by qwen_scoring.enabled.
     embedding_backend: str = "lexical"
 
-    # Optional Redis acceleration for Qwen chunk vectors. PostgreSQL remains
-    # authoritative; bounded keyword re-ranking stays exact. VECTOR_BACKEND,
-    # its bge-small twin, went with bge-small's chunk vectors on 2026-11-22.
+    # Optional Redis acceleration for Qwen. PostgreSQL remains authoritative.
     qwen_vector_backend: Literal["pgvector", "redis_hnsw"] = "pgvector"
     interview_qwen_embeddings: bool = False
     redis_url: str = "redis://127.0.0.1:6379/0"
@@ -544,11 +536,11 @@ class Settings(BaseSettings):
     #: only beside what the keywords found.
     chat_semantic_candidates: bool = False
 
-    #: Opt-in Qwen discovery; keyword ordering and uncovered postings retain bge-small.
+    #: Opt-in Qwen discovery; keyword ordering and uncovered postings retain keyword scoring.
     chat_qwen_search: bool = False
 
     #: Qwen3-Embedding-4B is the only model that orders or finds postings, and
-    #: implies `chat_qwen_search`. bge-small and the lexical spaces are never
+    #: implies `chat_qwen_search`. The lexical spaces are never
     #: loaded or scanned; a question Qwen cannot embed is refused with the
     #: reason, never searched another way. Postings without Qwen vectors are
     #: still found by keywords, unranked by meaning, and counted in the reply.

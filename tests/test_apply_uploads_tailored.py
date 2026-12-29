@@ -12,6 +12,7 @@ These do.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 import pytest
@@ -54,7 +55,10 @@ async def _setup(db_session, *, with_tailored: bool) -> tuple[Application, Profi
         tailored_key_path = resume_key(str(candidate.id), 2, "tailored.pdf")
         storage.put(tailored_key_path, b"%PDF-1.4 tailored")
         tailored = Resume(
-            candidate_id=candidate.id, version=2, storage_ref=tailored_key_path, parsed_json={}
+            candidate_id=candidate.id,
+            version=2,
+            storage_ref=tailored_key_path,
+            parsed_json={"verified_pdf_sha256": hashlib.sha256(b"%PDF-1.4 tailored").hexdigest()},
         )
         db_session.add(tailored)
         await db_session.flush()

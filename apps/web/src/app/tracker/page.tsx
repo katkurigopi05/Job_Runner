@@ -89,6 +89,7 @@ const CLASSIFICATION_LABEL: Record<Classification, string> = {
   assessment: "assessment",
   acknowledgement: "acknowledgement",
   otp: "verification code",
+  needs_review: "needs review",
   noise: "noise",
 };
 

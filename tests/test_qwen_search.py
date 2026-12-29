@@ -16,9 +16,9 @@ from packages.core.schemas import ChatRequest
 from packages.matching import query_vectors
 from packages.matching import retrieve as R
 from packages.matching.chunk_vectors import QWEN_4B
-from packages.matching.embed import SentenceTransformerEmbedder
+from packages.matching.embed import LexicalEmbedder
 
-BGE = SentenceTransformerEmbedder.name
+LEXICAL = LexicalEmbedder().name
 
 
 def vector(width, x=1.0, y=0.0):
@@ -38,9 +38,9 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(query_vectors, "unload_embedder", released, raising=False)
     monkeypatch.setattr(query_vectors, "embed_question", embed)
-    # bge-small's one vector per posting: the only bge-small vector since chunks
+    # keyword matching's one vector per posting: the only keyword matching vector since chunks
     # lost theirs (2026-11-22), and the space a posting without Qwen vectors is in.
-    monkeypatch.setattr(R, "_encode", lambda *args: {(BGE, None): vector(384)})
+    monkeypatch.setattr(R, "_encode", lambda *args: {(LEXICAL, None): vector(384)})
     monkeypatch.setattr(R, "_encoders", lambda *args: {})
     settings = Settings(_env_file=None, chat_qwen_search=True, search_us_only=False)
     monkeypatch.setattr(R, "get_settings", lambda: settings)
@@ -48,7 +48,7 @@ def fake_embeddings(monkeypatch):
     return settings, calls
 
 
-async def posting(session, title, *, qwen=True, bge=(1.0, 0.0), large=(1.0, 0.0), **kw):
+async def posting(session, title, *, qwen=True, lexical=(1.0, 0.0), large=(1.0, 0.0), **kw):
     company = Company(name="Acme", ats_type="greenhouse")
     session.add(company)
     await session.flush()
@@ -58,8 +58,8 @@ async def posting(session, title, *, qwen=True, bge=(1.0, 0.0), large=(1.0, 0.0)
         url=f"https://jobs.test/{uuid.uuid4()}",
         description_raw="Kafka event streaming pipelines.",
         content_hash="current",
-        description_embedding=vector(384, *bge),
-        embedding_model=BGE,
+        description_embedding=vector(384, *lexical),
+        embedding_model=LEXICAL,
         **kw,
     )
     session.add(p)
@@ -85,18 +85,18 @@ async def disagreement(session):
     from datetime import timedelta
 
     now = datetime.now(UTC)
-    bge, _ = await posting(session, "Platform Builder", large=(0.1, 0.9), first_seen_at=now)
+    lexical, _ = await posting(session, "Platform Builder", large=(0.1, 0.9), first_seen_at=now)
     qwen, _ = await posting(
-        session, "Platform Builder", bge=(0.1, 0.9), first_seen_at=now - timedelta(days=1)
+        session, "Platform Builder", lexical=(0.1, 0.9), first_seen_at=now - timedelta(days=1)
     )
     await posting(
         session,
         "Platform Builder",
-        bge=(0.5, 0.5),
+        lexical=(0.5, 0.5),
         large=(0.5, 0.5),
         first_seen_at=now - timedelta(days=2),
     )
-    return bge, qwen
+    return lexical, qwen
 
 
 async def test_off_is_identical_and_never_embeds(db_session, fake_embeddings):
@@ -109,18 +109,18 @@ async def test_off_is_identical_and_never_embeds(db_session, fake_embeddings):
     assert found.qwen_searched is None and found.embedding_fallback is None
 
 
-async def test_qwen_nearest_wins_when_bge_disagrees(db_session, fake_embeddings):
+async def test_qwen_nearest_wins_when_lexical_disagrees(db_session, fake_embeddings):
     _, near = await disagreement(db_session)
     db_session.add(CorpusStats(revision=1, total_documents=100, counts_json={"streaming": 90}))
     await db_session.flush()
     found = await R.retrieve(db_session, "streaming jobs")
     assert found.passages[0].posting_id == near.id
     assert fake_embeddings[1] == [("streaming", None)]
-    assert found.qwen_searched == 3 and found.bge_fallback_searched == 0
+    assert found.qwen_searched == 3 and found.lexical_fallback_searched == 0
 
 
-async def test_full_coverage_skips_the_empty_bge_fallback_scans(db_session, fake_embeddings):
-    """With Qwen covering every posting, bge-small's "without Qwen" scans can find nothing.
+async def test_full_coverage_skips_the_empty_lexical_fallback_scans(db_session, fake_embeddings):
+    """With Qwen covering every posting, keyword matching's "without Qwen" scans can find nothing.
 
     Each cost about 0.2 s a question on the owner's database (2026-11-03), and
     every posting had Qwen vectors. Coverage is counted once and reused.
@@ -143,9 +143,9 @@ async def test_full_coverage_skips_the_empty_bge_fallback_scans(db_session, fake
         event.remove(engine, "before_cursor_execute", record)
 
     assert ids(found) == [near.id]
-    assert found.qwen_searched == 1 and found.bge_fallback_searched == 0
+    assert found.qwen_searched == 1 and found.lexical_fallback_searched == 0
     assert not any("postings.description_embedding <=>" in s for s in statements), (
-        "no bge-small scan"
+        "no keyword matching scan"
     )
     assert sum("qwen_coverage" in s for s in statements) == 1, "coverage counted once"
 
@@ -159,9 +159,9 @@ async def test_uncovered_posting_survives_and_coverage_counts_it(db_session):
     found = await R.retrieve(session, "streaming jobs")
     assert ids(found) == [near.id, newer.id]
     assert found.searched == 2 and found.unsearchable == 0
-    assert found.qwen_searched == 1 and found.bge_fallback_searched == 1
+    assert found.qwen_searched == 1 and found.lexical_fallback_searched == 1
     context = chat._postings_section(found)
-    assert "Qwen3-Embedding-4B: 1" in context and "bge-small: 1" in context
+    assert "Qwen3-Embedding-4B: 1" in context and "keyword matching: 1" in context
 
 
 async def test_embedding_error_is_explicit_in_context_and_reply(db_session, monkeypatch):
@@ -178,10 +178,10 @@ async def test_embedding_error_is_explicit_in_context_and_reply(db_session, monk
     found = await R.retrieve(db_session, "kafka jobs")
     assert ids(found) == [p.id]
     assert "ollama pull" in found.embedding_fallback
-    assert "searched with bge-small:" in chat._postings_section(found)
+    assert "searched with keyword matching:" in chat._postings_section(found)
     ready = chat.Ready(selected="kaggle", include_mail=False, prompt="", found=found)
     reply = chat.reply_for(ready, None, "Results follow.")
-    assert "searched with bge-small:" in reply.reply and "ollama pull" in reply.reply
+    assert "searched with keyword matching:" in reply.reply and "ollama pull" in reply.reply
 
 
 @pytest.mark.parametrize("provider, releases_expected", [("ollama", 1), ("kaggle", 0)])
@@ -212,7 +212,7 @@ async def test_semantic_candidates_use_qwen_and_keep_level(db_session, fake_embe
     settings, calls = fake_embeddings
     settings.chat_semantic_candidates = True
     said, _ = await posting(db_session, "Junior Platform Builder", large=(0.2, 0.8))
-    unsaid, _ = await posting(db_session, "Junior Systems Builder", bge=(-1.0, 0.0))
+    unsaid, _ = await posting(db_session, "Junior Systems Builder", lexical=(-1.0, 0.0))
     unsaid.description_raw = "Message queues without a named technology."
     senior, _ = await posting(db_session, "Senior Systems Builder")
     senior.description_raw = "Message queues without a named technology."
@@ -227,7 +227,7 @@ async def test_stale_closed_and_other_model_rows_never_rank(db_session, fake_emb
     kept, _ = await posting(db_session, "Platform Builder")
     stale, c = await posting(db_session, "Platform Builder")
     stale.content_hash = "edited"
-    # As the crawler stores an edit: the posting's bge-small vector is cleared too.
+    # As the crawler stores an edit: the posting's keyword matching vector is cleared too.
     stale.description_embedding = None
     closed, _ = await posting(db_session, "Platform Builder", closed_at=datetime.now(UTC))
     other, c2 = await posting(db_session, "Platform Builder")
@@ -239,7 +239,7 @@ async def test_stale_closed_and_other_model_rows_never_rank(db_session, fake_emb
     found = await R.retrieve(db_session, "kafka jobs")
     assert kept.id in ids(found) and other.id in ids(found)
     assert closed.id not in ids(found)
-    assert found.qwen_searched == 1 and found.bge_fallback_searched == 1
+    assert found.qwen_searched == 1 and found.lexical_fallback_searched == 1
 
 
 def test_setting_is_off_by_default(monkeypatch):
@@ -247,30 +247,30 @@ def test_setting_is_off_by_default(monkeypatch):
     assert Settings(_env_file=None).chat_qwen_search is False
 
 
-async def test_posting_without_chunks_uses_its_bge_posting_vector(db_session, monkeypatch):
+async def test_posting_without_chunks_uses_its_lexical_posting_vector(db_session, monkeypatch):
     p, c = await posting(db_session, "Platform Builder", qwen=False)
     p.description_embedding = vector(384)
-    p.embedding_model = BGE
+    p.embedding_model = LEXICAL
     await db_session.execute(delete(PostingChunk).where(PostingChunk.id == c.id))
     db_session.add(CorpusStats(revision=1, total_documents=100, counts_json={"streaming": 90}))
     await db_session.flush()
-    monkeypatch.setattr(R, "_encode", lambda *args: {(BGE, None): vector(384)})
+    monkeypatch.setattr(R, "_encode", lambda *args: {(LEXICAL, None): vector(384)})
     found = await R.retrieve(db_session, "streaming jobs")
     assert ids(found) == [p.id]
     assert found.searched == 1 and found.unsearchable == 0
-    assert found.qwen_searched == 0 and found.bge_fallback_searched == 1
+    assert found.qwen_searched == 0 and found.lexical_fallback_searched == 1
 
 
 async def test_rank_one_in_each_space_precedes_rank_two(db_session):
     q1, _ = await posting(db_session, "Platform Builder", large=(1.0, 0.0))
     q2, _ = await posting(db_session, "Platform Builder", large=(0.5, 0.5))
     b1, _ = await posting(db_session, "Platform Builder", qwen=False)
-    b2, _ = await posting(db_session, "Platform Builder", qwen=False, bge=(0.5, 0.5))
+    b2, _ = await posting(db_session, "Platform Builder", qwen=False, lexical=(0.5, 0.5))
     db_session.add(CorpusStats(revision=1, total_documents=100, counts_json={"streaming": 90}))
     await db_session.flush()
     found = await R.retrieve(db_session, "streaming jobs")
     assert ids(found) == [q1.id, b1.id, q2.id, b2.id]
-    assert found.qwen_searched == 2 and found.bge_fallback_searched == 2
+    assert found.qwen_searched == 2 and found.lexical_fallback_searched == 2
 
 
 async def test_semantic_embedding_failure_falls_back_for_both_stages(
@@ -350,11 +350,11 @@ async def test_computed_answer_does_not_need_an_ollama_memory_check(db_session, 
     assert ready.found.embedding_fallback is None, "keyword facts never ask Qwen"
 
 
-async def test_keyword_order_is_bge_even_when_qwen_disagrees(db_session, fake_embeddings):
+async def test_keyword_order_is_lexical_even_when_qwen_disagrees(db_session, fake_embeddings):
     settings, calls = fake_embeddings
-    bge, _ = await disagreement(db_session)
+    lexical, _ = await disagreement(db_session)
     found = await R.retrieve(db_session, "kafka jobs")
-    assert found.passages[0].posting_id == bge.id
+    assert found.passages[0].posting_id == lexical.id
     assert calls == [], "keyword-only ordering must not load Qwen"
     settings.chat_qwen_search = False
     old = await R.retrieve(db_session, "kafka jobs")

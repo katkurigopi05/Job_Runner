@@ -785,9 +785,9 @@ query embedder warm. The query itself stays local regardless of answer provider.
 With the setting off the original retrieve call is retained.
 
 A query embedding failure is a search limitation, never an answer-provider
-fallback. The context names the bge-small search and its reason; `reply_for`
+fallback. The context names the keyword search and its reason; `reply_for`
 also prefixes the finished reply with that notice so fixed, selection and
-streamed answers cannot silently lose it. Qwen and uncovered bge-small coverage
+streamed answers cannot silently lose it. Qwen and uncovered lexical coverage
 are separate counts in the postings context. Provider privacy, recruiter-mail
 consent and citation/evidence selection rules remain unchanged.
 
@@ -802,7 +802,7 @@ with Ollama down. Its regression failed before the lifetime check was added.
 
 Retrieval keeps the query embedder warm across a question's embeddings and
 releases it once afterward for local chat. Discovery now needs just one Qwen
-embedding; the subject used to order keyword matches stays bge-small. If a
+embedding; mixed mode uses lexical ranking for keywords. If a
 local non-search answer follows a remote search, `prepare` still releases the
 warm query model. Both paths use `chunk_search.release_embedder`: failure logs
 `query_embedder_release_failed` and continues. An unavailable daemon reaches

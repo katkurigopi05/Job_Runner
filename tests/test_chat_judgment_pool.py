@@ -235,3 +235,16 @@ async def test_a_posting_deleted_since_it_was_asked_about_is_not_pooled(db_sessi
         made["here"].id,
         made["abroad"].id,
     }
+
+
+def test_explicit_lexical_control_disables_inherited_strict_qwen(monkeypatch) -> None:
+    from packages.core.config import Settings
+    from packages.matching.chunk_search import qwen_enabled
+
+    monkeypatch.setattr(judged, "get_settings", lambda: Settings(chat_qwen_only=True))
+    with judged.searching_as(judged.Mode("lexical_control", {"chat_qwen_search": False})):
+        assert not qwen_enabled(R.get_settings())
+    with judged.searching_as(
+        judged.Mode("strict", {"chat_qwen_search": False, "chat_qwen_only": True})
+    ):
+        assert qwen_enabled(R.get_settings())

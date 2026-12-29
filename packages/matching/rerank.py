@@ -1,68 +1,4 @@
-"""A second model re-orders the assistant's search results.
-
-The assistant's chunks are embedded with bge-small because it is fast: 366
-chunks a second on the owner's M4, so the whole corpus in six minutes. It is
-also the weakest of the models measured on 2026-10-05 (56 postings, two
-questions each, 1,000-posting pool; "top 5" is the posting a question was
-written from):
-
-    bge-small alone                       natural 64%   paraphrased 11%
-    bge-large for everything              natural 71%   paraphrased 29%
-    Qwen3-Embedding-0.6B for everything   natural 80%   paraphrased 34%
-    bge-small, then 0.6B on the top 30    natural 77%   paraphrased 36%
-
-Re-scoring only the top 30 gets almost everything a full switch gets, with
-nothing to re-embed: 30 chunks at 19 a second is about 1.6 s a question,
-against two hours to backfill 141,603 chunks (13.6M tokens). Re-ordering the
-top 100 was no better than the top 30. Qwen3-Embedding-4B is better still on
-paraphrased questions and is 3.3 chunks a second, so about 9 s a question.
-
-Three rules:
-
-- **It only re-orders.** It is handed what the search found and returns the
-  same items in a new order. Keywords still decide what is relevant
-  (CLAUDE.md §14); a model that is confident about a posting the search did
-  not find has no way to add it.
-- **Off unless a model is named.** `CHAT_RERANK_MODEL` is empty as shipped. A
-  fresh checkout does not download 1.2 GB or hold 0.7 GB in the API process
-  to answer a question.
-- **Failing is not fatal.** No model, a load error, an encode error: the
-  search's own order stands and the answer says nothing was re-ranked.
-
-It runs on this machine like every other part of retrieval, so §2.8 is
-unchanged. This is a bi-encoder used as a second stage, not a cross-encoder:
-it embeds the question and each candidate's best chunk and compares them.
-
-## The other kind: a model that judges
-
-Those three rules were measured against the real search the same week and the
-gain did not survive it (CLAUDE.md §21). On 2026-10-08 a cross-encoder was
-tried on the same questions, 49 postings still open: a model that reads the
-question and one passage together and scores whether the passage answers it.
-Right posting in the five shown, natural questions, against 37 as shipped:
-
-    the search's own list, re-ordered                      39
-    bge-small's vector top 50 alone, re-ordered            34
-    the list and the top 50 together, re-ordered           43
-    the same, its order fused with the search's            45
-
-with the passage read under a line naming the title, company and place. With
-the chunk alone every row was worse than the search (24 to 27).
-`cross-encoder/ms-marco-MiniLM-L-12-v2` (33M parameters) and
-`BAAI/bge-reranker-base` (278M) gave the same counts. Questions that
-paraphrase a posting did not move, 2 to 4 of 49, with either.
-
-So a model of this kind is used differently, and `judges` on the re-ranker
-says which kind it is:
-
-- **It may be handed postings the keywords did not find** (`retrieve.py`),
-  and keeps one only when it scores it above zero. The score is the model's
-  own number before squashing, and zero is its line between "answers the
-  question" and "does not". A likeness has no such line, which is why the
-  first kind is never handed any.
-- **It reads the title, company and place over the chunk.**
-- **Its order is fused with the search's** (`fuse`), not put in its place.
-"""
+"""Optional second-stage scoring after Qwen retrieval. Historical benchmarks live in docs."""
 
 from __future__ import annotations
 
@@ -151,9 +87,6 @@ class CrossEncoderReranker:
 
         self.name = model_name
         self._torch = torch
-        # Where sentence-transformers puts bge-small, so the two share what
-        # the GPU costs to use at all: about 1 GB on the owner's M4 before
-        # any weights, against 0.13 GB for this model's.
         self._device = (
             "mps"
             if torch.backends.mps.is_available()

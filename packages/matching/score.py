@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import Match, MatchCheck, Posting, Profile, Project, Resume
 from packages.core.models_evidence import Certification, Internship
+from packages.evals.telemetry import observe
 
 if TYPE_CHECKING:
     from packages.matching.eligibility import PostingEligibility
@@ -359,7 +361,9 @@ async def score_and_store(
     rather than measuring. The incrementally scored postings would then be
     explained by one standard and the rest of the feed by another.
     """
-    active = embedder or get_embedder()
+    from packages.matching import qwen_scoring
+
+    active: Embedder = embedder or get_embedder()
     # Kept, not discarded after encoding: the same text is what the matched
     # and missing term lists are computed against, so the vector and the
     # explanation can never describe different inputs.
@@ -368,7 +372,12 @@ async def score_and_store(
     # posting titled "Site Reliability Engineer" — and so does the gap report:
     # unexpanded, a résumé saying "ML" was told it was missing "machine".
     text = expand_title(await profile_text(session, profile))
-    profile_vector = active.encode([text])[0]
+    if embedder is None and qwen_scoring.enabled() and postings and text.strip():
+        semantic = qwen_scoring.QwenBatch()
+        profile_vector = await semantic.query(text)
+        active = semantic
+    else:
+        profile_vector = active.encode([text])[0]
 
     # One pass over the corpus, reused for every posting in it. Built here
     # rather than cached anywhere because it is cheap at this size and a
@@ -398,7 +407,14 @@ async def score_and_store(
 
     indexed_siblings = sibling_index(await closed_listings(session, postings))
     scored: list[ScoredPosting] = []
-    for posting in postings:
+    for index, posting in enumerate(postings):
+        if isinstance(active, qwen_scoring.QwenBatch) and index % 32 == 0:
+            # Release document vectors between groups, even on a full rescore.
+            await active.prepare(
+                ((p.title or "", p.description_raw or "") for p in postings[index : index + 32]),
+                replace=True,
+            )
+        started = perf_counter()
         result = score_posting(
             posting,
             profile,
@@ -410,6 +426,18 @@ async def score_and_store(
             frequencies=frequencies,
         )
         scored.append(result)
+        observe(
+            session,
+            "match",
+            model=active.name,
+            prompt="score_posting/v1",
+            inputs=(text, posting.content_hash, digest, target_seniority),
+            start=started,
+            job_id=posting.id,
+            profile_id=profile.id,
+            score=result.score,
+            status="BLOCK" if result.excluded else "PASS",
+        )
 
         if result.excluded and not store_excluded:
             # A posting that *newly* fails a hard filter leaves its old Match

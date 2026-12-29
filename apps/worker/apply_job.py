@@ -20,6 +20,7 @@ is the only way to prevent duplicate submissions on retries or crashes.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -79,6 +80,7 @@ from packages.core.worker_controls import load_worker_controls
 from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.inbox.alias import AliasError, reply_address
 from packages.llm import router as llm_router
+from packages.llm.timing import capture_usage
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
 from packages.matching.embed import get_embedder
 from packages.matching.manual_import import UNSUPPORTED_SITE_MESSAGE, is_hand_added
@@ -95,6 +97,7 @@ from packages.tailor.cache import (
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
+from packages.tailor.publish import GroundingBlocked
 from packages.tailor.readiness import assess
 
 log = structlog.get_logger(__name__)
@@ -330,7 +333,33 @@ async def _run_pipeline(
             diff = review.get("resume_diff")
         else:
             previous_resume_id = application.tailored_resume_id
-            diff = await _tailor(session, application, profile, posting)
+            try:
+                diff = await _tailor(session, application, profile, posting)
+            except GroundingBlocked as exc:
+                application.tailored_resume_id = None
+                diagnostics = []
+                for record in exc.records:
+                    item = record.model_dump(mode="json")
+                    if not record.ok:
+                        item["tailored_text"] = "[blocked proposal]"
+                        if any(
+                            v.code in {"SOURCE_MISMATCH", "ORPHAN_FACT"} for v in record.violations
+                        ):
+                            item["original_text"] = "[unverified source]"
+                    diagnostics.append(item)
+                application.review_json = {
+                    **review,
+                    "owner_approved": False,
+                    "reason": str(exc),
+                    "resume_diff": {"grounding": diagnostics, "attached": False, "changes": []},
+                }
+                await transition(
+                    session,
+                    application,
+                    ApplicationStatus.NEEDS_REVIEW,
+                    payload={"reason": str(exc)},
+                )
+                return
             if application.tailored_resume_id != previous_resume_id:
                 for resume_id in (previous_resume_id, application.tailored_resume_id):
                     if resume_id is not None:
@@ -356,7 +385,14 @@ async def _run_pipeline(
         # letter.
         letter = await _cover_letter(session, application, profile, posting, questions)
 
-        resume_path, resume = await _resume_upload(session, application, profile)
+        try:
+            resume_path, resume = await _resume_upload(session, application, profile)
+        except GroundingBlocked as exc:
+            application.review_json = {**review, "owner_approved": False, "reason": str(exc)}
+            await transition(
+                session, application, ApplicationStatus.NEEDS_REVIEW, payload={"reason": str(exc)}
+            )
+            return
         build = partial(
             build_answers,
             questions,
@@ -552,6 +588,17 @@ async def _resume_upload(
         if not path.is_file():
             log.warning("resume_file_missing", kind=kind, storage_ref=resume.storage_ref)
             continue
+        if kind == "tailored":
+            stamp = (resume.parsed_json or {}).get("verified_pdf_sha256")
+            if stamp and hashlib.sha256(path.read_bytes()).hexdigest() != stamp:
+                raise GroundingBlocked()
+            if not stamp:
+                pin = (application.review_json or {}).get("resume_pinned") or {}
+                owner_edit = pin.get("source") == "owner_edit" and pin.get("resume_id") == str(
+                    resume_id
+                )
+                if not owner_edit and resume_id != profile.base_resume_id:
+                    raise GroundingBlocked()
         if kind == "base" and application.tailored_resume_id is not None:
             log.warning("uploading_base_resume_tailored_file_unusable")
         return str(path), resume
@@ -854,6 +901,11 @@ async def _tailor(
             return {
                 "reused": True,
                 "answered_by": prepared.tailored_by,
+                **(
+                    {"grounding": grounding}
+                    if (grounding := (prepared.parsed_json or {}).get("grounding"))
+                    else {}
+                ),
                 **order_told(prepared),
             }
 
@@ -873,20 +925,22 @@ async def _tailor(
                 # this document happened in another run, so the row is the only
                 # source for which model answered it.
                 "answered_by": cached.tailored_by,
+                "grounding": (cached.parsed_json or {}).get("grounding", []),
                 # So is what was done with the projects' order, or why not.
                 **order_told(cached),
             }
 
-        tailored = await tailor(
-            lambda: provider,
-            parsed,
-            posting_text,
-            projects=projects,
-            corpus=corpus,
-            mode=mode,
-            plan=plan,
-            linked=linked,
-        )
+        with capture_usage() as usage:
+            tailored = await tailor(
+                lambda: provider,
+                parsed,
+                posting_text,
+                projects=projects,
+                corpus=corpus,
+                mode=mode,
+                plan=plan,
+                linked=linked,
+            )
         result = tailored.result
         # After the rewrites, never before — see `_answered_by`. And nobody,
         # when no call was answered or a targeted run had no bullet to send:
@@ -925,6 +979,8 @@ async def _tailor(
             posting_id=application.posting_id,
             mode=mode,
             order_note=tailored.order_note,
+            usage=usage,
+            profile_id=profile.id,
         )
 
         # A targeted document is read back from its PDF before it is attached.
@@ -958,6 +1014,7 @@ async def _tailor(
             "attached": attached,
             "fallback_reason": fallback_reason,
             "pdf_check": pdf_check,
+            "grounding": (published.parsed_json or {}).get("grounding", []) if published else [],
             "heuristic_notice": HEURISTIC_NOTICE,
             "changed": summary.changed,
             "unchanged": summary.unchanged,
@@ -992,6 +1049,8 @@ async def _tailor(
             "unified": summary.unified,
             "changes": [change.model_dump() for change in summary.changes],
         }
+    except GroundingBlocked:
+        raise
     except Exception as exc:  # noqa: BLE001 - tailoring is an enhancement
         log.warning("tailoring_failed", error=type(exc).__name__)
         return None

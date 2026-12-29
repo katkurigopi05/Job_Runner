@@ -790,41 +790,21 @@ locality reader rejects technical and negative remote mentions; negative
 metadata overrides weaker company prose. Counts describe work-mode evidence,
 not an independent verification of applicant eligibility.
 
-## Opt-in Qwen search (2026-11-02)
+## Qwen retrieval and scoring
 
-`CHAT_QWEN_SEARCH` defaults to false. `chunk_search.py` owns the chunk space
-and its ranking query. Qwen compares only its stamped vectors; postings without
-a current Qwen row are reached by their one posting vector (they kept their
-bge-small chunks too until those went on 2026-11-22). Ranks, never distances, merge the spaces. Closed postings,
-stale offsets and the existing company/area/place/level predicates still apply.
+Qwen3-Embedding-4B is the only semantic embedding model for postings. In strict
+chat mode it also orders keyword matches. Surface model failures to the owner.
+Mixed mode can use matching lexical spaces for uncovered jobs. Keep distances
+separate across spaces. Merge by rank and retain the open/current filters.
 
-A failed local question embedding returns the original bge-small search with
-its reason on `Retrieval.embedding_fallback`. The chat context carries that
-reason, and reply construction repeats it in code, including fixed and evidence
-selection replies. Coverage reports Qwen and bge-small fallback separately.
-The optional semantic-candidate experiment uses the selected spaces; Qwen mode
-never fills an empty keyword result. The original setting-off behavior stays
-unchanged, including the existing semantic experiment.
-
-Tests use synthetic 384- and 2,560-wide vectors and patch the query embedder.
-The session fixture keeps a developer's opt-in from loading a model in the
-ordinary suite. The feed, matching scores, ingestion and workers are unchanged.
-
-The real-search measurement and recommendation are in
-`.claude/rules/assistant-search.md`, dated 2026-11-02. Reranking only: natural
-44/56 → 43/56, paraphrased 4/56 → 5/56 in the five shown. Qwen plus semantic
-candidates: 45/56 and 15/56, with warm medians 6.58/6.83 s versus 1.59/1.94 s.
-Both switches stay off by default; new semantic finds need grades before
-promotion. Question-by-question results are in `docs/evaluations/qwen-*.csv`.
-
-
-`CHAT_QWEN_ONLY` (2026-11-17, owner's request) makes Qwen the only model: it also orders
-keyword matches, bge-small is never loaded or scanned, and a question it cannot embed is
-refused rather than searched with bge-small. Details: `.claude/rules/assistant-search.md`.
+The local semantic feed uses `EMBEDDING_BACKEND=qwen`. Legacy semantic feed
+settings select the same backend. Keep Qwen vectors separate from the
+384-dimensional keyword column. Run the checks in `packages/evals/README.md`
+and report the lexical control separately.
 
 ### Owner review: exact Qwen discovery only (2026-11-02)
 
-The earlier Qwen keyword reordering is superseded. Keywords retain bge-small;
+With mixed search enabled, keywords retain lexical ordering.
 Qwen is lazy discovery, with one materialized distance scan and a grouped best
 span per open/current posting reused within that question. The materialized
 scan avoids the current-hash join's bad row estimate and vector PK lookups.

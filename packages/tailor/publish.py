@@ -22,10 +22,12 @@ order they were produced and leaves blank lines untouched.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import re
 import uuid
 from collections.abc import Sequence
+from time import perf_counter
 
 import structlog
 from sqlalchemy import func, select
@@ -35,13 +37,15 @@ from packages.core.config import Settings, get_settings
 from packages.core.enums import ResumeLayout
 from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
+from packages.evals.telemetry import observe
+from packages.llm.timing import StageUsage
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
 from packages.tailor.projects import LinkStyle
-from packages.tailor.rewrite import BulletRewrite, TailorResult, guard_enforced
+from packages.tailor.rewrite import BulletRewrite, TailorResult, guard_enforced, system_prompt
 from packages.tailor.skills import reorder_skills
 from packages.tailor.style import (
     COMPACT_STYLE,
@@ -51,6 +55,7 @@ from packages.tailor.style import (
     unkerned_css,
     uses_face,
 )
+from packages.tailor.verifier import BulletVerification, verify_result
 
 #: The key beside `MODE_STAMP` that records how a stored résumé was set.
 STYLE_STAMP = "resume_style"
@@ -329,6 +334,14 @@ def unanswered(result: TailorResult) -> int:
     )
 
 
+class GroundingBlocked(ValueError):
+    """No document has been rendered. Only safe diagnostics belong in review."""
+
+    def __init__(self, records: tuple[BulletVerification, ...] = ()) -> None:
+        self.records = records
+        super().__init__("Résumé grounding failed. Review source facts before retrying.")
+
+
 async def publish_tailored(
     session: AsyncSession,
     *,
@@ -344,6 +357,8 @@ async def publish_tailored(
     mode: str = "rewrite",
     source_resume_id: uuid.UUID | None = None,
     order_note: str | None = None,
+    usage: StageUsage | None = None,
+    profile_id: uuid.UUID | None = None,
 ) -> Resume | None:
     """Render the tailored résumé to PDF, store it, and return its row.
 
@@ -359,8 +374,32 @@ async def publish_tailored(
     Not committed here. The caller owns the transaction, so the new résumé and
     the application row that points at it land together or not at all.
     """
+    from packages.tailor.evidence import linked_evidence
     from packages.tailor.project_order import titles_shown
 
+    started = perf_counter()
+    try:
+        linked = (
+            await linked_evidence(session, candidate_id) if parsed.section("projects") else None
+        )
+        records = verify_result(parsed, result, linked=linked)
+    except Exception as exc:
+        raise GroundingBlocked() from exc
+    blocked = any(not rec.ok for rec in records)
+    observe(
+        session,
+        "tailor",
+        model=answered_by or "unknown",
+        prompt=system_prompt(guard_enforced()),
+        inputs=(parsed.model_dump(mode="json"), posting_text, result.model_dump(mode="json")),
+        job_id=posting_id,
+        profile_id=profile_id,
+        usage=usage,
+        start=started,
+        status="BLOCK" if blocked else "PASS",
+    )
+    if blocked:
+        raise GroundingBlocked(records)
     tailored = apply_rewrites(parsed, result, posting_text=posting_text)
 
     options = assembly_options(parsed, options)
@@ -399,6 +438,8 @@ async def publish_tailored(
     # batch prepared under one mode from one prepared under the other
     # (`cache.mode_of`); the cache key says the same and cannot be read back.
     stored_json = tailored.model_dump(mode="json")
+    stored_json["grounding"] = [record.model_dump(mode="json") for record in records]
+    stored_json["verified_pdf_sha256"] = hashlib.sha256(pdf).hexdigest()
     stored_json[MODE_STAMP] = str(mode)
     stored_json[UNVERIFIED_STAMP] = result.unverified
     # From the page as rendered: one page can leave a project off.

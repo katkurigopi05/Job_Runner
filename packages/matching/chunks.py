@@ -23,9 +23,7 @@ quarter more chunks (5,580 to 6,931 on that pool). A chunk records the overlap
 it was cut at (`PostingChunk.overlap`), so changing `OVERLAP_PERCENT` re-cuts
 every posting on the next pass and its Qwen vectors go with the old chunks.
 
-**This pass embeds nothing.** It cut and embedded with bge-small until
-2026-11-22, when the owner replaced bge-small with Qwen3-Embedding-4B for chunk
-search. Qwen is too slow for this Mac (3.3 chunks a second), so the vectors are
+This step only cuts offsets. Offline Qwen3-Embedding-4B vectors can be
 made in Colab or Kaggle batches: `make export-chunk-vectors-pending` writes out
 the chunks cut here, and `make import-chunk-vectors` attaches what comes back
 (`matching/chunk_vectors.py`). Cutting is cheap, so it runs whatever

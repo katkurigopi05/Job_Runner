@@ -1360,6 +1360,7 @@ class MatchDecision(BaseModel):
     """Right or left. A verdict on the posting, never an instruction to apply."""
 
     decision: str
+    display_rank: int | None = Field(default=None, ge=1)
     #: Why it was skipped, from `personalize.SKIP_REASONS`. Only with `skipped`.
     reason: str | None = None
     note: str | None = Field(default=None, max_length=500)

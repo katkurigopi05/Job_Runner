@@ -220,7 +220,9 @@ async def run_matching_pass(
             session, pending, embedder=_embedder_for(view), revision=view.revision
         )
 
-    embedder = _embedder_for(view) or get_embedder()
+    from packages.matching import qwen_scoring
+
+    embedder = None if qwen_scoring.enabled() else _embedder_for(view) or get_embedder()
     profiles = list((await session.scalars(select(Profile))).all())
     for profile in profiles:
         batch = await postings_needing_scoring(session, profile, limit=limit, full=full)

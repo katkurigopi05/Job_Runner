@@ -1,12 +1,4 @@
-"""Chunk search, by Qwen3-Embedding-4B: the one model posting chunks are searched by.
-
-Chunks carried bge-small vectors too until 2026-11-22, and this module chose
-between three spaces. Now a chunk space is Qwen's. With CHAT_QWEN_SEARCH and
-not CHAT_QWEN_ONLY, a posting without Qwen vectors is still reached by
-bge-small's one vector per posting (`retrieve._nearest`); distances never cross
-models, and the caller merges ranks. CHAT_QWEN_ONLY leaves bge-small out
-entirely and refuses a question Qwen cannot embed.
-"""
+"""Search current Qwen posting chunks. Only mixed mode uses auxiliary keyword vectors."""
 
 from __future__ import annotations
 
@@ -27,7 +19,6 @@ from packages.core.models import Posting
 from packages.core.models_chunks import PostingChunk, PostingChunkVector
 from packages.matching import query_vectors
 from packages.matching.chunk_vectors import QWEN_4B as QWEN_4B
-from packages.matching.embed import SentenceTransformerEmbedder
 
 log = structlog.get_logger(__name__)
 
@@ -296,7 +287,7 @@ def qwen_enabled(settings: Settings) -> bool:
 class QwenSearchUnavailable(RuntimeError):
     """CHAT_QWEN_ONLY is set and the question could not be embedded with Qwen.
 
-    Raised rather than searching with bge-small: a strict setting that quietly
+    Raised rather than searching with keyword matching: a strict setting that quietly
     used the other model would be a different search wearing the same label.
     The message is the embedder's own reason, which names the remedy.
     """
@@ -307,15 +298,15 @@ class ChunkQueries:
     vectors: dict[Space, list[float]] = field(default_factory=dict)
     qwen: bool = False
     fallback_reason: str | None = None
-    #: (open postings the Qwen space covers, open postings only bge-small's
+    #: (open postings the Qwen space covers, open postings only keyword matching's
     #: one posting vector reaches), counted once per question; None when not
     #: counted. Under `strict` the second is what nothing ranks by meaning.
     covered: tuple[int, int] | None = None
     strict: bool = False
 
     @property
-    def bge_needed(self) -> bool:
-        """Whether any open posting lacks Qwen vectors, so bge-small must still search."""
+    def lexical_needed(self) -> bool:
+        """Whether any open posting lacks Qwen vectors, so keyword matching must still search."""
         return not self.strict and (self.covered is None or self.covered[1] > 0)
 
 
@@ -371,12 +362,12 @@ class Question:
         posting_spaces: Sequence[tuple[str, int | None]] = (),
         strict: bool = False,
     ) -> ChunkQueries:
-        """The question's Qwen space, and the coverage that decides bge-small's part.
+        """The question's Qwen space, and the coverage that decides keyword matching's part.
 
         Coverage is counted once per question. With nothing uncovered, the
-        bge-small posting spaces for "postings without Qwen vectors" can only
+        keyword matching posting spaces for "postings without Qwen vectors" can only
         find nothing, and each of their scans cost about 0.2 s (2026-11-03), so
-        `bge_needed` says to skip them. `strict` leaves them out whatever the
+        `lexical_needed` says to skip them. `strict` leaves them out whatever the
         coverage, and counts what that leaves unranked by meaning.
         """
         self.attempted |= enabled and bool(subject)
@@ -401,7 +392,7 @@ async def coverage(
 ) -> tuple[int, int]:
     """Disjoint coverage, counted as sets rather than a lookup for every posting.
 
-    The second count is what bge-small's one posting vector reaches and Qwen
+    The second count is what keyword matching's one posting vector reaches and Qwen
     does not: when that space is searched, or with `uncovered` whatever it
     holds, for the postings a Qwen-only search leaves unranked by meaning.
     """
@@ -413,31 +404,33 @@ async def coverage(
         .distinct()
         .cte("qwen_coverage")
     )
-    bge_postings = select(Posting.id.label("posting_id")).where(
-        Posting.closed_at.is_(None),
-        Posting.description_embedding.is_not(None),
-        Posting.embedding_model == SentenceTransformerEmbedder.name,
-        Posting.embedding_revision.is_(None),
-    )
-    if not uncovered and (SentenceTransformerEmbedder.name, None) not in posting_spaces:
-        bge_postings = bge_postings.where(Posting.id.is_(None))
-    bge = bge_postings.cte("bge_coverage")
-    qwen_count, bge_count = (
-        await session.execute(
-            select(
-                func.count().filter(qwen.c.posting_id.is_not(None)),
-                func.count().filter(
-                    and_(qwen.c.posting_id.is_(None), bge.c.posting_id.is_not(None))
-                ),
-            )
-            .select_from(Posting)
-            .outerjoin(qwen, qwen.c.posting_id == Posting.id)
-            .outerjoin(bge, bge.c.posting_id == Posting.id)
-            .where(Posting.closed_at.is_(None))
+    # Strict search counts all open jobs without Qwen coverage. Mixed mode
+    # counts only the lexical spaces actually available to this query.
+    missing: ColumnElement[bool] = qwen.c.posting_id.is_(None)
+    if not uncovered:
+        from sqlalchemy import false, or_
+
+        eligible = or_(
+            false(),
+            *(
+                and_(
+                    Posting.embedding_model == model,
+                    Posting.embedding_revision.is_not_distinct_from(revision),
+                )
+                for model, revision in posting_spaces
+                if model.startswith(("lexical@", "lexical-idf@"))
+            ),
         )
-    ).one()
-    return int(qwen_count), int(bge_count)
+        missing = and_(missing, Posting.description_embedding.is_not(None), eligible)
+    counts = await session.execute(
+        select(func.count().filter(qwen.c.posting_id.is_not(None)), func.count().filter(missing))
+        .select_from(Posting)
+        .outerjoin(qwen, qwen.c.posting_id == Posting.id)
+        .where(Posting.closed_at.is_(None))
+    )
+    covered, absent = counts.one()
+    return int(covered), int(absent)
 
 
 def notice(reason: str | None) -> str | None:
-    return f"searched with bge-small: {reason}" if reason else None
+    return f"searched with keyword matching: {reason}" if reason else None

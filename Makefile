@@ -55,7 +55,7 @@ fmt:
 
 typecheck:
 	$(PY)/mypy packages/core packages/ats packages/github packages/tailor \
-		packages/crawler packages/matching packages/inbox packages/llm packages/interview packages/career packages/export \
+		packages/crawler packages/matching packages/evals packages/inbox packages/llm packages/interview packages/career packages/export \
 		apps/api apps/cli apps/worker
 
 # Isolate gate commands that run outside pytest's conftest.
@@ -534,7 +534,7 @@ export-labels:
 
 # make export-postings — every posting, open and closed, to one CSV: company,
 # job type, title, URL, dates, a deadline read from the text, whether it has
-# expired, the description, and a bge-small embedding.
+# expired, the description, and a local Qwen3-Embedding-4B embedding.
 #
 #     make export-postings                      storage/exports/postings_with_embeddings.csv
 #     make export-postings out=somewhere.csv

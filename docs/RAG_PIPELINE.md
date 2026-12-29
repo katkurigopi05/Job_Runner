@@ -17,8 +17,8 @@ Read from the settings and the database, not from the documentation.
 
 | | |
 |---|---|
-| Chunk vectors | `BAAI/bge-small-en-v1.5`, 384 dimensions, local, stored as `halfvec(384)` in `posting_chunks`. Replaced 2026-11-22 by Qwen3-Embedding-4B, `halfvec(2560)` in `posting_chunk_vectors` |
-| Posting vectors | `lexical-idf@2` revision 1, `vector(384)` on `postings`. This is what the feed scores with, whatever `EMBEDDING_BACKEND` says |
+| Chunk vectors | Qwen3-Embedding-4B, `halfvec(2560)` in `posting_chunk_vectors` |
+| Posting vectors | `lexical-idf@2` revision 1, `vector(384)` on `postings`. These support lexical matching. The semantic feed uses local Qwen separately. |
 | Vector index | none. Every vector search is an exact scan |
 | Corpus | 10,925 open postings, 145,421 chunks of 500 characters overlapping by 25, about 14.3 million tokens. `posting_chunks` is 174 MB |
 | Retrieval limits | 5 shown, 100 more listed, keyword pool 30 (120 while the search area is applied), 8 search terms, 200 nearest chunks, RRF `k=60` |
@@ -91,7 +91,7 @@ inbox half has never met real input (CLAUDE.md §15).
 | One posting once | Holds. A posting is ranked by its best chunk and listed once |
 | Citations on every answer | Holds. Labels are parsed out of the answer, and one never supplied is reported |
 | Benchmarked before adopted | Holds. `make eval-retrieval` reruns the known-target measurement from a checkout, on the question set in `seeds/` |
-| Same model and dimensions unless measured | Holds. bge-small was the weakest of the models ranked on 2026-10-05 and is still what runs: nothing since has shown a gain in what is shown that would pay for embedding the corpus again |
+| Same model and dimensions unless measured | Qwen3-Embedding-4B uses 2,560 dimensions. Never compare across spaces. |
 
 ### Routing and control (phase 5)
 

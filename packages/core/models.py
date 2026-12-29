@@ -30,7 +30,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from packages.core.location_constraints import LOCATION_CONSTRAINTS
 
-#: Dimension of BAAI/bge-small-en-v1.5 embeddings.
+#: Width of the lexical posting column. Qwen chunk vectors live separately.
 EMBEDDING_DIM = 384
 
 
@@ -1285,6 +1285,7 @@ class QueueTask(Base):
 # last, because those modules import `Base` from here.
 from packages.core import models_career as _models_career  # noqa: E402, F401
 from packages.core import models_chunks as _models_chunks  # noqa: E402, F401
+from packages.core import models_evals as _models_evals  # noqa: E402, F401
 from packages.core import models_evidence as _models_evidence  # noqa: E402, F401
 from packages.core import models_interview as _models_interview  # noqa: E402, F401
 from packages.core import models_interview_coding as _models_interview_coding  # noqa: E402, F401

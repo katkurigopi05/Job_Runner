@@ -29,10 +29,13 @@ Counts, durations and that digest. Nothing of the prompt or the answer (§10).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import structlog
@@ -55,6 +58,27 @@ _DURATIONS = {
     "eval_duration": "answer_ms",
     "total_duration": "total_ms",
 }
+
+
+@dataclass
+class StageUsage:
+    started: float = field(default_factory=perf_counter)
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+
+_usage: ContextVar[StageUsage | None] = ContextVar("stage_usage", default=None)
+
+
+@contextmanager
+def capture_usage() -> Iterator[StageUsage]:
+    """Scope reported token totals to a single operation, including retries."""
+    usage = StageUsage()
+    token = _usage.set(usage)
+    try:
+        yield usage
+    finally:
+        _usage.reset(token)
 
 
 @dataclass(frozen=True)
@@ -261,6 +285,12 @@ def _keep(build: Callable[[], CallTiming | None]) -> CallTiming | None:
         kept = build()
         if kept is None:
             return None
+        usage = _usage.get()
+        if usage is not None:
+            if kept.prompt_tokens is not None:
+                usage.tokens_in = (usage.tokens_in or 0) + kept.prompt_tokens
+            if kept.answer_tokens is not None:
+                usage.tokens_out = (usage.tokens_out or 0) + kept.answer_tokens
         _append(kept)
     except Exception as exc:  # noqa: BLE001 - the measurement is optional; the answer is not
         # The type only: an OSError's message carries a path.

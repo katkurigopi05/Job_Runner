@@ -1,30 +1,5 @@
 """Reciprocal Rank Fusion over a dense ranking and a lexical one.
 
-`docs/ML_EVALUATION.md` and CLAUDE.md §15 both record where the matcher is
-weak, and it is not the obvious place. On the twenty Gate 5 postings the
-shipped scorer and a five-line token-overlap baseline both reach a perfect
-NDCG@10, because the negatives there are pastry chefs and truck drivers. The
-twelve *adjacent* roles are where it falls over: NDCG@5 of 0.577 on the
-lexical fallback and 0.405 on bge-small, with the constant control
-statistically tied against everything.
-
-A tie with a control that returns 0.5 for every posting means the scorer is
-contributing nothing on exactly the comparisons that decide a real feed.
-
-**Why a dense vector is weakest there.** `score.py` is a weighted cosine over
-384 dimensions, and embeddings earn their keep by collapsing surface form —
-"Member of Technical Staff" landing near "Software Engineer" is the feature
-`roles.py` exists to exploit. The same collapse is the problem between a
-Python backend role and a Java one: they differ in a handful of tokens out of
-several hundred, the sentences around those tokens are near-identical, and the
-cosine cannot see the difference. Exact term identity is what separates them,
-and that is the one thing a bag of hashed floats has thrown away.
-
-**The repo already holds both signals and uses them as alternatives.**
-`embed.get_embedder` selects `SentenceTransformerEmbedder` *or* falls back to
-`LexicalEmbedder` inside a try/except — dense or lexical, never both. Fusion
-is what turns that either/or into a both.
-
 ## Why RRF rather than adding the scores
 
 The two signals are on incomparable scales. A cosine lives in [0, 1] and, on
@@ -242,7 +217,7 @@ def agreement_note(rho: float, *, lexical_embedder: bool) -> str | None:
     A high agreement has two causes and they need opposite remedies. With the
     lexical fallback, the "dense" side is a hashed bag of words and the fix is
     the real embedder. With the real embedder already loaded, the corpus is
-    the cause: measured with bge-small, the Gate 5 slice agrees at +0.875
+    the cause: measured with an earlier dense encoder, the Gate 5 slice agrees at +0.875
     because pastry chefs and truck drivers rank last under any scorer, while
     the adjacent slice agrees at +0.573. Telling that reader to install a
     package they already have sends them to fix the wrong thing.
@@ -253,8 +228,8 @@ def agreement_note(rho: float, *, lexical_embedder: bool) -> str | None:
         return (
             "NOT A FUSION RESULT. The dense side is LexicalEmbedder, a hashed\n"
             "  bag of words, so both sides read the same information and this\n"
-            "  row says nothing about hybrid retrieval. Install the `embeddings`\n"
-            "  extra and re-run with --real-embedder."
+            "  row says nothing about hybrid retrieval. Run Qwen3-Embedding-4B embeddings\n"
+            "  with --real-embedder."
         )
     return (
         "NOT A FUSION RESULT. Both signals are real and agree anyway: this set\n"

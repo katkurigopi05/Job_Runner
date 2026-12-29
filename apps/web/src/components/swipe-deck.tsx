@@ -23,6 +23,7 @@ import { POSTING_LINK } from "@/lib/external";
  */
 export function SwipeDeck({ initial }: { initial: Match[] }) {
   const [queue, setQueue] = useState(initial);
+  const [ranks] = useState(() => new Map(initial.map((match, i) => [match.id, i + 1])));
   const [pending, setPending] = useState<Decision | null>(null);
   const [decided, setDecided] = useState({ interested: 0, skipped: 0 });
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
       try {
         // A Server Action, not a browser fetch: the API refuses non-loopback
         // callers, so the request has to originate on the Next server.
-        const result = await recordDecision(current.id, decision, reason);
+        const result = await recordDecision(current.id, decision, reason, ranks.get(current.id));
         if (!result.ok) {
           setError(result.message);
           return;
@@ -61,7 +62,7 @@ export function SwipeDeck({ initial }: { initial: Match[] }) {
         setPending(null);
       }
     },
-    [current, pending],
+    [current, pending, ranks],
   );
 
   useEffect(() => {

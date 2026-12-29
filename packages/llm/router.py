@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 from collections.abc import Awaitable
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import structlog
 from pydantic import BaseModel
@@ -36,6 +36,7 @@ from packages.llm.provider import (
     DEFAULT_TEMPERATURE,
     LLMError,
     LLMProvider,
+    OllamaProvider,
 )
 
 # Re-exported on purpose: callers reach `router.build_provider`, and tests
@@ -439,3 +440,38 @@ def answer_open_ended_question(field: str) -> LLMProvider:
             "(CLAUDE.md §2.2). Read it from the profile instead."
         )
     return _for_task("answer_open_ended_question")
+
+
+class EvaluationProvider(OllamaProvider):
+    """A pinned local route without production fallback or sampling overrides."""
+
+    calls = 0
+    failures = 0
+    tokens_in = 0
+    tokens_out = 0
+
+    def _options(self, max_tokens: int, temperature: float) -> dict[str, Any]:
+        return {**super()._options(max_tokens, 0.0), "seed": 42}
+
+    def _measured(self, payload: dict[str, Any], user: str, options: dict[str, Any]) -> None:
+        self.tokens_in += payload.get("prompt_eval_count") or 0
+        self.tokens_out += payload.get("eval_count") or 0
+        super()._measured(payload, user, options)
+
+    async def complete(
+        self, system: str, user: str, *, max_tokens: int = 1024, temperature: float = 0.0
+    ) -> str:
+        if self.failures:
+            raise LLMError("Evaluation route unavailable")
+        self.calls += 1
+        try:
+            return await super().complete(system, user, max_tokens=max_tokens, temperature=0.0)
+        except Exception:
+            self.failures += 1
+            raise
+
+
+def evaluation_provider(profile: str) -> EvaluationProvider:
+    if profile != "qwen3-local":
+        raise ValueError("Unknown local evaluation profile")
+    return EvaluationProvider(base_url="http://127.0.0.1:11434", model="qwen3:8b")

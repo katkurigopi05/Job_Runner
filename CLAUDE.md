@@ -138,7 +138,7 @@ These are correctness requirements, not preferences. Violating any of them is a 
 What `pyproject.toml`, `apps/web/package.json` and the `Makefile` do not say:
 the queue is Postgres
 `FOR UPDATE SKIP LOCKED` (no Redis, one less service); LLMs sit behind the
-provider abstraction (§7); embeddings run locally (bge-small, 384-dim);
+provider abstraction (§7); local semantic embeddings use Qwen3-Embedding-4B (2,560 dimensions);
 storage is `./storage/` behind an S3-shaped interface; dashboard components
 are hand-rolled, not shadcn; recruiter replies arrive through Gmail `+alias`
 addressing (`owner+app{id}@gmail.com`).

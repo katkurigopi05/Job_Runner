@@ -152,7 +152,12 @@ def searching_as(mode: Mode) -> Iterator[None]:
     duration and put back. Not for the API, which serves requests at once:
     this is one process asking one question at a time.
     """
-    settings = get_settings().model_copy(update=mode.settings)
+    switches = dict(mode.settings)
+    # An explicitly disabled Qwen search also disables inherited strict mode.
+    # An explicit strict-mode setting keeps its documented precedence.
+    if switches.get("chat_qwen_search") is False:
+        switches.setdefault("chat_qwen_only", False)
+    settings = get_settings().model_copy(update=switches)
     reranker = _reranker_for(settings.chat_rerank_model)
     names = vars(search)
     saved = (names["get_settings"], names["get_reranker"])

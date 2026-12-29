@@ -82,6 +82,12 @@ export interface RecruiterChange {
 }
 
 export interface ResumeDiff {
+  grounding?: Array<{
+    source_fact_ids: string[];
+    original_text: string;
+    tailored_text: string;
+    violations: { code: string; message: string }[];
+  }>;
   /**
    * Optional because the reuse paths genuinely have none of it. When an
    * overnight batch or the tailoring cache already wrote this document, the
@@ -457,6 +463,7 @@ export type Classification =
   | "assessment"
   | "acknowledgement"
   | "otp"
+  | "needs_review"
   | "noise";
 
 /** A recruiter reply, as received. Subject and body are the sender's words. */
@@ -1588,12 +1595,12 @@ export const api = {
   // interview task a recruiter's reply creates has none until it is set.
   upcomingTasks: (days = 14) =>
     request<UpcomingTask[]>(`/tasks?due_within_days=${days}&include_undated=true`),
-  decideWithReason: (matchId: string, decision: Decision, reason?: string, note?: string) =>
+  decideWithReason: (matchId: string, decision: Decision, reason?: string, note?: string, displayRank?: number) =>
     request<{ id: string; decision: Decision | null; skip_reason: string | null }>(
       `/matches/${matchId}/decision`,
       {
         method: "POST",
-        body: JSON.stringify({ decision, reason: reason ?? null, note: note ?? null }),
+        body: JSON.stringify({ decision, reason: reason ?? null, note: note ?? null, display_rank: displayRank }),
       },
     ),
   undoDecision: (matchId: string) =>

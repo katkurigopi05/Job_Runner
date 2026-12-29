@@ -175,19 +175,15 @@ def test_only_new_or_changed_text_is_encoded(tmp_path: Path, monkeypatch) -> Non
     A posting whose description changed must be re-encoded; keyed on its id,
     the export would carry the old vector beside the new text.
     """
-    import packages.matching.embed as embed_module
+    import packages.matching.qwen_scoring as embed_module
 
     seen: list[str] = []
 
-    class Fake:
-        def __init__(self, model_name: str) -> None:
-            pass
+    async def fake_documents(texts: list[str]) -> list[list[float]]:
+        seen.extend(texts)
+        return [[float(len(t)), 1.0] for t in texts]
 
-        def encode(self, texts: list[str]) -> list[list[float]]:
-            seen.extend(texts)
-            return [[float(len(t)), 1.0] for t in texts]
-
-    monkeypatch.setattr(embed_module, "SentenceTransformerEmbedder", Fake)
+    monkeypatch.setattr(embed_module, "documents", fake_documents)
     cache = tmp_path / "cache.bin"
 
     first = encode(["alpha", "beta"], cache)
@@ -243,19 +239,15 @@ def test_a_cache_that_does_not_add_up_is_re_encoded(tmp_path: Path, monkeypatch)
     Re-encoding costs minutes; a wrong vector costs every similarity computed
     from the file, silently.
     """
-    import packages.matching.embed as embed_module
+    import packages.matching.qwen_scoring as embed_module
 
     seen: list[str] = []
 
-    class Fake:
-        def __init__(self, model_name: str) -> None:
-            pass
+    async def fake_documents(texts: list[str]) -> list[list[float]]:
+        seen.extend(texts)
+        return [[float(len(t)), 1.0] for t in texts]
 
-        def encode(self, texts: list[str]) -> list[list[float]]:
-            seen.extend(texts)
-            return [[float(len(t)), 1.0] for t in texts]
-
-    monkeypatch.setattr(embed_module, "SentenceTransformerEmbedder", Fake)
+    monkeypatch.setattr(embed_module, "documents", fake_documents)
     cache = tmp_path / "cache.bin"
     encode(["alpha", "beta"], cache)
     cache.write_bytes(cache.read_bytes()[:-3])  # an interrupted write
