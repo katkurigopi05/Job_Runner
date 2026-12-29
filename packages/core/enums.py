@@ -78,6 +78,7 @@ class Classification(StrEnum):
     ACKNOWLEDGEMENT = "acknowledgement"
     #: A verification code — the one kind that legitimately moves status.
     OTP = "otp"
+    NEEDS_REVIEW = "needs_review"
     NOISE = "noise"
 
 

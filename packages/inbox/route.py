@@ -131,7 +131,8 @@ async def route_message(
     with capture_usage() as usage:
         verdict = result or await classify_delta(email.subject, email.body, provider=provider)
     review = needs_review(verdict)
-    routing = RoutingResult(message_id=email.message_id, classification=verdict.classification)
+    classification = Classification.NEEDS_REVIEW if review else verdict.classification
+    routing = RoutingResult(message_id=email.message_id, classification=classification)
 
     alias = find_alias(email.to_addr, email.cc_addr, email.delivered_to)
     application: Application | None = None
@@ -179,7 +180,7 @@ async def route_message(
         "from_addr": email.from_addr,
         "subject": email.subject,
         "body": email.body,
-        "classification": "needs_review" if review else verdict.classification.value,
+        "classification": classification.value,
         "link_method": routing.link_method,
         "link_confidence": routing.link_confidence,
         "at": email.received_at or datetime.now(UTC),

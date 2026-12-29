@@ -49,10 +49,14 @@ def latest_delta(subject: str, body: str) -> tuple[str, str]:
 
 def needs_review(result: ClassificationResult) -> bool:
     """A model-only rejection cannot close an application."""
-    return result.abstained or (
-        result.classification
-        in {Classification.REJECTION, Classification.NOISE, Classification.OTP}
-        and not result.confident
+    return (
+        result.classification is Classification.NEEDS_REVIEW
+        or result.abstained
+        or (
+            result.classification
+            in {Classification.REJECTION, Classification.NOISE, Classification.OTP}
+            and not result.confident
+        )
     )
 
 

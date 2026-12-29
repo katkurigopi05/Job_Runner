@@ -901,7 +901,11 @@ async def _tailor(
             return {
                 "reused": True,
                 "answered_by": prepared.tailored_by,
-                "grounding": (prepared.parsed_json or {}).get("grounding", []),
+                **(
+                    {"grounding": grounding}
+                    if (grounding := (prepared.parsed_json or {}).get("grounding"))
+                    else {}
+                ),
                 **order_told(prepared),
             }
 
