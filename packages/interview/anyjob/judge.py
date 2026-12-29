@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -20,6 +21,8 @@ Outcome = Literal["pass", "fail", "insufficient_evidence"]
 _MIN_COVERAGE = 60
 _CRITICAL_LEVEL = 3
 _MAX_QUOTE = 200
+#: Skills of one exam marked at a time. Leaves one of the notebook's four slots free.
+_MARKED_AT_ONCE = 3
 _NOT_SHOWN = "You were asked about this, and nothing in your answers showed it."
 _SHOW_IT = "Describe one time you did this: what you did, why, and what happened."
 #: A word, or one character of a script written without spaces between words.
@@ -355,13 +358,43 @@ async def judge(
     return _score(rubric, _count_asked(verified, nothing, exchanges))
 
 
+async def judge_exam(
+    provider: LLMProvider,
+    rubric: Rubric,
+    exchanges: Sequence[Exchange],
+    *,
+    job: JobSnapshot | None = None,
+) -> Verdict:
+    """Mark each skill by itself, on the answers to its own questions.
+
+    An exam fixes which skill every question is for, so its labels are certain, unlike
+    an interviewer's. Shown all the answers at once, the examiner marked 6 skills in 5 of
+    12 exams on the answer to another skill's question.
+    """
+    slots = asyncio.Semaphore(_MARKED_AT_ONCE)
+
+    async def mark(criterion: Criterion) -> SkillVerdict:
+        alone = Rubric(
+            snapshot_id=rubric.snapshot_id,
+            criteria=(criterion.model_copy(update={"weight": 100}),),
+        )
+        own = [exchange for exchange in exchanges if exchange.skill_id == criterion.skill_id]
+        async with slots:
+            return (await judge(provider, alone, own, job=job)).skills[0]
+
+    marks = await asyncio.gather(*(mark(criterion) for criterion in rubric.criteria))
+    return _score(rubric, {grade.skill_id: grade for grade in marks})
+
+
 def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
     assessed = []
     missed = []
     not_covered = []
+    is_must_pass_unseen = False
     for criterion, grade in zip(rubric.criteria, verdict.skills, strict=True):
         if grade.level == "unobserved":
             not_covered.append(criterion.name)
+            is_must_pass_unseen |= criterion.skill_id in rubric.critical_skills
             continue
         assessed.append(
             ReportCriterion(
@@ -383,14 +416,24 @@ def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
             not_covered=tuple(not_covered),
         )
     assert verdict.score is not None
+    passed: bool | None = verdict.score >= rubric.pass_mark and not missed
+    if passed and is_must_pass_unseen:
+        passed = None
     return Report(
         state="ready",
         score=verdict.score,
-        passed=verdict.score >= rubric.pass_mark and not missed,
+        passed=passed,
         critical_missed=tuple(missed),
         criteria=tuple(assessed),
         not_covered=tuple(not_covered),
     )
+
+
+async def report_on(
+    provider: LLMProvider, job: JobSnapshot, rubric: Rubric, exchanges: Sequence[Exchange]
+) -> Report:
+    mark = judge_exam if job.mode == "exam" else judge
+    return practice_report(rubric, await mark(provider, rubric, exchanges, job=job))
 
 
 def spread(verdicts: Sequence[Verdict]) -> Spread:

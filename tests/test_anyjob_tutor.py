@@ -518,7 +518,7 @@ async def test_a_lesson_cannot_be_scored(open_sessions, tutor, monkeypatch):
     async def no_judge(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("the examiner was called")
 
-    monkeypatch.setattr(rules, "judge", no_judge)
+    monkeypatch.setattr(rules, "report_on", no_judge)
     tutor.replies += [
         verdict("yes") + "A van is late. What now?",
         verdict("yes") + "Next skill. What now?",

@@ -36,7 +36,7 @@ from packages.interview.anyjob.exam_run import ExamRun
 from packages.interview.anyjob.exam_run import NotCurrent as NotCurrent
 from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
-from packages.interview.anyjob.judge import Exchange, Report, Rubric, judge, practice_report
+from packages.interview.anyjob.judge import Exchange, Report, Rubric, report_on
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach, welcome
@@ -752,8 +752,8 @@ class Sessions:
                 prompt=ANY_JOB_JUDGE.name,
                 prompt_version=ANY_JOB_JUDGE.version,
             )
-            verdict = await judge(protect_provider(provider), rubric, exchanges, job=snapshot)
-        return practice_report(rubric, verdict), grading
+            report = await report_on(protect_provider(provider), snapshot, rubric, exchanges)
+        return report, grading
 
     async def end(self, session_id: uuid.UUID) -> None:
         session = self._sessions.pop(session_id, None)
