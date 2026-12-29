@@ -57,8 +57,8 @@ PINNED = [
     ),
     (
         "any_job_judge",
-        2,
-        "83f91ab6e4d6672e1b20228f5d2ad554fe7b5825083619112f00459ec062ed01",
+        3,
+        "2a6fe9109a0be2933b197b6949ebf2d6cfee9bf24ebe5ab270d5a73908d5c189",
     ),
     ("tailor.system", 3, "4a15d9f53a9bb0cffb3f28e6115b04a1a84bb7685415699eddd8234004328539"),
     (
