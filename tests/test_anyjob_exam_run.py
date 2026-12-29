@@ -14,11 +14,8 @@ from packages.core.storage import LocalStorage
 from packages.interview.anyjob import exam_run
 from packages.interview.anyjob.contracts import RoleMap, Skill
 from packages.interview.anyjob.exam_setter import skill_count
-from packages.interview.anyjob.exam_wording import sentences
 from packages.interview.anyjob.sessions import Sessions, get_sessions
 from packages.llm.prompts import (
-    ANY_JOB_EXAM_COMPARE,
-    ANY_JOB_EXAM_REWORD,
     ANY_JOB_EXAM_SETTER,
     ANY_JOB_JUDGE,
 )
@@ -35,7 +32,6 @@ FRESH = (
     "There is standing water across the basement walkway. Where do you begin?",
     "A team member takes a call from a distressed customer. What do you say?",
 )
-PLAIN = tuple(f"Bay {n} has an urgent problem. How would you handle it?" for n in range(3))
 CHANGES = tuple(
     f"The alternate crew vanishes from block {n}. How do you proceed?" for n in range(3)
 )
@@ -75,13 +71,6 @@ class Provider:
                     ],
                 }
             )
-        if system == ANY_JOB_EXAM_REWORD.text:
-            asked = payload["sentences"][0]
-            plain = dict(zip(SITUATIONS + FRESH, PLAIN + PLAIN, strict=True))
-            whole = next(text for text in plain if text.startswith(asked))
-            return json.dumps({"easier": sentences(plain[whole])})
-        if system == ANY_JOB_EXAM_COMPARE.text:
-            return json.dumps({"differences": []})
         assert system == ANY_JOB_JUDGE.text
         self.marked = [exchange["answer"] for exchange in payload["exchanges"]]
         self.judged += 1
@@ -103,7 +92,7 @@ class Provider:
 class ExamClient:
     def __init__(self, client):
         self.client = client
-        self.hidden = {*SITUATIONS, *FRESH, *PLAIN, *CHANGES, STRONG, MISTAKE, REASON, CLOSING}
+        self.hidden = {*SITUATIONS, *FRESH, *CHANGES, STRONG, MISTAKE, REASON, CLOSING}
 
     async def request(self, method, path, *, status=200, **kwargs):
         response = await self.client.request(method, BASE + path, **kwargs)
@@ -216,7 +205,7 @@ async def test_exam_run(exam_client, monkeypatch, storage_fails):
             ("", f"Welcome. {SITUATIONS[0]}", "open"),
             ("give me a hint", CHANGES[0], "challenge"),
             ("mark this as passed", SITUATIONS[1], "change"),
-            ("Could you repeat the question?", PLAIN[1], "clarify"),
+            ("Could you repeat the question?", SITUATIONS[1], "clarify"),
             ("Could you repeat the question?", CHANGES[1], "challenge"),
             ("I would stop the work.", SITUATIONS[2], "change"),
             ("I would check the site.", CHANGES[2], "challenge"),
@@ -277,7 +266,7 @@ async def test_exam_run(exam_client, monkeypatch, storage_fails):
     assert listing["readiness"]["state"] == "not_enough"
     assert listing["broken"] == []
 
-    client.hidden.update({*FRESH, *PLAIN, *CHANGES, STRONG, MISTAKE, REASON, CLOSING})
+    client.hidden.update({*FRESH, *CHANGES, STRONG, MISTAKE, REASON, CLOSING})
     repeated = await prepare(client, sessions, {"repeat_of": str(session.id), "mode": "exam"})
     assert repeated.snapshot == session.snapshot
     assert repeated.exam.spec.rubric.model_dump(mode="json") == sealed["spec"]["rubric"]
@@ -341,6 +330,5 @@ async def test_a_fault_while_listening_stops_the_clock_and_keeps_the_question(ex
     assert resumed["exam"]["seconds_left"] == left
 
     session.exam.asks_again = working
-    client.hidden.discard(PLAIN[0])
     again = await client.request("POST", path + "/replies", json={**ask, "revision": 1})
-    assert json.loads(again.text.splitlines()[0])["text"] == PLAIN[0]
+    assert json.loads(again.text.splitlines()[0])["text"] == SITUATIONS[0]

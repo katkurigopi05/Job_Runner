@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -11,7 +12,6 @@ import pytest
 from packages.interview.anyjob.contracts import JobChoice, JobSnapshot, RoleMap, Skill
 from packages.interview.anyjob.exam_setter import TRIES, set_again, set_exam, skill_count
 from packages.interview.anyjob.snapshot import freeze
-from packages.llm.prompts import ANY_JOB_EXAM_COMPARE, ANY_JOB_EXAM_REWORD
 from packages.llm.provider import LLMError
 
 SITUATIONS = {
@@ -29,14 +29,8 @@ class Setter:
     def __init__(self, *exams: dict[str, Any]) -> None:
         self.exams = list(exams)
         self.asked: list[dict[str, Any]] = []
-        self.easier: list[str] | None = None
 
-    async def complete(self, system: str, user: str, **_options: Any) -> str:
-        if system == ANY_JOB_EXAM_REWORD.text:
-            easier = [f"Again: {part}" for part in json.loads(user)["sentences"]]
-            return json.dumps({"easier": self.easier or easier})
-        if system == ANY_JOB_EXAM_COMPARE.text:
-            return json.dumps({"differences": []})
+    async def complete(self, _system: str, user: str, **_options: Any) -> str:
         self.asked.append(json.loads(user))
         return "Here it is: " + json.dumps(self.exams.pop(0))
 
@@ -103,24 +97,6 @@ async def test_an_exam_is_fixed_with_its_must_pass_skills() -> None:
     assert spec.repeat_of is None
 
 
-async def test_every_question_also_gets_easier_words() -> None:
-    snapshot = _snapshot()
-
-    spec = await set_exam(Setter(_exam()), snapshot, _map(snapshot))
-
-    assert [task.plain.count("Again: ") for task in spec.tasks] == [2, 2, 2]
-
-
-async def test_easier_words_that_give_the_answer_away_are_not_used() -> None:
-    snapshot = _snapshot()
-    setter = Setter(_exam())
-    setter.easier = ["Compare the printed chart, wristband and label before giving it.", "And now?"]
-
-    spec = await set_exam(setter, snapshot, _map(snapshot))
-
-    assert [task.plain for task in spec.tasks] == [task.situation for task in spec.tasks]
-
-
 async def test_a_change_with_no_question_gets_the_one_it_belongs_to() -> None:
     snapshot = _snapshot()
     exam = _with_task(0, change="Your colleague is on a break.")
@@ -156,6 +132,27 @@ async def test_it_gives_up_and_says_so_after_the_last_try() -> None:
 
     with pytest.raises(LLMError, match="could not set this exam"):
         await set_exam(Setter(*[{"tasks": []}] * TRIES), snapshot, _map(snapshot))
+
+
+async def test_a_refused_exam_is_logged_with_its_reason_and_none_of_its_words(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    snapshot = _snapshot()
+    too_long = "The tablet looks different. " * 40 + "What do you do?"
+    setter = Setter(
+        _with_task(1, situation="The tablet looks different."),
+        _with_task(1, situation=too_long),
+        _exam(),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await set_exam(setter, snapshot, _map(snapshot))
+
+    assert [record.getMessage().split(": ")[1] for record in caplog.records] == [
+        "A situation asks nothing",
+        "ValidationError",
+    ]
+    assert "tablet" not in caplog.text
 
 
 async def test_taking_it_again_keeps_the_marking_and_changes_every_situation() -> None:

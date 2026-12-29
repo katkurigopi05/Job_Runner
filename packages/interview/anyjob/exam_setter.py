@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 import re
 import uuid
 from collections.abc import Sequence
@@ -13,16 +13,16 @@ from typing import Any, Protocol
 
 from packages.interview.anyjob.contracts import JobSnapshot, RoleMap
 from packages.interview.anyjob.exam_contracts import ExamSpec, ExamTask
-from packages.interview.anyjob.exam_wording import QUESTION_MARKS, reword, sentences
 from packages.interview.anyjob.judge import Rubric
 from packages.interview.anyjob.role_map import MAX_SKILLS, MIN_SKILLS
 from packages.llm.prompts import ANY_JOB_EXAM_SETTER
 from packages.llm.provider import LLMError, LLMProvider
 
+logger = logging.getLogger(__name__)
+
 #: Two questions with their answers take about two and a half minutes.
 SKILLS_PER_MINUTE = 0.4
 TASK_TOKENS, OTHER_TOKENS = 200, 240
-REWORDS_AT_ONCE = 2
 TEMPERATURE = 0.6
 TRIES = 3
 #: From here on two situations are the same one told again.
@@ -30,6 +30,8 @@ SAME_SITUATION = 0.62
 #: The share of a good answer's own words that a question may already hold.
 GIVEN_AWAY = 0.5
 MAX_SEEN = 24
+QUESTION_MARKS = ("?", "？", "؟")
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|(?<=[。！？])")
 _LONG_WORD = re.compile(r"[^\W\d_]{5,}")
 _ERROR = "Qwen4 could not set this exam. Try again."
 
@@ -67,7 +69,8 @@ def _asking(text: str, situation: str) -> str:
     """`text` with a question at its end. Without one, nobody knows it is their turn."""
     if text.endswith(QUESTION_MARKS):
         return text
-    return f"{text} {sentences(situation)[-1]}"
+    asked = [part for part in _SENTENCE_END.split(situation) if part.strip()]
+    return f"{text} {asked[-1]}"
 
 
 def _is_same(one: str, other: str) -> bool:
@@ -77,7 +80,7 @@ def _is_same(one: str, other: str) -> bool:
 
 def _gives_away(task: ExamTask, skill: _Skill) -> bool:
     good = set(_LONG_WORD.findall(skill.strong.casefold()))
-    said = " ".join((task.situation, task.plain, task.change)).casefold()
+    said = " ".join((task.situation, task.change)).casefold()
     return bool(good) and len(good & set(_LONG_WORD.findall(said))) / len(good) > GIVEN_AWAY
 
 
@@ -93,7 +96,6 @@ def _read(raw: str, skills: Sequence[_Skill], seen: Sequence[str]) -> dict[str, 
         task = ExamTask(
             skill_id=skill.id,
             situation=situation,
-            plain=situation,
             change=_asking(change, situation),
         )
         if _gives_away(task, skill):
@@ -109,19 +111,6 @@ def _read(raw: str, skills: Sequence[_Skill], seen: Sequence[str]) -> dict[str, 
         "tasks": tuple(tasks),
         "must_pass": must_pass,
     }
-
-
-async def _with_easier_words(
-    provider: LLMProvider, tasks: Sequence[ExamTask], skills: Sequence[_Skill]
-) -> tuple[ExamTask, ...]:
-    gate = asyncio.Semaphore(REWORDS_AT_ONCE)
-
-    async def one(task: ExamTask, skill: _Skill) -> ExamTask:
-        async with gate:
-            easier = task.model_copy(update={"plain": await reword(provider, task.situation)})
-        return task if _gives_away(easier, skill) else easier
-
-    return tuple(await asyncio.gather(*map(one, tasks, skills)))
 
 
 async def set_exam(
@@ -193,7 +182,6 @@ async def _set(
                 temperature=TEMPERATURE,
             )
             exam = _read(raw, skills, seen)
-            exam["tasks"] = await _with_easier_words(provider, exam["tasks"], skills)
             must_pass = exam.pop("must_pass")
             rubric = (
                 marking
@@ -202,6 +190,9 @@ async def _set(
             )
             return ExamSpec(job=snapshot, rubric=rubric, repeat_of=repeat_of, **exam)
         except (LLMError, ValueError, KeyError, TypeError) as exc:
+            # Only this module's own words: any other message can quote the exam.
+            reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+            logger.warning("Exam setting try %d of %d refused: %s", attempt + 1, TRIES, reason)
             if attempt == TRIES - 1:
                 raise LLMError(_ERROR) from exc
     raise AssertionError("unreachable")

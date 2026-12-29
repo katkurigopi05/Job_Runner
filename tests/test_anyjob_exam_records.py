@@ -46,7 +46,6 @@ def teacher_exam() -> SealedExam:
             ExamTask(
                 skill_id="instruction",
                 situation="A class is starting a new topic.",
-                plain="A class is starting a new topic.",
                 change="A student arrives after the explanation.",
             ),
         ),

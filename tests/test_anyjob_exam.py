@@ -50,13 +50,11 @@ def care_exam() -> ExamSpec:
             ExamTask(
                 skill_id="support",
                 situation="A resident asks for help getting to the lounge.",
-                plain="A resident asks for help getting to the lounge.",
                 change="The resident says they feel dizzy.",
             ),
             ExamTask(
                 skill_id="record",
                 situation="You need to document an incident before handover.",
-                plain="You need to document an incident before handover.",
                 change="Your colleague remembers a different time.",
             ),
         ),

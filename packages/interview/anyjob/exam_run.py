@@ -150,7 +150,7 @@ class ExamRun:
         if again and step.stage != "close":
             skill = self._last_asked(session).skill_id
             task = next(task for task in self.spec.tasks if task.skill_id == skill)
-            move, skill_id, text = "clarify", task.skill_id, task.plain
+            move, skill_id, text = "clarify", task.skill_id, task.situation
         else:
             moves: dict[str, Move] = {
                 "situation": "change" if seq else "open",

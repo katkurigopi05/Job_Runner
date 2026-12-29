@@ -123,7 +123,7 @@ def next_step(
 
 
 def can_ask_again(turns: Sequence[InterviewerTurn | CandidateTurn]) -> bool:
-    """Each situation can be put in other words once. A change is short and stands alone."""
+    """Each situation can be said again once. A change is short and stands alone."""
     asked = [turn for turn in turns if isinstance(turn, InterviewerTurn)]
     is_situation = sum(turn.move != "clarify" for turn in asked) % QUESTIONS_PER_SKILL == 1
     return bool(asked) and is_situation and asked[-1].move != "clarify"
