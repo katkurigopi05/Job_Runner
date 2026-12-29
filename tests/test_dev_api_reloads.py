@@ -1,6 +1,11 @@
-"""`make api` has to survive its own reload while the dashboard is open.
+"""`make api` never restarts itself, and `make api-dev` survives its own reload.
 
-Found on 2026-10-06, mid-change. `make api` runs uvicorn with `--reload`, and
+Until 2026-12-28 `make api` ran uvicorn with `--reload`. That evening it restarted
+on files whose contents had not changed, only their metadata; the checkout is in a
+folder iCloud syncs. A restart ends a running exam or practice interview, so only
+`make api-dev` watches the files now.
+
+The rest was found on 2026-10-06, mid-change, when `make api` still reloaded:
 a reload asks the old worker to stop. Uvicorn then waits for open connections
 to close, and the dashboard holds one that never does: the live status stream
 (`GET /events/applications`, CLAUDE.md §17). So with any dashboard tab open,
@@ -18,6 +23,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 MAKEFILE = (Path(__file__).resolve().parents[1] / "Makefile").read_text()
 
 
@@ -27,12 +34,25 @@ def _recipe(target: str) -> str:
     return found.group(1)
 
 
-def test_the_dev_api_does_not_wait_forever_for_the_status_stream() -> None:
-    recipe = _recipe("api")
+def test_the_everyday_api_never_restarts_itself() -> None:
+    """A restart ends a running exam, and a synced folder touches files nobody edited."""
+    assert "--reload" not in _recipe("api")
 
-    assert "--reload" in recipe, "this is only a hazard of the reloading server"
-    waited = re.search(r"--timeout-graceful-shutdown[ =](\d+)", recipe)
+
+def test_the_editing_api_reloads() -> None:
+    assert "--reload" in _recipe("api-dev")
+
+
+@pytest.mark.parametrize("target", ["api", "api-dev"])
+def test_neither_api_waits_forever_for_the_status_stream(target: str) -> None:
+    waited = re.search(r"--timeout-graceful-shutdown[ =](\d+)", _recipe(target))
+
     assert waited is not None, (
-        "a reload waits for the dashboard's stream to close, which it never does"
+        "stopping waits for the dashboard's stream to close, which it never does"
     )
     assert 1 <= int(waited.group(1)) <= 10
+
+
+@pytest.mark.parametrize("target", ["api", "api-dev"])
+def test_both_apis_answer_on_this_machine_only(target: str) -> None:
+    assert "--host 127.0.0.1" in _recipe(target)

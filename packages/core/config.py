@@ -567,7 +567,7 @@ class Settings(BaseSettings):
     storage_root: str = "./storage"
     #: Where `make backup` writes. Outside storage_root so a backup never
     #: contains itself, and outside the checkout: `./backups` restarted
-    #: `make api --reload` mid-backup, and went wherever the checkout's sync
+    #: the reloading API mid-backup, and went wherever the checkout's sync
     #: client sends it (2026-12-08). `./backups` stays gitignored for anyone
     #: who sets it back.
     backup_root: str = Field(default_factory=lambda: str(Path.home() / "jobrunner-backups"))

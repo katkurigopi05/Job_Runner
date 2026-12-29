@@ -436,7 +436,8 @@ cross-encoder, are in `.claude/rules/assistant-search.md`.
 How the assistant answers a question that names a kind of job (the role
 table, kinds of title, title words, connecting words) is in
 `.claude/rules/assistant-search.md`. Why `make api` passes
-`--timeout-graceful-shutdown 3` is in `apps/api/CLAUDE.md`.
+`--timeout-graceful-shutdown 3`, and why only `make api-dev` reloads, is in
+`apps/api/CLAUDE.md`.
 
 ---
 
