@@ -14,6 +14,7 @@ from pydantic import Field, model_validator
 from packages.interview.anyjob.contracts import Frozen, JobSnapshot, RoleMap, Skill
 from packages.llm.prompts import ANY_JOB_JUDGE
 from packages.llm.provider import LLMProvider
+from packages.llm.structured import extract_json
 
 Level = Literal[0, 1, 2, 3, 4, "unobserved"]
 Outcome = Literal["pass", "fail", "insufficient_evidence"]
@@ -234,7 +235,7 @@ def _validate_response(
     answers: Mapping[str, str],
 ) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]], frozenset[str]]:
     try:
-        parsed = json.loads(response)
+        parsed = extract_json(response)
     except ValueError:
         parsed = None
     grades = parsed if isinstance(parsed, dict) else {}

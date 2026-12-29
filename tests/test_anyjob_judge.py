@@ -153,6 +153,20 @@ async def test_delivery_reasons_are_rejected(role_map: RoleMap, term: str) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "{}}"])
+async def test_marks_are_read_through_a_fence_or_a_bracket_too_many(
+    role_map: RoleMap, wrapped: str
+) -> None:
+    marks = json.dumps(_grades(3, 3, 2, 3))
+    provider = FakeProvider(wrapped.replace("{}", marks, 1))
+
+    verdict = await judge(provider, Rubric.from_role_map(role_map), EXCHANGES)
+
+    assert [grade.level for grade in verdict.skills] == [3, 3, 2, 3]
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_word_the_skill_itself_uses_is_about_the_job(role_map: RoleMap) -> None:
     driving = role_map.skills[0].model_copy(update={"strong": "Checks each delivery is signed."})
     rubric = Rubric.from_role_map(
