@@ -1,5 +1,5 @@
 .PHONY: regression worktree install rust lock up down migrate revision test lint fmt typecheck check kaggle-bridge \
-        check-crawler-locations check-migrations api worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-dev web-install validate-seeds discover rescore fit-topics import-portals \
+        check-crawler-locations check-migrations api api-dev worker workers mcp dab grafana-setup grafana-sync grafana-up grafana-down web web-dev web-install validate-seeds discover rescore fit-topics import-portals \
         bench-matching eval-retrieval eval-paraphrased benchmark-assistant judge-pool judge-pool-write score-judgments discovery-report company-issues company-sheet deep-dive fetch-board-directories import-career-ops chunk-postings check-titles export-chunk-vectors-pending import-chunk-vectors copy-chunk-vectors query-embedder-check backfill-descriptions audit-locations prune-postings merge-duplicate-boards fold-copies export-labels export-postings import-csv inspect-csv registry-sync extract-requirements skill-links canonicalize backup backup-verify database-role private-paths crawl-metrics probe-bespoke import-mail score-mail review-resume cv load-golden validate-seeds-write wer vault-key kaggle-setup gate-0 gate-1 gate-1-live gate-2 gate-2-live gate-3 gate-4 gate-5 gate-6 \
         gate-1-only gate-2-only gate-3-only gate-4-only gate-5-only gate-6-only
 
@@ -77,11 +77,18 @@ check-migrations:
 
 check: lint typecheck test
 
-# The bounded shutdown is what lets a reload finish. Uvicorn waits for open
-# connections before stopping the old worker, and the dashboard's live status
-# stream never closes, so with a tab open the first saved file left the API
-# accepting nothing. Three seconds covers an ordinary request.
+# `make api` never restarts itself: a restart ends a running exam or practice
+# interview, and a folder iCloud syncs touches files nobody edited. Restart it by
+# hand after an update. `make api-dev` restarts on every saved file, for editing.
+#
+# The bounded shutdown is what lets either one stop. Uvicorn waits for open
+# connections, and the dashboard's live status stream never closes, so with a tab
+# open a stop or a reload left the API accepting nothing. Three seconds covers an
+# ordinary request.
 api:
+	$(PY)/uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 3
+
+api-dev:
 	$(PY)/uvicorn apps.api.main:app --reload --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 3
 
 kaggle-bridge:

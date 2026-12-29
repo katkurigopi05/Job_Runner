@@ -223,7 +223,8 @@ make migrate
 Follow **Stop** first. Run each command from the project folder in this order:
 
 1. `make up` starts the database.
-2. `make api` starts the API. Leave it running in its own terminal.
+2. `make api` starts the API. Leave it running in its own terminal. After an
+   update, stop it with Ctrl-C and start it again.
 3. `make worker` starts the worker in another terminal.
 4. `make web` starts the dashboard in a third terminal.
 

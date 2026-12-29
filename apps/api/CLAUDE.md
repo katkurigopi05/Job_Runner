@@ -541,7 +541,7 @@ not a measurement of the route.
 ### `make api` could not survive its own reload
 
 Found while building the above, and it looked like a hang in the code being
-edited. `make api` runs uvicorn with `--reload`; a reload asks the old worker
+edited. `make api` ran uvicorn with `--reload` then; a reload asks the old worker
 to stop, uvicorn waits for open connections to close, and the dashboard holds
 one that never does: the live status stream (§17). With any dashboard tab
 open, the first saved file left the API accepting nothing. Its event loop was
@@ -550,6 +550,12 @@ idle in `kevent`, one connection sat on port 8000, and `/health` timed out.
 `--timeout-graceful-shutdown 3` bounds the wait.
 `tests/test_dev_api_reloads.py` holds it. A server started before the change
 keeps the old behaviour until it is restarted.
+
+**Since 2026-12-28 only `make api-dev` reloads.** `make api` restarted four times
+that evening on files whose contents had not changed, only their metadata; the
+checkout is in a folder iCloud syncs, which is the likely cause and was not proved.
+A restart ends a running exam or practice interview. So `make api` has to be
+restarted by hand after an update, and an update is not live until it is.
 
 ## §26: what checking the assistant's wiring found
 

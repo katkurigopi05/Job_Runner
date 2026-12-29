@@ -98,6 +98,10 @@ make api
 
 The API is available at `http://127.0.0.1:8000`. Interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
+`make api` never restarts by itself, so a running exam or practice interview is
+safe. After pulling changes, stop it with Ctrl-C and start it again. While editing
+the code, `make api-dev` restarts on every saved file instead.
+
 Terminal 3 — worker:
 
 ```bash
@@ -306,8 +310,8 @@ routes commonly log prompts and share them with the model's creator.
 Note that free routes rate-limit hard. A multi-bullet résumé can trip `429` at
 the default `LLM_CALL_INTERVAL_S=4.0`; raise it for a batch.
 
-After editing `.env`, **restart the API**. Settings are cached at startup, so
-`--reload` alone will not pick up a new key.
+After editing `.env`, **restart the API**. Settings are read at startup, and
+nothing restarts `make api` for you.
 
 ## 4. Create your candidate and profile
 
@@ -1238,8 +1242,8 @@ a cloud one, pick it from the `model` dropdown for that question.
 ### A cloud model says the key is not set
 
 `OPENROUTER_API_KEY environment variable is not set`, or the same for Gemini or
-Anthropic. Add the key to `.env` and **restart the API** — settings are cached
-at startup, so `--reload` alone will not pick it up.
+Anthropic. Add the key to `.env` and **restart the API**: settings are read at
+startup, and nothing restarts `make api` for you.
 
 Edit `.env` in an editor rather than `echo >> .env`; the shell version writes
 your key into your command history, which is the one place `.gitignore` cannot
