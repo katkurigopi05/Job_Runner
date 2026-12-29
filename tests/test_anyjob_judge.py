@@ -6,7 +6,14 @@ from collections.abc import Iterator
 import pytest
 
 from packages.interview.anyjob.contracts import RoleMap, Skill
-from packages.interview.anyjob.judge import Exchange, Rubric, judge, practice_report, spread
+from packages.interview.anyjob.judge import (
+    Exchange,
+    Rubric,
+    judge,
+    judge_exam,
+    practice_report,
+    spread,
+)
 from packages.llm.provider import StubProvider
 
 BRAG = "I'm the best, I always do it right."
@@ -143,6 +150,38 @@ async def test_delivery_reasons_are_rejected(role_map: RoleMap, term: str) -> No
     assert verdict.skills[0].level == "unobserved"
     assert verdict.skills[0].reason == ""
     assert (verdict.score, verdict.coverage, verdict.outcome) == (None, 0, "insufficient_evidence")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "{}}"])
+async def test_marks_are_read_through_a_fence_or_a_bracket_too_many(
+    role_map: RoleMap, wrapped: str
+) -> None:
+    marks = json.dumps(_grades(3, 3, 2, 3))
+    provider = FakeProvider(wrapped.replace("{}", marks, 1))
+
+    verdict = await judge(provider, Rubric.from_role_map(role_map), EXCHANGES)
+
+    assert [grade.level for grade in verdict.skills] == [3, 3, 2, 3]
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_word_the_skill_itself_uses_is_about_the_job(role_map: RoleMap) -> None:
+    driving = role_map.skills[0].model_copy(update={"strong": "Checks each delivery is signed."})
+    rubric = Rubric.from_role_map(
+        role_map.model_copy(update={"skills": (driving, *role_map.skills[1:])})
+    )
+    grades = _grades(3, 3, 3, 3)
+    grades["s1"] = _grade(3, reason="They checked the Delivery before leaving.")
+    grades["s2"] = _grade(3, reason="Their delivery was smooth.")
+    provider = FakeProvider(grades, {"s2": grades["s2"]})
+
+    verdict = await judge(provider, rubric, EXCHANGES)
+
+    assert [grade.level for grade in verdict.skills] == [3, "unobserved", 3, 3]
+    refused = json.loads(provider.calls[1][1])["rejected_grades"]
+    assert list(refused) == ["s2"] and '"delivery"' in refused["s2"]["error"]
 
 
 @pytest.mark.asyncio
@@ -310,3 +349,85 @@ async def test_a_long_answer_is_quoted_in_part_and_in_its_own_words(role_map: Ro
     quote = verdict.skills[0].quote
     assert quote and quote in answer and len(quote) <= 200
     assert "skill_id" not in json.loads(provider.calls[0][1])["exchanges"][0]
+
+
+class LikesTheLongestAnswer(StubProvider):
+    """An examiner that marks every skill on the best answer it can see."""
+
+    async def complete(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 1024,
+        temperature: float = 0,
+    ) -> str:
+        self.calls.append((system, user))
+        payload = json.loads(user)
+        best = max(payload["exchanges"], key=lambda exchange: len(exchange["answer"]))
+        return json.dumps(
+            {
+                skill["skill_id"]: _grade(4, quote=best["answer"], answer_id=best["answer_id"])
+                for skill in payload["rubric"]
+            }
+        )
+
+
+def _exam_answers(*skill_ids: str) -> list[Exchange]:
+    """Two questions a skill, each answer longer than the one before."""
+    return [
+        Exchange(
+            question=f"Question {n}?",
+            answer="I checked the record. " * (n + 1),
+            answer_id=str(n),
+            skill_id=skill_id,
+        )
+        for n, skill_id in enumerate(skill_id for skill_id in skill_ids for _ in range(2))
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_exam_marks_a_skill_only_on_answers_to_its_own_questions(
+    role_map: RoleMap,
+) -> None:
+    rubric = Rubric.from_role_map(role_map)
+    exchanges = _exam_answers("s1", "s2", "s3", "s4")
+
+    together = await judge(LikesTheLongestAnswer(), rubric, exchanges)
+    verdict = await judge_exam(LikesTheLongestAnswer(), rubric, exchanges)
+
+    assert {grade.answer_id for grade in together.skills} == {"7"}, "the examiner this guards"
+    assert [grade.skill_id for grade in verdict.skills] == ["s1", "s2", "s3", "s4"]
+    assert [grade.answer_id for grade in verdict.skills] == ["1", "3", "5", "7"]
+    assert verdict.score == 100 and verdict.rubric_id == rubric.id
+
+
+@pytest.mark.asyncio
+async def test_a_skill_the_exam_never_reached_is_not_marked(role_map: RoleMap) -> None:
+    provider = LikesTheLongestAnswer()
+
+    verdict = await judge_exam(
+        provider, Rubric.from_role_map(role_map), _exam_answers("s1", "s2", "s3")
+    )
+
+    assert verdict.skills[3].level == "unobserved"
+    assert verdict.coverage == 75
+    assert len(provider.calls) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("must_pass", "pass_mark", "passed"), [("s1", 70, True), ("s4", 70, None), ("s4", 101, False)]
+)
+async def test_nobody_passes_without_being_asked_about_a_must_pass_skill(
+    role_map: RoleMap, must_pass: str, pass_mark: int, passed: bool | None
+) -> None:
+    rubric = Rubric.from_role_map(role_map, critical_skills=(must_pass,)).model_copy(
+        update={"pass_mark": pass_mark}
+    )
+
+    verdict = await judge_exam(LikesTheLongestAnswer(), rubric, _exam_answers("s1", "s2", "s3"))
+
+    report = practice_report(rubric, verdict)
+    assert report.state == "ready" and report.passed is passed
+    assert report.not_covered == ("Follow-up",)

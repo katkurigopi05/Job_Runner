@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -13,6 +14,7 @@ from pydantic import Field, model_validator
 from packages.interview.anyjob.contracts import Frozen, JobSnapshot, RoleMap, Skill
 from packages.llm.prompts import ANY_JOB_JUDGE
 from packages.llm.provider import LLMProvider
+from packages.llm.structured import extract_json
 
 Level = Literal[0, 1, 2, 3, 4, "unobserved"]
 Outcome = Literal["pass", "fail", "insufficient_evidence"]
@@ -20,6 +22,8 @@ Outcome = Literal["pass", "fail", "insufficient_evidence"]
 _MIN_COVERAGE = 60
 _CRITICAL_LEVEL = 3
 _MAX_QUOTE = 200
+#: Skills of one exam marked at a time. Leaves one of the notebook's four slots free.
+_MARKED_AT_ONCE = 3
 _NOT_SHOWN = "You were asked about this, and nothing in your answers showed it."
 _SHOW_IT = "Describe one time you did this: what you did, why, and what happened."
 #: A word, or one character of a script written without spaces between words.
@@ -154,20 +158,36 @@ def is_answer_quote(quote: str, answer: str) -> bool:
     return bool(quote.strip()) and quote in answer
 
 
+def _word_on_speech(text: str, criterion: Criterion) -> str | None:
+    """A word on how someone spoke, unless the skill itself uses it: a driver's delivery."""
+    about_the_job = _DELIVERY.findall(" ".join((criterion.name, *criterion.levels)).lower())
+    return next((w for w in _DELIVERY.findall(text.lower()) if w not in about_the_job), None)
+
+
+def _wrong_wording(field: str, text: object, criterion: Criterion) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return f"Missing {field}."
+    word = _word_on_speech(text, criterion)
+    return f'Disallowed {field}: leave out "{word}" and write about the substance.' if word else ""
+
+
 def _read_grade(
-    skill_id: str,
+    criterion: Criterion,
     grade: object,
     answers: Mapping[str, str],
 ) -> tuple[SkillVerdict | None, str]:
     if not isinstance(grade, dict):
         return None, "Missing or invalid grade."
+    skill_id = criterion.skill_id
     level, quote = grade.get("level"), grade.get("quote")
     reason, answer_id = grade.get("reason"), grade.get("answer_id")
-    if not isinstance(reason, str) or not reason.strip() or _DELIVERY.search(reason):
-        return None, "Missing or disallowed reason."
     next_step = grade.get("next_step")
-    if not isinstance(next_step, str) or not next_step.strip() or _DELIVERY.search(next_step):
-        return None, "Missing or disallowed next step."
+    if error := (
+        _wrong_wording("reason", reason, criterion)
+        or _wrong_wording("next step", next_step, criterion)
+    ):
+        return None, error
+    assert isinstance(reason, str) and isinstance(next_step, str)
     if level == "unobserved" and quote == "" and answer_id == "":
         return SkillVerdict(skill_id=skill_id, reason=reason, next_step=next_step), ""
     if type(level) is not int or not 0 <= level <= 4:
@@ -211,19 +231,20 @@ def _found_nothing(grade: object, answers: Mapping[str, str]) -> bool:
 
 def _validate_response(
     response: str,
-    skill_ids: Sequence[str],
+    criteria: Sequence[Criterion],
     answers: Mapping[str, str],
 ) -> tuple[dict[str, SkillVerdict], dict[str, dict[str, object]], frozenset[str]]:
     try:
-        parsed = json.loads(response)
+        parsed = extract_json(response)
     except ValueError:
         parsed = None
     grades = parsed if isinstance(parsed, dict) else {}
     verified = {}
     rejected = {}
-    for skill_id in skill_ids:
+    for criterion in criteria:
+        skill_id = criterion.skill_id
         grade = grades.get(skill_id)
-        verdict, error = _read_grade(skill_id, grade, answers)
+        verdict, error = _read_grade(criterion, grade, answers)
         if verdict is not None:
             verified[skill_id] = verdict
         else:
@@ -233,7 +254,9 @@ def _validate_response(
                 "quote": grade.get("quote") if isinstance(grade, dict) else None,
             }
     nothing = frozenset(
-        skill_id for skill_id in skill_ids if _found_nothing(grades.get(skill_id), answers)
+        criterion.skill_id
+        for criterion in criteria
+        if _found_nothing(grades.get(criterion.skill_id), answers)
     )
     return verified, rejected, nothing
 
@@ -327,7 +350,6 @@ async def judge(
     if not answers:
         return _score(rubric, {})
 
-    skill_ids = [criterion.skill_id for criterion in rubric.criteria]
     payload: dict[str, object] = {
         "rubric": [criterion.model_dump(mode="json") for criterion in rubric.criteria],
         "exchanges": [exchange.model_dump(mode="json") for exchange in exchanges],
@@ -340,7 +362,7 @@ async def judge(
         temperature=0,
         max_tokens=4096,
     )
-    verified, rejected, nothing = _validate_response(response, skill_ids, answers)
+    verified, rejected, nothing = _validate_response(response, rubric.criteria, answers)
     if rejected:
         retry = {**payload, "rejected_grades": rejected}
         response = await provider.complete(
@@ -349,19 +371,50 @@ async def judge(
             temperature=0,
             max_tokens=4096,
         )
-        corrections, _, still_nothing = _validate_response(response, tuple(rejected), answers)
+        again = [criterion for criterion in rubric.criteria if criterion.skill_id in rejected]
+        corrections, _, still_nothing = _validate_response(response, again, answers)
         verified.update(corrections)
         nothing = (nothing - rejected.keys()) | still_nothing
     return _score(rubric, _count_asked(verified, nothing, exchanges))
+
+
+async def judge_exam(
+    provider: LLMProvider,
+    rubric: Rubric,
+    exchanges: Sequence[Exchange],
+    *,
+    job: JobSnapshot | None = None,
+) -> Verdict:
+    """Mark each skill by itself, on the answers to its own questions.
+
+    An exam fixes which skill every question is for, so its labels are certain, unlike
+    an interviewer's. Shown all the answers at once, the examiner marked 6 skills in 5 of
+    12 exams on the answer to another skill's question.
+    """
+    slots = asyncio.Semaphore(_MARKED_AT_ONCE)
+
+    async def mark(criterion: Criterion) -> SkillVerdict:
+        alone = Rubric(
+            snapshot_id=rubric.snapshot_id,
+            criteria=(criterion.model_copy(update={"weight": 100}),),
+        )
+        own = [exchange for exchange in exchanges if exchange.skill_id == criterion.skill_id]
+        async with slots:
+            return (await judge(provider, alone, own, job=job)).skills[0]
+
+    marks = await asyncio.gather(*(mark(criterion) for criterion in rubric.criteria))
+    return _score(rubric, {grade.skill_id: grade for grade in marks})
 
 
 def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
     assessed = []
     missed = []
     not_covered = []
+    is_must_pass_unseen = False
     for criterion, grade in zip(rubric.criteria, verdict.skills, strict=True):
         if grade.level == "unobserved":
             not_covered.append(criterion.name)
+            is_must_pass_unseen |= criterion.skill_id in rubric.critical_skills
             continue
         assessed.append(
             ReportCriterion(
@@ -383,14 +436,24 @@ def practice_report(rubric: Rubric, verdict: Verdict) -> Report:
             not_covered=tuple(not_covered),
         )
     assert verdict.score is not None
+    passed: bool | None = verdict.score >= rubric.pass_mark and not missed
+    if passed and is_must_pass_unseen:
+        passed = None
     return Report(
         state="ready",
         score=verdict.score,
-        passed=verdict.score >= rubric.pass_mark and not missed,
+        passed=passed,
         critical_missed=tuple(missed),
         criteria=tuple(assessed),
         not_covered=tuple(not_covered),
     )
+
+
+async def report_on(
+    provider: LLMProvider, job: JobSnapshot, rubric: Rubric, exchanges: Sequence[Exchange]
+) -> Report:
+    mark = judge_exam if job.mode == "exam" else judge
+    return practice_report(rubric, await mark(provider, rubric, exchanges, job=job))
 
 
 def spread(verdicts: Sequence[Verdict]) -> Spread:
