@@ -56,8 +56,11 @@ test("a lesson shows what was shown and never a score", () => {
       { title: "Shown with help", skills: [{ skill: "Stock checks", note: "" }] },
       { title: "Not reached in this lesson", skills: [{ skill: "Scheduling", note: "" }] },
     ],
+    next: null,
   });
   assert.equal(reportView({ ...lesson, with_help: [], not_reached: [], try_first: "" }).message, "You showed every skill without help.");
+  const next = { on: "2026-12-31", skill: "Stock checks", action: "Say it aloud." };
+  assert.deepEqual(reportView({ ...lesson, next }).next, next);
 });
 
 test("judging and failure have plain status messages", () => {

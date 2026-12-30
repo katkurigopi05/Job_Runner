@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { AnyJobRequestError, anyJobApi, getExample, type ExamplePracticeData, type JobChoice, type SessionView } from "@/lib/anyjob-api";
+import { AnyJobRequestError, anyJobApi, getExample, isLesson, type ExamplePracticeData, type JobChoice, type SessionView } from "@/lib/anyjob-api";
 import { saveExam, savedExam, type ExamChoice } from "@/lib/anyjob-exam";
+import { memoryApi, type DailyChoice } from "@/lib/anyjob-memory";
 import { finish, report, retry, watchReport, type ReportView, type RequestReport } from "@/lib/anyjob-report";
 import { AnyJobTalk } from "@/lib/anyjob-talk";
 import { createVoice, openSound } from "@/lib/anyjob-voice";
@@ -11,6 +12,7 @@ import { loadVoiceChoice } from "@/lib/anyjob-voice-choice";
 import { LiveAudioController } from "@/lib/interview-live-audio";
 import { createUuid } from "@/lib/interview-live";
 import { getLocalVoices } from "@/lib/interview-live-tts";
+import { DailyPanel } from "./daily-panel";
 import { ExamHistory } from "./exam-history";
 import { ExamRun } from "./exam-run";
 import { ExamplePractice } from "./example-practice";
@@ -27,7 +29,12 @@ const PRACTICE_GONE = "That practice is no longer open.";
 
 type ActiveExam = { id: string; session?: SessionView; job?: ExamChoice };
 
-type SavedPractice = { id: string; job: JobChoice; isFinishing: boolean };
+type PracticeChoice = JobChoice | DailyChoice;
+
+type SavedPractice = { id: string; job: PracticeChoice; isFinishing: boolean };
+
+const kindOf = ({ mode }: PracticeChoice) =>
+  mode === "daily" ? "daily practice" : mode === "learn" ? "lesson" : "practice interview";
 
 function savedPractice(): SavedPractice | null {
   try {
@@ -72,7 +79,7 @@ function useCanListen(talk: AnyJobTalk | null): boolean {
 
 export function AnyJobPractice() {
   const [exam, setExam] = useState<ActiveExam | null>(null);
-  const [practice, setPractice] = useState<{ talk: AnyJobTalk; job: JobChoice } | null>(null);
+  const [practice, setPractice] = useState<{ talk: AnyJobTalk; job: PracticeChoice } | null>(null);
   const talk = practice?.talk ?? null;
   const [results, setResults] = useState<ReportView | null>(null);
   const judging = useRef<AbortController | null>(null);
@@ -191,7 +198,7 @@ export function AnyJobPractice() {
     }
   }
 
-  async function start(job: ExamChoice) {
+  async function start(job: ExamChoice | DailyChoice) {
     // Made while the press still counts, or the browser may keep it silent.
     if (job.mode !== "exam") openSound();
     void loadVoiceChoice();
@@ -219,7 +226,7 @@ export function AnyJobPractice() {
     }
     if (mine !== choice.current || lifetime.signal.aborted) return;
     try {
-      const session = await anyJobApi.start(job);
+      const session = await (job.mode === "daily" ? memoryApi.start(job.job_key) : anyJobApi.start(job));
       if (lifetime.signal.aborted) return;
       if (mine !== choice.current) {
         await anyJobApi.end(session.id);
@@ -251,7 +258,7 @@ export function AnyJobPractice() {
     savePractice({ id, job, isFinishing: true });
     active.finish();
     setIsChanging(false);
-    setResults({ state: "judging", message: job.mode === "learn" ? "Summing up the lesson." : "Reading your answers." });
+    setResults({ state: "judging", message: isLesson(job.mode) ? "Summing up the lesson." : "Reading your answers." });
     const controller = new AbortController();
     judging.current = controller;
     try {
@@ -288,7 +295,7 @@ export function AnyJobPractice() {
         <section className="desk-card space-y-3" aria-label="Open practice">
           <p>
             You have {saved.isFinishing ? "a finished" : "an open"}{" "}
-            {saved.job.mode === "learn" ? "lesson" : "practice interview"}.
+            {kindOf(saved.job)}.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button disabled={isStarting} onClick={() => {
@@ -296,7 +303,7 @@ export function AnyJobPractice() {
               void resolveSaved(true);
             }}>{saved.isFinishing ? "Show the result" : "Continue"}</Button>
             <Button variant="outline" disabled={isStarting} onClick={() => void resolveSaved(false)}>
-              {saved.isFinishing ? "Forget it" : "End it"}
+              {saved.isFinishing ? "Close it" : "End it"}
             </Button>
           </div>
         </section>
@@ -308,12 +315,17 @@ export function AnyJobPractice() {
       ) : null}
       {practice && results ? (
         results.state === "taught" ? (
-          <LessonSummary view={results} sessionId={practice.talk.getView().session.id} onLearnAgain={() => void start(practice.job)} />
+          <LessonSummary view={results} sessionId={practice.talk.getView().session.id}
+            isDaily={practice.job.mode === "daily"}
+            onLearnAgain={() => (practice.job.mode === "daily" ? setIsChanging(true) : void start(practice.job))} />
         ) : (
           <Results view={results} sessionId={practice.talk.getView().session.id} onRetry={() => void readResults()} onPractiseAgain={() => void start(practice.job)} />
         )
       ) : null}
       <div hidden={!isFormShown}>
+        {isFormShown ? (
+          <DailyPanel busy={isStarting} onStart={(jobKey) => void start({ mode: "daily", job_key: jobKey })} />
+        ) : null}
         <JobForm isStarting={isStarting} isChange={talk !== null} canListen={canListen}
           isExampleShown={isExampleShown}
           onToggleExample={example ? () => setIsExampleShown((shown) => !shown) : undefined}

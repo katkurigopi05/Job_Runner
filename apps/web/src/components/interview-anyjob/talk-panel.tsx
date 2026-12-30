@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { JobSnapshot, Step } from "@/lib/anyjob-api";
+import { isLesson, type JobSnapshot, type Step } from "@/lib/anyjob-api";
 import type { AnyJobTalk, TalkView } from "@/lib/anyjob-talk";
 import { AnswerBox } from "./answer-box";
 import { Transcript } from "./transcript";
@@ -40,7 +40,7 @@ function stepLine({ exchanges, session }: TalkView): string | null {
 function jobLine({ mode, title, level, employer, round, minutes }: JobSnapshot): string {
   const job = [level, title].filter(Boolean).join(" ");
   const place = employer ? `${job} at ${employer}` : job;
-  return [place, ...(mode === "learn" ? [] : [round]), `${minutes} minutes`].join(", ");
+  return [place, ...(isLesson(mode) ? [] : [round]), `${minutes} minutes`].join(", ");
 }
 
 export function TalkPanel({ talk, isChanging, showingResults, onEnd, onChangeJob }: {
@@ -52,7 +52,7 @@ export function TalkPanel({ talk, isChanging, showingResults, onEnd, onChangeJob
 }) {
   const view = useSyncExternalStore(talk.subscribe, talk.getView, talk.getView);
   const { snapshot, role_map: roleMap, detail } = view.session;
-  const speaker = snapshot.mode === "learn" ? "Tutor" : "Interviewer";
+  const speaker = isLesson(snapshot.mode) ? "Tutor" : "Interviewer";
   const step = stepLine(view);
   const isFinished = view.status === "finished";
   const hasFailedToOpen = view.error !== null && !view.canAnswer && !isFinished;
@@ -64,7 +64,7 @@ export function TalkPanel({ talk, isChanging, showingResults, onEnd, onChangeJob
           <h2 id="any-job-talk" className="text-base font-medium text-ink">{jobLine(snapshot)}</h2>
           <p className="text-sm text-ink-soft">
             {snapshot.basis === "title_only" ? "General practice for this title: no description was given. " : ""}
-            {roleMap ? `${snapshot.mode === "learn" ? "Skills to learn" : "Skills it looks at"}: ${roleMap.skills.map(({ name }) => name).join(", ")}.` : detail}
+            {roleMap ? `${isLesson(snapshot.mode) ? "Skills to learn" : "Skills it looks at"}: ${roleMap.skills.map(({ name }) => name).join(", ")}.` : detail}
           </p>
           {snapshot.unknowns.length > 0 ? (
             <p className="text-sm text-ink-soft">Not known: {snapshot.unknowns.join("; ")}</p>

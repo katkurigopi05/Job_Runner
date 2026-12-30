@@ -85,7 +85,10 @@ def _quote_positions(report: Report, answers: list[CandidateTurn]) -> tuple[Quot
     return tuple(positions)
 
 
-def export_practice(session: Session) -> PracticeExport:
+def export_practice(
+    session: Session, report: Report | LessonSummary | None = None
+) -> PracticeExport:
+    """`report` is for one that is saved before the session shows it."""
     turns: list[ExportTurn] = []
     answers: list[CandidateTurn] = []
     revision = session.opening_revision
@@ -99,7 +102,7 @@ def export_practice(session: Session) -> PracticeExport:
                 InterviewerExportTurn.model_validate({**turn.model_dump(), "revision": revision})
             )
 
-    report = session.report
+    report = report or session.report
     return PracticeExport(
         started_at=session.started_on,
         ended_at=session.finished_on,

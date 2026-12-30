@@ -489,6 +489,9 @@ class Settings(BaseSettings):
     # Optional Redis acceleration for Qwen. PostgreSQL remains authoritative.
     qwen_vector_backend: Literal["pgvector", "redis_hnsw"] = "pgvector"
     interview_qwen_embeddings: bool = False
+    #: Saves each finished any-job practice as text in `storage_root`, for the daily
+    #: practice. Off, nothing new is saved and what is there stays.
+    interview_keep_practices: bool = True
     redis_url: str = "redis://127.0.0.1:6379/0"
     vector_ef_search: int = Field(default=100, ge=10, le=10000)
     kaggle_qwen27_dataset: str | None = None

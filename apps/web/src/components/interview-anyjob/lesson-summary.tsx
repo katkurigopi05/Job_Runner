@@ -3,12 +3,14 @@
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { SavePractice } from "./save-practice";
+import { dayText } from "@/lib/anyjob-memory";
 import type { ReportView } from "@/lib/anyjob-report";
 
 type Lesson = Extract<ReportView, { state: "taught" }>;
 
-export function LessonSummary({ view, onLearnAgain, sessionId }: {
+export function LessonSummary({ view, isDaily, onLearnAgain, sessionId }: {
   view: Lesson;
+  isDaily: boolean;
   onLearnAgain: () => void;
   sessionId: string;
 }) {
@@ -32,8 +34,15 @@ export function LessonSummary({ view, onLearnAgain, sessionId }: {
           </ul>
         </div>
       ))}
+      {view.next ? (
+        <div className="space-y-1">
+          <h3 className="font-semibold">What to do next</h3>
+          <p>{view.next.action}</p>
+          <p>{view.next.skill} comes back on {dayText(view.next.on)}.</p>
+        </div>
+      ) : null}
       <SavePractice sessionId={sessionId} />
-      <Button variant="outline" onClick={onLearnAgain}>Learn again</Button>
+      <Button variant="outline" onClick={onLearnAgain}>{isDaily ? "Choose another practice" : "Learn again"}</Button>
     </section>
   );
 }

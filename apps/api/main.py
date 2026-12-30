@@ -27,6 +27,7 @@ from apps.api.routers import (
     inbox,
     interview,
     interview_anyjob,
+    interview_anyjob_memory,
     interview_coach,
     interview_coding,
     interview_coding_review,
@@ -92,6 +93,7 @@ app.include_router(interview_coach.router)
 app.include_router(interview_coding.router)
 app.include_router(interview_coding_review.router)
 app.include_router(interview_anyjob.router)
+app.include_router(interview_anyjob_memory.router)
 app.include_router(interview_companion.router)
 app.include_router(interview_companion_audio.router)
 # Before interview_live: its POST /sessions/{id}/{action} would match /review first.
