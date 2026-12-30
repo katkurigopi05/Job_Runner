@@ -51,6 +51,7 @@ async function mockExam(page: Page, options: { fail?: boolean; history?: boolean
       sealed_id: sealed ? "sealed" : null,
     },
   });
+  await page.route(`${ROOT}/memory`, (route) => route.fulfill({ json: { jobs: [], practices: [], broken: [] } }));
   await page.route(`${ROOT}/example`, (route) => route.fulfill({ json: null }));
   await page.route(`${ROOT}/voices`, (route) => route.fulfill({
     json: { is_ready: true, detail: "", default: "af_heart", voices: [{ id: "af_heart", name: "Heart", about: "" }] },

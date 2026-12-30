@@ -6,6 +6,9 @@
 import type { ExamView } from "./anyjob-exam.ts";
 
 export type Mode = "interview" | "learn" | "exam";
+/** `daily` is started from the memory, never from the form. */
+export type SessionMode = Mode | "daily";
+export const isLesson = (mode: SessionMode): boolean => mode === "learn" || mode === "daily";
 export type Step = "try" | "hint" | "example" | "transfer" | "close";
 
 export interface JobChoice {
@@ -22,7 +25,7 @@ export interface JobChoice {
 }
 
 export interface JobSnapshot {
-  mode: Mode;
+  mode: SessionMode;
   basis: "application" | "posting" | "pasted" | "title_only";
   title: string;
   level: string;

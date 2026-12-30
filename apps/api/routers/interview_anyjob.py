@@ -1,6 +1,6 @@
 """`/interview/any-job`: a spoken practice interview for the job the owner selected.
 
-Practice only, held in memory, spoken by Qwen4 on the owner's own notebook. The
+Practice only, spoken by Qwen4 on the owner's own notebook. The
 page asks for a reply as soon as the candidate pauses and commits it once the
 pause holds, so `replies` may be asked several times for one answer.
 """
@@ -47,6 +47,7 @@ from packages.interview.anyjob.example import EXAMPLE_PATH, Example, ExampleNotF
 from packages.interview.anyjob.export import export_practice
 from packages.interview.anyjob.hearing import Hearing, HearingUnavailable, Words
 from packages.interview.anyjob.judge import Report
+from packages.interview.anyjob.memory_view import with_next
 from packages.interview.anyjob.selection import NotFound, select
 from packages.interview.anyjob.sessions import (
     NoSuchSession,
@@ -133,6 +134,16 @@ async def _session(session_id: uuid.UUID, sessions: SessionsDep) -> Session:
 
 
 FoundDep = Annotated[Session, Depends(_session)]
+
+
+async def _with_next(
+    session: Session, sessions: Sessions, result: Report | LessonSummary
+) -> Report | LessonSummary:
+    if not isinstance(result, LessonSummary):
+        return result
+    return await run_in_threadpool(
+        with_next, sessions.storage, session.id, session.snapshot, result
+    )
 
 
 def _line(kind: str, **fields: Any) -> str:
@@ -296,11 +307,13 @@ async def finish(
     except NotCurrent as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     _hearing.discard(session.id)
-    return result
+    return await _with_next(session, sessions, result)
 
 
 @router.get("/sessions/{session_id}/report")
-async def report(session: FoundDep, response: Response) -> Report | LessonSummary:
+async def report(
+    session: FoundDep, sessions: SessionsDep, response: Response
+) -> Report | LessonSummary:
     response.headers["Cache-Control"] = "no-store"
     if session.exam is not None:
         try:
@@ -309,7 +322,7 @@ async def report(session: FoundDep, response: Response) -> Report | LessonSummar
             raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
     if session.report is None:
         raise ApiError(ErrorCode.INVALID_STATE, "Finish the practice before requesting a report.")
-    return session.report
+    return await _with_next(session, sessions, session.report)
 
 
 @router.post("/sessions/{session_id}/report")
@@ -318,9 +331,10 @@ async def retry_report(
 ) -> Report | LessonSummary:
     response.headers["Cache-Control"] = "no-store"
     try:
-        return sessions.retry_report(session)
+        result = sessions.retry_report(session)
     except NotCurrent as exc:
         raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from None
+    return await _with_next(session, sessions, result)
 
 
 def _require_talking(session: Session) -> None:

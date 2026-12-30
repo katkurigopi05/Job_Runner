@@ -56,6 +56,7 @@ async function mockApi(page: Page, { isReady = true } = {}) {
   const committed = new Map<string, Session["turns"]>();
   let holdNext = false;
 
+  await page.route(`${ANY_JOB}/memory`, (route) => route.fulfill({ json: { jobs: [], practices: [], broken: [] } }));
   await page.route(`${ANY_JOB}/voices`, (route) => route.fulfill({
     json: { is_ready: isReady, detail: isReady ? "" : "The voices are not installed.", default: "af_heart", voices: VOICES },
   }));

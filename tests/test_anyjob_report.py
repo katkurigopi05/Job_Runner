@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from apps.api.errors import ApiError
 from apps.api.routers.interview_anyjob import router
+from packages.interview.anyjob import practice_records
 from packages.interview.anyjob.contracts import (
     CandidateTurn,
     InterviewerTurn,
@@ -23,6 +24,7 @@ from packages.interview.anyjob.contracts import (
     RoleMap,
     Skill,
 )
+from packages.interview.anyjob.memory_view import remembered
 from packages.interview.anyjob.sessions import Session, Sessions, get_sessions
 from packages.llm.provider import LLMProvider
 
@@ -224,6 +226,35 @@ async def test_report_requires_proof_and_uses_the_final_position(practice: Pract
         "answer_id": "2",
     }
     assert len(payload["rubric"]) == 4
+
+
+async def test_a_finished_interview_is_remembered_with_its_marks(practice: Practice) -> None:
+    session = await practice.start()
+    await practice.finish(session)
+    await practice.result(session)
+
+    (memory,) = remembered(practice.sessions.storage)
+    assert [one.standing for one in memory.skills] == ["alone", "not_yet", None, None]
+    assert memory.skills[0].attempts[0].quote == ANSWER
+
+
+async def test_a_result_that_could_not_be_saved_says_so_and_can_be_asked_for_again(
+    practice: Practice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_args: Any) -> None:
+        raise OSError("no space left")
+
+    session = await practice.start()
+    with monkeypatch.context() as patched:
+        patched.setattr(practice_records, "keep", full)
+        await practice.finish(session)
+        failed = await practice.result(session)
+    assert (failed["state"], failed["score"]) == ("failed", None)
+    assert failed["detail"] == "This practice could not be saved. Try again."
+
+    await practice.client.post(practice.url(session, "/report"))
+    assert (await practice.result(session))["state"] == "ready"
+    assert len(remembered(practice.sessions.storage)) == 1
 
 
 async def test_finish_blocks_replies_and_audio_and_is_idempotent(practice: Practice) -> None:

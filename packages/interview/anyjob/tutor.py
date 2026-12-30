@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Literal
 
 from packages.interview.anyjob.contracts import Frozen, Step
@@ -103,6 +104,14 @@ class TaughtSkill(Frozen):
     note: str = ""
 
 
+class NextPractice(Frozen):
+    """One thing to do, and when the first of today's skills comes back."""
+
+    on: date
+    skill: str
+    action: str
+
+
 class LessonSummary(Frozen):
     """How a lesson ended. It has no score, because teaching never gives a mark."""
 
@@ -113,6 +122,8 @@ class LessonSummary(Frozen):
     not_reached: tuple[str, ...] = ()
     #: The skill to begin with next time; empty when every one was shown without help.
     try_first: str = ""
+    #: Worked out from everything saved, so it is never saved itself.
+    next: NextPractice | None = None
 
 
 def summarise(progress: Progress | None, names: Mapping[str, str]) -> LessonSummary:

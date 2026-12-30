@@ -23,7 +23,10 @@ MAX_FACTS = 60
 Basis = Literal["application", "posting", "pasted", "title_only"]
 Move = Literal["open", "probe", "clarify", "challenge", "change", "hint", "close"]
 #: `learn` is a lesson: one skill at a time, and never a score.
-Mode = Literal["interview", "learn", "exam"]
+ChosenMode = Literal["interview", "learn", "exam"]
+#: `daily` is a short lesson over what is already remembered. It starts from the memory
+#: (`daily.py`), never from the form.
+Mode = Literal[ChosenMode, "daily"]
 Step = Literal["try", "hint", "example", "transfer", "close"]
 
 
@@ -46,7 +49,7 @@ class JobChoice(Frozen):
     round: str = Field(default="first interview", max_length=200)
     minutes: int = Field(default=15, ge=5, le=120)
     resume_id: uuid.UUID | None = None
-    mode: Mode = "interview"
+    mode: ChosenMode = "interview"
     repeat_of: uuid.UUID | None = None
 
     @model_validator(mode="after")

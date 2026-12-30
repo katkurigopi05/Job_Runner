@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -543,6 +544,9 @@ async def test_a_lesson_cannot_be_scored(open_sessions, tutor, monkeypatch):
     finally:
         app.dependency_overrides.clear()
 
+    comes_back = finished.pop("next")
+    assert comes_back["skill"] == "Skill 2"
+    assert date.fromisoformat(comes_back["on"]) == datetime.now().date() + timedelta(days=1)
     assert finished == {
         "state": "taught",
         "without_help": [{"skill": "Skill 1", "note": ""}],
@@ -551,4 +555,4 @@ async def test_a_lesson_cannot_be_scored(open_sessions, tutor, monkeypatch):
         "not_reached": ["Skill 3"],
         "try_first": "Skill 2",
     }
-    assert again == [finished, finished]
+    assert again == [{**finished, "next": comes_back}] * 2

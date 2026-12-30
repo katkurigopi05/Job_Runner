@@ -20,8 +20,6 @@ from itertools import takewhile
 from time import monotonic
 from typing import Any
 
-from pydantic import BaseModel
-
 from packages.core.storage import StorageBackend, get_storage
 from packages.interview.anyjob.contracts import (
     CandidateTurn,
@@ -30,6 +28,10 @@ from packages.interview.anyjob.contracts import (
     RoleMap,
     SessionView,
 )
+from packages.interview.anyjob.daily import DailyPlan, DailyProgress
+from packages.interview.anyjob.draft import Draft as Draft
+from packages.interview.anyjob.draft import PendingReply
+from packages.interview.anyjob.draft import ResumeView as ResumeView
 from packages.interview.anyjob.exam_contracts import SealedExam
 from packages.interview.anyjob.exam_listen import AsksAgain
 from packages.interview.anyjob.exam_run import ExamRun
@@ -37,6 +39,7 @@ from packages.interview.anyjob.exam_run import NotCurrent as NotCurrent
 from packages.interview.anyjob.export import Grading
 from packages.interview.anyjob.interviewer import Reply, ask, opening
 from packages.interview.anyjob.judge import Exchange, Report, Rubric, report_on
+from packages.interview.anyjob.practice_keeping import keep_practice
 from packages.interview.anyjob.role_map import SkillsRead, make_map, read_in_order
 from packages.interview.anyjob.tutor import LessonSummary, Progress, summarise
 from packages.interview.anyjob.tutor_turn import TutorReply, lesson_opening, teach, welcome
@@ -53,7 +56,6 @@ _READING_THE_REST = "Reading what else this job needs."
 MAX_SESSIONS = 4
 IDLE_SECONDS = 2 * 60 * 60
 RECHECK_SECONDS = 15.0
-MAX_TURN_CHARS = 1_200
 #: How long the reading of later skills waits for the first question, at most.
 FIRST_QUESTION_SECONDS = 20.0
 
@@ -63,46 +65,6 @@ Opened = Callable[[], AbstractAsyncContextManager[LLMProvider]]
 
 class NoSuchSession(Exception):
     """It was ended, never started here, or lost when the API restarted."""
-
-
-class PendingReply(BaseModel):
-    text: str
-    partial: InterviewerTurn | None
-
-
-class ResumeView(SessionView):
-    opening_revision: int
-    revision: int
-    pending_reply: PendingReply | None
-
-
-@dataclass
-class Draft:
-    answer: CandidateTurn | None
-    #: Said by code before the model's first words. The model is never sent it.
-    welcome: str = ""
-    #: The answer as Qwen4 was sent it, after the round's notes.
-    sent: str = ""
-    reply: Reply | TutorReply = field(default_factory=Reply)
-    turn: InterviewerTurn | None = None
-    is_committed: bool = False
-    prior: Draft | None = None
-
-    @property
-    def is_heard(self) -> bool:
-        return bool(self.reply.spoken or self.welcome)
-
-    def heard(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
-        """The turn with everything the person heard, the welcome included."""
-        turn = self.reply.turn(snapshot, seq, answer)
-        return turn.model_copy(update={"text": f"{self.welcome}{turn.text}"[:MAX_TURN_CHARS]})
-
-    def heard_so_far(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:
-        """The same for a reply that was cut, which may have been only the welcome."""
-        if self.reply.spoken:
-            return self.heard(snapshot, seq, answer)
-        text = self.welcome.strip()
-        return InterviewerTurn(snapshot_id=snapshot.id, seq=seq, move="open", text=text)
 
 
 @dataclass
@@ -149,6 +111,8 @@ class Session:
     opening_revision: int = 0
     grading: Grading | None = None
     exam: ExamRun | None = field(default=None, repr=False)
+    #: What today's practice is about. None in every other kind.
+    daily: DailyPlan | None = None
 
     @property
     def next_seq(self) -> int:
@@ -174,7 +138,7 @@ class Session:
 
     @property
     def is_lesson(self) -> bool:
-        return self.snapshot.mode == "learn"
+        return self.snapshot.mode in ("learn", "daily")
 
     @property
     def minutes_left(self) -> float:
@@ -229,6 +193,8 @@ class Session:
         """The instructions and the first message, which stay the same for a whole practice."""
         read = self.skills_read
         if self.is_lesson and read is not None:
+            if self.daily is not None:
+                return ANY_JOB_TUTOR.text, self.daily.opening(self.snapshot)
             first = lesson_opening(self.snapshot, read.skills[0], read.names)
             return ANY_JOB_TUTOR.text, first
         return ANY_JOB_INTERVIEWER.text, opening(self.snapshot)
@@ -448,7 +414,8 @@ class Session:
     def _place(self, read: SkillsRead) -> Progress:
         """Where the lesson is, with every skill that can be taught by now."""
         ids = tuple(skill.id for skill in read.skills)
-        return (self.progress or Progress(ids)).knowing(ids, is_whole=read.is_whole)
+        start = Progress(ids) if self.daily is None else DailyProgress(ids)
+        return (self.progress or start).knowing(ids, is_whole=read.is_whole)
 
     async def _has_skills(self, seq: int, revision: int) -> bool:
         """Waits only for a skill this turn could need: the first, or the one after the last."""
@@ -620,7 +587,13 @@ class Sessions:
     def storage(self) -> StorageBackend:
         return self._storage if self._storage is not None else get_storage()
 
-    async def start(self, snapshot: JobSnapshot, *, earlier: SealedExam | None = None) -> Session:
+    async def start(
+        self,
+        snapshot: JobSnapshot,
+        *,
+        earlier: SealedExam | None = None,
+        daily: DailyPlan | None = None,
+    ) -> Session:
         await self._drop_idle()
         await self._make_room()
         if snapshot.mode == "exam":
@@ -652,6 +625,11 @@ class Sessions:
         )
         self._sessions[session.id] = session
         self._update_quiet()
+        if daily is not None:
+            # Its skills are remembered, so the job is not read again.
+            session.daily = daily
+            session._take_skills(daily.skills())
+            return session
         if session.is_lesson:
             session.detail = _READING_FIRST_SKILL
             read = session.read_skills
@@ -679,12 +657,22 @@ class Sessions:
             session.close_interviewer()
             if session.is_lesson:
                 session.used_at = monotonic()
-                session.report = session.lesson_summary()
+                summary = session.lesson_summary()
+                self._keep(session, summary)
+                session.report = summary
             else:
                 self._queue_report(session)
             self._update_quiet()
         assert session.report is not None
         return session.report
+
+    def _keep(self, session: Session, report: Report | LessonSummary) -> None:
+        """Saved before it is shown, so what is on the page is also remembered."""
+        try:
+            keep_practice(self.storage, session, report)
+        except OSError as exc:
+            logger.warning("Saving a practice failed (%s)", type(exc).__name__)
+            raise NotCurrent("This practice could not be saved. Try again.") from None
 
     def retry_report(self, session: Session) -> Report | LessonSummary:
         if session.exam is not None:
@@ -714,11 +702,13 @@ class Sessions:
                 return
             exchanges = session.transcript()
             if sum(bool(exchange.answer.strip()) for exchange in exchanges) < 3:
-                session.report = Report(
+                too_short = Report(
                     state="not_enough",
                     detail="Give at least three answers.",
                     not_covered=tuple(c.name for c in rubric.criteria),
                 )
+                self._keep(session, too_short)
+                session.report = too_short
                 return
             while True:
                 await self._quiet.wait()
@@ -727,14 +717,18 @@ class Sessions:
                 task = asyncio.create_task(self._judge(session.snapshot, rubric, exchanges))
                 self._judges.add(task)
                 try:
-                    session.report, session.grading = await task
+                    report, session.grading = await task
                 except asyncio.CancelledError:
                     if session.is_ended:
                         raise
                     continue
                 finally:
                     self._judges.discard(task)
+                self._keep(session, report)
+                session.report = report
                 return
+        except NotCurrent as exc:
+            session.report = Report(state="failed", detail=str(exc))
         except Exception as exc:
             logger.warning("Judging failed (%s)", type(exc).__name__)
             session.report = Report(state="failed", detail="Judging failed. Request a retry.")

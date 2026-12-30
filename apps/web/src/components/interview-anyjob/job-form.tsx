@@ -184,7 +184,7 @@ export function JobForm({ isStarting, isChange, canListen, isExampleShown, onTog
             {isExampleShown ? "Hide example" : "See an example"}
           </Button>
         ) : null}
-        {isChange ? <p className="text-xs text-ink-soft">This ends the current practice and clears its transcript.</p> : null}
+        {isChange ? <p className="text-xs text-ink-soft">This ends the current practice. One you have not finished is not saved.</p> : null}
       </div>
     </form>
   );

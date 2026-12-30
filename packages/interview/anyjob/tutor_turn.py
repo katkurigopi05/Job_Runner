@@ -29,7 +29,7 @@ _QUOTE_EDGES = " .,;:!?…\"'“”‘’"
 _MOVES: dict[Step, Move] = {"hint": "hint", "example": "clarify", "close": "close"}
 
 
-def _details(skills: Sequence[Skill], *, is_begun: bool = False) -> str:
+def details_of(skills: Sequence[Skill], *, is_begun: bool = False) -> str:
     """The skills a turn is about, as data.
 
     The moment of a skill already begun was said aloud. Written here again, it came
@@ -41,20 +41,20 @@ def _details(skills: Sequence[Skill], *, is_begun: bool = False) -> str:
     )
 
 
-def _told(progress: Progress, names: Mapping[str, str]) -> str:
+def told(progress: Progress, names: Mapping[str, str]) -> str:
     """One step as the tutor is told it: the skill, its bounds and its length."""
     skill_id = progress.skill_id
     if skill_id is None:
         return f"close, in {MAX_WORDS} words at most"
     limit = MAX_EXAMPLE_WORDS if progress.step == "example" else MAX_WORDS
-    told = f"{progress.step} for {skill_id} {names[skill_id]}, in {limit} words at most"
+    text = f"{progress.step} for {skill_id} {names[skill_id]}, in {limit} words at most"
     if progress.step not in ("try", "transfer"):
-        return told
+        return text
     if progress.step == "transfer":
-        told += ", in a new moment you make up, in another place and with another problem"
+        text += ", in a new moment you make up, in another place and with another problem"
     others = "; ".join(name for one, name in names.items() if one != skill_id)
     apart = f", and it must not be about these other skills: {others}" if others else ""
-    return f"{told} (the moment must be one where {names[skill_id]} decides the outcome{apart})"
+    return f"{text} (the moment must be one where {names[skill_id]} decides the outcome{apart})"
 
 
 def welcome(snapshot: JobSnapshot) -> str:
@@ -68,8 +68,11 @@ def welcome(snapshot: JobSnapshot) -> str:
     title, chosen_round = (
         " ".join(text.split()).rstrip(".!?") for text in (snapshot.title, snapshot.round)
     )
+    is_daily = snapshot.mode == "daily"
+    begins = "today's practice" if is_daily else "a lesson"
+    named_round = "" if is_daily else f"The round is: {chosen_round}. "
     return (
-        f"This is a lesson for {title}. The round is: {chosen_round}. "
+        f"This is {begins} for {title}. {named_round}"
         "I describe a moment at work, and you say what you would do. "
     )
 
@@ -90,8 +93,8 @@ def lesson_opening(snapshot: JobSnapshot, first: Skill, names: Mapping[str, str]
     }
     return (
         json.dumps(job, ensure_ascii=False, indent=1)
-        + f"\n\n[Tutor notes: begin the lesson with {_told(Progress((first.id,)), names)}. "
-        f"Skill details: {_details([first])}]"
+        + f"\n\n[Tutor notes: begin the lesson with {told(Progress((first.id,)), names)}. "
+        f"Skill details: {details_of([first])}]"
     )
 
 
@@ -189,17 +192,22 @@ class TutorReply:
         after = {shown: self._after(shown) for shown in get_args(Shown)}
         judged_as: dict[str, list[str]] = {}
         for shown, progress in after.items():
-            judged_as.setdefault(_told(progress, self.names), []).append(shown)
-        steps = "; ".join(f"if {' or '.join(shown)}, {told}" for told, shown in judged_as.items())
+            judged_as.setdefault(told(progress, self.names), []).append(shown)
+        steps = "; ".join(f"if {' or '.join(shown)}, {step}" for step, shown in judged_as.items())
         judged = self.before.skill_id
-        details = _details([one for one in self.skills if one.id == judged], is_begun=True)
+        details = details_of([one for one in self.skills if one.id == judged], is_begun=True)
         # Told both, the tutor used the next skill's moment as this skill's new one.
-        can_transfer = any(progress.step == "transfer" for progress in after.values())
-        later = set() if can_transfer else {one.skill_id for one in after.values()} - {judged}
+        can_transfer = any(
+            progress.step == "transfer" and progress.skill_id == judged
+            for progress in after.values()
+        )
+        later = {} if can_transfer else {one.skill_id: one.step for one in after.values()}
         only_then = "".join(
-            f" Only for a step about {one.id}: {_details([one])}."
+            # A cold question makes up its own moment, so it is not shown the job's.
+            f" Only for a step about {one.id}: "
+            f"{details_of([one], is_begun=later[one.id] == 'transfer')}."
             for one in self.skills
-            if one.id in later
+            if one.id != judged and one.id in later
         )
         return (
             f"[Tutor notes, not said by the learner: the answer is about "
@@ -213,7 +221,7 @@ class TutorReply:
         self.raw, self.is_refused, self._words_from, self._said = "", False, None, 0
         return (
             "\n\n[Tutor notes: this answer counts as partly. "
-            f"Next step: {_told(self.after, self.names)}.]"
+            f"Next step: {told(self.after, self.names)}.]"
         )
 
     def turn(self, snapshot: JobSnapshot, seq: int, answer: str) -> InterviewerTurn:

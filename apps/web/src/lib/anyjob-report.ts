@@ -23,6 +23,12 @@ interface TaughtSkill {
   note: string;
 }
 
+interface NextPractice {
+  on: string;
+  skill: string;
+  action: string;
+}
+
 /** How a lesson ended. It has no score. */
 interface Lesson {
   state: "taught";
@@ -31,6 +37,8 @@ interface Lesson {
   not_yet: TaughtSkill[];
   not_reached: string[];
   try_first: string;
+  /** Null when nothing was saved, so nothing comes back. */
+  next?: NextPractice | null;
 }
 
 export type RequestReport = (id: string, signal: AbortSignal) => Promise<Report | Lesson>;
@@ -48,7 +56,7 @@ const LEVELS = ["not shown", "weak", "partly", "good", "strong"] as const;
 type Skill = Omit<Criterion, "level"> & { level: (typeof LEVELS)[number] };
 export type ReportView =
   | { state: "judging" | "failed"; message: string }
-  | { state: "taught"; message: string; groups: { title: string; skills: TaughtSkill[] }[] }
+  | { state: "taught"; message: string; groups: { title: string; skills: TaughtSkill[] }[]; next: NextPractice | null }
   | { state: "not_enough"; message: string; notCovered: string[] }
   | { state: "ready"; score: string; disclaimer: string; criticalMissed: string[]; skills: Skill[]; notCovered: string[] };
 
@@ -63,6 +71,7 @@ function lessonView(lesson: Lesson): ReportView {
     state: "taught",
     message: lesson.try_first ? `Next time, try this first: ${lesson.try_first}.` : "You showed every skill without help.",
     groups: groups.filter(({ skills }) => skills.length > 0),
+    next: lesson.next ?? null,
   };
 }
 
