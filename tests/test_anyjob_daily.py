@@ -131,7 +131,10 @@ async def test_a_daily_practice_from_the_plan_to_the_next_date(client, sessions,
     ]
     assert [one["skill"] for one in summary["with_help"]] == ["Finding a fault"]
     assert summary["next"]["skill"] == "Finding a fault"
-    assert "They do Finding a fault in the right order." in summary["next"]["action"]
+    assert summary["next"]["action"] == (
+        "Before then, say aloud what you would do. "
+        "What a good answer needs: They do Finding a fault in the right order."
+    )
 
     records, broken = practice_records.newest_first(storage)
     assert (len(records), broken) == (2, [])

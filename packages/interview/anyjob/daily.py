@@ -95,6 +95,7 @@ def next_practice(memory: JobMemory, practice_id: UUID) -> NextPractice | None:
     action = (
         "Nothing to repeat today."
         if weakest.standing == "alone"
-        else f"Before then, say this aloud in your own words: {weakest.skill.strong}"
+        else "Before then, say aloud what you would do. "
+        f"What a good answer needs: {weakest.skill.strong}"
     )
     return NextPractice(on=on, skill=first.skill.name, action=action)
