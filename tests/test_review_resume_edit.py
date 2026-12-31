@@ -504,3 +504,68 @@ async def test_an_unchanged_line_is_not_re_judged(
     )
 
     assert r.status_code == 200, r.text
+
+
+# --------------------------------------------------------------------------
+# An edit by a caller that is not shown the contact details
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_what_was_not_sent_is_kept_from_the_resume_attached_now(
+    client: AsyncClient, complete_candidate: dict[str, str], worker_session
+) -> None:
+    """The owner corrects a phone number while an assistant's edit is on its way.
+
+    The assistant used to read the contact first and send it back, which undid
+    the correction on the document the employer gets.
+    """
+    application_id = await _parked(client, complete_candidate, worker_session)
+    path = f"/applications/{application_id}/resume"
+    corrected = {**EDIT, "contact": {**EDIT["contact"], "phone": "+1 415 555 0199"}}
+    await client.post(f"{path}/edit", json=corrected)
+
+    edited = await client.post(
+        f"{path}/edit",
+        json={**EDIT, "contact": {"email": None}, "keep_contact": True},
+    )
+
+    assert edited.status_code == 200, edited.text
+    contact = (await client.get(path)).json()["contact"]
+    assert contact["name"] == "Ada Lovelace" and contact["phone"] == "+1 415 555 0199"
+    assert contact["email"] is None, "one sent as empty is taken off"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_built_from_another_version_is_refused(
+    client: AsyncClient, complete_candidate: dict[str, str], worker_session
+) -> None:
+    application_id = await _parked(client, complete_candidate, worker_session)
+    path = f"/applications/{application_id}/resume"
+    read = (await client.get(path)).json()["resume_id"]
+    first = await client.post(f"{path}/edit", json={**EDIT, "built_on": read})
+    assert first.status_code == 200, first.text
+
+    late = await client.post(f"{path}/edit", json={**EDIT, "built_on": read})
+
+    assert late.status_code == 409 and late.json()["error"]["code"] == "invalid_state"
+    assert (await client.get(path)).json()["resume_id"] == first.json()["tailored_resume_id"]
+
+
+@pytest.mark.asyncio
+async def test_adopting_says_whether_a_base_was_moved(
+    client: AsyncClient, complete_candidate: dict[str, str], worker_session
+) -> None:
+    from packages.core.models import Profile
+
+    application_id = await _parked(client, complete_candidate, worker_session)
+    path = f"/applications/{application_id}/resume/edit"
+    moved = await client.post(path, json={**EDIT, "adopt": True})
+    profile = await worker_session.get(Profile, uuid.UUID(complete_candidate["profile_id"]))
+    profile.base_resume_id = None
+    await worker_session.commit()
+
+    nothing_to_move = await client.post(path, json={**EDIT, "adopt": True})
+
+    assert moved.json()["review"]["resume_pinned"]["adopted"] is True
+    assert nothing_to_move.json()["review"]["resume_pinned"]["adopted"] is False

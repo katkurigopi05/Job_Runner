@@ -34,21 +34,28 @@ Two things to know about the tool surface:
   `_id` on its way into a request's path. Written bare, `../resumes/<id>/edit?`
   in place of an application's id sent the guarded résumé edit to the route
   that does not guard.
+- **A result is cut down in `shapes.py` before it goes out.** The model reading
+  it is not on this machine, and the API answers a screen that is.
+- **Every call passes `rules.py`.** A tool with no rule there does not start.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
+from functools import wraps
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, cast
 
-from mcp.server import MCPServer
+from mcp.server import CacheHint, MCPServer
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
 from mcp.server.mcpserver import Context, Elicit, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field, create_model
 
-from apps.mcp import SERVER_VERSION
+from apps.mcp import SERVER_VERSION, shapes
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable, JobrunnerClient
+from apps.mcp.contacts import MARK, Held, UnknownMark
+from apps.mcp.rules import RULES, TOOLS_LIST_TTL_MS, Gate
 from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.labels import RELEVANCE_SCALE
 
@@ -64,9 +71,46 @@ posting, do not say how well you think it fits, and let `grade_posting` ask.
 
 A count or a percentage of postings comes from `posting_stats`, never from an
 estimate or from counting a page of search results.
+
+Lists of jobs and applications come back short. For everything about a few of
+them, make the same call again with their ids in `ids`.
 """.strip()
 
-server = MCPServer(name="jobrunner", instructions=INSTRUCTIONS, version=SERVER_VERSION)
+#: The most rows `GET /postings` gives, whatever it is asked for.
+MOST_POSTINGS = 100
+
+#: Every call passes it: the table of rules, the limits and the log.
+gate = Gate()
+
+server = MCPServer(
+    name="jobrunner",
+    instructions=INSTRUCTIONS,
+    version=SERVER_VERSION,
+    middleware=[gate],
+    cache_hints={"tools/list": CacheHint(ttl_ms=TOOLS_LIST_TTL_MS, scope="private")},
+)
+
+
+def _tool[**P](
+    *, meta: dict[str, Any] | None = None
+) -> Callable[[Callable[P, Awaitable[Any]]], Callable[P, Awaitable[Any]]]:
+    """Register a tool under its rule. One with no rule stops the server starting.
+
+    Every result leaves through `Held`, so an address or a phone number in a
+    note, a letter or a résumé line is not sent, whichever tool it is in.
+    """
+
+    def register(function: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[Any]]:
+        rule = RULES[function.__name__]
+
+        @wraps(function)
+        async def answered(*args: P.args, **kwargs: P.kwargs) -> Any:
+            return Held().hide(await function(*args, **kwargs))
+
+        return server.tool(annotations=rule.annotations, meta=meta)(answered)
+
+    return register
+
 
 #: Claude Code shows the permission prompt on every call to a tool whose
 #: `tools/list` entry carries this in `_meta`: in every permission mode, past
@@ -118,7 +162,15 @@ async def _call(method: str, path: str, **kwargs: Any) -> Any:
         raise ToolError(f"no_answer: {exc}") from exc
     except ApiCallFailed as exc:
         correlation = f" (trace_id={exc.trace_id})" if exc.trace_id else ""
-        raise ToolError(f"{exc.code}: {exc.message}{correlation}") from exc
+        # A refused résumé edit quotes the line it refused.
+        raise ToolError(f"{exc.code}: {Held().hide(exc.message)}{correlation}") from exc
+
+
+def _chosen(ids: list[str] | None) -> list[str] | None:
+    """The ids a list was asked for in full, checked before anything is asked."""
+    if ids and len(ids) > shapes.MOST_IDS:
+        raise ToolError(f"`ids` takes up to {shapes.MOST_IDS} at a time. Nothing was asked.")
+    return [_id(value, "ids") for value in ids] if ids else None
 
 
 def _under(name: str, result: Any) -> dict[str, Any]:
@@ -156,7 +208,7 @@ def _id(value: str, name: str = "application_id") -> str:
 # --------------------------------------------------------------------------
 
 
-@server.tool()
+@_tool()
 async def detect_ats(url: str) -> dict[str, Any]:
     """Identify which applicant tracking system is behind a posting URL.
 
@@ -166,30 +218,52 @@ async def detect_ats(url: str) -> dict[str, Any]:
     return await _call("POST", "/detect", json={"url": url})
 
 
-@server.tool()
+@_tool()
 async def supported_ats() -> dict[str, Any]:
     """List the applicant tracking systems Jobrunner can drive."""
     result = await _call("GET", "/ats")
     return _under("supported", result)
 
 
-@server.tool()
+@_tool()
 async def search_postings(
-    query: str = "", location: str | None = None, ats: str | None = None, limit: int = 20
+    query: str = "",
+    location: str | None = None,
+    ats: str | None = None,
+    limit: int = 20,
+    detail: shapes.Detail = "short",
+    ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Search postings Jobrunner has indexed.
 
     The index is filled by the crawler polling the company registry. An
     empty result means nothing matched, or no crawl has run yet — `make crawl`
     runs one, and the setup page reports when the last one finished. A URL
-    can always be applied to directly with `apply_to_url`.
+    can always be applied to directly with `apply_to_url`. `total_indexed` is
+    every posting stored, not how many matched.
     """
+    chosen = _chosen(ids)
+    limit = max(1, min(limit, MOST_POSTINGS))
     params: dict[str, Any] = {"q": query, "limit": limit}
     if location:
         params["location"] = location
     if ats:
         params["ats"] = ats
-    return await _call("GET", "/postings", params=params)
+    found = await _call("GET", "/postings", params=params)
+    rows = found["results"]
+    listed = shapes.listing(
+        "results",
+        rows,
+        row_id="id",
+        short=shapes.posting_short,
+        full=shapes.posting_full,
+        detail=detail,
+        ids=chosen,
+    )
+    listed["total_indexed"] = found["total_indexed"]
+    if found.get("note"):
+        listed["note"] = found["note"]
+    return listed if chosen else {**listed, "may_have_more": len(rows) >= limit}
 
 
 #: The fixed choices of `posting_stats`, as `packages/matching/stats_schema.py`
@@ -199,7 +273,7 @@ StatsWorkMode = Literal["any", "remote", "not_remote"]
 StatsGrouping = Literal["role", "title", "company"]
 
 
-@server.tool()
+@_tool()
 async def posting_stats(
     roles: list[str] | None = None,
     title: str | None = None,
@@ -256,30 +330,7 @@ async def posting_stats(
     return stats
 
 
-#: What a match is cut down to. The feed's own row also carries the rubric, the
-#: legitimacy findings and the parsed requirements, several thousand characters
-#: a posting, and a model listing ten matches would be handed a page for each.
-_MATCH_FIELDS = (
-    "id",
-    "posting_id",
-    "title",
-    "location",
-    "url",
-    "score",
-    "personalized_score",
-    "decision",
-    "closed",
-    "first_seen_at",
-    "last_seen_at",
-    "matched_terms",
-    "missing_terms",
-    "excluded_by",
-    "eligibility",
-    "compensation",
-)
-
-
-@server.tool()
+@_tool()
 async def my_matches(
     profile_id: str | None = None,
     role: str | None = None,
@@ -299,6 +350,8 @@ async def my_matches(
     undecided_only: bool = False,
     rank: str | None = None,
     limit: int = 10,
+    detail: shapes.Detail = "short",
+    ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """The owner's scored feed: postings matched to their profile, best first.
 
@@ -313,12 +366,14 @@ async def my_matches(
     `rank` is `base` or `personalized`. Leave a filter out to keep the owner's
     standing preference for it, such as their search area.
 
-    `score` is a similarity and is low by construction: a strong match can be
-    under 0.1. Say where a posting ranks, not a percentage. `eligibility` is
-    what the posting itself states about sponsorship and citizenship;
-    "unstated" means it said nothing, not that it is available. `last_seen_at`
-    is when the job board last listed it: one not seen for weeks may be closed.
+    `ids` are posting ids. The full rows add `score`, a similarity that is low
+    by construction: a strong match can be under 0.1, so say where a posting
+    ranks, not a percentage. `sponsorship` and `citizenship` are what the
+    posting itself states; "unstated" means it said nothing, not that it is
+    available. `last_seen_at` is when the job board last listed it: one not
+    seen for weeks may be closed.
     """
+    chosen = _chosen(ids)
     asked: dict[str, Any] = {"limit": limit}
     # Only what was given. Several of the feed's defaults are the owner's
     # standing preferences, and sending this tool's own default for each would
@@ -353,10 +408,19 @@ async def my_matches(
         return rows
 
     listed: dict[str, Any] = {
-        "matches": [{field: row.get(field) for field in _MATCH_FIELDS} for row in rows],
-        "count": len(rows),
+        **shapes.listing(
+            "matches",
+            rows,
+            row_id="posting_id",
+            short=shapes.match_short,
+            full=shapes.match_full,
+            detail=detail,
+            ids=chosen,
+        ),
         "asked": asked,
     }
+    if not chosen:
+        listed.update(count=len(rows), may_have_more=len(rows) >= limit)
     if not rows:
         listed["note"] = (
             "Nothing in the feed fits. Either no posting passes these filters, or nothing "
@@ -371,7 +435,7 @@ async def my_matches(
 # --------------------------------------------------------------------------
 
 
-@server.tool()
+@_tool()
 async def apply_to_url(candidate_id: str, profile_id: str, url: str) -> dict[str, Any]:
     """Queue an application for a posting URL.
 
@@ -382,39 +446,62 @@ async def apply_to_url(candidate_id: str, profile_id: str, url: str) -> dict[str
     requires (phone, location, work authorization, résumé) — those are knowable
     now, so an application that cannot be completed is never created.
     """
-    return await _call(
+    queued = await _call(
         "POST",
         "/applications",
         json={"candidate_id": candidate_id, "profile_id": profile_id, "url": url},
     )
+    return shapes.outcome_of_a_step(queued)
 
 
-@server.tool()
+@_tool()
 async def application_status(application_id: str) -> dict[str, Any]:
-    """Current status of one application, with its review record."""
-    return await _call("GET", f"/applications/{_id(application_id)}")
+    """Current status of one application, with what its review is waiting for.
+
+    What was typed on the form is counted and not shown: the owner reads it on
+    the review screen.
+    """
+    return shapes.application_full(await _call("GET", f"/applications/{_id(application_id)}"))
 
 
-@server.tool()
+@_tool()
 async def application_history(application_id: str) -> dict[str, Any]:
-    """The append-only event log for an application — every state change."""
+    """The append-only event log for an application — every state change.
+
+    `also_recorded` names what an event holds that is not shown here, such as
+    the owner's note.
+    """
     events = await _call("GET", f"/applications/{_id(application_id)}/events")
-    return {"events": events}
+    return {"events": [shapes.event(recorded) for recorded in events]}
 
 
-@server.tool()
-async def list_applications(status: str | None = None, limit: int = 50) -> dict[str, Any]:
-    """List applications, optionally filtered by status.
+@_tool()
+async def list_applications(
+    status: str | None = None,
+    limit: int = 50,
+    detail: shapes.Detail = "short",
+    ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """List applications, newest first, optionally filtered by status.
 
     Statuses: queued, running, needs_review, needs_otp, submitted, failed.
+    `count` is how many there are, and `returned` how many are listed here.
     """
+    chosen = _chosen(ids)
     params: dict[str, Any] = {}
     if status:
         params["status"] = status
     result = await _call("GET", "/applications", params=params or None)
-    if isinstance(result, list):
-        return {"applications": result[:limit], "count": len(result)}
-    return result
+    listed = shapes.listing(
+        "applications",
+        result if chosen else result[:limit],
+        row_id="id",
+        short=shapes.application_short,
+        full=shapes.application_full,
+        detail=detail,
+        ids=chosen,
+    )
+    return {**listed, "count": len(result), "returned": len(listed["applications"])}
 
 
 # --------------------------------------------------------------------------
@@ -422,13 +509,13 @@ async def list_applications(status: str | None = None, limit: int = 50) -> dict[
 # --------------------------------------------------------------------------
 
 
-@server.tool()
+@_tool()
 async def review_queue() -> dict[str, Any]:
     """Applications parked and waiting for a decision.
 
     Each carries the employer's questions in their original wording under
-    `review.unanswered`. Answer those exactly — a paraphrase is not something
-    the owner can safely stand behind.
+    `unanswered`. Repeat those exactly — a paraphrase is not something the
+    owner can safely stand behind.
     """
     result = await _call("GET", "/applications", params={"status": "needs_review"})
     if not isinstance(result, list):
@@ -443,15 +530,7 @@ async def review_queue() -> dict[str, Any]:
                 "url": application["url"],
                 "ats": application["ats"],
                 "fill_rate": review.get("fill_rate"),
-                "unanswered": [
-                    {
-                        "key": q["key"],
-                        "question": q["question"],
-                        "kind": q["kind"],
-                        "options": [o["label"] for o in q.get("options", [])],
-                    }
-                    for q in review.get("unanswered", [])
-                ],
+                "unanswered": shapes.questions(review),
                 "screenshot_ref": review.get("screenshot_ref"),
             }
         )
@@ -606,7 +685,7 @@ async def _owners_code(application_id: str, ctx: Context) -> Elicit[_Code]:
     )
 
 
-@server.tool(meta=_ASK_EVERY_TIME)
+@_tool(meta=_ASK_EVERY_TIME)
 async def approve_application(
     application_id: str,
     answers: Annotated[ElicitationResult[BaseModel], Resolve(_owners_answers)],
@@ -638,7 +717,7 @@ async def approve_application(
         for name, value in typed.items()
         if name != "owner_approval"
     }
-    return await _call(
+    approved = await _call(
         "POST",
         f"/applications/{_id(application_id)}/review",
         json={
@@ -651,23 +730,25 @@ async def approve_application(
             "review_fingerprint": form.review_fingerprint if issubclass(form, _Shown) else None,
         },
     )
+    return shapes.outcome_of_a_step(approved)
 
 
-@server.tool()
+@_tool()
 async def reject_application(application_id: str, note: str | None = None) -> dict[str, Any]:
     """Reject a parked application. Terminal — it fails as rejected_at_review.
 
     Refused while an attempt to send it may have reached the employer: the
     owner says whether it did on the dashboard's Finish page first.
     """
-    return await _call(
+    rejected = await _call(
         "POST",
         f"/applications/{_id(application_id)}/review",
         json={"approve": False, "answers": {}, "note": note},
     )
+    return shapes.outcome_of_a_step(rejected)
 
 
-@server.tool(meta=_ASK_EVERY_TIME)
+@_tool(meta=_ASK_EVERY_TIME)
 async def submit_otp(
     application_id: str,
     code: Annotated[ElicitationResult[_Code], Resolve(_owners_code)],
@@ -681,12 +762,13 @@ async def submit_otp(
             "submitted": False,
             "error": "No code was sent: the owner closed the form without typing one.",
         }
-    return await _call(
+    resumed = await _call(
         "POST", f"/applications/{_id(application_id)}/otp", json={"code": code.data.code}
     )
+    return shapes.outcome_of_a_step(resumed)
 
 
-@server.tool()
+@_tool()
 async def compare_tailoring(application_id: str, cloud: str | None = None) -> dict[str, Any]:
     """Tailor this posting with the local model and the cloud one, for a choice.
 
@@ -746,7 +828,7 @@ async def compare_tailoring(application_id: str, cloud: str | None = None) -> di
     }
 
 
-@server.tool()
+@_tool()
 async def select_tailoring(application_id: str, resume_id: str) -> dict[str, Any]:
     """Choose which compared résumé this application will upload.
 
@@ -757,14 +839,15 @@ async def select_tailoring(application_id: str, resume_id: str) -> dict[str, Any
     Selecting is not approving. The application stays parked until
     `approve_application` is called.
     """
-    return await _call(
+    selected = await _call(
         "POST",
         f"/applications/{_id(application_id)}/tailoring/select",
         json={"resume_id": resume_id},
     )
+    return shapes.outcome_of_a_step(selected)
 
 
-@server.tool()
+@_tool()
 async def inspect_application_resume(application_id: str) -> dict[str, Any]:
     """The résumé this application will actually upload, line by line.
 
@@ -775,21 +858,60 @@ async def inspect_application_resume(application_id: str) -> dict[str, Any]:
 
     Call this before `edit_application_resume`: sections are replaced whole, so
     an edit has to be built from the current set rather than guessed.
+    `contact_found` names the contact details on it; what they are stays here.
+    `[phone 1]` or `[email 1]` in a line stands for one: leave the mark in an edit
+    and the detail is kept.
     """
     path = f"/applications/{_id(application_id)}/resume"
-    resume = cast(dict[str, Any], await _call("GET", path))
+    resume = dict(cast(dict[str, Any], await _call("GET", path)))
+    resume["contact_found"] = shapes.contact_found(resume.pop("contact", None))
     resume["insights"] = (
         await _call("GET", f"{path}/insights", params={"version_id": resume["resume_id"]})
         if resume["is_tailored"]
         else None
     )
-    return resume
+    # Its lines first, so that a mark in an edit is read back from them alone.
+    return cast(dict[str, Any], Held().hide({"sections": resume.pop("sections"), **resume}))
 
 
-@server.tool()
+async def _as_written(
+    path: str, sections: dict[str, list[str]], read: str | None
+) -> dict[str, Any]:
+    """An edit's lines, with each mark a model was shown turned back into the detail.
+
+    A mark is a place in one version: `[email 1]` of the version before can be
+    somebody else's address in this one. So the version it was read from is asked for.
+    """
+    if not any(MARK.search(line) for lines in sections.values() for line in lines):
+        return {"sections": sections, "built_on": read}
+    if read is None:
+        raise ToolError(
+            "`sections` has a mark such as `[phone 1]`. Give the `resume_id` it was read "
+            "from too, as `inspect_application_resume` returned it. Nothing was changed."
+        )
+    attached = await _call("GET", path)
+    if attached["resume_id"] != read:
+        raise ToolError(
+            "another résumé is attached to this application now. Read it again with "
+            "`inspect_application_resume`. Nothing was changed."
+        )
+    held = Held()
+    held.hide(attached["sections"])
+    try:
+        shown = {name: [held.show(line) for line in lines] for name, lines in sections.items()}
+    except UnknownMark as exc:
+        raise ToolError(
+            f"{exc} stands for nothing on the résumé attached now. Read it again with "
+            "`inspect_application_resume`. Nothing was changed."
+        ) from exc
+    return {"sections": shown, "built_on": read}
+
+
+@_tool()
 async def edit_application_resume(
     application_id: str,
     sections: dict[str, list[str]],
+    resume_id: str | None = None,
     contact_name: str | None = None,
     contact_email: str | None = None,
     contact_phone: str | None = None,
@@ -815,8 +937,10 @@ async def edit_application_resume(
     guarded. Do not try to reword it past the check.
 
     `sections` replaces the whole set, so start from `inspect_application_resume`
-    and send it back modified. The `contact_*` fields do the same — one left as
-    None is *cleared*, not kept, so pass back every one the résumé should keep.
+    and send it back modified, with the `resume_id` it gave: an edit built from
+    a version no longer attached is refused. A `contact_*` field left out keeps what the
+    résumé has. Give one only when the owner gave you a new value for it, or an
+    empty one to take it off.
 
     Only applications parked at needs_review may be edited, and the edit is
     attached to this application alone — `adopt=True` also makes it the
@@ -826,17 +950,31 @@ async def edit_application_resume(
     Editing does not approve. The application stays parked, and the edit
     survives approval rather than being re-tailored over.
     """
+    path = f"/applications/{_id(application_id)}/resume"
+    given: dict[str, str | list[str] | None] = {
+        "name": contact_name,
+        "email": contact_email,
+        "phone": contact_phone,
+        "links": contact_links,
+    }
+    if MARK.search(str(list(given.values()))):
+        raise ToolError(
+            "a contact field holds a mark such as `[email 1]`, not a detail. Leave the field "
+            "out to keep what the résumé has. Nothing was changed."
+        )
+    written = await _as_written(path, sections, resume_id)
     result = await _call(
         "POST",
-        f"/applications/{_id(application_id)}/resume/edit",
+        f"{path}/edit",
         json={
+            # The model never saw the rest, so the API keeps what is not given.
             "contact": {
-                "name": contact_name,
-                "email": contact_email,
-                "phone": contact_phone,
-                "links": contact_links or [],
+                name: value or ([] if name == "links" else None)
+                for name, value in given.items()
+                if value is not None
             },
-            "sections": sections,
+            "keep_contact": True,
+            **written,
             "adopt": adopt,
             # Never settable from here. The author on this path is a model, and
             # the whole reason this flag exists is that the API cannot tell.
@@ -853,7 +991,7 @@ async def edit_application_resume(
         "resume_id": result.get("tailored_resume_id"),
         "from_version": pinned.get("from_version"),
         "version": pinned.get("version"),
-        "adopted_as_base": adopt,
+        "adopted_as_base": bool(pinned.get("adopted")),
         "status": result.get("status"),
         "note": (
             "Attached to this application only. It stays parked — call "
@@ -896,7 +1034,7 @@ def _listed_task(task: dict[str, Any]) -> dict[str, Any]:
     return {**{field: task.get(field) for field in _TASK_FIELDS}, "checklist_left": left}
 
 
-@server.tool()
+@_tool()
 async def follow_ups(within_days: int = 7, silent_after_days: int | None = None) -> dict[str, Any]:
     """What is waiting on the owner in the tracker: tasks, and unanswered applications.
 
@@ -958,7 +1096,7 @@ async def follow_ups(within_days: int = 7, silent_after_days: int | None = None)
     return waiting
 
 
-@server.tool()
+@_tool()
 async def application_tracking(application_id: str) -> dict[str, Any]:
     """One application's tasks, and the people the owner is in touch with about it.
 
@@ -1007,7 +1145,7 @@ _AUDIT_FIELDS = (
 _SETUP_FIELDS = ("key", "title", "group", "state", "detail", "steps")
 
 
-@server.tool()
+@_tool()
 async def audit_trail(days: int = 7) -> dict[str, Any]:
     """What left this machine in the last `days`: how many calls, to whom, for what.
 
@@ -1032,7 +1170,7 @@ async def audit_trail(days: int = 7) -> dict[str, Any]:
     return left
 
 
-@server.tool()
+@_tool()
 async def setup_health() -> dict[str, Any]:
     """Whether this installation is working, and what to do about what is not.
 
@@ -1055,7 +1193,7 @@ async def setup_health() -> dict[str, Any]:
     }
 
 
-@server.tool()
+@_tool()
 async def weekly_digest(
     window_days: int | None = None, profile_id: str | None = None
 ) -> dict[str, Any]:
@@ -1075,7 +1213,7 @@ async def weekly_digest(
     return await _call("GET", "/analytics/digest", params=asked or None)
 
 
-@server.tool()
+@_tool()
 async def crawl_status() -> dict[str, Any]:
     """Whether the crawler is working, and how fresh the postings are.
 
@@ -1087,7 +1225,7 @@ async def crawl_status() -> dict[str, Any]:
     return await _call("GET", "/crawl/status")
 
 
-@server.tool(meta=_ASK_EVERY_TIME)
+@_tool(meta=_ASK_EVERY_TIME)
 async def start_crawl(
     approval: Annotated[ElicitationResult[_CrawlApproval], Resolve(_owners_crawl)],
 ) -> dict[str, Any]:
@@ -1178,7 +1316,7 @@ class _Offer(NamedTuple):
 _OFFERED: dict[tuple[str | None, str], _Offer] = {}
 
 
-@server.tool()
+@_tool()
 async def next_to_grade(size: int = 3, profile_id: str | None = None) -> dict[str, Any]:
     """The next postings for the owner to grade, a few at a time.
 
@@ -1237,7 +1375,7 @@ async def _owners_grade(posting_id: str, profile_id: str | None, ctx: Context) -
     )
 
 
-@server.tool()
+@_tool()
 async def grade_posting(
     posting_id: str,
     grade: Annotated[ElicitationResult[BaseModel], Resolve(_owners_grade)],
@@ -1282,11 +1420,12 @@ async def grade_posting(
         "graded": True,
         "posting_id": posting_id,
         "relevance": recorded["relevance"],
-        "note": recorded.get("note"),
+        # Theirs, and not repeated: they typed it into a form.
+        "note_saved": bool(recorded.get("note")),
     }
 
 
-@server.tool()
+@_tool()
 async def grading_progress(profile_id: str | None = None) -> dict[str, Any]:
     """How many postings the owner has graded, and what the set still lacks.
 
@@ -1303,38 +1442,51 @@ async def grading_progress(profile_id: str | None = None) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-@server.tool()
+@_tool()
 async def list_candidates() -> dict[str, Any]:
     """List candidates. Most operations need a candidate_id from here."""
     result = await _call("GET", "/candidates")
-    return _under("candidates", result)
+    return _under("candidates", [shapes.pick(row, shapes.CANDIDATE_FIELDS) for row in result])
 
 
-@server.tool()
+@_tool()
 async def list_profiles() -> dict[str, Any]:
-    """List profiles — the reusable answer sets applications are made from."""
+    """List profiles — the reusable answer sets applications are made from.
+
+    The answers themselves are not here. Work authorization, sponsorship and
+    salary are the owner's to read and to change, on the profile page.
+    """
     result = await _call("GET", "/profiles")
-    return _under("profiles", result)
+    return _under("profiles", [shapes.pick(row, shapes.PROFILE_FIELDS) for row in result])
 
 
-@server.tool()
+@_tool()
 async def list_resumes(candidate_id: str) -> dict[str, Any]:
     """List uploaded résumés for a candidate, newest version first."""
     result = await _call("GET", "/resumes", params={"candidate_id": candidate_id})
     return _under("resumes", result)
 
 
-@server.tool()
-async def inspect_resume(resume_id: str) -> dict[str, Any]:
-    """What the parser extracted from a résumé, section by section.
+@_tool()
+async def inspect_resume(resume_id: str, detail: shapes.Detail = "short") -> dict[str, Any]:
+    """What the parser extracted from a résumé: how many lines in each section.
 
-    Worth checking before applying: a section missing here is one an ATS
-    reading the same file may also miss.
+    Worth checking before applying: a section or a contact detail missing here
+    is one an ATS reading the same file may also miss. `detail="full"` adds the
+    lines themselves.
     """
-    return await _call("GET", f"/resumes/{_id(resume_id, 'resume_id')}/parsed")
+    read = await _call("GET", f"/resumes/{_id(resume_id, 'resume_id')}/parsed")
+    found = {
+        **shapes.pick(read, ("id", "version", "sections", "line_count")),
+        "contact_found": shapes.contact_found(read.get("contact")),
+    }
+    if detail == "full":
+        found["lines"] = (read.get("parsed") or {}).get("sections") or {}
+        found["layout"] = read.get("layout")
+    return found
 
 
-@server.tool()
+@_tool()
 async def preview_resume(resume_id: str, job_text: str = "", limit: int = 4) -> dict[str, Any]:
     """What an assembled résumé would contain for a given posting.
 
@@ -1353,7 +1505,7 @@ async def preview_resume(resume_id: str, job_text: str = "", limit: int = 4) -> 
     )
 
 
-@server.tool()
+@_tool()
 async def sync_github_projects(
     candidate_id: str, username: str, include_private: bool = False
 ) -> dict[str, Any]:
@@ -1374,14 +1526,14 @@ async def sync_github_projects(
     )
 
 
-@server.tool()
+@_tool()
 async def list_projects(candidate_id: str) -> dict[str, Any]:
     """List imported projects for a candidate."""
     result = await _call("GET", "/projects", params={"candidate_id": candidate_id})
     return _under("projects", result)
 
 
-@server.tool()
+@_tool()
 async def preview_projects(candidate_id: str, job_text: str = "", limit: int = 4) -> dict[str, Any]:
     """Which projects would go on a résumé for this posting, and why.
 
@@ -1396,7 +1548,7 @@ async def preview_projects(candidate_id: str, job_text: str = "", limit: int = 4
     return _under("selected", result)
 
 
-@server.tool()
+@_tool()
 async def curate_project(
     project_id: str, pinned: bool | None = None, include: bool | None = None
 ) -> dict[str, Any]:
@@ -1413,20 +1565,36 @@ async def curate_project(
     return await _call("PATCH", f"/projects/{_id(project_id, 'project_id')}", json=body)
 
 
-@server.tool()
-async def project_matches() -> dict[str, Any]:
+@_tool()
+async def project_matches(
+    detail: shapes.Detail = "short", ids: list[str] | None = None
+) -> dict[str, Any]:
     """Open jobs that directly require a technology the owner's GitHub projects declare.
 
-    The dashboard's "Jobs from my projects" answer: the best five, each with the
-    shared technologies, the public projects that declare them, and the job's own
-    requirement line. Once skill links are saved (`make skill-links`) it reads
-    every open posting in the search area; before that, the 100 best matches.
+    The dashboard's "Jobs from my projects" answer: the best five of `searched`,
+    each with the shared technologies. A full row adds the public projects that
+    declare them and the job's own requirement line. `ids` are posting ids.
+    Once skill links are saved (`make skill-links`) it reads every open posting
+    in the search area; before that, the 100 best matches.
     A shared technology is not proof of proficiency. Read-only.
     """
-    return await _call("GET", "/projects/job-matches")
+    chosen = _chosen(ids)
+    found = await _call("GET", "/projects/job-matches")
+    listed = shapes.listing(
+        "jobs",
+        found["jobs"],
+        row_id="posting_id",
+        short=shapes.job_short,
+        full=shapes.job_full,
+        detail=detail,
+        ids=chosen,
+    )
+    # The summary retells every row, so it goes with the rows in full.
+    said = ("scope", "searched", "note", *(("summary",) if detail == "full" else ()))
+    return {**shapes.pick(found, said), **listed}
 
 
-@server.tool()
+@_tool()
 async def github_project_evidence(project_id: str) -> dict[str, Any]:
     """Check an imported public GitHub project now, reading declarations at its current commit.
 

@@ -35,6 +35,7 @@ from packages.core.schemas_jobs import (
 )
 from packages.matching import dice
 from packages.matching.dice_import import persist_dice_jobs
+from packages.matching.employers import employers
 from packages.matching.manual_import import add_manual_posting, typed_companies
 from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
@@ -132,8 +133,12 @@ async def search_postings(
             "arrives in Phase 5; until then, apply to a URL directly."
         )
 
+    named = await employers(session, [row.id for row in rows])
     return PostingSearchOut(
-        results=[PostingOut.model_validate(row) for row in rows],
+        results=[
+            PostingOut.model_validate(row).model_copy(update={"company": named.get(row.id)})
+            for row in rows
+        ],
         total_indexed=total,
         note=note,
     )

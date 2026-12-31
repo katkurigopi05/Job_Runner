@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -954,3 +955,12 @@ def rust_batch_class() -> Any:
         "pattern_search_rs", reason="the Rust matcher is optional: make rust"
     )
     return module.SearchesBatch
+
+
+@pytest.fixture(autouse=True)
+def _a_fresh_minute_of_tool_calls():
+    """The MCP server counts calls a minute, and a test run makes a day's worth."""
+    server = sys.modules.get("apps.mcp.server")
+    if server is not None:
+        server.gate.reset()
+    yield

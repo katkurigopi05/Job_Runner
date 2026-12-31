@@ -205,12 +205,21 @@ class ApplicationMatch(BaseModel):
     score: float
 
 
+class ApplicationJob(BaseModel):
+    """The stored job an application is for."""
+
+    title: str | None
+    company: str | None
+
+
 class ApplicationListItem(ApplicationOut):
     """An application as `GET /applications` lists it."""
 
     #: Under the application's own profile. None when the job was never scored
     #: for it, which is unknown and not a score of zero.
     match: ApplicationMatch | None = None
+    #: Scored or not. None when no stored job has the application's link.
+    job: ApplicationJob | None = None
 
 
 class ReviewDecision(BaseModel):
@@ -491,6 +500,12 @@ class ApplicationResumeEdit(BaseModel):
     sections: dict[str, list[str]] = Field(default_factory=dict)
     #: Also point every profile using the *base* résumé at this new version.
     adopt: bool = False
+    #: Keep each contact detail that was not sent, from the résumé being edited.
+    #: For a caller that is not shown them: read in the same transaction as the
+    #: edit, so a correction made in between is not undone.
+    keep_contact: bool = False
+    #: The version this edit was built from. Refused if another is attached now.
+    built_on: uuid.UUID | None = None
     #: Hold the edit to the fabrication guard before storing it.
     #:
     #: Off for the dashboard and on for MCP, and the difference is *who is
@@ -573,6 +588,8 @@ class PostingOut(BaseModel):
     id: uuid.UUID
     url: str
     title: str | None
+    #: Filled in by a search; None on a route that does not look it up.
+    company: str | None = None
     location: str | None
     country_code: str | None = None
     state_code: str | None = None
@@ -1130,6 +1147,8 @@ class MatchOut(BaseModel):
     title: str | None
     #: The company the owner typed when adding the job by hand; None otherwise.
     company: str | None = None
+    #: The company the job is from: the typed one, or the one its board is kept under.
+    employer: str | None = None
     location: str | None
     url: str
     ats_type: str | None

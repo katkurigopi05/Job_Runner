@@ -587,7 +587,7 @@ async def test_a_filter_that_was_not_given_is_left_to_the_feed(feed) -> None:
 async def test_a_match_is_trimmed_to_what_a_list_needs(feed) -> None:
     feed(FEED_ROW)
 
-    listed = await call("my_matches")
+    listed = await call("my_matches", detail="full")
 
     assert listed["count"] == 1
     [match] = listed["matches"]
@@ -611,6 +611,8 @@ def test_every_filter_the_tool_takes_is_one_the_feed_reads() -> None:
     read_by_the_feed = set(inspect.signature(feed_route.list_matches).parameters)
     read_by_the_feed.update(MatchFeedFilterQuery.model_fields)
     taken_by_the_tool = set(inspect.signature(mcp_server.my_matches).parameters)
+    # How much of each row to give back, which is this server's to decide.
+    taken_by_the_tool -= {"detail", "ids"}
 
     assert taken_by_the_tool <= read_by_the_feed, taken_by_the_tool - read_by_the_feed
 
@@ -703,7 +705,8 @@ async def test_inspect_resume(complete_candidate) -> None:
     resumes = await call("list_resumes", candidate_id=complete_candidate["candidate_id"])
     parsed = await call("inspect_resume", resume_id=resumes["resumes"][0]["id"])
 
-    assert parsed["contact"]["email"] == "ada@example.com"
+    assert "email" in parsed["contact_found"]
+    assert "ada@example.com" not in json.dumps(parsed)
     assert "experience" in parsed["sections"]
 
 
@@ -1069,11 +1072,13 @@ async def test_a_relayed_edit_is_stored_and_attached(client, complete_candidate)
         "edit_application_resume",
         application_id=application_id,
         sections={"experience": attached["sections"]["experience"]},
-        contact_name=attached["contact"].get("name"),
-        contact_email=attached["contact"].get("email"),
     )
 
     assert "error" not in result, result
+    # The tool was never shown the contact details, and the document keeps them.
+    stored = (await client.get(f"/applications/{application_id}/resume")).json()
+    assert stored["resume_id"] == result["resume_id"]
+    assert stored["contact"]["email"] == "ada@example.com"
     assert result["resume_id"] is not None
     # Editing is not approving.
     assert result["status"] == "needs_review"

@@ -106,6 +106,15 @@ def email_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def phone_spans(text: str) -> list[tuple[int, int]]:
+    """Where phone numbers stand: a country prefix, or ten digits or more."""
+    return [
+        match.span()
+        for match in _PHONE.finditer(text)
+        if match[0].startswith("+") or len(re.sub(r"\D", "", match[0].split("ext")[0])) >= 10
+    ]
+
+
 @dataclass(frozen=True, repr=False)
 class Identifiers:
     """Locally stored contacts; repr must never reveal their values."""
@@ -210,12 +219,11 @@ class Redactor:
             last = end
         text = "".join([*pieces, text[last:]])
 
-        def phone(match: re.Match[str]) -> str:
-            value = match[0]
-            digits = re.sub(r"\D", "", value.split("ext")[0])
-            return self._token(value) if value.startswith("+") or len(digits) >= 10 else value
-
-        text = _PHONE.sub(phone, text)
+        pieces, last = [], 0
+        for start, end in phone_spans(text):
+            pieces += [text[last:start], self._token(text[start:end])]
+            last = end
+        text = "".join([*pieces, text[last:]])
         return self._known.sub(lambda match: self._token(match[0]), text) if self._known else text
 
     def mask(self, text: str) -> str:
