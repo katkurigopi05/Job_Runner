@@ -19,6 +19,7 @@ import {
   type RoleTrack,
   type StudioPreview,
   type StudioCodeApproval,
+  type StudioJob,
   type StudioRequest,
 } from "@/lib/studio-api";
 import {
@@ -40,6 +41,7 @@ import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EditorialOptions } from "./editorial-options";
 import { EvidenceEditor } from "./evidence-editor";
+import { JobPicker } from "./job-picker";
 import { PlanView } from "./plan-view";
 import { Readout } from "./readout";
 import { WritingModel } from "./writing-model";
@@ -55,6 +57,7 @@ type StudioWorkspaceProps = {
   initialProfileId: string;
   initialBaseResumeId: string;
   initialEvidence: Evidence | null;
+  initialJob: StudioJob | null;
 };
 
 /** `askedAt`: how many times the choices had changed when it was asked for. */
@@ -135,7 +138,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [profileId, setProfileId] = useState(props.initialProfileId);
   const [baseResumeId, setBaseResumeId] = useState(props.initialBaseResumeId);
   const [track, setTrack] = useState<RoleTrack>("swe");
-  const [posting, setPosting] = useState("");
+  const [job, setJob] = useState(props.initialJob);
+  const [posting, setPosting] = useState(props.initialJob?.description ?? "");
   const [includeInternships, setIncludeInternships] = useState(true);
   const [skippedCerts, setSkippedCerts] = useState<string[]>([]);
   const [pickedProjects, setPickedProjects] = useState<string[]>([]);
@@ -151,6 +155,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [ownLineModel, setOwnLineModel] = useState<ModelChoice | null>(null);
   const lineModel = ownLineModel ?? modelProvider;
   const [asked, setAsked] = useState<StudioRequest | null>(null);
+  // The job the draft on screen was written for, which picking another leaves.
+  const [draftJobId, setDraftJobId] = useState<string | null>(null);
   const [preview, setPreview] = useState<StudioPreview | null>(null);
   const [sections, setSections] = useState<Record<string, string[]>>({});
   const [ownerEdits, setOwnerEdits] = useState<string[]>([]);
@@ -193,6 +199,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const apply = ({ body, preview: result }: Answer) => {
     settledAt.current = touches.current;
     setAsked(body);
+    setDraftJobId(job?.posting_id ?? null);
     setPreview(result);
     setAge(savedAge(result.evidence_saved_at, Date.now()));
     setSections(result.sections);
@@ -216,6 +223,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
       return studioApi.save({
         candidate_id: candidateId,
         profile_id: profileId || null,
+        posting_id: draftJobId,
         base_resume_id: preview.base_resume_id,
         role_track: asked.role_track,
         selected_project_ids: preview.projects
@@ -266,6 +274,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     profile_id: profileId || null,
     base_resume_id: baseResumeId || null,
     job_description: posting,
+    job_title: job?.title ?? null,
     role_track: track,
     selected_project_ids: pickedProjects.length > 0 ? pickedProjects : null,
     selected_certification_ids: confirmedCerts
@@ -385,8 +394,19 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
             The job’s direct requirements rank projects first. The preset helps
             with postings that do not state requirements clearly.
           </p>
+          <JobPicker
+            job={job}
+            onPick={(picked) => {
+              setJob(picked);
+              setPosting(picked.description ?? "");
+            }}
+            onClear={() => {
+              setJob(null);
+              setPosting("");
+            }}
+          />
           <label className="grid gap-1 text-xs text-ink-soft">
-            Paste the job description
+            {job?.description ? "The job description" : "Paste the job description"}
             <textarea
               className="min-h-56 rounded-[var(--radius)] border border-rule bg-paper px-3 py-2 text-sm text-ink"
               value={posting}

@@ -275,6 +275,9 @@ const server = createServer(async (req, res) => {
     matchDecision = req.method === "DELETE" ? null : body.decision;
     return json({ id: match.id, decision: matchDecision, decided_at: matchDecision && now, skip_reason: null, decision_note: null });
   }
+  if (req.method === "GET" && url.pathname === `/postings/${match.posting_id}/description`) {
+    return json({ posting_id: match.posting_id, title: match.title, company: "Example Labs", description: "Requirements: Python and Kubernetes." });
+  }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
   if (key === "PUT /search-preferences/default") savedMatchFilters = body.filters;

@@ -8,17 +8,24 @@ import {
   type Project,
   type Resume,
 } from "@/lib/api";
-import { studioApi, type Evidence } from "@/lib/studio-api";
+import { studioApi, type Evidence, type StudioJob } from "@/lib/studio-api";
 import { StudioWorkspace } from "./studio-workspace";
 
 export const dynamic = "force-dynamic";
 
-export default async function ResumeStudioPage() {
+export default async function ResumeStudioPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ posting?: string | string[] }>;
+}) {
+  const { posting } = await searchParams;
+  const postingId = typeof posting === "string" ? posting : null;
   let candidateId = "";
   let profiles: Profile[] = [];
   let resumes: Resume[] = [];
   let projects: Project[] = [];
   let evidence: Evidence | null = null;
+  let job: StudioJob | null = null;
 
   try {
     const [candidates, loadedProfiles] = await Promise.all([
@@ -35,6 +42,7 @@ export default async function ResumeStudioPage() {
         api.projects(candidateId),
       ]);
     }
+    if (postingId) job = await studioApi.job(postingId);
     if (profiles[0]) evidence = await studioApi.evidence(profiles[0].id);
   } catch (error) {
     if (error instanceof ApiError) return <ErrorPanel error={error} />;
@@ -70,6 +78,7 @@ export default async function ResumeStudioPage() {
 
       {candidateId && base ? (
         <StudioWorkspace
+          key={postingId ?? ""}
           candidateId={candidateId}
           profiles={profiles}
           resumes={resumes}
@@ -77,6 +86,7 @@ export default async function ResumeStudioPage() {
           initialProfileId={profile?.id ?? ""}
           initialBaseResumeId={base.id}
           initialEvidence={evidence}
+          initialJob={job}
         />
       ) : (
         <p className="border border-dashed border-rule px-6 py-16 text-center text-sm text-ink-soft">

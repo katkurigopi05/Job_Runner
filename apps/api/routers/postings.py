@@ -40,6 +40,7 @@ from packages.matching.pick_resume import choose_base_resume
 from packages.matching.posting_stats import posting_stats
 from packages.matching.stats_schema import PostingStats, StatsRequest
 from packages.tailor import ats as ats_scorer
+from packages.tailor.file_name import job_name
 from packages.tailor.parse import ParsedResume
 
 router = APIRouter(prefix="/postings", tags=["postings"])
@@ -160,8 +161,12 @@ async def get_posting(posting_id: uuid.UUID, session: SessionDep) -> Posting:
 async def posting_description(posting_id: uuid.UUID, session: SessionDep) -> PostingDescriptionOut:
     """The posting's stored text, whole. Kept off `PostingOut`, which lists return in bulk."""
     posting = await get_posting(posting_id, session)
+    job = await job_name(session, posting.id)
     return PostingDescriptionOut(
-        posting_id=posting.id, title=posting.title, description=posting.description_raw
+        posting_id=posting.id,
+        title=posting.title,
+        company=job.company if job else None,
+        description=posting.description_raw,
     )
 
 

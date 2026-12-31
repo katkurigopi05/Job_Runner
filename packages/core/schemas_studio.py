@@ -258,6 +258,8 @@ class StudioSave(BaseModel):
     candidate_id: uuid.UUID
     profile_id: uuid.UUID | None = None
     base_resume_id: uuid.UUID
+    #: The stored job it was written for: it names the file. None for pasted text.
+    posting_id: uuid.UUID | None = None
     role_track: RoleTrackName = "swe"
     selected_project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=8)
     code_approvals: list[StudioCodeApproval] = Field(default_factory=list, max_length=12)

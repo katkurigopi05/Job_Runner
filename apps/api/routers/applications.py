@@ -27,12 +27,12 @@ from packages.core.application_review import (
 )
 from packages.core.completeness import missing_requirements
 from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason
+from packages.core.job_link import saved_job
 from packages.core.models import (
     Application,
     ApplicationEvent,
     AppliedPosting,
     Candidate,
-    Company,
     Posting,
     Profile,
     Resume,
@@ -62,6 +62,7 @@ from packages.core.state import transition
 from packages.core.storage import get_storage
 from packages.crawler.leads import UNCHECKED_MESSAGE, is_unchecked_job
 from packages.matching.dice_import import MANUAL_APPLICATION_MESSAGE, requires_manual_application
+from packages.tailor.file_name import job_name
 from packages.tailor.insights import (
     REVIEW_BASIS_KEY,
     ContradictionOut,
@@ -169,6 +170,9 @@ async def create_application(body: ApplicationCreate, session: SessionDep) -> Ap
     application = Application(
         candidate_id=body.candidate_id,
         profile_id=body.profile_id,
+        # The stored job, when this link is one: its title, company and text
+        # are what the owner is shown when they finish the form by hand.
+        posting_id=job.id if (job := await saved_job(session, body.url)) else None,
         url=body.url,
         ats=body.ats,
         status=ApplicationStatus.QUEUED.value,
@@ -880,24 +884,20 @@ async def application_packet(
     review = application.review_json or {}
 
     posting_out: PacketPosting | None = None
-    if application.posting_id is not None:
-        posting = await session.get(Posting, application.posting_id)
-        if posting is not None:
-            company = (
-                await session.get(Company, posting.company_id)
-                if posting.company_id is not None
-                else None
-            )
-            description = posting.description_raw or ""
-            posting_out = PacketPosting(
-                title=posting.title,
-                company=company.name if company else None,
-                location=posting.location,
-                url=posting.url,
-                description=description[:DESCRIPTION_PREVIEW_CHARS] or None,
-            )
+    # By link too: an application made before jobs were linked has no id.
+    posting = await saved_job(session, application.url, application.posting_id)
+    if posting is not None:
+        job = await job_name(session, posting.id)
+        posting_out = PacketPosting(
+            id=posting.id,
+            title=posting.title,
+            company=job.company if job else None,
+            location=posting.location,
+            url=posting.url,
+            description=(posting.description_raw or "")[:DESCRIPTION_PREVIEW_CHARS] or None,
+        )
 
-    resume_out = await _packet_resume(session, application, review)
+    resume_out = await _packet_resume(session, application, review, posting)
 
     # `value` is None for file uploads and anything the adapter redacted, and
     # a blank row on the handoff screen is worse than no row.
@@ -940,7 +940,10 @@ async def application_packet(
 
 
 async def _packet_resume(
-    session: AsyncSession, application: Application, review: dict[str, object]
+    session: AsyncSession,
+    application: Application,
+    review: dict[str, object],
+    posting: Posting | None,
 ) -> PacketResume | None:
     """The document to upload — tailored if one was rendered, base otherwise.
 
@@ -948,9 +951,22 @@ async def _packet_resume(
     an enhancement that is allowed to fail, and when it does the owner still
     needs a file; handing back nothing would turn a degraded run into a
     useless one. `is_tailored` says which they got.
+
+    A version the owner wrote for this job in the Resume Studio comes before
+    the base résumé: it is the one they made for it.
     """
     diff = review.get("resume_diff") or {}
     resume_id = application.tailored_resume_id
+    if resume_id is None and posting is not None:
+        resume_id = await session.scalar(
+            select(Resume.id)
+            .where(
+                Resume.candidate_id == application.candidate_id,
+                Resume.tailored_for_posting_id == posting.id,
+            )
+            .order_by(Resume.version.desc())
+            .limit(1)
+        )
     is_tailored = resume_id is not None
 
     if resume_id is None:

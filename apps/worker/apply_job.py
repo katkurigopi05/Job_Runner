@@ -94,6 +94,7 @@ from packages.tailor.cache import (
     order_told,
     tailoring_key,
 )
+from packages.tailor.file_name import JobName
 from packages.tailor.guard_switch import keeps_guard
 from packages.tailor.insights import REVIEW_BASIS_KEY
 from packages.tailor.project_selection import saved_projects_for
@@ -294,9 +295,14 @@ async def _run_pipeline(
         # `application.url` is deliberately not updated: it is half of the
         # `UNIQUE(candidate_id, url)` that stops us applying twice, and the
         # posting URL is the stable identity of the job.
-        await open_application(page, adapter, application.url)
-
-        questions = await adapter.enumerate_fields(page)
+        try:
+            await open_application(page, adapter, application.url)
+            questions = await adapter.enumerate_fields(page)
+        except ManualCompletionRequired:
+            # The form is the owner's to finish (§2.5). The résumé needs only
+            # the job's text, so they get one written for this job.
+            await _prepare_for_hand(session, application, profile, posting)
+            raise
 
         # Read the form before answering any of it. A question whose honest
         # answer ends the application, or one an employer should not be
@@ -360,16 +366,7 @@ async def _run_pipeline(
                     payload={"reason": str(exc)},
                 )
                 return
-            if application.tailored_resume_id != previous_resume_id:
-                for resume_id in (previous_resume_id, application.tailored_resume_id):
-                    if resume_id is not None:
-                        session.add(
-                            ApplicationEvent(
-                                application_id=application.id,
-                                type="resume_tailored",
-                                payload_json={"resume_id": str(resume_id)},
-                            )
-                        )
+            _record_tailored(session, application, previous_resume_id)
         await _review_github_code(session, application, posting.description_raw or "")
 
         # Same rule as the résumé above, for the same reason: the document has
@@ -508,6 +505,50 @@ async def _review_github_code(
             "limitations": result.limitations,
         },
     }
+
+
+def _record_tailored(
+    session: AsyncSession, application: Application, previous_resume_id: uuid.UUID | None
+) -> None:
+    """Keep both documents in the history when tailoring replaced one."""
+    if application.tailored_resume_id == previous_resume_id:
+        return
+    for resume_id in (previous_resume_id, application.tailored_resume_id):
+        if resume_id is not None:
+            session.add(
+                ApplicationEvent(
+                    application_id=application.id,
+                    type="resume_tailored",
+                    payload_json={"resume_id": str(resume_id)},
+                )
+            )
+
+
+async def _prepare_for_hand(
+    session: AsyncSession,
+    application: Application,
+    profile: Profile,
+    posting: ParsedPosting,
+) -> None:
+    """Write the résumé for a job whose form the owner has to finish.
+
+    A captcha used to end the run before this, so every such job was handed
+    over with the base résumé. An approved run keeps the document it was
+    approved with, and one the guard blocks leaves the base résumé.
+    """
+    review = application.review_json or {}
+    if review.get("owner_approved") and review.get("packet") is not None:
+        return
+    previous_resume_id = application.tailored_resume_id
+    diff: dict[str, Any] | None
+    try:
+        diff = await _tailor(session, application, profile, posting)
+    except GroundingBlocked as exc:
+        application.tailored_resume_id = None
+        diff = {"attached": False, "changes": [], "fallback_reason": str(exc)}
+    if diff is not None:
+        application.review_json = {**(application.review_json or {}), "resume_diff": diff}
+    _record_tailored(session, application, previous_resume_id)
 
 
 async def _submission_posting(
@@ -977,6 +1018,7 @@ async def _tailor(
             # From the application, not from `posting`: the adapter's
             # ParsedPosting is read off the page and has no row id.
             posting_id=application.posting_id,
+            job=JobName(company=posting.company, position=posting.title),
             mode=mode,
             order_note=tailored.order_note,
             usage=usage,

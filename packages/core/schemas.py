@@ -591,6 +591,7 @@ class PostingDescriptionOut(BaseModel):
 
     posting_id: uuid.UUID
     title: str | None
+    company: str | None = None
     description: str | None
 
 
@@ -1209,6 +1210,8 @@ class MatchOut(BaseModel):
 class PacketPosting(BaseModel):
     """What the owner needs to see to recognize the job they are applying to."""
 
+    #: The stored job, for writing a résumé from its text.
+    id: uuid.UUID | None = None
     title: str | None = None
     company: str | None = None
     location: str | None = None

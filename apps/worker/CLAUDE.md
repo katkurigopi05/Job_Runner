@@ -190,3 +190,16 @@ aliases of fenced jobs are rejected before a new application is queued.
 Downgrading the backfill retains its evidence; dropping a nonempty ledger is
 refused. Review uncertainty at the employer before approving another attempt;
 if it was already sent, use **mark submitted**, not **approve & submit**.
+
+### A captcha stopped the run before the résumé was written (2026-12-30)
+
+`enumerate_fields` stops on a captcha, and tailoring came after it. Every Greenhouse
+job queued until then stopped there, so the Finish page handed over the base résumé.
+No application had ever recorded its stored job either, so the card had no title.
+
+- **`_prepare_for_hand` tailors, then the run still stops.** It reads the job's text
+  and never the form (§2.5). An approved run keeps the document it was approved with.
+- **`create_application` records the stored job** (`packages/core/job_link.py`). The
+  tailoring cache, the batch's prepared résumé and the match score all read
+  `posting_id`, and had never found one.
+- **The file name goes to the employer.** `packages/tailor/file_name.py` makes it.

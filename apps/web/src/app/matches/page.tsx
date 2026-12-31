@@ -482,6 +482,14 @@ export default async function MatchesPage({
                       ats={match.ats_type}
                     />
                   )}
+                  {!match.is_lead && (
+                    <Link
+                      href={`/resumes/studio?posting=${match.posting_id}`}
+                      className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"
+                    >
+                      Rewrite résumé
+                    </Link>
+                  )}
                   <Link
                     href={`/postings/${match.posting_id}`}
                     className="text-xs text-ink-soft underline-offset-4 hover:text-ink hover:underline"

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from datetime import date
 from functools import partial
 
 from fastapi import APIRouter, status
@@ -47,6 +48,7 @@ from packages.tailor.code_evidence import (
 )
 from packages.tailor.editorial import EditorialMode
 from packages.tailor.evidence import linked_evidence
+from packages.tailor.file_name import job_name, resume_file_name
 from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
 from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
@@ -500,7 +502,9 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
 
     with step(Step.DATABASE_READS):
         version = await _next_version(session, body.candidate_id)
-    key = resume_key(str(body.candidate_id), version, "studio.pdf")
+        job = await job_name(session, body.posting_id)
+    name = resume_file_name(final.contact.name, job, date.today())
+    key = resume_key(str(body.candidate_id), version, name)
     try:
         key = get_storage().put_new(key, pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
@@ -537,6 +541,9 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
         storage_ref=key,
         parsed_json=stored,
         is_default=False,
+        # A version made the base is a starting point again, and one written for
+        # a job is never picked as a starting point (`matching/pick_resume.py`).
+        tailored_for_posting_id=body.posting_id if job and not body.adopt else None,
         tailored_by=(
             body.tailored_by if body.rewrites or body.project_rewrites or body.line_edits else None
         ),

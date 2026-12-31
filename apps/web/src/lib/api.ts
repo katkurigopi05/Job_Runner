@@ -1045,6 +1045,8 @@ export interface Candidate {
 
 /** The posting, as much of it as the handoff screen shows. */
 export interface PacketPosting {
+  /** The stored job, for writing a résumé from its text. */
+  id: string | null;
   title: string | null;
   company: string | null;
   location: string | null;

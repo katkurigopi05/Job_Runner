@@ -26,6 +26,7 @@ resumed run are the callers' business, because they differ per caller.
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.models import Resume
 from packages.core.storage import get_storage, resume_key
 from packages.tailor.edit import apply_edit
+from packages.tailor.file_name import job_name, resume_file_name
 from packages.tailor.parse import Contact, ParsedResume
 
 
@@ -123,7 +125,12 @@ async def save_edit(
     ) or 1
 
     storage = get_storage()
-    key = resume_key(str(source.candidate_id), next_version, "resume.pdf")
+    name = resume_file_name(
+        edited.contact.name,
+        await job_name(session, source.tailored_for_posting_id),
+        date.today(),
+    )
+    key = resume_key(str(source.candidate_id), next_version, name)
     try:
         key = storage.put_new(key, pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
