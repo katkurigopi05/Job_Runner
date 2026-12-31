@@ -120,7 +120,7 @@ async def test_the_owner_picks_the_grade_from_the_scale(corpus, worker_session, 
         "graded": True,
         "posting_id": posting["posting_id"],
         "relevance": 2,
-        "note": None,
+        "note_saved": False,
     }
     stored = await _stored(worker_session, posting["posting_id"])
     assert stored is not None and stored.relevance == 2
@@ -144,7 +144,8 @@ async def test_the_owners_note_goes_with_the_grade(corpus, worker_session) -> No
         "grade_posting", posting_id=posting["posting_id"]
     )
 
-    assert graded["note"] == "wrong level"
+    assert graded["note_saved"] is True
+    assert "wrong level" not in str(graded), "they typed it into a form, not to the model"
     assert (await _stored(worker_session, posting["posting_id"])).note == "wrong level"
 
 

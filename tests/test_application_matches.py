@@ -120,25 +120,31 @@ async def test_the_linked_posting_wins_then_an_open_one_when_an_address_is_store
     }
 
 
-async def test_every_applications_match_is_read_in_one_query(
+async def test_the_list_costs_the_same_reads_however_long_it_is(
     client: AsyncClient, worker_session: AsyncSession, complete_candidate: dict[str, str], engine
 ) -> None:
     ids = _ids(complete_candidate)
-    worker_session.add_all(
-        Application(**ids, url=f"https://example.com/many/{number}") for number in range(5)
-    )
-    await worker_session.commit()
     reads: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
         if "FROM applications" in statement and "matches" in statement:
             reads.append(statement)
 
+    async def reads_for(count: int, prefix: str) -> int:
+        worker_session.add_all(
+            Application(**ids, url=f"https://example.com/{prefix}/{number}")
+            for number in range(count)
+        )
+        await worker_session.commit()
+        reads.clear()
+        await _matches(client)
+        return len(reads)
+
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
-        assert len(await _matches(client)) == 5
+        # One for the scores and one for the jobs' names.
+        assert await reads_for(1, "few") == await reads_for(5, "many") == 2
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", record)
 
-    assert len(reads) == 1
-    assert "description" not in reads[0]
+    assert not any("description" in statement for statement in reads)

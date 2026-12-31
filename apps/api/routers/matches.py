@@ -51,6 +51,7 @@ from packages.crawler.leads import is_lead, is_unread
 from packages.evals.feedback import update_candidates
 from packages.matching import project_coverage
 from packages.matching.closing import closing_date
+from packages.matching.employers import employers
 from packages.matching.feed_order import NEAREST, Ranked, in_feed_order
 from packages.matching.filters import eligibility_of, experience_of
 from packages.matching.job_lookup import find_jobs
@@ -351,6 +352,7 @@ async def list_matches(
     coverage = await project_coverage.for_page(session, page)
     listings = await _with_copies(session, page, sources)
     companies = await typed_companies(session, [posting.id for _, posting in page])
+    named = await employers(session, [posting.id for _, posting in page])
 
     feed: list[MatchOut] = []
     for (match, posting), reading in zip(page, readings, strict=True):
@@ -366,6 +368,7 @@ async def list_matches(
                 decided_at=match.decided_at,
                 title=posting.title,
                 company=companies.get(posting.id),
+                employer=named.get(posting.id),
                 location=posting.location,
                 url=posting.url,
                 ats_type=posting.ats_type,

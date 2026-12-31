@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.application_matches import matches_for
+from apps.api.application_matches import jobs_for, matches_for
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.resume_insights import application_insights, require_no_insight_hold
@@ -227,10 +227,12 @@ async def list_applications(
     if status_filter is not None:
         stmt = stmt.where(Application.status == status_filter.value)
     applications = (await session.scalars(stmt)).all()
-    matches = await matches_for(session, [application.id for application in applications])
+    listed = [application.id for application in applications]
+    matches = await matches_for(session, listed)
+    jobs = await jobs_for(session, listed)
     return [
         ApplicationListItem.model_validate(application).model_copy(
-            update={"match": matches.get(application.id)}
+            update={"match": matches.get(application.id), "job": jobs.get(application.id)}
         )
         for application in applications
     ]
@@ -730,6 +732,11 @@ async def edit_application_resume(
             "this application has no résumé attached, so there is nothing to edit — "
             "set a base résumé on the profile first",
         )
+    if body.built_on is not None and body.built_on != source.id:
+        raise ApiError(
+            ErrorCode.INVALID_STATE,
+            "another résumé is attached to this application now — read it again before editing",
+        )
 
     from packages.tailor.parse import Contact
     from packages.tailor.revise import ReviseError, guard_edit, save_edit
@@ -744,7 +751,14 @@ async def edit_application_resume(
         resume = await save_edit(
             session,
             source,
-            contact=Contact.model_validate(body.contact.model_dump()),
+            contact=Contact.model_validate(
+                {
+                    **((source.parsed_json or {}).get("contact") or {}),
+                    **body.contact.model_dump(exclude_unset=True),
+                }
+                if body.keep_contact
+                else body.contact.model_dump()
+            ),
             sections=body.sections,
         )
     except ReviseError as exc:
@@ -752,7 +766,9 @@ async def edit_application_resume(
         raise ApiError(code, str(exc)) from exc
 
     profile = await session.get(Profile, application.profile_id)
-    if body.adopt and profile is not None and profile.base_resume_id is not None:
+    # A profile with no base has nothing to move, and the answer has to say so.
+    adopted = body.adopt and profile is not None and profile.base_resume_id is not None
+    if adopted and profile is not None:
         # Only this application's profile moves. The edited document can be one
         # tailored for this posting, so another profile on the same base keeps it.
         profile.base_resume_id = resume.id
@@ -794,6 +810,7 @@ async def edit_application_resume(
             "from_resume_id": str(source.id),
             "from_version": source.version,
             "version": resume.version,
+            "adopted": adopted,
         },
     }
     session.add(
@@ -806,7 +823,7 @@ async def edit_application_resume(
                 "previous_tailored_resume_id": (
                     str(previous_tailored_resume_id) if previous_tailored_resume_id else None
                 ),
-                "adopted": bool(body.adopt),
+                "adopted": adopted,
             },
         )
     )

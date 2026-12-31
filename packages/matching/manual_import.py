@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import ColumnElement, Select, exists, func, literal, or_, select, true
+from sqlalchemy import ARRAY, ColumnElement, Select, any_, exists, func, literal, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
@@ -66,7 +66,9 @@ async def typed_companies(
         select(PostingSourceRef.posting_id, PostingSourceRef.company_name)
         .where(
             PostingSourceRef.source == MANUAL_SOURCE,
-            PostingSourceRef.posting_id.in_(list(posting_ids)),
+            # One array: a parameter each stops at 32,767.
+            PostingSourceRef.posting_id
+            == any_(literal(list(posting_ids), ARRAY(PostingSourceRef.posting_id.type))),
             PostingSourceRef.company_name.is_not(None),
         )
         .order_by(PostingSourceRef.created_at)

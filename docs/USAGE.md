@@ -808,7 +808,7 @@ check.
 | `search_postings` | Search locally indexed postings |
 | `my_matches` | Your scored feed, best first, with the matches page's filters |
 | `apply_to_url` | Queue an application; it does not immediately submit |
-| `application_status` | Get one application's current status and review data |
+| `application_status` | Get one application's current status and what its review is waiting for |
 | `application_history` | Read its append-only event history |
 | `list_applications` | List applications, optionally filtered by status |
 | `review_queue` | List applications parked at `needs_review` |
@@ -822,7 +822,7 @@ check.
 | `list_candidates` | List candidate records and their IDs |
 | `list_profiles` | List reusable application profiles and their IDs |
 | `list_resumes` | List a candidate's uploaded résumés |
-| `inspect_resume` | Show what the résumé parser extracted |
+| `inspect_resume` | Show how many lines the résumé parser found in each section, and the lines on request |
 | `preview_resume` | Preview résumé assembly for job text |
 | `sync_github_projects` | Import or refresh GitHub repositories |
 | `list_projects` | List imported projects |
@@ -838,6 +838,20 @@ check.
 | `grade_posting` | Record your grade for one of them; you pick it in a form |
 | `grading_progress` | How many you have graded and what the set still lacks |
 | `curate_project` | Pin a project or exclude it from future selection |
+
+Lists of jobs and applications come back short: enough to choose from, with the
+company named. For everything about a few of them the assistant repeats the
+call with their ids (`ids`, up to 10), or asks for `detail="full"`.
+
+No tool shows what is private to you: the answers typed into a form, a
+verification code, your work-authorization, sponsorship and salary answers, or
+the contact details on your résumé. An email address or a phone number inside
+other text, such as a note, shows as `[email 1]`. An assistant's résumé edit
+keeps those details as they are unless you give it a new one.
+
+Each tool may be called a set number of times a minute, and every call leaves a
+line in the server's log with the tool, the decision and the size of the
+answer, never its content. The table is `apps/mcp/rules.py`.
 
 There is deliberately no `submit_now` tool. Approval releases an application to
 the worker, which enforces the project's submission rules.
