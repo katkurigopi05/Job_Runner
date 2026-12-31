@@ -39,8 +39,11 @@ dependencies = [
     "pypdf>=5",
     # Résumés arrive as .docx as often as .pdf — packages/tailor/parse.py.
     "python-docx>=1.1",
-    # apps/mcp/server.py imports this at module scope.
-    "mcp>=1.2",
+    # apps/mcp/server.py imports this at module scope. It is written for SDK v2
+    # (protocol 2026-07-28), which v1 cannot run, so a v3 is not assumed either.
+    "mcp>=2.4.1,<3",
+    # The HTTP client `mcp` takes. packages/matching/dice.py imports it itself.
+    "httpx2>=2.10",
     # packages/crawler/extract.py reads the company seed list.
     "pyyaml>=6",
     # packages/matching/chunk_vectors.py reads the vectors a Colab TPU run
