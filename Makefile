@@ -209,23 +209,28 @@ validate-seeds-write:
 #   - a system python that is not the project's 3.12, so `python -m playwright`
 #     reports missing when it is installed
 #
-# The symlink and the exported URLs fix all three. .env itself is deliberately
+# The symlink and the exported path fix all three. .env itself is deliberately
 # not copied: one file, one place, and a second copy is a secret waiting to be
 # committed from a directory nobody is watching.
+#
+# The path is printed and never a line of the file. An agent runs this, and what
+# it reads goes into its transcript and to a model: it used to print VAULT_KEY.
+WORKTREES ?= /private/tmp
+
 worktree:
 	@test -n "$(NAME)" || (echo "set NAME=<short-name>" && exit 1)
 	@test -n "$(BRANCH)" || (echo "set BRANCH=<branch-name>" && exit 1)
 	git fetch origin main
-	git worktree add /private/tmp/Job_Runner_$(NAME) -b $(BRANCH) origin/main
-	ln -sfn $(CURDIR)/.venv /private/tmp/Job_Runner_$(NAME)/.venv
+	git worktree add "$(WORKTREES)/Job_Runner_$(NAME)" -b $(BRANCH) origin/main
+	ln -sfn "$(CURDIR)/.venv" "$(WORKTREES)/Job_Runner_$(NAME)/.venv"
 	@echo
-	@echo "cd /private/tmp/Job_Runner_$(NAME)"
-	@echo "Then export these before running make gate-0:"
-	@if test -n "$$JOBRUNNER_ENV_FILE"; then \
-		echo "  export JOBRUNNER_ENV_FILE=$$JOBRUNNER_ENV_FILE"; \
+	@echo "cd $(WORKTREES)/Job_Runner_$(NAME)"
+	@file="$${JOBRUNNER_ENV_FILE:-$$(dirname "$$(git rev-parse --path-format=absolute --git-common-dir)")/.env}"; \
+	if test -f "$$file"; then \
+		echo "Then export this before running make gate-0:"; \
+		echo "  export JOBRUNNER_ENV_FILE=\"$$file\""; \
 	else \
-		grep -E '^(DATABASE_URL|TEST_DATABASE_URL|VAULT_KEY)=' .env 2>/dev/null \
-			| sed 's/^/  export /' || echo "  (no .env found — copy from .env.example)"; \
+		echo "There is no settings file at $$file. Copy .env.example there first."; \
 	fi
 
 # Gate 0 — CLAUDE.md §9. All assertions covered:

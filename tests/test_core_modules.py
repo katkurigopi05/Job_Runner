@@ -199,6 +199,7 @@ def test_build_provider_defaults_to_stub(monkeypatch, tmp_path) -> None:
     from packages.core.config import get_settings
 
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("JOBRUNNER_ENV_FILE", raising=False)
     # Settings reads `.env` relative to the working directory, so moving out of
     # the repo is what makes "no configuration at all" reachable.
     monkeypatch.chdir(tmp_path)

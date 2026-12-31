@@ -35,18 +35,18 @@ cd /path/to/Job_Runner
 make worktree NAME=<short-name> BRANCH=<branch-name>
 ```
 
-This fetches main, creates the worktree, links the venv and prints the variables
-to export. Three things break `make gate-0` in a fresh worktree and all three
+This fetches main, creates the worktree, links the venv and prints the one
+variable to export. Three things break `make gate-0` in a fresh worktree and all three
 have already happened:
 
 - **No `.venv`**, so every `$(PY)/` command fails with "No such file".
 - **No `.env`.** It is gitignored, so it does not travel with a worktree, and
   alembic cannot reach the database — `check-migrations` fails on
-  `InvalidPasswordError` before a single test runs. Export `DATABASE_URL`,
-  `TEST_DATABASE_URL`, and `VAULT_KEY` instead of copying the file: one secret,
-  one location, and a second copy is a secret waiting to be committed from a
-  directory nobody is watching. If the installation uses an external settings
-  file, export its existing `JOBRUNNER_ENV_FILE` pointer instead.
+  `InvalidPasswordError` before a single test runs. Export `JOBRUNNER_ENV_FILE`,
+  the path of the settings file, instead of copying the file: one secret, one
+  location, and a second copy is a secret waiting to be committed from a
+  directory nobody is watching. Never print the file's lines or export its keys
+  one by one: what an agent reads is sent to a model.
 - **A system python that is not the project's 3.12.** An agent reported
   Playwright missing when it is installed and working; it had checked 3.14.
 
