@@ -291,3 +291,11 @@ percentage there. What holds it:
 Not done: the dashboard assistant does not call it yet. That needs the model
 to fill a request (`complete_json`), which changes §27's "the model runs no
 query", so it waits for the owner's go-ahead behind a switch.
+
+## SDK v2 (2026-12-30)
+
+The servers are written for `mcp` 2.x and answer both protocols, 2025-11-25 and
+2026-07-28. `pyproject.toml` asks for `>=2.4.1,<3`: it said `>=1.2`, so an install
+without the lock file could choose v1, which has none of the names imported here.
+`tests/test_mcp_sdk_v2.py` holds the range, the version each server reports, and a
+real stdio start in both protocols.

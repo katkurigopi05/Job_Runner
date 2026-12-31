@@ -9,11 +9,12 @@ from uuid import UUID
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from apps.mcp import SERVER_VERSION
 from packages.core import db as core_db
 from packages.github.client import GitHubError, RateLimited
 from packages.github.live import read_live_project
 
-server = MCPServer(name="jobrunner-github")
+server = MCPServer(name="jobrunner-github", version=SERVER_VERSION)
 
 
 @server.tool()

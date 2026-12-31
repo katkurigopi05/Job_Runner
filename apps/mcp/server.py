@@ -47,6 +47,7 @@ from mcp.server.mcpserver import Context, Elicit, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field, create_model
 
+from apps.mcp import SERVER_VERSION
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable, JobrunnerClient
 from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.labels import RELEVANCE_SCALE
@@ -65,7 +66,7 @@ A count or a percentage of postings comes from `posting_stats`, never from an
 estimate or from counting a page of search results.
 """.strip()
 
-server = MCPServer(name="jobrunner", instructions=INSTRUCTIONS)
+server = MCPServer(name="jobrunner", instructions=INSTRUCTIONS, version=SERVER_VERSION)
 
 #: Claude Code shows the permission prompt on every call to a tool whose
 #: `tools/list` entry carries this in `_meta`: in every permission mode, past
