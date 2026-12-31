@@ -80,20 +80,15 @@ async def test_no_tool_submits_an_application() -> None:
     assert not any("submit" in n for n in names if n != "submit_otp")
 
 
-async def test_no_tool_tailors_on_its_own() -> None:
-    """There is no standalone `tailor_resume`, and the reason has changed.
+async def test_a_resume_can_be_made_for_a_job_without_applying() -> None:
+    """There was no such tool until 2026-12-30: what it made belonged to nothing.
 
-    It used to be that tailoring did not exist. It does now — the apply
-    pipeline calls it on every run. What is still absent is a tool that tailors
-    *without* applying, because the document it produced would belong to no
-    application: nothing would upload it, and §9's `tailored_resume_id` would
-    stay null while a résumé sat in storage looking finished.
-
-    `compare_tailoring` is not that tool. It tailors against a real parked
-    application and attaches the result to it, which is what makes the output
-    something the owner can actually send.
+    `make_resume` keeps it under the key the apply pipeline looks for, so it
+    belongs to the application that comes later, and the owner asked for one. It
+    is not `tailor_resume`, which would read as a step of an application.
     """
     names = {t.name for t in await mcp_server.server.list_tools()}
+    assert "make_resume" in names
     assert "tailor_resume" not in names
     assert "preview_resume" in names
     assert "compare_tailoring" in names

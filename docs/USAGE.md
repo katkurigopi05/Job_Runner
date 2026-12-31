@@ -824,6 +824,7 @@ check.
 | `list_resumes` | List a candidate's uploaded résumés |
 | `inspect_resume` | Show how many lines the résumé parser found in each section, and the lines on request |
 | `preview_resume` | Preview résumé assembly for job text |
+| `make_resume` | Write a résumé for one stored job and keep it as a new version. Does not apply |
 | `sync_github_projects` | Import or refresh GitHub repositories |
 | `list_projects` | List imported projects |
 | `preview_projects` | Rank projects against job text and return matched GitHub evidence terms |
@@ -856,12 +857,14 @@ answer, never its content. The table is `apps/mcp/rules.py`.
 There is deliberately no `submit_now` tool. Approval releases an application to
 the worker, which enforces the project's submission rules.
 
-There is also no `tailor_resume` tool, and the reason has changed. Tailoring is
-built and the apply pipeline runs it on every application; what is absent is a
-tool that tailors *without* applying, because the document it produced would
-belong to no application — nothing would upload it, and it would sit in storage
-looking finished. `preview_resume` previews assembly and selected projects
-without writing anything.
+`make_resume` writes the résumé an application to one stored job would send,
+without applying. The app picks your résumé for that kind of role, the model set
+for tailoring rewords lines and puts the projects in the job's order, and the
+result is kept as a new version named after the job. Apply to that job later
+and the same résumé is used. The assistant picks the job and writes no line of
+it. Your bullets and the posting go to that model; your base résumé stays as it
+is. `preview_resume` previews assembly and selected projects without writing
+anything.
 
 `compare_tailoring` costs a real upload: each remote side sends your résumé to a
 third party. Ask for it when you want the comparison, not to browse. Asking

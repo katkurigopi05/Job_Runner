@@ -82,6 +82,8 @@ async def _accepts(context: Any, params: Any) -> types.ElicitResult:
 
 
 def _filler(schema: dict[str, Any]) -> Any:
+    if "enum" in schema:
+        return schema["enum"][0]
     kind = schema.get("type")
     return {"integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}.get(kind, "x")
 

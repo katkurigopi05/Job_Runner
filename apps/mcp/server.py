@@ -80,6 +80,10 @@ them, make the same call again with their ids in `ids`.
 #: The most rows `GET /postings` gives, whatever it is asked for.
 MOST_POSTINGS = 100
 
+#: Writing a résumé asks a model for one line at a time, and Kaggle's takes up
+#: to a minute for each. Given up on here, it would still be written over there.
+WRITING_SECONDS = 900.0
+
 #: Every call passes it: the table of rules, the limits and the log.
 gate = Gate()
 
@@ -1475,6 +1479,35 @@ async def list_resumes(candidate_id: str) -> dict[str, Any]:
     """List uploaded résumés for a candidate, newest version first."""
     result = await _call("GET", "/resumes", params={"candidate_id": candidate_id})
     return _under("resumes", result)
+
+
+@_tool()
+async def make_resume(profile_id: str, posting_id: str) -> dict[str, Any]:
+    """Write the résumé for one stored job and keep it as a new version with its PDF.
+
+    Give a posting id from `my_matches` or `search_postings`. It is the résumé
+    an application to that job would send: the app starts from the owner's
+    résumé for that kind of role, and the model set for tailoring rewords lines
+    and puts the projects in the job's order. Most of the résumé stays as it is.
+    You choose the job. You do not write the lines.
+
+    In the result, `unverified` on a changed line is what no source backs: show
+    it to the owner. `asked_for_and_not_on_it` is what the job asks for that the
+    résumé does not show: say it, do not add it.
+
+    The owner's bullets and the posting go to that model. Nothing goes to an
+    employer and no application is made. Asking twice for one job gives the same
+    résumé (`reused`).
+    """
+    return cast(
+        dict[str, Any],
+        await _call(
+            "POST",
+            f"/tailoring/postings/{_id(posting_id, 'posting_id')}/resume",
+            params={"profile_id": profile_id},
+            timeout=WRITING_SECONDS,
+        ),
+    )
 
 
 @_tool()

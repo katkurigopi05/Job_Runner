@@ -93,6 +93,7 @@ RULES: Mapping[str, Rule] = MappingProxyType(
         "grade_posting": _CHANGE,
         # Each remote side is an upload of the résumé.
         "compare_tailoring": Rule(Effect.CHANGE, 4),
+        "make_resume": Rule(Effect.CHANGE, 4),
         "approve_application": _OWNER,
         "submit_otp": _OWNER,
         "start_crawl": Rule(Effect.OWNER, 4),

@@ -344,6 +344,15 @@ place and looks for it in every tool that returns an application.
   the employer was. `MatchOut.employer` is the typed name or the registry's;
   `company` stays the typed one, which is what the card shows.
 
+**`make_resume` goes through the application path, not the résumé page's.** The
+page's draft and save were tried first (2026-12-30). For a Staff AI Engineer it
+gave three pages for two, put four small repositories above the owner's best
+project, and with the guard off kept a line Qwen4 had added to a coursework
+repository ("for production systems"). `packages/tailor/for_posting.py` picks
+the base, the projects and the order as `apply_job` does and keeps the result
+under the same cache key, so an application to that job later uses it. A model
+chooses the job and nothing else.
+
 **`rules.py` is the gateway, inside the server.** One table: what a tool does
 and how often a minute. `_tool` reads it when a tool is registered, so one with
 no rule stops the server starting. `Gate` is SDK middleware, which the SDK
