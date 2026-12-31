@@ -586,6 +586,17 @@ class PostingOut(BaseModel):
     closed_at: datetime | None
 
 
+class FoundJobOut(BaseModel):
+    """A stored job found by its company and title."""
+
+    posting_id: uuid.UUID
+    title: str | None
+    company: str | None
+    location: str | None
+    #: False when its board gave no text, so there is nothing to write from.
+    has_description: bool
+
+
 class PostingDescriptionOut(BaseModel):
     """What the posting says, as it was crawled. None when no text was stored."""
 

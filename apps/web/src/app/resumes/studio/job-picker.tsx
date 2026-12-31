@@ -63,7 +63,7 @@ export function JobPicker({
           <input
             type="search"
             className="rounded-[var(--radius)] border border-rule bg-paper px-3 py-1.5 text-sm text-ink"
-            placeholder="Company or job title"
+            placeholder="Company, job title, or both"
             value={words}
             onChange={(event) => setWords(event.target.value)}
           />
@@ -84,17 +84,19 @@ export function JobPicker({
       ) : null}
       {search.data && search.data.length > 0 ? (
         <ul className="divide-y divide-rule-soft rounded-[var(--radius)] border border-rule">
-          {search.data.map((match) => (
-            <li key={match.id}>
+          {search.data.map((found) => (
+            <li key={found.posting_id}>
               <button
                 type="button"
                 className="w-full px-3 py-2 text-left text-sm hover:bg-paper-raised disabled:opacity-50"
                 disabled={load.isPending}
-                onClick={() => load.mutate(match.posting_id)}
+                onClick={() => load.mutate(found.posting_id)}
               >
-                {match.title ?? "Untitled job"}
+                {found.title ?? "Untitled job"}
                 <span className="block truncate text-xs text-ink-faint">
-                  {[match.company, match.location, match.url].filter(Boolean).join(" · ")}
+                  {[found.company, found.location, found.has_description ? null : "no saved description"]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
               </button>
             </li>

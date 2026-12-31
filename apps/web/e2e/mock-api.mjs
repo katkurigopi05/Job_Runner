@@ -278,6 +278,9 @@ const server = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === `/postings/${match.posting_id}/description`) {
     return json({ posting_id: match.posting_id, title: match.title, company: "Example Labs", description: "Requirements: Python and Kubernetes." });
   }
+  if (key === "GET /matches/find") {
+    return json(url.searchParams.get("q") === "no-such-role" ? [] : [{ posting_id: match.posting_id, title: match.title, company: "Example Labs", location: match.location, has_description: true }]);
+  }
   if (key === "GET /matches/summary") return json({ total: 1, undecided: 1, interested: 0, leads: 1 });
   if (key === "GET /matches/calibration") return json({ decided: 0, enough_data: false });
   if (key === "PUT /search-preferences/default") savedMatchFilters = body.filters;

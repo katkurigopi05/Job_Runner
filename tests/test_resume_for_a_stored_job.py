@@ -24,6 +24,7 @@ from packages.core.models import (
     Application,
     ApplicationEvent,
     Company,
+    Match,
     Posting,
     Profile,
     Resume,
@@ -254,3 +255,42 @@ async def test_a_job_is_found_by_its_own_link_or_a_copys(committing_sessionmaker
         assert (await saved_job(session, copy_url)).id == posting_id
         assert (await saved_job(session, "https://elsewhere.test/1", posting_id)).id == posting_id
         assert await saved_job(session, "https://elsewhere.test/1") is None
+
+
+async def test_a_job_is_looked_up_by_company_and_title_in_any_order(
+    client, complete_candidate, committing_sessionmaker
+) -> None:
+    posting_id, _ = await _stored(committing_sessionmaker, location="San Jose, CA")
+    closed_id, _ = await _stored(
+        committing_sessionmaker, location="San Jose, CA", closed_at=datetime.now(UTC)
+    )
+    async with committing_sessionmaker() as session:
+        session.add_all(
+            Match(
+                profile_id=uuid.UUID(complete_candidate["profile_id"]),
+                posting_id=ident,
+                score=0.8,
+                reasons_json={},
+            )
+            for ident in (posting_id, closed_id)
+        )
+        await session.commit()
+
+    async def found(words: str) -> list[dict]:
+        answer = await client.get("/matches/find", params={"q": words})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    assert await found("engineer zephyr") == [
+        {
+            "posting_id": str(posting_id),
+            "title": "Data Engineer",
+            "company": "Zephyr Robotics",
+            "location": "San Jose, CA",
+            "has_description": True,
+        }
+    ]
+    assert await found("zephyr plumber") == []
+    # Typed, not a pattern: a percent sign matches only itself.
+    assert await found("%") == []
+    assert await found("   ") == []

@@ -6,7 +6,7 @@
  * keeps the API loopback-only.
  */
 
-import { request, type Match, type Resume } from "@/lib/api";
+import { request, type Resume } from "@/lib/api";
 import type { Layout } from "@/lib/studio-layout";
 
 /** How many stored jobs one search lists. */
@@ -59,6 +59,15 @@ export interface Evidence {
 }
 
 export type LockableSection = "experience" | "projects";
+
+/** One stored job a search found. */
+export interface FoundJob {
+  posting_id: string;
+  title: string | null;
+  company: string | null;
+  location: string | null;
+  has_description: boolean;
+}
 
 /** A stored job a draft is written for. `description` is null when its text was never read. */
 export interface StudioJob {
@@ -317,8 +326,8 @@ export const studioApi = {
   job: (postingId: string) =>
     request<StudioJob>(`/postings/${encodeURIComponent(postingId)}/description`),
   findJobs: (words: string) =>
-    request<Match[]>(
-      `/matches?${new URLSearchParams({ keywords: words, limit: String(JOBS_SHOWN) })}`,
+    request<FoundJob[]>(
+      `/matches/find?${new URLSearchParams({ q: words, limit: String(JOBS_SHOWN) })}`,
     ),
   evidence: (profileId: string) =>
     request<Evidence>(`/profiles/${profileId}/evidence`),
