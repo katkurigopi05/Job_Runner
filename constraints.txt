@@ -237,7 +237,7 @@ pygments==2.21.0
     # via pytest
 pyjwt==2.15.1
     # via mcp
-pypdf==7.0.1
+pypdf==7.4.2
     # via jobrunner (pyproject.toml)
 pyphen==0.18.1
     # via weasyprint
