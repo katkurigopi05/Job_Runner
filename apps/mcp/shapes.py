@@ -7,7 +7,8 @@ profile holds the work-authorization and salary answers (§2.2). So a field goes
 out because it is named here, and one added to the API later does not.
 
 The second is that a list is read to choose from. Rows are short, and the same
-call with `ids` gives everything about the ones chosen.
+call with `ids` gives everything about the ones chosen. A short row keeps its
+link: a model that was not given one wrote one (`apps/mcp/CLAUDE.md`).
 """
 
 from __future__ import annotations
@@ -22,10 +23,20 @@ Row = Mapping[str, Any]
 #: The most rows one call gives in full by id.
 MOST_IDS = 10
 
-_MORE = (
-    f"Short rows. For everything about some, call again with the same arguments and "
-    f"ids=[up to {MOST_IDS} ids from here]."
-)
+
+def _more(tool: str) -> str:
+    return (
+        f"Short rows: some fields are left out. For everything about some, call {tool} again "
+        f"with the same arguments and ids=[up to {MOST_IDS} ids from here]."
+    )
+
+
+def _elsewhere(tool: str) -> str:
+    return (
+        f"Those ids are not in what {tool} lists with these arguments. "
+        "Ask the tool that listed them, with the arguments it was given."
+    )
+
 
 PROFILE_FIELDS = (
     "id",
@@ -251,15 +262,13 @@ def application_full(application: Row) -> dict[str, Any]:
 
 def application_short(application: Row) -> dict[str, Any]:
     job, match = application.get("job") or {}, application.get("match") or {}
-    title = job.get("title") or match.get("title")
     return _stated(
         {
             "id": application["id"],
             "status": application["status"],
-            "title": title,
+            "title": job.get("title") or match.get("title"),
             "company": job.get("company"),
-            # The link is what names a job nothing else does.
-            "url": None if title and job.get("company") else application.get("url"),
+            "url": application.get("url"),
             "failure_reason": application.get("failure_reason"),
             "outcome": application.get("outcome"),
             "open_questions": len((application.get("review") or {}).get("unanswered") or [])
@@ -313,6 +322,7 @@ def match_short(match: Row) -> dict[str, Any]:
             "title": match.get("title"),
             "company": match.get("employer"),
             "location": match.get("location"),
+            "url": match.get("url"),
             "pay": _pay(match.get("compensation")),
             # Always said: silence would read as "no restrictions" (§18).
             "sponsorship": eligibility.get("sponsorship") or "unstated",
@@ -336,6 +346,7 @@ def posting_short(posting: Row) -> dict[str, Any]:
             "title": posting.get("title"),
             "company": posting.get("company"),
             "location": posting.get("location"),
+            "url": posting.get("url"),
             "is_remote": posting.get("is_remote"),
             "published_at": _day(posting.get("published_at")),
             "closed_at": _day(posting.get("closed_at")),
@@ -350,7 +361,7 @@ def job_full(job: Row) -> dict[str, Any]:
 def job_short(job: Row) -> dict[str, Any]:
     skills = dict.fromkeys(_SHARED_SKILL.findall(job.get("evidence") or ""))
     return _stated(
-        {**pick(job, ("posting_id", "title", "company", "location")), "skills": [*skills]}
+        {**pick(job, ("posting_id", "title", "company", "location", "url")), "skills": [*skills]}
     )
 
 
@@ -370,6 +381,7 @@ def contact_found(contact: Row | None) -> list[str]:
 
 
 def listing(
+    tool: str,
     key: str,
     rows: Sequence[Row],
     *,
@@ -385,7 +397,9 @@ def listing(
         found = {row[row_id] for row in chosen}
         missing = [value for value in ids if value not in found]
         listed: dict[str, Any] = {key: [full(row) for row in chosen], "detail": "full"}
-        return {**listed, "not_in_this_list": missing} if missing else listed
+        if missing:
+            return {**listed, "not_in_this_list": missing, "hint": _elsewhere(tool)}
+        return listed
     if detail == "full":
         return {key: [full(row) for row in rows], "detail": "full"}
-    return {key: [short(row) for row in rows], "detail": "short", "more": _MORE}
+    return {key: [short(row) for row in rows], "detail": "short", "more": _more(tool)}

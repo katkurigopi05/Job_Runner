@@ -405,10 +405,14 @@ async def test_a_list_is_short_and_says_so(api, tool: str) -> None:
     assert [row[row_id] for row in short[key]] == [row[row_id] for row in full[key]]
     assert len(json.dumps(short)) < 0.6 * len(json.dumps(full))
     assert short["detail"] == "short" and "ids=" in short["more"]
+    # Four tools list jobs. Told only to "call again", a model asked another one.
+    assert tool in short["more"]
     assert full["detail"] == "full"
     for row in short[key]:
         assert "Acme" in json.dumps(row), "a job has to name its employer"
         assert "Engineer" in json.dumps(row)
+        # With no link in the row, a model wrote one of its own (2026-12-30).
+        assert row["url"].startswith("https://")
 
 
 @pytest.mark.parametrize("tool", sorted(_LISTS))
@@ -422,6 +426,7 @@ async def test_full_rows_can_be_asked_for_by_id(api, tool: str) -> None:
     assert [row[row_id] for row in some[key]] == [listed[1], listed[3]], "the list's own order"
     assert some["detail"] == "full" and some[key][0].get("url")
     assert some["not_in_this_list"] == ["gone-1"]
+    assert tool in some["hint"] and "listed" in some["hint"], "an id belongs to one list"
     assert fake.sent[0] == fake.sent[1], "the same question, so the same jobs"
 
 
@@ -446,7 +451,7 @@ async def test_a_short_match_still_states_what_decides_it(api) -> None:
     assert match["pay"] == "105400-293200 USD a year"
     assert match["last_seen_at"] == "2026-12-29"
     assert match["company"] == "Acme"
-    assert "score" not in match and "url" not in match
+    assert "score" not in match and match["url"] == "https://example.test/0"
 
 
 async def test_a_match_with_no_pay_says_nothing_about_pay(api) -> None:
@@ -473,6 +478,16 @@ async def test_a_cut_list_of_applications_says_how_many_there_are(api) -> None:
 
     assert listed["count"] == 5 and listed["returned"] == 2
     assert len(listed["applications"]) == 2
+
+
+async def test_a_list_of_applications_counts_them_by_status(api) -> None:
+    """Counted here: a model given seven rows counted the failed ones wrong."""
+    rows = [{**_application(i), "status": "failed" if i < 4 else "submitted"} for i in range(5)]
+    api({("GET", "/applications"): rows})
+
+    listed = await result_of("list_applications", limit=2)
+
+    assert listed["by_status"] == {"failed": 4, "submitted": 1}, "of all of them, not the two shown"
 
 
 async def test_an_id_past_the_limit_is_still_found_among_the_applications(api) -> None:
@@ -567,7 +582,7 @@ async def test_every_list_names_the_employer_from_the_registry(
 
     assert match["company"] == found["company"] == application["company"] == "Acme Robotics"
     assert match["posting_id"] == found["id"] == str(posting.id)
-    assert application["title"] == "Data Engineer" and "url" not in application
+    assert application["title"] == "Data Engineer" and application["url"] == url
     # The card on the matches page shows only a company the owner typed.
     [card] = (await through_the_app.get("/matches", params={"include_applied": True})).json()
     assert card["company"] is None and card["employer"] == "Acme Robotics"
