@@ -123,6 +123,25 @@ async def _made_for(session: Any, posting: Posting) -> list[Resume]:
     return list(found)
 
 
+async def test_every_skill_the_job_asks_for_and_the_resume_lacks_is_named(
+    through_the_app, worker_session, owner, model
+) -> None:
+    """Said "nothing missing" to four of the first ten jobs, and one asked for Airflow.
+
+    It named only what the base résumé's choice counts, which leaves out a skill a
+    job prefers. It has to say what the ATS check of this same document says.
+    """
+    posting = await _job(
+        worker_session, text=f"{TEXT}\nPreferred\n- Experience with Airflow or Docker\n"
+    )
+
+    first = (await _make(owner["profile_id"], posting)).structured_content
+    again = (await _make(owner["profile_id"], posting)).structured_content
+
+    assert first["asked_for_and_not_on_it"] == ["Kubernetes", "Airflow"]
+    assert again["reused"] and again["asked_for_and_not_on_it"] == ["Kubernetes", "Airflow"]
+
+
 async def test_a_resume_is_kept_for_the_job_and_nothing_else_moves(
     through_the_app, worker_session, owner, model
 ) -> None:
@@ -135,7 +154,7 @@ async def test_a_resume_is_kept_for_the_job_and_nothing_else_moves(
     [stored] = await _made_for(worker_session, posting)
     assert made["resume_id"] == str(stored.id) and made["started_from_version"] == 7
     assert made["file"].endswith(".pdf") and "Machine-Learning-Engineer" in made["file"]
-    assert made["asked_for_and_not_on_it"] == ["kubernetes"]
+    assert made["asked_for_and_not_on_it"] == ["Kubernetes"]
     profile = await worker_session.get(Profile, uuid.UUID(owner["profile_id"]))
     await worker_session.refresh(profile)
     base = await worker_session.get(Resume, profile.base_resume_id)
