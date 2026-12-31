@@ -845,8 +845,9 @@ call with their ids (`ids`, up to 10), or asks for `detail="full"`.
 
 No tool shows what is private to you: the answers typed into a form, a
 verification code, your work-authorization, sponsorship and salary answers, or
-the contact details on your résumé. An assistant's résumé edit keeps those
-details as they are unless you give it a new one.
+the contact details on your résumé. An email address or a phone number inside
+other text, such as a note, shows as `[email 1]`. An assistant's résumé edit
+keeps those details as they are unless you give it a new one.
 
 Each tool may be called a set number of times a minute, and every call leaves a
 line in the server's log with the tool, the decision and the size of the

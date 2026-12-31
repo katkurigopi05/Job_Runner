@@ -273,13 +273,9 @@ async def test_an_edit_keeps_every_contact_detail_it_was_not_given(api) -> None:
 
     method, path, sent = fake.sent[-1]
     assert (method, path) == ("POST", "/applications/a-1/resume/edit")
-    assert sent["json"]["contact"] == {
-        "name": SECRET,
-        "email": SECRET,
-        "phone": "+1 555 0100",
-        # Given as empty, which is the owner taking them off.
-        "links": [],
-    }
+    # Links were given as empty, which is the owner taking them off.
+    assert sent["json"]["contact"] == {"phone": "+1 555 0100", "links": []}
+    assert sent["json"]["keep_contact"] is True, "the API keeps the rest, in the same transaction"
     assert sent["json"]["guard"] is True
     assert SECRET not in json.dumps(result)
 
@@ -500,6 +496,7 @@ async def test_a_job_from_the_projects_names_the_shared_skills(api) -> None:
     api(_rows("project_matches", 1))
 
     result = await result_of("project_matches")
+    assert (await result_of("project_matches", detail="full"))["summary"]
 
     assert result["jobs"][0]["skills"] == ["Docker", "Python"]
     assert result["note"] and result["searched"] == 2321

@@ -310,9 +310,20 @@ owner's email and phone. The owner's own applications held none of the form
 values when it was found. `tests/test_mcp_shapes.py` plants a value in each
 place and looks for it in every tool that returns an application.
 
+- **An address or a number inside text is held back in one place.** `_tool`
+  passes every result through `contacts.Held`, which puts `[phone 1]` for it:
+  a review found them in a rejection's note, a letter's sign-off, a résumé
+  line and the line a refused edit quotes. A résumé edit turns the marks back,
+  from the version they were read from (`built_on`). Links, ids and times are
+  runs of digits too and are left alone; an id is known by its key's name.
+- **What the profile answered is not told by its effect.** "It cannot sponsor
+  and the profile needs sponsorship" was a filter's reason, in `readiness` and
+  in a match's `excluded_by`. Both now name the kind of rule.
 - **A résumé's contact details are named, not shown** (`contact_found`), so
   `edit_application_resume` keeps every one it was not given. It used to clear
-  them: a model that cannot see the name must not be able to leave it off.
+  them: a model that cannot see the name must not be able to leave it off. The
+  API keeps them (`keep_contact`), in the edit's own transaction: read here
+  first, a correction made on the dashboard in between was undone.
 - **Lists are short** and say so (`detail`, `more`, `may_have_more`). The same
   call with `ids` gives those rows whole, and an id that is not in that list is
   named in `not_in_this_list`. On the owner's data the four lists went from
@@ -325,5 +336,7 @@ place and looks for it in every tool that returns an application.
 and how often a minute. `_tool` reads it when a tool is registered, so one with
 no rule stops the server starting. `Gate` is SDK middleware, which the SDK
 calls provisional: `tests/test_mcp_rules.py` says so if a release changes it.
+The answer to a form is not counted: the owner was asked. Each session starts
+its own server, so the limits are a session's and stop a loop, not a person.
 The log is one line a call on stderr, with no argument, no result and no name
 that is not a tool's. Never on stdout, which is the protocol.

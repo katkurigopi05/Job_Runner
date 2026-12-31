@@ -500,6 +500,12 @@ class ApplicationResumeEdit(BaseModel):
     sections: dict[str, list[str]] = Field(default_factory=dict)
     #: Also point every profile using the *base* résumé at this new version.
     adopt: bool = False
+    #: Keep each contact detail that was not sent, from the résumé being edited.
+    #: For a caller that is not shown them: read in the same transaction as the
+    #: edit, so a correction made in between is not undone.
+    keep_contact: bool = False
+    #: The version this edit was built from. Refused if another is attached now.
+    built_on: uuid.UUID | None = None
     #: Hold the edit to the fabrication guard before storing it.
     #:
     #: Off for the dashboard and on for MCP, and the difference is *who is

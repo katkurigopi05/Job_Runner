@@ -59,12 +59,18 @@ async def jobs_for(
         await session.execute(
             select(Application.id, Posting.id, Posting.title)
             .join(Posting, or_(is_linked, Posting.url == Application.url))
+            .outerjoin(
+                Match,
+                and_(Match.posting_id == Posting.id, Match.profile_id == Application.profile_id),
+            )
             .where(Application.id == any_(literal(application_ids, ARRAY(Application.id.type))))
             .distinct(Application.id)
             .order_by(
                 Application.id,
                 is_linked.desc().nulls_last(),
                 Posting.closed_at.is_not(None),
+                # As above, or the name could be one board's and the score another's.
+                Match.score.desc().nulls_last(),
                 Posting.id,
             )
         )

@@ -50,7 +50,8 @@ class Rule(NamedTuple):
 
 _READ = Rule(Effect.READ, 60)
 _CHANGE = Rule(Effect.CHANGE, 20)
-#: An approval is two calls on the 2026-07-28 protocol: the form, then the answer.
+#: Forms opened. The owner's answer to one is a second call on the 2026-07-28
+#: protocol and is not counted: they were asked, and refusing it would lose it.
 _OWNER = Rule(Effect.OWNER, 20)
 
 RULES: Mapping[str, Rule] = MappingProxyType(
@@ -131,7 +132,10 @@ class Gate(MethodMiddleware):
             # The name is not logged or repeated: it may be text the caller read.
             _record("unknown", "refused")
             return _refusal("That is not a Jobrunner tool. Nothing was done.")
-        if not self.allows(tool):
+        # What a client sends back with a form it was shown. It opens nothing new:
+        # the SDK asks again unless it answers the question this server asked.
+        is_an_answer = RULES[tool].effect is Effect.OWNER and params.request_state is not None
+        if not is_an_answer and not self.allows(tool):
             _record(tool, "refused")
             return _refusal(
                 f"too_often: `{tool}` may be called {RULES[tool].per_minute} times a minute. "

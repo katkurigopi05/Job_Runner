@@ -42,7 +42,8 @@ Two things to know about the tool surface:
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from functools import wraps
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, cast
 
 from mcp.server import CacheHint, MCPServer
@@ -53,6 +54,7 @@ from pydantic import BaseModel, Field, create_model
 
 from apps.mcp import SERVER_VERSION, shapes
 from apps.mcp.client import ApiCallFailed, ApiDidNotAnswer, ApiUnavailable, JobrunnerClient
+from apps.mcp.contacts import MARK, Held, UnknownMark
 from apps.mcp.rules import RULES, TOOLS_LIST_TTL_MS, Gate
 from packages.core.schemas_search import EmploymentType, PostingSource, WorkArrangement
 from packages.matching.labels import RELEVANCE_SCALE
@@ -74,6 +76,9 @@ Lists of jobs and applications come back short. For everything about a few of
 them, make the same call again with their ids in `ids`.
 """.strip()
 
+#: The most rows `GET /postings` gives, whatever it is asked for.
+MOST_POSTINGS = 100
+
 #: Every call passes it: the table of rules, the limits and the log.
 gate = Gate()
 
@@ -86,12 +91,23 @@ server = MCPServer(
 )
 
 
-def _tool[F: Callable[..., Any]](*, meta: dict[str, Any] | None = None) -> Callable[[F], F]:
-    """Register a tool under its rule. One with no rule stops the server starting."""
+def _tool[**P](
+    *, meta: dict[str, Any] | None = None
+) -> Callable[[Callable[P, Awaitable[Any]]], Callable[P, Awaitable[Any]]]:
+    """Register a tool under its rule. One with no rule stops the server starting.
 
-    def register(function: F) -> F:
+    Every result leaves through `Held`, so an address or a phone number in a
+    note, a letter or a résumé line is not sent, whichever tool it is in.
+    """
+
+    def register(function: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[Any]]:
         rule = RULES[function.__name__]
-        return server.tool(annotations=rule.annotations, meta=meta)(function)
+
+        @wraps(function)
+        async def answered(*args: P.args, **kwargs: P.kwargs) -> Any:
+            return Held().hide(await function(*args, **kwargs))
+
+        return server.tool(annotations=rule.annotations, meta=meta)(answered)
 
     return register
 
@@ -146,7 +162,8 @@ async def _call(method: str, path: str, **kwargs: Any) -> Any:
         raise ToolError(f"no_answer: {exc}") from exc
     except ApiCallFailed as exc:
         correlation = f" (trace_id={exc.trace_id})" if exc.trace_id else ""
-        raise ToolError(f"{exc.code}: {exc.message}{correlation}") from exc
+        # A refused résumé edit quotes the line it refused.
+        raise ToolError(f"{exc.code}: {Held().hide(exc.message)}{correlation}") from exc
 
 
 def _chosen(ids: list[str] | None) -> list[str] | None:
@@ -226,6 +243,7 @@ async def search_postings(
     every posting stored, not how many matched.
     """
     chosen = _chosen(ids)
+    limit = max(1, min(limit, MOST_POSTINGS))
     params: dict[str, Any] = {"q": query, "limit": limit}
     if location:
         params["location"] = location
@@ -448,9 +466,13 @@ async def application_status(application_id: str) -> dict[str, Any]:
 
 @_tool()
 async def application_history(application_id: str) -> dict[str, Any]:
-    """The append-only event log for an application — every state change."""
+    """The append-only event log for an application — every state change.
+
+    `also_recorded` names what an event holds that is not shown here, such as
+    the owner's note.
+    """
     events = await _call("GET", f"/applications/{_id(application_id)}/events")
-    return {"events": events}
+    return {"events": [shapes.event(recorded) for recorded in events]}
 
 
 @_tool()
@@ -837,6 +859,8 @@ async def inspect_application_resume(application_id: str) -> dict[str, Any]:
     Call this before `edit_application_resume`: sections are replaced whole, so
     an edit has to be built from the current set rather than guessed.
     `contact_found` names the contact details on it; what they are stays here.
+    `[phone 1]` or `[email 1]` in a line stands for one: leave the mark in an edit
+    and the detail is kept.
     """
     path = f"/applications/{_id(application_id)}/resume"
     resume = dict(cast(dict[str, Any], await _call("GET", path)))
@@ -846,7 +870,25 @@ async def inspect_application_resume(application_id: str) -> dict[str, Any]:
         if resume["is_tailored"]
         else None
     )
-    return resume
+    # Its lines first, so that a mark in an edit is read back from them alone.
+    return cast(dict[str, Any], Held().hide({"sections": resume.pop("sections"), **resume}))
+
+
+async def _as_written(path: str, sections: dict[str, list[str]]) -> dict[str, Any]:
+    """An edit's lines, with each mark a model was shown turned back into the detail."""
+    if not any(MARK.search(line) for lines in sections.values() for line in lines):
+        return {"sections": sections}
+    attached = await _call("GET", path)
+    held = Held()
+    held.hide(attached["sections"])
+    try:
+        shown = {name: [held.show(line) for line in lines] for name, lines in sections.items()}
+    except UnknownMark as exc:
+        raise ToolError(
+            f"{exc} stands for nothing on the résumé attached now. Read it again with "
+            "`inspect_application_resume`. Nothing was changed."
+        ) from exc
+    return {"sections": shown, "built_on": attached["resume_id"]}
 
 
 @_tool()
@@ -891,23 +933,24 @@ async def edit_application_resume(
     survives approval rather than being re-tailored over.
     """
     path = f"/applications/{_id(application_id)}/resume"
-    # The model never saw these, so what it left out is kept and not cleared.
-    kept = (await _call("GET", path)).get("contact") or {}
     given = {
         "name": contact_name,
         "email": contact_email,
         "phone": contact_phone,
         "links": contact_links,
     }
-    contact = {
-        name: kept.get(name) if value is None else value or None for name, value in given.items()
-    }
     result = await _call(
         "POST",
         f"{path}/edit",
         json={
-            "contact": {**contact, "links": contact["links"] or []},
-            "sections": sections,
+            # The model never saw the rest, so the API keeps what is not given.
+            "contact": {
+                name: value or ([] if name == "links" else None)
+                for name, value in given.items()
+                if value is not None
+            },
+            "keep_contact": True,
+            **await _as_written(path, sections),
             "adopt": adopt,
             # Never settable from here. The author on this path is a model, and
             # the whole reason this flag exists is that the API cannot tell.
@@ -924,7 +967,7 @@ async def edit_application_resume(
         "resume_id": result.get("tailored_resume_id"),
         "from_version": pinned.get("from_version"),
         "version": pinned.get("version"),
-        "adopted_as_base": adopt,
+        "adopted_as_base": bool(pinned.get("adopted")),
         "status": result.get("status"),
         "note": (
             "Attached to this application only. It stays parked — call "
@@ -1353,7 +1396,8 @@ async def grade_posting(
         "graded": True,
         "posting_id": posting_id,
         "relevance": recorded["relevance"],
-        "note": recorded.get("note"),
+        # Theirs, and not repeated: they typed it into a form.
+        "note_saved": bool(recorded.get("note")),
     }
 
 
@@ -1414,6 +1458,7 @@ async def inspect_resume(resume_id: str, detail: shapes.Detail = "short") -> dic
     }
     if detail == "full":
         found["lines"] = (read.get("parsed") or {}).get("sections") or {}
+        found["layout"] = read.get("layout")
     return found
 
 
@@ -1520,7 +1565,9 @@ async def project_matches(
         detail=detail,
         ids=chosen,
     )
-    return {**shapes.pick(found, ("scope", "searched", "note")), **listed}
+    # The summary retells every row, so it goes with the rows in full.
+    said = ("scope", "searched", "note", *(("summary",) if detail == "full" else ()))
+    return {**shapes.pick(found, said), **listed}
 
 
 @_tool()
