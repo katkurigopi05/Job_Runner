@@ -469,6 +469,22 @@ Editing also widens what tailoring is allowed to say, because the guard checks
 rewrites against your résumé's own text. That is intended: the guard exists to
 stop the model inventing, not to stop you writing your own résumé.
 
+### Rewriting for one job without pasting it
+
+**Rewrite résumé** on a match, on a posting's page, or on a Finish card with only
+the base résumé opens the Resume Studio with that job's saved description. In the
+studio itself, **Find one of your matches** looks one up. Paste the text only for a
+job stored without a description, which the studio says.
+
+Save it, and the Finish page offers that version for that job.
+
+### What a résumé file is called
+
+`Name_Company_Position_Date`, with the day it was written:
+`Ada-Lovelace_Acme_Data-Engineer_2026-12-30.pdf`. The employer sees this name too.
+One written for no particular job says `Resume` in place of the company and position,
+and a file you uploaded keeps your own name.
+
 ### Editing the résumé about to be sent
 
 `/review` has the same editor, on the document that application will upload.
@@ -1302,7 +1318,8 @@ Complete `/profile`, upload a résumé at `/resumes`, and make it the profile's 
 
 ### A site presents a captcha or blocks automation
 
-Finish that application manually. Captcha solving, browser-fingerprint spoofing, proxy rotation, and bot-detection evasion are intentionally outside this project's scope.
+Finish that application manually, on `/finish`. The résumé is still rewritten for the
+job first, because that needs only its description, but the form is not read or filled. Captcha solving, browser-fingerprint spoofing, proxy rotation, and bot-detection evasion are intentionally outside this project's scope.
 
 ## 12. Safety rules worth remembering
 

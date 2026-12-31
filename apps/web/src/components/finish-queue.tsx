@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, type ApplicationPacket } from "@/lib/api";
 import { recordSubmitted } from "@/app/finish/actions";
@@ -184,7 +185,15 @@ export function FinishQueue({ initial }: { initial: ApplicationPacket[] }) {
 
         {current.resume && !current.resume.is_tailored ? (
           <p className="mt-3 text-xs text-attn">
-            base résumé — tailoring produced nothing for this run
+            This is your base résumé: none was written for this job.{" "}
+            {current.posting?.id ? (
+              <Link
+                href={`/resumes/studio?posting=${current.posting.id}`}
+                className="underline underline-offset-4"
+              >
+                Rewrite it for this job
+              </Link>
+            ) : null}
           </p>
         ) : null}
       </article>

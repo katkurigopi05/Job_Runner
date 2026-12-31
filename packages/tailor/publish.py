@@ -27,6 +27,7 @@ import html
 import re
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from time import perf_counter
 
 import structlog
@@ -41,6 +42,7 @@ from packages.evals.telemetry import observe
 from packages.llm.timing import StageUsage
 from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
+from packages.tailor.file_name import JobName, job_name, resume_file_name
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
 from packages.tailor.parse import ParsedResume
@@ -359,11 +361,13 @@ async def publish_tailored(
     order_note: str | None = None,
     usage: StageUsage | None = None,
     profile_id: uuid.UUID | None = None,
+    job: JobName | None = None,
 ) -> Resume | None:
     """Render the tailored résumé to PDF, store it, and return its row.
 
     `order_note` is `dispatch.Tailored.order_note`, stored with the order the
-    projects are shown in.
+    projects are shown in. `job` names the file when `posting_id` names no
+    stored job.
 
     Returns None rather than raising if rendering fails. WeasyPrint needs
     system libraries (Pango, cairo) that a given machine may not have, and an
@@ -425,7 +429,10 @@ async def publish_tailored(
         log.info("tailored_resume_styled", pages=rendered.pages, note=rendered.note)
 
     version = await _next_version(session, candidate_id)
-    key = resume_key(str(candidate_id), version, "tailored.pdf")
+    name = resume_file_name(
+        tailored.contact.name, await job_name(session, posting_id) or job, date.today()
+    )
+    key = resume_key(str(candidate_id), version, name)
 
     try:
         key = get_storage().put_new(key, pdf)

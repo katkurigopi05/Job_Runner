@@ -9,6 +9,9 @@
 import { request, type Resume } from "@/lib/api";
 import type { Layout } from "@/lib/studio-layout";
 
+/** How many stored jobs one search lists. */
+const JOBS_SHOWN = 8;
+
 export type RoleTrack =
   | "swe"
   | "fullstack"
@@ -57,7 +60,26 @@ export interface Evidence {
 
 export type LockableSection = "experience" | "projects";
 
+/** One stored job a search found. */
+export interface FoundJob {
+  posting_id: string;
+  title: string | null;
+  company: string | null;
+  location: string | null;
+  has_description: boolean;
+}
+
+/** A stored job a draft is written for. `description` is null when its text was never read. */
+export interface StudioJob {
+  posting_id: string;
+  title: string | null;
+  company: string | null;
+  description: string | null;
+}
+
 export interface StudioRequest {
+  /** The stored job's own title. The API reads the kind of role from it. */
+  job_title?: string | null;
   candidate_id: string;
   profile_id: string | null;
   base_resume_id: string | null;
@@ -275,6 +297,8 @@ export interface StudioPreview {
 
 export interface StudioSave {
   candidate_id: string;
+  /** The stored job it was written for: it names the file. */
+  posting_id?: string | null;
   profile_id: string | null;
   base_resume_id: string;
   role_track: RoleTrack;
@@ -299,6 +323,12 @@ export interface StudioSave {
 }
 
 export const studioApi = {
+  job: (postingId: string) =>
+    request<StudioJob>(`/postings/${encodeURIComponent(postingId)}/description`),
+  findJobs: (words: string) =>
+    request<FoundJob[]>(
+      `/matches/find?${new URLSearchParams({ q: words, limit: String(JOBS_SHOWN) })}`,
+    ),
   evidence: (profileId: string) =>
     request<Evidence>(`/profiles/${profileId}/evidence`),
   saveEvidence: (

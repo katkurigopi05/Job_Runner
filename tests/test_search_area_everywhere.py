@@ -122,6 +122,8 @@ async def test_the_matches_list_and_its_switch(
         return {names[uuid.UUID(row["posting_id"])] for row in response.json()}
 
     assert await shown() == KEPT
+    found = await client.get("/matches/find", params={"q": "learning machine", "limit": 25})
+    assert {names[uuid.UUID(row["posting_id"])] for row in found.json()} == KEPT
     assert await shown(allow_unknown_location=True) == KEPT | {
         "country only",
         "no location",

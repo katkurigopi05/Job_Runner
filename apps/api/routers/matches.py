@@ -38,6 +38,7 @@ from packages.core.models_jobs import PostingCopy
 from packages.core.schemas import (
     CalibrationOut,
     CrawlStartOut,
+    FoundJobOut,
     KeywordHitOut,
     MatchDecision,
     MatchDecisionOut,
@@ -52,6 +53,7 @@ from packages.matching import project_coverage
 from packages.matching.closing import closing_date
 from packages.matching.feed_order import NEAREST, Ranked, in_feed_order
 from packages.matching.filters import eligibility_of, experience_of
+from packages.matching.job_lookup import find_jobs
 from packages.matching.keywords import find as find_keyword
 from packages.matching.keywords import parse as parse_keyword
 from packages.matching.locality import locality_of
@@ -773,6 +775,16 @@ def _compensation(posting: Posting) -> dict[str, object] | None:
         "period": posting.salary_period,
         "quote": stored.get("quote"),
     }
+
+
+@router.get("/find", response_model=list[FoundJobOut])
+async def find(
+    session: SessionDep,
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    limit: Annotated[int, Query(ge=1, le=25)] = 8,
+) -> list[FoundJobOut]:
+    """Open matches whose title and company hold every word, best scored first."""
+    return await find_jobs(session, q, limit=limit)
 
 
 @router.get("/summary", response_model=MatchSummaryOut)

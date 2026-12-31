@@ -8,12 +8,12 @@ import { useMemo, useState } from "react";
 import { queueApplication } from "@/app/matches/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-
-interface ApplicationSummary {
-  id: string;
-  url: string;
-  status: string;
-}
+import {
+  badgeOf,
+  currentApplication,
+  refreshEvery,
+  type QueuedApplication,
+} from "@/lib/queue-status";
 
 interface Props {
   postingUrl: string;
@@ -21,15 +21,6 @@ interface Props {
   candidateId?: string;
   ats?: string | null;
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  queued: "Queued",
-  running: "Tailoring…",
-  needs_review: "Ready for review",
-  needs_otp: "Needs OTP",
-  submitted: "Submitted",
-  failed: "Failed",
-};
 
 /**
  * Queue a posting for tailoring & pre-submit fill (parks in `/review`).
@@ -45,23 +36,24 @@ export function QueueApplicationButton({
 }: Props) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [optimistic, setOptimistic] = useState<ApplicationSummary | null>(null);
+  const [optimistic, setOptimistic] = useState<QueuedApplication | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
-  const { data: applications } = useQuery<ApplicationSummary[]>({
+  const { data: applications } = useQuery<QueuedApplication[]>({
     queryKey: ["applications"],
     queryFn: async () => {
       const res = await fetch("/api/applications", { cache: "no-store" });
       if (!res.ok) return [];
-      return (await res.json()) as ApplicationSummary[];
+      return (await res.json()) as QueuedApplication[];
     },
     staleTime: 15_000,
+    refetchInterval: (query) => refreshEvery(query.state.data),
   });
 
-  const existing = useMemo(() => {
-    if (optimistic) return optimistic;
-    return applications?.find((app) => app.url === postingUrl) ?? null;
-  }, [applications, optimistic, postingUrl]);
+  const existing = useMemo(
+    () => currentApplication(applications, optimistic, postingUrl),
+    [applications, optimistic, postingUrl],
+  );
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -94,19 +86,7 @@ export function QueueApplicationButton({
   });
 
   if (existing) {
-    const label = STATUS_LABELS[existing.status] ?? existing.status;
-    const href =
-      existing.status === "needs_review" || existing.status === "needs_otp"
-        ? "/review"
-        : "/applications";
-    const variant =
-      existing.status === "submitted"
-        ? "go"
-        : existing.status === "needs_review" || existing.status === "needs_otp"
-          ? "attn"
-          : existing.status === "failed"
-            ? "stop"
-            : "wait";
+    const { label, href, variant } = badgeOf(existing);
 
     return (
       <Link href={href} className="inline-flex items-center gap-1.5 hover:opacity-90">

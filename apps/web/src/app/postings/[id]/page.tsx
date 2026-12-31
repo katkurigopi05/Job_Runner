@@ -103,6 +103,12 @@ export default async function PostingPage({ params }: { params: Promise<{ id: st
                   : "Listed in one place."}
           </p>
           {seenNote ? <p className="mt-1.5 text-sm text-ink">{seenNote}</p> : null}
+          <Link
+            href={`/resumes/studio?posting=${id}`}
+            className="mt-3 inline-block text-sm text-ink underline underline-offset-4"
+          >
+            Rewrite résumé for this job
+          </Link>
         </div>
         <RefreshButton />
       </header>

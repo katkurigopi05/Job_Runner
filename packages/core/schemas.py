@@ -586,11 +586,23 @@ class PostingOut(BaseModel):
     closed_at: datetime | None
 
 
+class FoundJobOut(BaseModel):
+    """A stored job found by its company and title."""
+
+    posting_id: uuid.UUID
+    title: str | None
+    company: str | None
+    location: str | None
+    #: False when its board gave no text, so there is nothing to write from.
+    has_description: bool
+
+
 class PostingDescriptionOut(BaseModel):
     """What the posting says, as it was crawled. None when no text was stored."""
 
     posting_id: uuid.UUID
     title: str | None
+    company: str | None = None
     description: str | None
 
 
@@ -1209,6 +1221,8 @@ class MatchOut(BaseModel):
 class PacketPosting(BaseModel):
     """What the owner needs to see to recognize the job they are applying to."""
 
+    #: The stored job, for writing a résumé from its text.
+    id: uuid.UUID | None = None
     title: str | None = None
     company: str | None = None
     location: str | None = None

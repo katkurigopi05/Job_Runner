@@ -35,6 +35,7 @@ from packages.matching.roles import ROLE_ALIASES, role_key
 from packages.matching.skill_links import link_resume
 from packages.tailor.assemble import describe
 from packages.tailor.docx_export import render_docx
+from packages.tailor.file_name import download_name
 from packages.tailor.latex_export import render_latex
 from packages.tailor.layout import measure, section_headings
 from packages.tailor.parse import ParsedResume, ParseError, parse_resume
@@ -265,6 +266,10 @@ async def set_as_profile_base(
         raise ApiError(ErrorCode.INVALID_REQUEST, "resume belongs to a different candidate")
 
     profile.base_resume_id = resume.id
+    if (resume.parsed_json or {}).get(STUDIO_STAMP):
+        # Saved for one job, now a starting point for all of them. One still
+        # tied to a job is never offered as a base (`matching/pick_resume.py`).
+        resume.tailored_for_posting_id = None
     await session.commit()
     await session.refresh(resume)
     return resume
@@ -312,7 +317,7 @@ async def download_resume(resume_id: uuid.UUID, session: SessionDep) -> object:
         raise ApiError(ErrorCode.NOT_FOUND, "the stored file is missing")
 
     get_settings()  # keep settings resolution on the same path as storage
-    return FileResponse(path, filename=path.name)
+    return FileResponse(path, filename=await download_name(session, resume, path.suffix))
 
 
 @router.post("/{resume_id}/preview", response_model=ResumePreviewOut)
@@ -392,12 +397,13 @@ async def download_resume_docx(resume_id: uuid.UUID, session: SessionDep) -> Res
 
     parsed = ParsedResume.model_validate(resume.parsed_json)
     projects = await _printed_projects(session, resume)
+    name = await download_name(session, resume, ".docx")
     docx_bytes = await asyncio.to_thread(render_docx, parsed, projects)
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={
-            "Content-Disposition": f'attachment; filename="resume-v{resume.version}.docx"',
+            "Content-Disposition": f'attachment; filename="{name}"',
         },
     )
 
@@ -420,11 +426,12 @@ async def download_resume_latex(resume_id: uuid.UUID, session: SessionDep) -> Re
     parsed = ParsedResume.model_validate(resume.parsed_json)
     projects = await _printed_projects(session, resume)
     options = studio_options(projects, layout_of(resume))
+    name = await download_name(session, resume, ".tex")
     source = await asyncio.to_thread(render_latex, parsed, projects, options)
     return Response(
         content=source,
         media_type="application/x-tex",
         headers={
-            "Content-Disposition": f'attachment; filename="resume-v{resume.version}.tex"',
+            "Content-Disposition": f'attachment; filename="{name}"',
         },
     )
