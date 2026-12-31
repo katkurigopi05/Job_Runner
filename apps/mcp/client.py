@@ -75,8 +75,10 @@ class JobrunnerClient:
         *,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> Any:
-        response = await self._send(method, path, json=json, params=params)
+        """`timeout` is for the few calls that wait on a model, not on the API."""
+        response = await self._send(method, path, json=json, params=params, timeout=timeout)
         if not response.content:
             return None
         try:
@@ -100,12 +102,19 @@ class JobrunnerClient:
         *,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         trace_id = new_trace_id()
+        seconds = self._timeout if timeout is None else timeout
         try:
             async with self._client() as client:
                 response = await client.request(
-                    method, path, json=json, params=params, headers={TRACE_HEADER: trace_id}
+                    method,
+                    path,
+                    json=json,
+                    params=params,
+                    headers={TRACE_HEADER: trace_id},
+                    timeout=seconds,
                 )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise ApiUnavailable(
@@ -115,7 +124,7 @@ class JobrunnerClient:
             # httpx's timeouts carry no message, so the tool failed with
             # nothing after "Error executing tool approve_application:".
             waited = (
-                f"within {self._timeout:g} s"
+                f"within {seconds:g} s"
                 if isinstance(exc, httpx.TimeoutException)
                 else "before the connection closed"
             )

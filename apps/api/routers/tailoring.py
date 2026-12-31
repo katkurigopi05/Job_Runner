@@ -1,14 +1,21 @@
-"""The fabrication guard's switch (CLAUDE.md §2.1), for the dashboard."""
+"""The fabrication guard's switch (CLAUDE.md §2.1), and a résumé for one stored job."""
 
 from __future__ import annotations
+
+import uuid
 
 import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, StrictBool
 
+from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from packages.core.enums import ErrorCode
+from packages.core.models import Posting, Profile
+from packages.llm import router as llm_router
+from packages.llm.provider import LLMError
 from packages.tailor import guard_switch
+from packages.tailor.for_posting import CannotMake, MadeResume, make_for_posting
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/tailoring", tags=["tailoring"])
@@ -42,3 +49,25 @@ async def switch_guard(body: GuardIn) -> GuardOut:
     guard_switch.save(body.on)
     log.info("fabrication_guard_switched", on=body.on)
     return await read_guard()
+
+
+@router.post("/postings/{posting_id}/resume", response_model=MadeResume)
+async def resume_for_posting(
+    posting_id: uuid.UUID, profile_id: uuid.UUID, session: SessionDep
+) -> MadeResume:
+    """The résumé an application to this job would send, made without applying.
+
+    It goes to the provider set for tailoring, which the audit trail records
+    (§2.8). Asked again for the same job, the stored one is returned.
+    """
+    posting = await session.get(Posting, posting_id)
+    if posting is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "posting not found")
+    profile = await session.get(Profile, profile_id)
+    if profile is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "profile not found")
+    try:
+        return await make_for_posting(session, profile, posting, llm_router.tailor_resume)
+    except (CannotMake, LLMError) as exc:
+        await session.rollback()
+        raise ApiError(ErrorCode.INVALID_STATE, str(exc)) from exc

@@ -83,7 +83,7 @@ async def test_only_a_tool_that_changes_nothing_is_marked_read_only() -> None:
     changes = {
         "apply_to_url", "approve_application", "reject_application", "submit_otp",
         "compare_tailoring", "select_tailoring", "edit_application_resume", "start_crawl",
-        "next_to_grade", "grade_posting", "sync_github_projects", "curate_project",
+        "next_to_grade", "grade_posting", "sync_github_projects", "curate_project", "make_resume",
     }  # fmt: skip
     assert not marked & changes
     assert marked | changes == set(RULES)
