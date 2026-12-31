@@ -824,8 +824,10 @@ async def test_my_matches_ids_agree_with_api(
     response = await client.get("/matches", params=options)
     assert response.status_code == 200
     payload = await call("my_matches", **options)
+    whole = await call("my_matches", **options, detail="full")
     [api_row] = response.json()
-    assert [entry["id"] for entry in payload["matches"]] == [api_row["id"]]
+    assert [entry["posting_id"] for entry in payload["matches"]] == [api_row["posting_id"]]
+    assert [entry["id"] for entry in whole["matches"]] == [api_row["id"]]
 
 
 @pytest.mark.parametrize("key", ["work_arrangement", "employment_type", "source"])

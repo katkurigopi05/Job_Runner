@@ -298,12 +298,13 @@ async def test_mcp_inspection_requests_insights_for_the_same_version(monkeypatch
     async def request(method, path, **kwargs):
         calls.append((method, path, kwargs))
         if not kwargs:
-            return {"resume_id": version, "is_tailored": True}
+            return {"resume_id": version, "is_tailored": True, "sections": {"skills": ["Python"]}}
         return {"tailored_version_id": version}
 
     monkeypatch.setattr(module, "_call", request)
     result = await module.inspect_application_resume(application)
     assert result["insights"]["tailored_version_id"] == version
+    assert result["resume_id"] == version and result["sections"] == {"skills": ["Python"]}
     assert calls[-1] == (
         "GET",
         f"/applications/{application}/resume/insights",
