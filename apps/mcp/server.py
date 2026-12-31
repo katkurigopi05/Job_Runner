@@ -42,6 +42,7 @@ Two things to know about the tool surface:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, cast
@@ -252,6 +253,7 @@ async def search_postings(
     found = await _call("GET", "/postings", params=params)
     rows = found["results"]
     listed = shapes.listing(
+        "search_postings",
         "results",
         rows,
         row_id="id",
@@ -409,6 +411,7 @@ async def my_matches(
 
     listed: dict[str, Any] = {
         **shapes.listing(
+            "my_matches",
             "matches",
             rows,
             row_id="posting_id",
@@ -485,7 +488,8 @@ async def list_applications(
     """List applications, newest first, optionally filtered by status.
 
     Statuses: queued, running, needs_review, needs_otp, submitted, failed.
-    `count` is how many there are, and `returned` how many are listed here.
+    `count` is how many there are, `by_status` how many with each status, and
+    `returned` how many are listed here. Repeat those numbers, do not recount.
     """
     chosen = _chosen(ids)
     params: dict[str, Any] = {}
@@ -493,6 +497,7 @@ async def list_applications(
         params["status"] = status
     result = await _call("GET", "/applications", params=params or None)
     listed = shapes.listing(
+        "list_applications",
         "applications",
         result if chosen else result[:limit],
         row_id="id",
@@ -501,7 +506,12 @@ async def list_applications(
         detail=detail,
         ids=chosen,
     )
-    return {**listed, "count": len(result), "returned": len(listed["applications"])}
+    return {
+        **listed,
+        "count": len(result),
+        "by_status": Counter(row["status"] for row in result),
+        "returned": len(listed["applications"]),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -1581,6 +1591,7 @@ async def project_matches(
     chosen = _chosen(ids)
     found = await _call("GET", "/projects/job-matches")
     listed = shapes.listing(
+        "project_matches",
         "jobs",
         found["jobs"],
         row_id="posting_id",

@@ -329,7 +329,17 @@ place and looks for it in every tool that returns an application.
 - **Lists are short** and say so (`detail`, `more`, `may_have_more`). The same
   call with `ids` gives those rows whole, and an id that is not in that list is
   named in `not_in_this_list`. On the owner's data the four lists went from
-  45,332 to 9,759 characters.
+  46,610 to 12,525 characters.
+- **A short row keeps its link, and `more` names the tool** (2026-12-30). The
+  first short rows had no link, to save more. Asked for one, Qwen4 on Kaggle
+  wrote its own: 17 links that exist nowhere, in 7 of 72 answers. Told to "call
+  again", it called another list with the ids and gave up on the empty answer.
+  Over 24 questions asked twice, 43 answers were right from whole rows, 34 from
+  the first short rows and 45 from these, for 194,619, 117,285 and 94,522 input
+  tokens. On 12 questions written after the fix it was 22, 17 and 21 of 24. A
+  field leaves a short row only after a check like this one.
+- **`list_applications` counts by status** (`by_status`). Given seven rows,
+  Qwen4 counted five failed ones where there were six, three times out of three.
 - **The company is in every list.** Three of them had only the link to say who
   the employer was. `MatchOut.employer` is the typed name or the registry's;
   `company` stays the typed one, which is what the card shows.
