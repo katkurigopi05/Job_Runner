@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.application_matches import matches_for
+from apps.api.application_matches import jobs_for, matches_for
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from apps.api.resume_insights import application_insights, require_no_insight_hold
@@ -227,10 +227,12 @@ async def list_applications(
     if status_filter is not None:
         stmt = stmt.where(Application.status == status_filter.value)
     applications = (await session.scalars(stmt)).all()
-    matches = await matches_for(session, [application.id for application in applications])
+    listed = [application.id for application in applications]
+    matches = await matches_for(session, listed)
+    jobs = await jobs_for(session, listed)
     return [
         ApplicationListItem.model_validate(application).model_copy(
-            update={"match": matches.get(application.id)}
+            update={"match": matches.get(application.id), "job": jobs.get(application.id)}
         )
         for application in applications
     ]
