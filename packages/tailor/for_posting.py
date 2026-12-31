@@ -21,6 +21,7 @@ from packages.llm.provider import LLMProvider
 from packages.llm.timing import capture_usage
 from packages.matching.embed import get_embedder
 from packages.matching.pick_resume import choose_base_resume
+from packages.tailor import ats
 from packages.tailor.bullets import tailorable_bullets
 from packages.tailor.cache import find_cached, order_told, tailoring_key
 from packages.tailor.dispatch import Tailored, active_mode, hold_to_pdf, tailor
@@ -61,7 +62,8 @@ class MadeResume(BaseModel):
     #: The projects as the résumé lists them. Empty when their order was left alone.
     projects_first_to_last: list[str]
     project_order_note: str | None
-    #: Skills the job asks for that the résumé does not back.
+    #: Skills the job requires or prefers that this document does not back, as the
+    #: ATS check reads them. The base's choice counts only the firm requirements.
     asked_for_and_not_on_it: list[str]
 
 
@@ -181,5 +183,7 @@ async def make_for_posting(
         changed_lines=changed,
         projects_first_to_last=order.get("project_order") or [],
         project_order_note=order.get("project_order_note"),
-        asked_for_and_not_on_it=list(choice.missing) if choice else [],
+        asked_for_and_not_on_it=ats.score(
+            ParsedResume.model_validate(made.parsed_json), text
+        ).skills_missing,
     )
