@@ -1018,7 +1018,11 @@ async def _tailor(
             # From the application, not from `posting`: the adapter's
             # ParsedPosting is read off the page and has no row id.
             posting_id=application.posting_id,
-            job=JobName(company=posting.company, position=posting.title),
+            # A stored row names its company through `posting_id`, not a field.
+            job=JobName(
+                company=getattr(posting, "company", None),
+                position=getattr(posting, "title", None),
+            ),
             mode=mode,
             order_note=tailored.order_note,
             usage=usage,
