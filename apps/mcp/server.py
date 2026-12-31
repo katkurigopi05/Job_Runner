@@ -874,11 +874,27 @@ async def inspect_application_resume(application_id: str) -> dict[str, Any]:
     return cast(dict[str, Any], Held().hide({"sections": resume.pop("sections"), **resume}))
 
 
-async def _as_written(path: str, sections: dict[str, list[str]]) -> dict[str, Any]:
-    """An edit's lines, with each mark a model was shown turned back into the detail."""
+async def _as_written(
+    path: str, sections: dict[str, list[str]], read: str | None
+) -> dict[str, Any]:
+    """An edit's lines, with each mark a model was shown turned back into the detail.
+
+    A mark is a place in one version: `[email 1]` of the version before can be
+    somebody else's address in this one. So the version it was read from is asked for.
+    """
     if not any(MARK.search(line) for lines in sections.values() for line in lines):
-        return {"sections": sections}
+        return {"sections": sections, "built_on": read}
+    if read is None:
+        raise ToolError(
+            "`sections` has a mark such as `[phone 1]`. Give the `resume_id` it was read "
+            "from too, as `inspect_application_resume` returned it. Nothing was changed."
+        )
     attached = await _call("GET", path)
+    if attached["resume_id"] != read:
+        raise ToolError(
+            "another résumé is attached to this application now. Read it again with "
+            "`inspect_application_resume`. Nothing was changed."
+        )
     held = Held()
     held.hide(attached["sections"])
     try:
@@ -888,13 +904,14 @@ async def _as_written(path: str, sections: dict[str, list[str]]) -> dict[str, An
             f"{exc} stands for nothing on the résumé attached now. Read it again with "
             "`inspect_application_resume`. Nothing was changed."
         ) from exc
-    return {"sections": shown, "built_on": attached["resume_id"]}
+    return {"sections": shown, "built_on": read}
 
 
 @_tool()
 async def edit_application_resume(
     application_id: str,
     sections: dict[str, list[str]],
+    resume_id: str | None = None,
     contact_name: str | None = None,
     contact_email: str | None = None,
     contact_phone: str | None = None,
@@ -920,7 +937,8 @@ async def edit_application_resume(
     guarded. Do not try to reword it past the check.
 
     `sections` replaces the whole set, so start from `inspect_application_resume`
-    and send it back modified. A `contact_*` field left out keeps what the
+    and send it back modified, with the `resume_id` it gave: an edit built from
+    a version no longer attached is refused. A `contact_*` field left out keeps what the
     résumé has. Give one only when the owner gave you a new value for it, or an
     empty one to take it off.
 
@@ -933,12 +951,18 @@ async def edit_application_resume(
     survives approval rather than being re-tailored over.
     """
     path = f"/applications/{_id(application_id)}/resume"
-    given = {
+    given: dict[str, str | list[str] | None] = {
         "name": contact_name,
         "email": contact_email,
         "phone": contact_phone,
         "links": contact_links,
     }
+    if MARK.search(str(list(given.values()))):
+        raise ToolError(
+            "a contact field holds a mark such as `[email 1]`, not a detail. Leave the field "
+            "out to keep what the résumé has. Nothing was changed."
+        )
+    written = await _as_written(path, sections, resume_id)
     result = await _call(
         "POST",
         f"{path}/edit",
@@ -950,7 +974,7 @@ async def edit_application_resume(
                 if value is not None
             },
             "keep_contact": True,
-            **await _as_written(path, sections),
+            **written,
             "adopt": adopt,
             # Never settable from here. The author on this path is a model, and
             # the whole reason this flag exists is that the API cannot tell.

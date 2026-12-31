@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import update
@@ -70,6 +71,7 @@ def test_an_id_made_of_digits_is_left_alone() -> None:
 
 def test_a_link_that_carries_an_address_is_held_whole() -> None:
     assert Held().hide("see https://x.test/?to=pat%40example.test now") == "see [email 1] now"
+    assert Held().hide("at https://x.test/?phone=415-555-0100") == "at [phone 1]"
 
 
 def test_a_mark_that_stands_for_nothing_is_refused() -> None:
@@ -228,6 +230,7 @@ async def test_an_edit_puts_back_what_a_mark_stands_for(api) -> None:  # noqa: F
         "edit_application_resume",
         application_id="a-1",
         sections={**shown, "experience": [shown["experience"][0]]},
+        resume_id="r-2",
     )
 
     sent = fake.sent[-1][2]["json"]
@@ -235,20 +238,36 @@ async def test_an_edit_puts_back_what_a_mark_stands_for(api) -> None:  # noqa: F
     assert sent["built_on"] == "r-2"
 
 
-async def test_an_edit_with_a_mark_from_another_resume_is_refused(api) -> None:  # noqa: F811
+@pytest.mark.parametrize(
+    "asked",
+    [
+        # Which version the mark is from is not said.
+        {"sections": {"skills": ["Call [phone 1]"]}},
+        # From one no longer attached, where [phone 1] can be another number.
+        {"sections": {"skills": ["Call [phone 1]"]}, "resume_id": "r-1"},
+        # For nothing on this résumé.
+        {"sections": {"skills": ["Call [phone 9]"]}, "resume_id": "r-2"},
+        # As the name an employer would read.
+        {"sections": {"skills": ["Python"]}, "contact_name": "[email 1]"},
+        {"sections": {"skills": ["Python"]}, "contact_links": ["[email 1]"]},
+    ],
+)
+async def test_a_mark_that_cannot_be_put_back_never_reaches_the_resume(
+    api,  # noqa: F811
+    asked,
+) -> None:
     from mcp.client import Client
 
     from apps.mcp import server
 
-    fake = api({("GET", "/applications/a-1/resume"): _ATTACHED})
+    fake = api({("GET", "/applications/a-1/resume"): {**_ATTACHED, "sections": _LINES}})
     async with Client(server.server) as client:
         refused = await client.call_tool(
-            "edit_application_resume",
-            {"application_id": "a-1", "sections": {"skills": ["Call [phone 1]"]}},
+            "edit_application_resume", {"application_id": "a-1"} | asked
         )
 
     assert refused.is_error and "Nothing was changed" in refused.content[0].text
-    assert [method for method, _, _ in fake.sent] == ["GET"]
+    assert "POST" not in [method for method, _, _ in fake.sent]
 
 
 # --------------------------------------------------------------------------
@@ -342,6 +361,33 @@ async def test_one_link_on_two_boards_names_the_board_that_was_scored(
 
     assert application["match"]["title"] == application["job"]["title"] == high.title
     assert application["job"]["company"] in high.title
+
+
+async def test_a_scored_board_names_the_job_before_an_open_one_that_is_not(
+    through_the_app,  # noqa: F811
+    worker_session,
+    complete_candidate,
+) -> None:
+    url = "https://jobs.lever.co/acme/2"
+    await _stored_job(worker_session, url, company="Alpha", title="Open, never scored")
+    scored = await _stored_job(worker_session, url, company="Beta", title="Closed, scored")
+    scored.closed_at = datetime(2026, 1, 1, tzinfo=UTC)
+    worker_session.add(
+        Match(
+            profile_id=uuid.UUID(complete_candidate["profile_id"]),
+            posting_id=scored.id,
+            score=0.9,
+            reasons_json={},
+        )
+    )
+    await worker_session.commit()
+    await result_of("apply_to_url", **complete_candidate, url=url)
+    await worker_session.execute(update(Application).values(posting_id=None))
+    await worker_session.commit()
+
+    [application] = (await through_the_app.get("/applications")).json()
+
+    assert application["match"]["title"] == application["job"]["title"] == "Closed, scored"
 
 
 async def test_a_long_list_of_jobs_is_one_parameter(worker_session) -> None:

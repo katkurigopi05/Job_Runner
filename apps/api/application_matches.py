@@ -68,9 +68,10 @@ async def jobs_for(
             .order_by(
                 Application.id,
                 is_linked.desc().nulls_last(),
-                Posting.closed_at.is_not(None),
                 # As above, or the name could be one board's and the score another's.
-                Match.score.desc().nulls_last(),
+                Match.score.is_(None),
+                Posting.closed_at.is_not(None),
+                Match.score.desc(),
                 Posting.id,
             )
         )

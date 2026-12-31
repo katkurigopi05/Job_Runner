@@ -314,7 +314,9 @@ place and looks for it in every tool that returns an application.
   passes every result through `contacts.Held`, which puts `[phone 1]` for it:
   a review found them in a rejection's note, a letter's sign-off, a résumé
   line and the line a refused edit quotes. A résumé edit turns the marks back,
-  from the version they were read from (`built_on`). Links, ids and times are
+  and has to name the version they were read from (`resume_id`): `[email 1]` of
+  the version before can be another address in this one. A mark that cannot be
+  turned back is refused, never written. Links, ids and times are
   runs of digits too and are left alone; an id is known by its key's name.
 - **What the profile answered is not told by its effect.** "It cannot sponsor
   and the profile needs sponsorship" was a filter's reason, in `readiness` and

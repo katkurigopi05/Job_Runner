@@ -28,6 +28,7 @@ _NOT_A_CONTACT = re.compile(
     r"|\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d[\d:.]*",
     re.IGNORECASE,
 )
+_NUMBER_IN_A_LINK = re.compile(r"[?&](?:phone|tel|mobile|cell)[a-z_]*=[^&]*\d", re.IGNORECASE)
 _AN_ID = re.compile(r"(?:^|_)(?:ids?|sha|digest)$")
 
 
@@ -81,9 +82,12 @@ def _details(text: str) -> Iterator[tuple[int, int, str]]:
     kept = []
     found = []
     for match in _NOT_A_CONTACT.finditer(text):
-        # A link can carry an address in its query. Then the whole link goes.
-        if email_spans(unquote(match[0])):
+        # A link can carry a detail in its query. Then the whole link goes.
+        link = unquote(match[0])
+        if email_spans(link):
             found.append((*match.span(), "email"))
+        elif _NUMBER_IN_A_LINK.search(link):
+            found.append((*match.span(), "phone"))
         else:
             kept.append(match.span())
     found += [(*span, "email") for span in email_spans(text)]
