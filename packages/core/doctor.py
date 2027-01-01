@@ -243,6 +243,21 @@ def check_weasyprint() -> Check:
     return Check("weasyprint", Health.OK, "imports; native libraries resolved")
 
 
+def check_latex() -> Check:
+    """TinyTeX, which makes every PDF style but the standard one. Optional."""
+    from packages.tailor.latex_build import find_engine
+
+    if find_engine() is None:
+        return Check(
+            "latex",
+            Health.SKIPPED,
+            "not installed, so only the standard PDF style can be used",
+            fix="make latex",
+            required=False,
+        )
+    return Check("latex", Health.OK, "ready for the blue, plain and CV styles", required=False)
+
+
 def check_np_tagger() -> Check:
     """The POS tagger the fabrication guard needs to see lowercase claims.
 
@@ -779,6 +794,7 @@ async def run(*, include_optional: bool = True) -> Report:
         check_storage(),
         check_cloud_sync(),
         check_weasyprint(),
+        check_latex(),
         check_np_tagger(),
         await check_playwright_browser(),
         check_vault_key(),

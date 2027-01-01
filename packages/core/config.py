@@ -11,7 +11,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.core.database_access import async_database_url
-from packages.core.enums import ResumeFont, ResumeLayout, TailorMode
+from packages.core.enums import PdfStyle, ResumeFont, ResumeLayout, TailorMode
 
 ENV_FILE_VARIABLE = "JOBRUNNER_ENV_FILE"
 
@@ -263,6 +263,10 @@ class Settings(BaseSettings):
     #: `RESUME_MAX_PAGES`; a `RESUME_FONT` other than the default outranks its face.
     #: `ats` is the template without icons, letter spacing or capitals.
     resume_layout: ResumeLayout = ResumeLayout.STANDARD
+    #: The PDF an employer gets: `standard`, or a LaTeX look (`blue`, `plain`,
+    #: `cv-blue`, `cv-plain`), which needs `make latex`. Used until the choice
+    #: on the Résumés page is (`packages/tailor/pdf_style.py`).
+    resume_pdf_style: PdfStyle = PdfStyle.STANDARD
     #: Tighten a tailored résumé's type, within fixed limits, when a few lines
     #: spill onto a last page. Spacing and size change; words never do.
     resume_fit_pages: bool = True

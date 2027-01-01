@@ -121,7 +121,7 @@ def build(source: str) -> bytes:
     engine = find_engine()
     if engine is None:
         raise LatexMissing(
-            "LaTeX is not installed here. Install TinyTeX (yihui.org/tinytex), then try again."
+            "LaTeX is not installed here. Run `make latex`, which installs TinyTeX, and try again."
         )
     with tempfile.TemporaryDirectory(prefix="jobrunner-latex-") as folder:
         (Path(folder) / "document.tex").write_text(source, encoding="utf-8")

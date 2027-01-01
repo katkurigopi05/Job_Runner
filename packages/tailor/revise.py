@@ -25,6 +25,7 @@ resumed run are the callers' business, because they differ per caller.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import date
 
@@ -96,7 +97,7 @@ async def save_edit(
     parsed = ParsedResume.model_validate(source.parsed_json)
     edited = apply_edit(parsed, contact=contact, sections=sections)
 
-    from packages.tailor.assemble import assemble_pdf
+    from packages.tailor.pdf_finish import render_finished
     from packages.tailor.publish import house_options, layout_stamps, picked_layout
 
     # A layout the owner picked for this document stays with it.
@@ -108,7 +109,7 @@ async def save_edit(
         # document would freeze a section that is supposed to follow the job.
         # Set like a tailored résumé, since this file is the one an employer
         # receives.
-        pdf = assemble_pdf(edited, None, options)
+        finished = await asyncio.to_thread(render_finished, edited, None, options)
     except Exception as exc:  # noqa: BLE001 - WeasyPrint needs system libraries
         raise ReviseError(
             f"the edit could not be rendered to PDF ({type(exc).__name__}), so it was not "
@@ -132,7 +133,7 @@ async def save_edit(
     )
     key = resume_key(str(source.candidate_id), next_version, name)
     try:
-        key = storage.put_new(key, pdf)
+        key = storage.put_new(key, finished.pdf)
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ReviseError(f"could not store the edit: {exc}", internal=True) from exc
 
@@ -141,7 +142,8 @@ async def save_edit(
         version=next_version,
         storage_ref=key,
         parsed_json=edited.model_dump(mode="json")
-        | layout_stamps(options.layout, picked=picked is not None),
+        | layout_stamps(options.layout, picked=picked is not None)
+        | finished.stamps(),
         is_default=source.is_default,
         # Deliberately not carried over from `source`. `tailored_key` is a
         # cache key over the inputs that produced a document, and an owner's

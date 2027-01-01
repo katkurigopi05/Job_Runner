@@ -40,7 +40,6 @@ from packages.core.timing import Step, step
 from packages.llm import router as llm_router
 from packages.llm.provider import LLMError, LLMProvider
 from packages.matching.skill_links import link_resume
-from packages.tailor.assemble import assemble_pdf
 from packages.tailor.code_evidence import (
     add_linked_claim,
     claim_destination,
@@ -53,6 +52,7 @@ from packages.tailor.guard import SourceCorpus, line_key
 from packages.tailor.kept_findings import FINDINGS_KEY, kept
 from packages.tailor.line_edit import LockedLine, StaleLine, find_line, propose
 from packages.tailor.parse import Contact, ParsedResume
+from packages.tailor.pdf_finish import render_finished
 from packages.tailor.placement import misplaced
 from packages.tailor.plan_contract import LineProposal
 from packages.tailor.project_rewrite import validate_description, with_description
@@ -477,7 +477,8 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     options = studio_options(projects, body.layout)
     try:
         with step(Step.PDF):
-            pdf = await asyncio.to_thread(assemble_pdf, final, projects, options)
+            finished = await asyncio.to_thread(render_finished, final, projects, options)
+            pdf = finished.pdf
     except Exception as exc:  # noqa: BLE001 - WeasyPrint needs system libraries
         raise ApiError(
             ErrorCode.INTERNAL_ERROR,
@@ -510,8 +511,10 @@ async def save_draft(body: StudioSave, session: SessionDep) -> StudioSaved:
     except Exception as exc:  # noqa: BLE001 - surfaces size limits too
         raise ApiError(ErrorCode.INTERNAL_ERROR, f"could not store the draft: {exc}") from exc
 
-    stored = final.model_dump(mode="json") | layout_stamps(
-        options.layout, picked=body.layout is not None
+    stored = (
+        final.model_dump(mode="json")
+        | layout_stamps(options.layout, picked=body.layout is not None)
+        | finished.stamps()
     )
     stored[STUDIO_STAMP] = {
         "role_track": body.role_track,

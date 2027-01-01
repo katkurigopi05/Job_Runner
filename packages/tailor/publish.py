@@ -22,6 +22,7 @@ order they were produced and leaves blank lines untouched.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
 import re
@@ -50,7 +51,9 @@ from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
 from packages.tailor.file_name import JobName, job_name, resume_file_name
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
 from packages.tailor.one_page import select_for_one_page
-from packages.tailor.parse import ParsedResume
+from packages.tailor.parse import Contact, ParsedResume
+from packages.tailor.pdf_finish import finish, letter_in_style
+from packages.tailor.pdf_style import chosen
 from packages.tailor.projects import LinkStyle
 from packages.tailor.rewrite import BulletRewrite, TailorResult, guard_enforced, system_prompt
 from packages.tailor.skills import reorder_skills
@@ -234,12 +237,14 @@ def reshapes_untouched(settings: Settings | None = None) -> bool:
     """Whether publishing a résumé no rewrite touched still changes it.
 
     The compact layout does: one page, the posting's skills in bold. The ATS
-    layout does too, whatever the uploaded base looks like. Apply
+    layout does too, whatever the uploaded base looks like, and so does a
+    LaTeX look picked on the Résumés page. Apply
     then publishes a targeted run with nothing to gain instead of sending the
     base. The nightly batch still passes one over: apply publishes it, and a
     night's ceiling is for postings that need a model.
     """
-    return (settings or get_settings()).resume_layout != ResumeLayout.STANDARD
+    compact_or_ats = (settings or get_settings()).resume_layout != ResumeLayout.STANDARD
+    return compact_or_ats or chosen().look is not None
 
 
 def _compact_options(configured: Settings) -> AssemblyOptions:
@@ -431,7 +436,9 @@ async def publish_tailored(
     except Exception as exc:  # noqa: BLE001 - a render failure must not fail the run
         log.warning("tailored_render_failed", error=type(exc).__name__)
         return None
-    pdf = rendered.pdf
+    # LaTeX is a subprocess of a second or so; the worker's heartbeat runs on.
+    finished = await asyncio.to_thread(finish, tailored, projects, options, rendered)
+    pdf = finished.pdf
     if rendered.note:
         log.info("tailored_resume_styled", pages=rendered.pages, note=rendered.note)
 
@@ -462,7 +469,8 @@ async def publish_tailored(
     )
     # The same, for how it was set: the face, the sizes fitting chose, and
     # why, so the review screen can say a résumé was tightened to fit.
-    stored_json[STYLE_STAMP] = rendered.stamp()
+    stored_json[STYLE_STAMP] = {**rendered.stamp(), "pages": finished.pages}
+    stored_json.update(finished.stamps())
     stored_json.update(layout_stamps(options.layout, picked=False))
     if source_resume_id is not None:
         stored_json[REVIEW_BASIS_KEY] = ReviewBasis(
@@ -542,7 +550,9 @@ def render_cover_letter(text: str, *, font: ResumeFont | None = None) -> bytes:
     return bytes(document.write_pdf(stylesheets=[CSS(string=css + unkerned)]))
 
 
-def publish_cover_letter(text: str, *, application_id: str) -> str | None:
+def publish_cover_letter(
+    text: str, *, application_id: str, contact: Contact | None = None
+) -> str | None:
     """Store the letter and return its storage ref, or None if it could not be.
 
     Two formats, and the fallback is the point. The PDF is what gets uploaded
@@ -551,13 +561,16 @@ def publish_cover_letter(text: str, *, application_id: str) -> str | None:
     needs neither — the text goes straight into the field — so losing the
     render must not lose the letter.
 
+    In a LaTeX look (`pdf_style.py`) it goes under the name and contact line
+    of its résumé, `contact`, and is set the standard way when that fails.
+
     Returns None only when storage itself failed, which is the one case where
     there is nothing to point `Application.cover_letter_ref` at.
     """
     storage = get_storage()
 
     try:
-        pdf = render_cover_letter(text)
+        pdf = letter_in_style(text, contact) or render_cover_letter(text)
     except Exception as exc:  # noqa: BLE001 - a render failure must not lose the letter
         log.warning("cover_letter_render_failed", error=type(exc).__name__)
         key = cover_letter_key(application_id, "cover-letter.txt")

@@ -1,4 +1,5 @@
 import { API, apiUrl } from "@/lib/api-url";
+import type { PdfStyle, PdfStyleState } from "@/lib/pdf-style";
 import type { ResumeFinding, ResumeInsights } from "@/lib/resume-insights";
 
 /**
@@ -1490,6 +1491,12 @@ export const api = {
     request<FabricationGuardState>("/tailoring/guard", {
       method: "PUT",
       body: JSON.stringify({ on }),
+    }),
+  pdfStyle: () => request<PdfStyleState>("/tailoring/pdf-style"),
+  pickPdfStyle: (style: PdfStyle) =>
+    request<PdfStyleState>("/tailoring/pdf-style", {
+      method: "PUT",
+      body: JSON.stringify({ style }),
     }),
   /** Read from GitHub now, and stored nowhere. */
   mergedContributions: (username: string) =>

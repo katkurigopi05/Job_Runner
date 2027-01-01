@@ -57,6 +57,8 @@ let weekActions = [];
 const noContributions = { contributions: [], found: 0, complete: true };
 let contributions = noContributions;
 let fabricationGuard = { on: true, fixed: false };
+const standardPdf = { style: "standard", fixed: false, latex_ready: true };
+let pdfStyle = standardPdf;
 // A recurring-gap answer (`ChatReply.graph_gaps`): 37 jobs counted, the first
 // ten carried in full, the rest read again by id through POST /chat/gap-jobs.
 const gapSha = "0123456789abcdef0123456789abcdef01234567";
@@ -176,7 +178,7 @@ const server = createServer(async (req, res) => {
     calls = [];
     failures.length = 0;
     hiddenJobs = emptyHiddenJobs;
-    matchFields = {}; savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false };
+    matchFields = {}; savedMatchFilters = {}; weekActions = []; contributions = noContributions; fabricationGuard = { on: true, fixed: false }; pdfStyle = standardPdf;
     resumesList = [resume]; parsedByResumeId = {};
     return json({ ok: true });
   }
@@ -207,6 +209,7 @@ const server = createServer(async (req, res) => {
     return json(interviewInsights.setMode(body));
   }
   if (key === "POST /__week-actions") { weekActions = body; return json({ ok: true }); }
+  if (key === "POST /__pdf-style") { pdfStyle = body; return json({ ok: true }); }
   if (key === "POST /__guard") { fabricationGuard = body; return json({ ok: true }); }
   if (key === "POST /__resumes") {
     resumesList = body.resumes ?? [resume];
@@ -244,6 +247,8 @@ const server = createServer(async (req, res) => {
   // Saved as sent, so a test reads what the editor would have stored.
   if (key === `POST /resumes/${resumeId}/edit`) return json({ ...resumesList[0], version: 2 });
   if (key === "GET /projects") return json(studioProjects);
+  if (key === "GET /tailoring/pdf-style") return json(pdfStyle);
+  if (key === "PUT /tailoring/pdf-style") { pdfStyle = { ...pdfStyle, style: body.style }; return json(pdfStyle); }
   if (key === "GET /tailoring/guard") return json(fabricationGuard);
   if (key === "PUT /tailoring/guard") { fabricationGuard = { ...fabricationGuard, on: body.on }; return json(fabricationGuard); }
   if (key === "GET /projects/contributions") {

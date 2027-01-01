@@ -16,11 +16,13 @@ from docx import Document
 from pypdf import PdfReader
 from sqlalchemy import func, select
 
+from packages.core.enums import PdfStyle
 from packages.core.models import Project, Resume
 from packages.core.models_skill_links import ResumeSkill
 from packages.github.client import GitHubClient
 from packages.github.code_search import SearchResult
 from packages.matching.skill_links import link_projects
+from packages.tailor.pdf_finish import Finished
 
 INTERNSHIP = {
     "company": "Acme Robotics",
@@ -463,7 +465,10 @@ async def test_live_code_invalid_pdf_is_never_saved(
     )
     assert response.status_code == 200, response.text
     preview = response.json()
-    monkeypatch.setattr("apps.api.routers.resume_studio.assemble_pdf", lambda *args: b"broken PDF")
+    monkeypatch.setattr(
+        "apps.api.routers.resume_studio.render_finished",
+        lambda *args: Finished(b"broken PDF", 1, PdfStyle.STANDARD),
+    )
     rejected = await client.post(
         "/resumes/synthesize/save",
         json={

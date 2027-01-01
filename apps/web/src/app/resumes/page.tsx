@@ -12,6 +12,8 @@ import {
 import { ErrorPanel } from "@/components/error-panel";
 import { FabricationGuard } from "@/components/fabrication-guard";
 import { LatexDownload } from "@/components/latex-download";
+import { PdfStyleChoice } from "@/components/pdf-style-choice";
+import { StyleNote } from "@/components/style-note";
 import { MergedContributionsPanel } from "@/components/merged-contributions";
 import { ProjectLinks } from "@/components/project-links";
 import { RefreshButton } from "@/components/refresh-button";
@@ -116,6 +118,8 @@ export default async function ResumesPage() {
         <ResumeUpload candidateId={candidateId} profileId={profiles[0]?.id} />
       ) : null}
 
+      <PdfStyleChoice />
+
       <FabricationGuard />
 
       {candidateId && linkTarget ? (
@@ -187,7 +191,10 @@ export default async function ResumesPage() {
                     {!isEager ? (
                       <LazyResumeEditor resumeId={resume.id} />
                     ) : document ? (
-                      <ResumeEditor parsed={document} />
+                      <>
+                        <StyleNote layout={document.layout} />
+                        <ResumeEditor parsed={document} />
+                      </>
                     ) : (
                       <p className="border border-stop/40 bg-stop-soft px-5 py-4 text-sm text-stop">
                         This résumé could not be parsed. An ATS will not read it either — re-upload

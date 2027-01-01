@@ -11,21 +11,19 @@ switch file that cannot be read counts as on.
 
 from __future__ import annotations
 
-import json
 import os
-import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 
+from packages.core.choice_file import read_choice, save_choice
 from packages.core.config import get_settings
+from packages.tailor import pdf_style
 
 SETTING = "TAILOR_FABRICATION_GUARD"
 SWITCH_FILE = "fabrication-guard.json"
-#: An honest file is about 20 bytes.
-_MAX_BYTES = 4096
 
 _kept: ContextVar[bool | None] = ContextVar("fabrication_guard", default=None)
 
@@ -50,26 +48,15 @@ def _chosen() -> bool:
     if is_fixed():
         return setting
     try:
-        with switch_path().open(encoding="utf-8") as stream:
-            saved = json.loads(stream.read(_MAX_BYTES))
-    except FileNotFoundError:
-        return setting
+        saved = read_choice(switch_path())
     except (OSError, ValueError):
         return True
-    return not (isinstance(saved, dict) and saved.get("on") is False)
+    return setting if saved is None else saved.get("on") is not False
 
 
 def save(on: bool) -> None:
     """Replace the choice in one step, so a reader never sees half of it."""
-    path = switch_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".fabrication-guard-")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps({"on": on}))
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    save_choice(switch_path(), {"on": on})
 
 
 @contextmanager
@@ -85,12 +72,13 @@ def keeps_guard[**P, T](function: Callable[P, Awaitable[T]]) -> Callable[P, Awai
     """One setting from the cache key to the stored résumé, whatever is switched meanwhile.
 
     Without it a tailoring keyed as guarded could be finished unguarded, and
-    later served to a posting tailored with the guard on.
+    later served to a posting tailored with the guard on. The PDF style is
+    in the key too, and is kept with it.
     """
 
     @wraps(function)
     async def kept(*args: P.args, **kwargs: P.kwargs) -> T:
-        with _keeping():
+        with _keeping(), pdf_style.keeping():
             return await function(*args, **kwargs)
 
     return kept

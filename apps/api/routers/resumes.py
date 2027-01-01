@@ -22,6 +22,7 @@ from packages.core.config import get_settings
 from packages.core.enums import ErrorCode, LatexLook
 from packages.core.models import Candidate, Profile, Project, Resume
 from packages.core.schemas import (
+    LayoutFindingOut,
     ResumeEdit,
     ResumeLayoutOut,
     ResumeOut,
@@ -47,6 +48,7 @@ from packages.tailor.latex_build import (
 from packages.tailor.latex_export import render_latex
 from packages.tailor.layout import measure, section_headings
 from packages.tailor.parse import ParsedResume, ParseError, extract_text, parse_resume
+from packages.tailor.pdf_style import FELL_BACK_STAMP
 from packages.tailor.projects import LinkStyle, ProjectEntry, link_text
 from packages.tailor.publish import layout_of, studio_options
 from packages.tailor.readback import readback_findings
@@ -151,6 +153,10 @@ async def get_parsed(resume_id: uuid.UUID, session: SessionDep) -> ResumeParsedO
 
     parsed = resume.parsed_json or {}
     sections = parsed.get("sections") or {}
+    # Off the event loop: it reads the file and walks every page of it.
+    layout = await asyncio.to_thread(
+        _layout_of, resume.storage_ref, ParsedResume.model_validate(parsed)
+    )
     return ResumeParsedOut(
         id=resume.id,
         version=resume.version,
@@ -158,11 +164,16 @@ async def get_parsed(resume_id: uuid.UUID, session: SessionDep) -> ResumeParsedO
         sections={name: len(lines) for name, lines in sections.items()},
         line_count=len(parsed.get("raw_lines") or []),
         parsed=parsed,
-        # Off the event loop: it reads the file and walks every page of it.
-        layout=await asyncio.to_thread(
-            _layout_of, resume.storage_ref, ParsedResume.model_validate(parsed)
-        ),
+        layout=_with_style_note(layout, parsed.get(FELL_BACK_STAMP)),
     )
+
+
+def _with_style_note(layout: ResumeLayoutOut | None, note: object) -> ResumeLayoutOut | None:
+    """The layout, and why the file is not in the PDF style that was picked."""
+    if layout is None or not isinstance(note, str):
+        return layout
+    said = LayoutFindingOut(code="pdf_style", page=1, detail=note)
+    return layout.model_copy(update={"findings": [said, *layout.findings]})
 
 
 def _layout_of(storage_ref: str, parsed: ParsedResume) -> ResumeLayoutOut | None:

@@ -137,6 +137,10 @@ Same pattern as the six above, one step on. What was worth having was not a
 feature and not data. It was the places where somebody solving the same
 problem had been bitten and written the check.
 
+**Its CV template, on 2027-01-01.** The owner asked for the LaTeX look too.
+`cv/main_example.tex` is patched in `packages/tailor/latex_cv.py`, with its
+license noted there; what was kept and changed is in `packages/tailor/CLAUDE.md`.
+
 **Its tests, asked of this project.** The owner then asked for the same pass
 over its forty test files. Most hold a markdown command file to its own
 wording ("the spec IS the implementation"), which has no counterpart here.
