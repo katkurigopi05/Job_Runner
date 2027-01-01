@@ -162,7 +162,7 @@ def test_the_address_is_a_link_on_the_tools_line(layout: str) -> None:
     body = assemble_html(parse_text(RESUME), None, _options(layout))
     assert f'<a class="project-link" href="https://{ADDRESS}">{ADDRESS}</a>' in body
     for stack in (STACK, "Python, Docker"):
-        line = next(part for part in body.split("\n") if stack in part and "github.com" in part)
+        line = next(part for part in body.split("\n") if stack in part and "project-link" in part)
         assert line.startswith("<p class='entry-meta'>"), line
         assert "entry-name" not in line
 
@@ -200,7 +200,7 @@ def test_a_project_left_off_takes_its_address_with_it() -> None:
     page = select_for_one_page(parse_text(RESUME), [], _options(), asked=("python",), render=render)
     assert page.rendered.pages == 1
     assert page.left_off == ()
-    assert sum("github.com/jane-doe/" in line for line in page.resume.section("projects")) == 2
+    assert len([line for line in page.resume.section("projects") if split_address(line)]) == 2
 
 
 def test_the_page_reads_back_with_its_city_and_addresses() -> None:
