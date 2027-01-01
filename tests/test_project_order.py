@@ -226,6 +226,47 @@ def test_projects_whose_boundaries_are_in_doubt_are_left_alone(
     assert reordered(resume, [1, 0, 2], resume) == resume
 
 
+def _with_addresses(resume: ParsedResume) -> ParsedResume:
+    """`resume` with each project's address on its tools line, as the owner's has."""
+    lines = [
+        f"{line}  |  github.com/jane-doe/work-{index}" if line.startswith("Python, ") else line
+        for index, line in enumerate(resume.section("projects"))
+    ]
+    return resume.model_copy(update={"sections": {**resume.sections, "projects": lines}})
+
+
+async def test_an_address_on_the_tools_line_leaves_no_doubt(order_on) -> None:
+    """2026-12-31: every one-page résumé got its addresses, and ordering stopped."""
+    resume = _with_addresses(RESUME)
+    assert [len(project) for project in blocks(resume).projects] == [
+        len(project) for project in blocks(RESUME).projects
+    ]
+
+    tailored = await tailor(lambda: Scripted(FORECASTS_FIRST), resume, POSTING, mode="targeted")
+
+    assert tailored.result.project_order == [1, 0, 2]
+    moved = reordered(resume, [1, 0, 2], resume).section("projects")
+    assert moved[:2] == [
+        "Beta Study — Fire Forecasts   [GitHub]",
+        "Python, Tableau  |  github.com/jane-doe/work-5",
+    ]
+
+
+def test_an_address_after_words_that_are_not_tools_is_still_in_doubt(order_on) -> None:
+    lines = RESUME.section("projects")
+    odd = [*lines[:3], "Delta Board — Chess Site | github.com/jane-doe/delta", *lines[3:]]
+    resume = RESUME.model_copy(update={"sections": {**RESUME.sections, "projects": odd}})
+    assert [title.split(" — ")[0] for title in blocks(resume).titles][:2] == [
+        "Alpha Agent",
+        "Delta Board",
+    ]
+    under_a_title = [lines[0], "Delta Board — Chess Site | github.com/jane-doe/delta", *lines[1:]]
+    doubtful = RESUME.model_copy(
+        update={"sections": {**RESUME.sections, "projects": under_a_title}}
+    )
+    assert not wanted(doubtful)
+
+
 def test_the_order_told_is_the_one_on_the_page() -> None:
     """One page can leave a project off, and then it is not named."""
     after = reordered(RESUME, [1, 0, 2], RESUME)

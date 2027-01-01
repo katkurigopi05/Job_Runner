@@ -33,10 +33,10 @@ from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
 from packages.llm.structured import extract_json
 from packages.matching.skill_vocab import find_skills
 from packages.tailor.ats import posting_skills, requirements_text
-from packages.tailor.bullets import _LINK_MARKER_RE
+from packages.tailor.bullets import _LINK_MARKER_RE, LineKind, classify, split_address
 from packages.tailor.guard import _opens_a_project
 from packages.tailor.parse import ParsedResume
-from packages.tailor.technologies import inventory
+from packages.tailor.technologies import inventory, names_only_listed
 
 if TYPE_CHECKING:
     from packages.llm.provider import LLMProvider
@@ -79,6 +79,18 @@ class ProjectOrder(BaseModel):
     provider_failed: bool = False
 
 
+def _has_a_titles_link(line: str, listed: frozenset[str]) -> bool:
+    """Whether a line under a project carries a link only a title should.
+
+    A tools line that ends in the repository's address does not: the address
+    says where that project is (`bullets.split_address`).
+    """
+    if not _LINK_MARKER_RE.search(line):
+        return False
+    is_tools = classify(line) is LineKind.META or names_only_listed(line, listed)
+    return not (is_tools and split_address(line))
+
+
 def blocks(parsed: ParsedResume) -> ProjectBlocks:
     """The Projects section cut at each title, read the way the guard reads them.
 
@@ -102,7 +114,7 @@ def blocks(parsed: ParsedResume) -> ProjectBlocks:
             lead.append(line)
         after_title = is_title
     in_doubt = any(
-        len(project) == 1 or any(_LINK_MARKER_RE.search(line) for line in project[1:])
+        len(project) == 1 or any(_has_a_titles_link(line, listed) for line in project[1:])
         for project in projects
     )
     if in_doubt:

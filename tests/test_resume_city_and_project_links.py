@@ -210,6 +210,8 @@ def test_the_page_reads_back_with_its_city_and_addresses() -> None:
     again = parse_resume(pdf, "resume.pdf")
     assert again.contact.location == "Dublin, CA"
     assert any(ADDRESS in line for line in again.section("projects"))
+    # A project's address is not one of the owner's own links.
+    assert again.contact.links == ["github.com/jane-doe"]
     listed = inventory(again)
     tools = [line for line in again.section("projects") if line.startswith("Python")]
     assert len(tools) == 2

@@ -598,7 +598,9 @@ What a later change could quietly undo:
   github.com/owner/repository`, set as a link. `bullets.split_address` is the
   one reader of that shape. Without it `classify` called the line a title, and
   the guard, the page cut and the project order each saw a second project
-  (`tests/test_resume_city_and_project_links.py`).
+  (`tests/test_resume_city_and_project_links.py`). `project_order.blocks` has its own
+  doubt about a link under a title, and until 2026-12-31 it read the address
+  as one, so ordering was silently off for every résumé that had addresses.
 
 Not taken from the prompt: fixed bullet counts (padding
 to a count invents; cutting to one is the owner's call).
