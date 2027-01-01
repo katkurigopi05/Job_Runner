@@ -69,7 +69,8 @@ private text can remain. Review every file before sharing the folder.
 Without `--yes` it says so, writes nothing, and the exit code is 4.
 
 `render` takes `pdf`, `docx`, `txt` or `latex`. TXT is extracted from the
-downloaded résumé artifact. LaTeX needs a version saved from the résumé studio.
+downloaded résumé artifact. LaTeX needs a version whose file prints only what is
+saved with it, which every version made here does.
 All formats may contain your contact details. Use `--force` to replace an
 existing file.
 

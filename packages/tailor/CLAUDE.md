@@ -1232,6 +1232,33 @@ revision's terms and figures. It blocks nothing, and no message repeats the
 contact detail it is about. The owner's 27 stored PDFs had nothing to report.
 `tests/test_readback.py`.
 
+## A PDF built by LaTeX (`latex_build.py`, 2027-01-01)
+
+The owner asked for what their AI Job Search project does with TinyTeX. The
+`.tex` export already existed and was never built; on their machine it could
+not have been, because it used `enumitem`, which a small TinyTeX lacks.
+
+- **It is a download, not what is sent.** `GET /resumes/{id}/latex-pdf` and
+  `/applications/{id}/cover-letter/latex-pdf`, `look=blue` (default) or
+  `plain`. An application still uploads WeasyPrint's file. Changing that is
+  the owner's decision.
+- **Same words or nothing.** `letters_lost` counts letters and digits twice:
+  the stored file against the saved text before building (a GitHub project
+  printed and not recorded would be left off), and the saved text against the
+  new PDF after (LaTeX drops a letter its font lacks and reports success).
+  That check is why any stored version may be built, not only a Studio one.
+- **LaTeX sees nothing of the app.** An empty folder, no shell, and an
+  environment of its own, so no key from `.env` reaches it.
+- **Nothing is cut.** A compact page that runs over is tried down to 8pt, any
+  other layout by `FIT_STEPS`, and then the note says it runs over.
+- **Not copied:** the `moderncv` template (that project had to patch its
+  bullets and columns for résumé parsers), its two-page rule, and a second
+  program for the letter. `BLUE` is our own template with its colors.
+
+On 2027-01-01 all 41 stored versions from v53 on were built in both looks with
+no letter lost, and v81-v93 each stayed on one page, at about 0.7s each. The
+tests that run LaTeX are skipped in CI, which has none.
+
 ## The owner's own lines back a rewrite, and a refusal gets one more try (2026-12-24)
 
 On 100 fixed edits that say nothing new (`tests/fixtures/frozen_edits`, and a

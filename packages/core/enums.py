@@ -228,6 +228,16 @@ class TailorMode(StrEnum):
     TARGETED = "targeted"
 
 
+class LatexLook(StrEnum):
+    """How a PDF built with LaTeX looks. The words are the same in both."""
+
+    #: Black, with serifs, in the order and spacing of the résumé's layout.
+    PLAIN = "plain"
+    #: A centered blue name and blue headings, after the `moderncv` banking
+    #: style the owner's AI Job Search project uses.
+    BLUE = "blue"
+
+
 class ResumeLayout(StrEnum):
     """How a résumé is laid out. `RESUME_LAYOUT` picks one.
 

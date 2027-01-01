@@ -542,7 +542,7 @@ async def test_no_command_changes_a_row_or_a_file_or_calls_out(
         ("export", "--read", str(folder)): 0,
         ("render", job.base_id, "--format", "txt", "--out", str(tmp_path / "a.txt")): 0,
         ("render", job.base_id, "--format", "docx", "--out", str(tmp_path / "a.docx")): 0,
-        ("render", job.base_id, "--format", "latex", "--out", str(tmp_path / "a.tex")): 1,
+        ("render", job.base_id, "--format", "latex", "--out", str(tmp_path / "a.tex")): 0,
         ("render", job.base_id, "--format", "pdf", "--out", str(tmp_path / "a.pdf")): 1,
     }
     rows, files = await _tables(committing_sessionmaker), _stored(storage)

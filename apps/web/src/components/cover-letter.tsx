@@ -1,4 +1,5 @@
 import type { CoverLetter } from "@/lib/api";
+import { LatexDownload } from "@/components/latex-download";
 
 /**
  * The letter this application will send, before it sends it.
@@ -15,7 +16,9 @@ import type { CoverLetter } from "@/lib/api";
  * one by hand needs "the guard refused it, here is why" to look different from
  * "the form never asked".
  */
-export function CoverLetterView({ letter }: { letter: CoverLetter }) {
+type Props = { letter: CoverLetter; applicationId: string };
+
+export function CoverLetterView({ letter, applicationId }: Props) {
   const model = letter.answered_by;
 
   if (!letter.accepted) {
@@ -65,6 +68,12 @@ export function CoverLetterView({ letter }: { letter: CoverLetter }) {
           The letter was stored but its text is not in this record, so it cannot be shown here.
         </p>
       )}
+      {letter.text ? (
+        <LatexDownload
+          path={`/api/applications/${applicationId}/cover-letter/latex-pdf`}
+          subject="this cover letter"
+        />
+      ) : null}
     </div>
   );
 }

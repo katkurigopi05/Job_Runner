@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.deps import SessionDep
 from apps.api.errors import ApiError
 from packages.core.config import get_settings
-from packages.core.enums import ErrorCode
+from packages.core.enums import ErrorCode, LatexLook
 from packages.core.models import Candidate, Profile, Project, Resume
 from packages.core.schemas import (
     ResumeEdit,
@@ -33,12 +33,20 @@ from packages.core.storage import get_storage, resume_key
 from packages.github.select import select_projects
 from packages.matching.roles import ROLE_ALIASES, role_key
 from packages.matching.skill_links import link_resume
-from packages.tailor.assemble import describe
+from packages.tailor.assemble import AssemblyOptions, describe
 from packages.tailor.docx_export import render_docx
 from packages.tailor.file_name import download_name
+from packages.tailor.latex_build import (
+    LatexFailed,
+    LatexMissing,
+    build_resume,
+    latex_headers,
+    letters_lost,
+    printed_text,
+)
 from packages.tailor.latex_export import render_latex
 from packages.tailor.layout import measure, section_headings
-from packages.tailor.parse import ParsedResume, ParseError, parse_resume
+from packages.tailor.parse import ParsedResume, ParseError, extract_text, parse_resume
 from packages.tailor.projects import LinkStyle, ProjectEntry, link_text
 from packages.tailor.publish import layout_of, studio_options
 from packages.tailor.readback import readback_findings
@@ -408,30 +416,79 @@ async def download_resume_docx(resume_id: uuid.UUID, session: SessionDep) -> Res
     )
 
 
-@router.get("/{resume_id}/latex")
-async def download_resume_latex(resume_id: uuid.UUID, session: SessionDep) -> Response:
-    """A Studio version as LaTeX source, in the layout its PDF is in. Not compiled here.
+async def _for_latex(
+    session: AsyncSession, resume_id: uuid.UUID
+) -> tuple[Resume, ParsedResume, list[Project], AssemblyOptions]:
+    """A stored résumé and how its PDF was set, or an error when that is not all known.
 
-    Only a Studio version records every project its PDF prints, so only one
-    of those can be written out again without leaving something off.
+    A Studio version records every project its PDF prints. Any other version
+    is set from its saved text, and only when its file holds nothing else:
+    a GitHub project printed and not recorded would be left off unsaid.
     """
     resume = await session.get(Resume, resume_id)
     if resume is None:
         raise ApiError(ErrorCode.NOT_FOUND, "resume not found")
-    if not (resume.parsed_json or {}).get(STUDIO_STAMP):
-        raise ApiError(
-            ErrorCode.INVALID_REQUEST, "LaTeX is made for a version saved from the Resume Studio"
-        )
+    if not resume.parsed_json:
+        raise ApiError(ErrorCode.INVALID_REQUEST, "this résumé has no parsed form to export")
 
     parsed = ParsedResume.model_validate(resume.parsed_json)
     projects = await _printed_projects(session, resume)
     options = studio_options(projects, layout_of(resume))
+    if not resume.parsed_json.get(STUDIO_STAMP):
+        lost = await asyncio.to_thread(_not_in_saved_text, resume.storage_ref, parsed, options)
+        if lost:
+            raise ApiError(
+                ErrorCode.INVALID_REQUEST,
+                "this version's file prints text that is not saved with it, so a LaTeX copy "
+                "would leave something out. Save it from the Resume Studio first.",
+            )
+    return resume, parsed, projects, options
+
+
+def _not_in_saved_text(ref: str, parsed: ParsedResume, options: AssemblyOptions) -> int:
+    try:
+        stored = extract_text(get_storage().get(ref), ref)
+    except (FileNotFoundError, ParseError) as exc:
+        raise ApiError(ErrorCode.NOT_FOUND, "this résumé's file could not be read") from exc
+    return letters_lost(stored, printed_text(parsed, [], options))
+
+
+@router.get("/{resume_id}/latex")
+async def download_resume_latex(
+    resume_id: uuid.UUID, session: SessionDep, look: LatexLook = LatexLook.PLAIN
+) -> Response:
+    """A résumé as LaTeX source, in the layout its PDF is in. Not compiled here."""
+    resume, parsed, projects, options = await _for_latex(session, resume_id)
     name = await download_name(session, resume, ".tex")
-    source = await asyncio.to_thread(render_latex, parsed, projects, options)
+    source = await asyncio.to_thread(render_latex, parsed, projects, options, look)
     return Response(
         content=source,
         media_type="application/x-tex",
         headers={
             "Content-Disposition": f'attachment; filename="{name}"',
+        },
+    )
+
+
+@router.get("/{resume_id}/latex-pdf")
+async def download_resume_latex_pdf(
+    resume_id: uuid.UUID, session: SessionDep, look: LatexLook = LatexLook.BLUE
+) -> Response:
+    """A résumé as a PDF built by LaTeX on this machine. Nothing is stored or sent.
+
+    `X-Latex-Pages` and `X-Latex-Note` say how it came out.
+    """
+    resume, parsed, projects, options = await _for_latex(session, resume_id)
+    name = await download_name(session, resume, f"_latex_{look}.pdf")
+    try:
+        built = await asyncio.to_thread(build_resume, parsed, projects, options, look)
+    except (LatexMissing, LatexFailed) as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    return Response(
+        content=built.pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            **latex_headers(built),
         },
     )

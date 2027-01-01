@@ -1,8 +1,12 @@
 r"""A résumé as LaTeX source, for an owner who wants to edit it in Overleaf.
 
 Read off the body the PDF is printed from (`assemble.assemble_html`), so the
-two hold the same lines in the same order. Nothing here runs LaTeX: the file
-is written and has not been compiled, and it says so on its first line.
+two hold the same lines in the same order. Nothing here runs LaTeX: a file
+given out as source has not been compiled, and it says so on its first line.
+`latex_build.py` is what turns it into a PDF on this machine.
+
+Only packages a small TinyTeX has are used. `enumitem` is not one of them, so
+the bullet list is set here.
 
 Every character of the résumé passes `escape`, which leaves no backslash,
 brace or other active character as it was. A bullet that says
@@ -17,9 +21,10 @@ from html.parser import HTMLParser
 from string import Template
 from urllib.parse import quote
 
+from packages.core.enums import LatexLook
 from packages.core.models import Project
 from packages.tailor.assemble import AssemblyOptions, assemble_html
-from packages.tailor.parse import ParsedResume
+from packages.tailor.parse import Contact, ParsedResume
 from packages.tailor.projects import LINK_ICON
 from packages.tailor.style import ResumeStyle
 
@@ -116,6 +121,8 @@ class _Body(HTMLParser):
         self._is_plain_list = False
         mark = "|" if style.plain else r"\textperiodcentered{}"
         self._separator = f" {mark} "
+        # Between contact details: the same mark, gone where the line ends at it.
+        self._contact_break = rf"\contactsep{{{mark}}}"
         self._before_date = r"\hfill " if style.dates_flush_right else self._separator
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -153,11 +160,14 @@ class _Body(HTMLParser):
 
     def _line(self, tag: str, text: str) -> str:
         if tag == "h1":
-            return rf"{{\LARGE\bfseries {text}\par}}"
+            return rf"\resumename{{{text}}}"
         if tag == "h2":
             return rf"\section*{{{text}}}"
         if tag == "li" and not self._is_plain_list:
             return rf"\item {text}"
+        if self._kind == "contact":
+            items = [rf"\mbox{{{item}}}" for item in text.split(self._separator)]
+            return rf"\contactline{{{self._contact_break.join(items)}}}"
         if self._kind == "entry":
             return rf"\entryline{{{text}}}"
         if self._kind == "entry-meta":
@@ -182,16 +192,22 @@ $note\documentclass[10pt,letterpaper]{article}
   \usepackage{fontspec}
 \fi
 \usepackage[$margins]{geometry}
-\usepackage{enumitem}
 \usepackage{titlesec}
-\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\definecolor{accent}{RGB}{38,92,153}
+\usepackage[$links]{hyperref}
 \pagestyle{empty}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0pt}
-\setlist[itemize]{leftmargin=11pt, topsep=1pt, parsep=0pt, itemsep=${item}pt}
-\titleformat{\section}{\bfseries}{}{0pt}{}[\titlerule]
+\renewenvironment{itemize}{\begin{list}{\textbullet}{%
+  \setlength{\leftmargin}{11pt}\setlength{\labelwidth}{6pt}\setlength{\labelsep}{5pt}%
+  \setlength{\topsep}{1pt}\setlength{\partopsep}{0pt}\setlength{\parsep}{0pt}%
+  \setlength{\itemsep}{${item}pt}}}{\end{list}}
+$look
 \titlespacing*{\section}{0pt}{${gap}pt}{4pt}
 \newcommand{\entryline}[1]{\par\vspace{3pt}#1\par\nopagebreak}
+\newcommand{\contactsep}[1]{\discretionary{}{}{\hbox{ #1 }}}
+\newcommand{\letterpar}[1]{#1\par\vspace{9pt}}
 \begin{document}
 \fontsize{${size}pt}{${leading}pt}\selectfont
 \raggedright
@@ -201,19 +217,32 @@ $body
 )
 
 
-def render_latex(
-    resume: ParsedResume,
-    projects: Sequence[Project] = (),
-    options: AssemblyOptions | None = None,
-) -> str:
-    """The LaTeX source of what `options` would print. Not compiled here."""
-    opts = options or AssemblyOptions()
-    style = opts.style
-    body = assemble_html(resume, list(projects), opts)
+#: What differs between the looks: the font, the name, the contact line and a heading.
+_LOOKS: dict[LatexLook, str] = {
+    LatexLook.PLAIN: r"""\newcommand{\resumename}[1]{{\LARGE\bfseries #1\par}}
+\newcommand{\contactline}[1]{{#1\par}}
+\titleformat{\section}{\bfseries}{}{0pt}{$case}[\titlerule]""",
+    LatexLook.BLUE: r"""\renewcommand{\familydefault}{\sfdefault}
+\newcommand{\resumename}[1]{{\centering\huge\bfseries\color{accent}#1\par}\vspace{3pt}}
+\newcommand{\contactline}[1]{{\centering #1\par}}
+\titleformat{\section}{\large\bfseries\color{accent}}{}{0pt}{$case}[\titlerule]""",
+}
+_LINKS = {
+    LatexLook.PLAIN: "hidelinks",
+    LatexLook.BLUE: "colorlinks=true,urlcolor=accent,linkcolor=accent",
+}
+
+
+def _read(body: str, style: ResumeStyle) -> list[str]:
     reader = _Body(style)
     reader.feed(body)
     reader.close()
-    beyond = _outside_latin(re.sub(r"\s+", " ", body))
+    return reader.lines
+
+
+def _document(lines: Sequence[str], said: str, style: ResumeStyle, look: LatexLook) -> str:
+    """`lines` as a whole LaTeX file. `said` is their text, for the letters a font may lack."""
+    beyond = _outside_latin(re.sub(r"\s+", " ", said))
     side = f"{style.margin_in}in"
     top = f"{style.margin_top_bottom_in or style.margin_in}in"
     return _DOCUMENT.substitute(
@@ -228,8 +257,49 @@ def render_latex(
         gap=style.section_gap_pt,
         size=style.body_pt,
         leading=round(style.body_pt * style.line_height, 2),
-        body="\n".join(reader.lines),
+        links=_LINKS[look],
+        # The ATS layout leaves a heading as it is typed.
+        look=_LOOKS[look].replace("$case", "" if style.plain else r"\MakeUppercase"),
+        body="\n".join(lines),
     )
 
 
-__all__ = ["escape", "render_latex"]
+def render_latex(
+    resume: ParsedResume,
+    projects: Sequence[Project] = (),
+    options: AssemblyOptions | None = None,
+    look: LatexLook = LatexLook.PLAIN,
+) -> str:
+    """The LaTeX source of what `options` would print. Not compiled here."""
+    opts = options or AssemblyOptions()
+    body = assemble_html(resume, list(projects), opts)
+    return _document(_read(body, opts.style), body, opts.style, look)
+
+
+#: A letter is prose: larger type and wider margins than a résumé's.
+LETTER_STYLE = ResumeStyle(body_pt=11.0, line_height=1.3, margin_in=1.0)
+
+
+def letter_blocks(text: str) -> list[list[str]]:
+    """A letter's paragraphs, each as the lines it was written on."""
+    blocks = re.split(r"\n\s*\n", text)
+    return [lines for block in blocks if (lines := [ln for ln in block.splitlines() if ln.strip()])]
+
+
+def render_letter(
+    text: str,
+    contact: Contact,
+    look: LatexLook = LatexLook.PLAIN,
+    style: ResumeStyle = LETTER_STYLE,
+) -> str:
+    """A letter as LaTeX: the résumé's name and contact line, then the letter as written."""
+    header = assemble_html(ParsedResume(contact=contact), [], AssemblyOptions(phone_first=True))
+    paragraphs = [
+        rf"\letterpar{{{(chr(92) * 2 + chr(10)).join(escape(line.strip()) for line in block)}}}"
+        for block in letter_blocks(text)
+    ]
+    lines = [*_read(header, style), r"\vspace{18pt}", *paragraphs]
+    return _document(lines, f"{header} {text}", style, look)
+
+
+__all__ = ["LETTER_STYLE", "escape", "letter_blocks", "render_latex", "render_letter"]

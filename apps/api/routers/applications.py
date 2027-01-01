@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -26,7 +27,7 @@ from packages.core.application_review import (
     with_resume,
 )
 from packages.core.completeness import missing_requirements
-from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason
+from packages.core.enums import ApplicationStatus, ErrorCode, FailureReason, LatexLook
 from packages.core.job_link import saved_job
 from packages.core.models import (
     Application,
@@ -70,6 +71,8 @@ from packages.tailor.insights import (
     ResumeInsightsOut,
     ReviewBasis,
 )
+from packages.tailor.latex_build import LatexFailed, LatexMissing, build_letter, latex_headers
+from packages.tailor.parse import Contact
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -575,6 +578,41 @@ async def _attached_resume(session: AsyncSession, application: Application) -> R
     if profile is None or profile.base_resume_id is None:
         return None
     return await session.get(Resume, profile.base_resume_id)
+
+
+@router.get("/{application_id}/cover-letter/latex-pdf")
+async def download_cover_letter_latex_pdf(
+    application_id: uuid.UUID, session: SessionDep, look: LatexLook = LatexLook.BLUE
+) -> Response:
+    """This application's letter as a PDF built by LaTeX on this machine.
+
+    The words are the letter's as the guard passed them, under the name and
+    contact line of the résumé it goes with. Nothing is stored, and the file
+    the application uploads does not change.
+    """
+    application = await session.get(Application, application_id)
+    if application is None:
+        raise ApiError(ErrorCode.NOT_FOUND, "application not found")
+    letter = (application.review_json or {}).get("cover_letter") or {}
+    text = letter.get("text")
+    if not letter.get("accepted") or not text:
+        raise ApiError(ErrorCode.NOT_FOUND, "this application has no cover letter")
+    resume = await _attached_resume(session, application)
+    contact = Contact.model_validate(
+        ((resume.parsed_json if resume else None) or {}).get("contact") or {}
+    )
+    try:
+        built = await asyncio.to_thread(build_letter, text, contact, look)
+    except (LatexMissing, LatexFailed) as exc:
+        raise ApiError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    return Response(
+        content=built.pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="cover_letter_latex_{look}.pdf"',
+            **latex_headers(built),
+        },
+    )
 
 
 @router.get("/{application_id}/resume", response_model=ApplicationResumeOut)

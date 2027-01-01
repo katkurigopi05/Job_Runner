@@ -67,7 +67,7 @@ Their surface was enumerated from `package.json` (57 scripts), `modes/`, and
 | Tailoring (`batch-tailor`) | **HAVE** | `packages/tailor/rewrite.py` |
 | PDF render (`pdf`) | **HAVE** | `assemble.py`, `publish.py` |
 | HTML CV (`build-cv-html`) | **HAVE** | `assemble_html` |
-| LaTeX CV (`build-cv-latex`) | **DECLINED** | WeasyPrint covers it; LaTeX is a second toolchain |
+| LaTeX CV (`build-cv-latex`) | **HAVE** | `latex_export.py` writes it, `latex_build.py` builds it with TinyTeX, in two looks (owner, 2027-01-01). A download; what an application uploads is still WeasyPrint's |
 | Cover letter (`cover-letter`) | **HAVE** | `packages/tailor/cover.py`, called from `apply_job::_cover_letter` — written only when the form asks, vetted, stored, refusals recorded, and shown before approval |
 | Voice/style capture (`voice-dna`) | **BUILD** | nothing models the owner's writing voice |
 | CV visual regression (`test:cv-visual`) | **BUILD** | we test the parse round-trip, never how it *looks* |
