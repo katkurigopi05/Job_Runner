@@ -1061,12 +1061,16 @@ def _opens_a_project(line: str, listed: frozenset[str], *, after_title: bool) ->
     a list, and taking it for a title would cut the project's bullets off from
     its repository. So a name directly under a title is that title's
     supporting line, unless it carries a link tag, which only titles do; and
-    a stack of the résumé's own listed technologies is never a title.
+    a stack of the résumé's own listed technologies is never a title. A
+    repository's address after a separator is not a tag: under a title it is
+    that project's own.
     """
-    from packages.tailor.bullets import _LINK_MARKER_RE, LineKind, classify
+    from packages.tailor.bullets import _LINK_MARKER_RE, LineKind, classify, split_address
     from packages.tailor.technologies import names_only_listed
 
     if classify(line) is not LineKind.ENTRY or names_only_listed(line, listed):
+        return False
+    if after_title and split_address(line) is not None:
         return False
     return not after_title or bool(_LINK_MARKER_RE.search(line))
 

@@ -334,7 +334,10 @@ def test_the_pdf_reads_back_in_order(name: str, layout: ResumeLayout) -> None:
 
     contact = resume.contact
     at = 0
-    for line in (contact.name, contact.email, contact.phone, *contact.links):
+    details = (contact.email, contact.phone)
+    # The one-page layout sets the phone first (owner, 2026-12-31).
+    ordered = tuple(reversed(details)) if options.phone_first else details
+    for line in (contact.name, *ordered, *contact.links):
         found = said.find(words(line), at)
         assert found >= 0, line
         at = found + 1

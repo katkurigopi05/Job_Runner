@@ -41,6 +41,7 @@ from packages.llm.router import temperature_for
 from packages.tailor import placeholders
 from packages.tailor.guard import EntityKind, GuardReport, SourceCorpus, _index, check
 from packages.tailor.keywords import analyze, borrowed_terms
+from packages.tailor.parse import ParsedResume
 
 log = structlog.get_logger(__name__)
 
@@ -86,6 +87,18 @@ class CoverLetter(BaseModel):
     @property
     def usable(self) -> bool:
         return self.accepted and bool(self.text.strip())
+
+
+def source_text(resume: ParsedResume) -> str:
+    """The résumé a letter is written from, without the owner's city.
+
+    `llm.privacy` masks a name, an email and a phone before a remote call. It
+    cannot mask the city: the assistant needs the word to answer a question
+    about jobs there. A letter does not. Only the first mention goes, which is
+    the header's, so a school in the same city keeps its own.
+    """
+    city = resume.contact.location
+    return resume.text.replace(city, "", 1) if city else resume.text
 
 
 def _user_prompt(resume_text: str, job_description: str, company: str | None) -> str:

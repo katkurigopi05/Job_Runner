@@ -128,6 +128,7 @@ export function ResumeEditor({
   const [name, setName] = useState(text(saved.name));
   const [email, setEmail] = useState(text(saved.email));
   const [phone, setPhone] = useState(text(saved.phone));
+  const [location, setLocation] = useState(text(saved.location));
   const [linkText, setLinkText] = useState(savedLinks.join("\n"));
   // Per line rather than per section, because the document edits a line at a
   // time and a section-sized textarea is the thing this replaces.
@@ -185,6 +186,7 @@ export function ResumeEditor({
       <input type="hidden" name="contact:name" value={name} />
       <input type="hidden" name="contact:email" value={email} />
       <input type="hidden" name="contact:phone" value={phone} />
+      <input type="hidden" name="contact:location" value={location} />
       <input type="hidden" name="contact:links" value={linkText} />
 
       <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-rule px-5 py-3">
@@ -214,6 +216,12 @@ export function ResumeEditor({
             value={phone}
             onChange={setPhone}
             placeholder="phone"
+            className="text-xs text-ink-soft"
+          />
+          <EditableLine
+            value={location}
+            onChange={setLocation}
+            placeholder="city, state"
             className="text-xs text-ink-soft"
           />
         </div>

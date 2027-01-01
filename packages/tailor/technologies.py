@@ -35,7 +35,13 @@ from __future__ import annotations
 
 import re
 
-from packages.tailor.bullets import LineKind, classify, list_payload, tailorable_sections
+from packages.tailor.bullets import (
+    LineKind,
+    classify,
+    list_payload,
+    split_address,
+    tailorable_sections,
+)
 from packages.tailor.guard import _COMMON_WORDS, _TOKEN_RE, _index, normalize, singular
 from packages.tailor.parse import ParsedResume
 
@@ -65,7 +71,11 @@ def inventory(parsed: ParsedResume) -> frozenset[str]:
         lines.extend(parsed.section(name))
 
     for section in tailorable_sections(parsed):
-        lines.extend(line for line in parsed.section(section) if classify(line) is LineKind.META)
+        for line in parsed.section(section):
+            if classify(line) is LineKind.META:
+                # The tools, not the repository's address after them.
+                addressed = split_address(line)
+                lines.append(addressed[0] if addressed else line)
 
     terms: set[str] = set()
     for raw in lines:
@@ -96,8 +106,11 @@ def names_only_listed(line: str, listed: frozenset[str]) -> bool:
 
     Read with the inventory's own tokenizer and filter, so a word the
     inventory never keeps (a common word, a number) neither confirms nor
-    sinks a fragment; every fragment still needs one listed term.
+    sinks a fragment; every fragment still needs one listed term. A
+    repository's address after the tools is not one of them.
     """
+    addressed = split_address(line)
+    line = addressed[0] if addressed else line
     if not listed or "," not in line or line.rstrip().endswith("."):
         return False
     for fragment in line.split(","):

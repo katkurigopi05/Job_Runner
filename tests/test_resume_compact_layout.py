@@ -3,8 +3,9 @@
 Owner, 2026-12-10: build the layout of a résumé prompt nine friends were placed
 with. US Letter, Times New Roman at 8.4pt on 9.4pt leading, 0.55in side and
 0.38in top and bottom margins, dates flush right, hyphens for dashes, one page,
-and Education first: Header, Education, Summary, Skills, Experience, Projects,
-Awards.
+and Education ahead of Experience. The order is the owner's newest prompt's
+(2026-12-31): Header, Summary, Education, Experience, Projects, Technical
+Skills, then the rest.
 
 It is a second layout beside the template, never a change to it: the standard
 style is still the template character for character (`test_resume_style.py`),
@@ -97,24 +98,23 @@ def test_dates_flush_right_is_the_compact_styles_alone() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_compact_puts_education_first_and_drops_no_section() -> None:
+def test_compact_follows_the_owners_order_and_drops_no_section() -> None:
     assert COMPACT_SECTIONS[:6] == (
-        "education",
         "summary",
-        "skills",
+        "education",
         "experience",
         "projects",
-        "awards",
+        "skills",
+        "certifications",
     )
     assert set(COMPACT_SECTIONS) == set(SECTION_ORDER)
 
 
 def test_sections_are_set_in_the_compact_order() -> None:
     body = assemble_html(parse_text(RESUME), None, _compact())
-    headings = [body.index(f"<h2>{title}</h2>") for title in ("Education", "Summary", "Skills")]
+    titles = ("Summary", "Education", "Experience", "Technical Skills", "Awards")
+    headings = [body.index(f"<h2>{title}</h2>") for title in titles]
     assert headings == sorted(headings)
-    assert body.index("<h2>Skills</h2>") < body.index("<h2>Experience</h2>")
-    assert body.index("<h2>Experience</h2>") < body.index("<h2>Awards</h2>")
 
 
 def test_plain_dashes_set_hyphens_and_keep_every_word() -> None:

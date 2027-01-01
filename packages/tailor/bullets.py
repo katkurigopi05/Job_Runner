@@ -45,6 +45,14 @@ _LINK_MARKER_RE = re.compile(
     r"\[[^\]]{1,20}\]|https?://|(?:github|gitlab|linkedin)\.com/|\bwww\.", re.IGNORECASE
 )
 
+#: `Python, FastAPI | github.com/owner/repository`: a project's tools, and where
+#: it lives. The address is last on the line and follows a separator.
+_ADDRESS_RE = re.compile(
+    r"(?P<tools>\S.*?)\s+[|·]\s+"
+    r"(?P<address>(?:https?://)?(?:www\.)?(?:github|gitlab)\.com/[\w.-]+/[\w.-]+)/?\s*",
+    re.IGNORECASE,
+)
+
 #: A date range — the shape of an employment or education entry line.
 _DATE_RANGE_RE = re.compile(
     r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\w*\.?\s+(?:19|20)\d{2}\b"
@@ -128,6 +136,16 @@ _LIST_MARKS = "-•*‣◦–—●▪·"
 _TYPED_MARK_RE = re.compile(rf"^\s*[{re.escape(_LIST_MARKS)}]\s+")
 
 
+def split_address(line: str) -> tuple[str, str] | None:
+    """`("Python, FastAPI", "github.com/owner/repository")`, or None.
+
+    For a line that ends in a repository's address set apart by `|` or `·`.
+    Prose that mentions an address has no separator, and is not one.
+    """
+    match = _ADDRESS_RE.fullmatch(line.strip())
+    return (match["tools"], match["address"]) if match else None
+
+
 def classify(line: str) -> LineKind:
     """What kind of line this is.
 
@@ -168,6 +186,12 @@ def classify(line: str) -> LineKind:
     # is the one exception to "a long line is prose" below, and it is here
     # rather than after the length test because `[GitHub]` is only ever put on
     # a title.
+    #
+    # An address after a list of tools says where the project is, not what it
+    # is called. Read as a title, the tools line opened a second project.
+    addressed = split_address(stripped)
+    if addressed is not None and _is_list(addressed[0]):
+        return LineKind.META
     if _LINK_MARKER_RE.search(stripped):
         return LineKind.ENTRY
 

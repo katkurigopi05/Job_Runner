@@ -372,7 +372,8 @@ def job_short(job: Row) -> dict[str, Any]:
 
 def contact_found(contact: Row | None) -> list[str]:
     """Which contact details a résumé has, and not what they are."""
-    return [name for name in ("name", "email", "phone", "links") if (contact or {}).get(name)]
+    details = ("name", "email", "phone", "location", "links")
+    return [name for name in details if (contact or {}).get(name)]
 
 
 # --------------------------------------------------------------------------

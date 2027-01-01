@@ -562,9 +562,13 @@ gain) and its "Aggressive tailoring … may stretch the truth" mode, which is
 
 The owner asked for the layout of a résumé prompt nine friends were placed
 with: one page, Times New Roman at 8.4pt on 9.4pt leading, 0.55in sides and
-0.38in top and bottom, Header, Education, Summary, Skills, Experience,
-Projects, Awards, dates flush right, no en or em dashes.
+0.38in top and bottom, dates flush right, no en or em dashes.
 `RESUME_LAYOUT=compact`; `tests/test_resume_compact_layout.py`.
+
+The order is from the owner's newer prompt (2026-12-31) and replaced the first
+one, which had Skills above Experience: Header, Summary, Education,
+Experience, Projects, Technical Skills, Certifications. The contact line is
+city, phone, email, links.
 
 What a later change could quietly undo:
 
@@ -585,8 +589,18 @@ What a later change could quietly undo:
 - **No section is dropped.** `COMPACT_SECTIONS` is the prompt's order, then
   every other section in `SECTION_ORDER`'s order.
 
-Not taken from the prompt: a header city taken from the posting (a location
-the owner does not live in is a false fact), and fixed bullet counts (padding
+- **The city is the résumé's own** (`Contact.location`, every layout), read
+  from the contact line or typed in the editor, never from the posting: a
+  location the owner does not live in is a false fact. It is left out of the
+  cover letter's prompt (`cover.source_text`), since `llm.privacy` masks names,
+  emails and phones but not a city.
+- **A project's address is last on its tools line**: `Python, FastAPI |
+  github.com/owner/repository`, set as a link. `bullets.split_address` is the
+  one reader of that shape. Without it `classify` called the line a title, and
+  the guard, the page cut and the project order each saw a second project
+  (`tests/test_resume_city_and_project_links.py`).
+
+Not taken from the prompt: fixed bullet counts (padding
 to a count invents; cutting to one is the owner's call).
 
 What running it showed: every role base résumé (v32-v41) runs 75 to 86 lines

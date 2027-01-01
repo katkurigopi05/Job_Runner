@@ -1545,6 +1545,7 @@ export const api = {
         name?: string;
         email?: string;
         phone?: string;
+        location?: string;
         links?: string[];
       };
       sections: Record<string, string[]>;
@@ -1749,6 +1750,7 @@ export const api = {
         name?: string;
         email?: string;
         phone?: string;
+        location?: string;
         links?: string[];
       };
       sections: Record<string, string[]>;

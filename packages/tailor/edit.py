@@ -59,7 +59,7 @@ def rebuild_raw_lines(resume: ParsedResume) -> ParsedResume:
 
     lines: list[str] = []
     contact = edited.contact
-    for value in (contact.name, contact.email, contact.phone):
+    for value in (contact.name, contact.location, contact.email, contact.phone):
         if value and value.strip():
             lines.append(value.strip())
     lines.extend(link.strip() for link in contact.links if link.strip())

@@ -70,6 +70,8 @@ class Contact(BaseModel):
     name: str | None = None
     email: str | None = None
     phone: str | None = None
+    #: The owner's own city, as the résumé writes it. Never the posting's.
+    location: str | None = None
     links: list[str] = Field(default_factory=list)
 
 
@@ -378,6 +380,32 @@ def _match_compound_heading(stripped: str, normalized: str) -> str | None:
     return best[1] if best else None
 
 
+#: What sets contact details apart on one line.
+_CONTACT_GAP_RE = re.compile(r"\s*[|·•]\s*|\s{2,}")
+#: `Dublin, CA`, `San Francisco, CA 94105`, `Hyderabad, India`, and nothing else.
+_CITY_RE = re.compile(
+    r"[A-Z][A-Za-z.'\- ]{1,40},\s*(?:[A-Z]{2}(?:\s+\d{5})?(?:,\s*USA?)?|India|USA|UK|Canada)"
+)
+#: How far down a résumé its own contact lines run.
+_HEADER_LINES = 6
+
+
+def _find_location(lines: list[str]) -> str | None:
+    """The city on a contact line, or None.
+
+    Only between the name and the first section, so a school's city is not
+    taken for the owner's. The name's own line is not read: `Jane Doe, MD` has
+    the shape of a city and a state.
+    """
+    for line in lines[1:_HEADER_LINES]:
+        if _match_section(line) is not None:
+            return None
+        for part in _CONTACT_GAP_RE.split(line.strip()):
+            if _CITY_RE.fullmatch(part):
+                return part
+    return None
+
+
 def _find_contact(lines: list[str]) -> Contact:
     """Contact details, taken verbatim from wherever they appear.
 
@@ -413,6 +441,7 @@ def _find_contact(lines: list[str]) -> Contact:
         name=name,
         email=email_match.group(0) if email_match else None,
         phone=phone_match.group(0).strip() if phone_match else None,
+        location=_find_location(lines),
         links=links,
     )
 

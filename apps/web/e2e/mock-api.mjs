@@ -241,6 +241,8 @@ const server = createServer(async (req, res) => {
       return json({ id: resumeId, version: 1, contact: parsed.contact, sections: { skills: 1 }, line_count: 3, parsed, layout: null });
     }
   }
+  // Saved as sent, so a test reads what the editor would have stored.
+  if (key === `POST /resumes/${resumeId}/edit`) return json({ ...resumesList[0], version: 2 });
   if (key === "GET /projects") return json(studioProjects);
   if (key === "GET /tailoring/guard") return json(fabricationGuard);
   if (key === "PUT /tailoring/guard") { fabricationGuard = { ...fabricationGuard, on: body.on }; return json(fabricationGuard); }
