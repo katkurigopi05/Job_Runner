@@ -406,6 +406,16 @@ def _find_location(lines: list[str]) -> str | None:
     return None
 
 
+def _project_addresses(lines: list[str]) -> set[str]:
+    """Repository addresses that end a tools line, below the contact lines."""
+    # Here, not at the top: `bullets` reads `ParsedResume` from this module.
+    from packages.tailor.bullets import split_address
+
+    headed = [index for index, line in enumerate(lines) if _match_section(line) is not None]
+    body = lines[headed[0] :] if headed else []
+    return {found[1] for line in body if (found := split_address(line)) is not None}
+
+
 def _find_contact(lines: list[str]) -> Contact:
     """Contact details, taken verbatim from wherever they appear.
 
@@ -418,10 +428,12 @@ def _find_contact(lines: list[str]) -> Contact:
     email_match = _EMAIL_RE.search(blob)
     phone_match = _PHONE_RE.search(blob)
 
+    # Where a project is, not where the owner is.
+    projects = _project_addresses(lines)
     links: list[str] = []
     for match in _URL_RE.finditer(blob):
         url = match.group(0).rstrip(".,;")
-        if url not in links:
+        if url not in links and url not in projects:
             links.append(url)
 
     name = None
