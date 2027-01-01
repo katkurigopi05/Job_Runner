@@ -23,8 +23,8 @@ ON_OVERLEAF = {
     "lmodern",
     "fontspec",
     "geometry",
-    "enumitem",
     "titlesec",
+    "xcolor",
     "hyperref",
 }
 

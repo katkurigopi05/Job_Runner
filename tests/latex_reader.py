@@ -32,7 +32,11 @@ _CHARACTERS = {
 }
 _SILENT = frozenset(
     [
-        "LARGE",
+        "resumename",
+        "contactline",
+        "contactsep",
+        "mbox",
+        "letterpar",
         "bfseries",
         "itshape",
         "par",
@@ -59,6 +63,9 @@ def latex_words(source: str) -> str:
     body = re.sub(r"\\(?:begin|end)\{itemize\}", "", body_of(source))
     body = re.sub(r"\\fontsize\{[\d.]+pt\}\{[\d.]+pt\}", "", body)
     body = re.sub(r"\\href\{(?:\\.|[^{}\\])*\}", "", body)
+    # A letter's own line break, and the space under its header.
+    body = re.sub(r"\\\\\n|\\vspace\{[\d.]+pt\}", " ", body)
+    body = body.replace("}\n", "} \n")
     out: list[str] = []
     depth = 0
     for name, symbol, brace, special, text in _TOKEN.findall(body):

@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { ErrorPanel } from "@/components/error-panel";
 import { FabricationGuard } from "@/components/fabrication-guard";
+import { LatexDownload } from "@/components/latex-download";
 import { MergedContributionsPanel } from "@/components/merged-contributions";
 import { ProjectLinks } from "@/components/project-links";
 import { RefreshButton } from "@/components/refresh-button";
@@ -155,7 +156,11 @@ export default async function ResumesPage() {
                         base for {usedBy.join(", ")}
                       </span>
                     ) : null}
-                    <div className="ml-auto flex items-center gap-4">
+                    <div className="ml-auto flex flex-wrap items-center gap-4">
+                      <LatexDownload
+                        path={`/api/resumes/${resume.id}/latex-pdf`}
+                        subject={`résumé v${resume.version}`}
+                      />
                       <a
                         href={`/api/resumes/${resume.id}/docx`}
                         className="text-xs text-ink underline-offset-4 hover:underline"

@@ -37,6 +37,7 @@ import {
 import { editsToSave, lineRequest, shownEdits, type ModelChoice } from "@/lib/studio-line";
 import { LAYOUTS, layoutName, type LayoutChoice } from "@/lib/studio-layout";
 import { EDITORIAL_OFF, editorialEdits, editorialRequest } from "@/lib/studio-editorial";
+import { LatexDownload } from "@/components/latex-download";
 import { CodeEvidenceReview } from "./code-evidence";
 import { BulletTrace, DraftView } from "./draft-view";
 import { EditorialOptions } from "./editorial-options";
@@ -730,8 +731,12 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                   <Download className="h-3 w-3" aria-hidden /> Download LaTeX
                 </a>
                 <span id="latex-note" className="text-ink-soft">
-                  The LaTeX was not compiled here. Open it in Overleaf and check the PDF it makes.
+                  The source, not compiled here, for editing in Overleaf.
                 </span>
+                <LatexDownload
+                  path={`/api/resumes/${saved.id}/latex-pdf`}
+                  subject={`résumé v${saved.version}`}
+                />
                 {!adopt && profileId ? (
                   <Button
                     size="sm"

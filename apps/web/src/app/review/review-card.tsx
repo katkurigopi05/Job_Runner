@@ -410,7 +410,7 @@ export function ReviewCard({
               Cover letter
             </summary>
             <div className="mt-4">
-              <CoverLetterView letter={review.cover_letter} />
+              <CoverLetterView letter={review.cover_letter} applicationId={application.id} />
             </div>
           </details>
         ) : null}
