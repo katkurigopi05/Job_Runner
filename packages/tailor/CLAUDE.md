@@ -831,6 +831,17 @@ How it works:
   repository is read again only after a new push. A rate limit stops the
   pass and the rest wait for the next sync; it is never stored as "uses
   nothing". Forks are not read.
+- **A declared package counts once the code uses it** (`packages/github/usage.py`,
+  owner 2026-12-31). Attorney.AI lists four `llama-index` packages and imports
+  none, and a tailored bullet came to say "with LlamaIndex" with nothing
+  marked unverified. A use is an import (Python is parsed, so a string or a
+  comment is not one), a command in a script or workflow, the tool's own config
+  file, or a driver named in a connection URL. A package this cannot place is
+  unused. Up to 80 code files are read from the raw host and reading stops
+  once every package is placed; a larger repository is one download, held in
+  memory. On the owner's repositories it dropped 11 names, in three of them.
+  A change to this rule reaches a repository at its next push, or at a sync
+  with `force_evidence`.
 - **Only packages in `TECHNOLOGY_NAMES` count.** An unknown package is
   ignored, never turned into a name by rule. Adding a row is a decision about
   what may appear on a résumé.

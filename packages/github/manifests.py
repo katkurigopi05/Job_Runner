@@ -7,9 +7,10 @@ as the repository's description and primary language.
 
 Two things keep it evidence rather than a guess:
 
-- **Only declared dependencies.** Not imports, not a README. A README names
-  tools the author compared against, and an import in a notebook can be one
-  cell in a tutorial. A dependency file is what the project installs.
+- **Only declared dependencies that are used.** Not a README, which names tools
+  the author compared against. A dependency file is what the project installs,
+  and since 2026-12-31 `usage.py` also has to find the package in use: a
+  project can install what it never imports.
   (Since 2026-12-01 a notebook's imports are read, by the owner's decision,
   in `file_evidence.py` and through this module's table: a notebook-only
   repository otherwise declares nothing.)

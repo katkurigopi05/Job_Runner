@@ -162,6 +162,7 @@ async def test_coursework_is_read_beside_the_dependency_files() -> None:
     client = _github(
         {
             "requirements.txt": b"statsmodels\n",
+            "holt.py": b"import statsmodels.api as sm\n",
             "Amtrak_SES_Holts_HW_comp.xlsx": _workbook(solver=True),
             "notebooks/arima.ipynb": _notebook("import pandas as pd").encode(),
             "2_1_MA_centered_trailing.R": b"x <- ts(data)\n",
@@ -172,7 +173,7 @@ async def test_coursework_is_read_beside_the_dependency_files() -> None:
 
     found = await client.repository_technologies(_repo())
 
-    assert found == ["Excel", "pandas", "R", "statsmodels"]
+    assert found == ["Excel", "pandas", "Python", "R", "statsmodels"]
     assert "README.md" not in fetched
     assert "2_1_MA_centered_trailing.R" not in fetched
 

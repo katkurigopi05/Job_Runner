@@ -139,6 +139,7 @@ def test_vendored_and_installed_files_are_not_the_projects() -> None:
 async def test_dependency_container_and_ci_evidence_are_read_together() -> None:
     files = {
         "requirements.txt": "fastapi\nrequests\n",
+        "app.py": "from fastapi import FastAPI\n",
         "Dockerfile": "FROM python:3.12\n",
         ".github/workflows/ci.yml": (
             "jobs:\n  t:\n    steps:\n      - uses: docker/build-push-action@v6\n"
@@ -156,7 +157,7 @@ async def test_dependency_container_and_ci_evidence_are_read_together() -> None:
     repository = Repository.from_api(REPO)
     found = await _client(handler, TOKEN).repository_technologies(repository)
 
-    assert found == ["Docker", "FastAPI", "GitHub Actions"]
+    assert found == ["Docker", "FastAPI", "GitHub Actions", "Python"]
 
 
 async def test_the_byte_budget_stops_reading(monkeypatch: pytest.MonkeyPatch) -> None:

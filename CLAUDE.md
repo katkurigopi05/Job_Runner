@@ -66,9 +66,11 @@ These are correctness requirements, not preferences. Violating any of them is a 
    - **What a source is.** The résumé itself. For the Projects section, GitHub's
      source-reported repository name, description, primary language and topics, kept
      attributed to that project. For a repository the owner links to a Projects entry (on
-     the dashboard only), what its own files show, for that entry's bullets: the tools its
-     dependency, container, CI and deployment files declare (Kubernetes manifests, Helm
-     charts, Jenkinsfiles, Ansible plays, dbt and Databricks projects); its source files'
+     the dashboard only), what its own files show, for that entry's bullets: the packages
+     its dependency files declare **and its own code uses**, by an import, a command, a
+     config file or a connection URL (`usage.py`); the tools its container, CI and
+     deployment files declare (Kubernetes manifests, Helm charts, Jenkinsfiles, Ansible
+     plays, dbt and Databricks projects); its source files'
      languages, by extension; Excel, for a workbook holding a Solver model or at least 10
      formulas; and its notebooks' imports and kernel. Each is named through a fixed table
      (`packages/github/manifests.py`, `infrastructure.py`, `file_evidence.py`). Never a
@@ -100,7 +102,8 @@ These are correctness requirements, not preferences. Violating any of them is a 
 
    Owner decisions: linked-repository evidence 2026-10-25; the switch, the prompt and
    work-file evidence 2026-12-01 (its place on the dashboard 2026-12-23); deployment files 2026-12-10; the academic CV's details
-   file 2026-12-12; listed products and Qwen4 beside the guard 2026-12-24. Details in
+   file 2026-12-12; listed products and Qwen4 beside the guard 2026-12-24; a listed package
+   counts only once it is used 2026-12-31. Details in
    `packages/tailor/CLAUDE.md`.
 2. **Work-authorization and employment-history answers are copied verbatim from the profile.**
    Never LLM-generated. These have legal consequences for the applicant.
