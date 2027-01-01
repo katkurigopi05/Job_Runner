@@ -312,18 +312,39 @@ async def test_mcp_inspection_requests_insights_for_the_same_version(monkeypatch
     )
 
 
-async def test_repo_sync_collects_only_parser_backed_evidence(monkeypatch):
-    from packages.github.client import _declared
+async def test_repo_sync_collects_only_parser_backed_evidence():
+    import httpx
 
-    class Files:
-        async def get(self, path, limit):
-            assert path == "requirements.txt"
-            return b"# README mentions Kotlin\nDjango>=5.0\n"
+    from packages.github.client import GitHubClient, Repository
 
+    files = {
+        "requirements.txt": "# README mentions Kotlin\nDjango>=5.0\nredis\n",
+        "app.py": "# import redis\nimport django\n",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/git/trees/" in request.url.path:
+            tree = [{"path": path, "type": "blob"} for path in files]
+            return httpx.Response(200, json={"tree": tree})
+        return httpx.Response(200, text=files[request.url.path.split("/main/", 1)[1]])
+
+    repository = Repository.from_api(
+        {
+            "id": 1,
+            "name": "site",
+            "full_name": "octocat/site",
+            "html_url": "https://github.com/octocat/site",
+            "default_branch": "main",
+        }
+    )
     evidence = []
-    assert await _declared(Files(), ["requirements.txt"], evidence) == {"Django"}
+    client = GitHubClient(transport=httpx.MockTransport(handler))
+    found = await client.repository_technologies(repository, citations=evidence)
+
+    assert found == ["Django", "Python"]
     assert [(item.technology, item.path, item.line, item.excerpt) for item in evidence] == [
-        ("Django", "requirements.txt", 2, "Django"),
+        ("Django", "app.py", 2, "django"),
+        ("Python", "app.py", None, "app.py"),
     ]
 
 

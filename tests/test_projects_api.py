@@ -40,12 +40,13 @@ def _fake_github(monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "raw.githubusercontent.com":
-            return httpx.Response(200, text="fastapi\ntorch\nrequests\n")
+            if request.url.path.endswith("/app.py"):
+                return httpx.Response(200, text="import torch\nfrom fastapi import FastAPI\n")
+            return httpx.Response(200, text="fastapi\ntorch\nrequests\nllama-index\n")
         if "/git/trees/" in request.url.path:
             tree_calls.append(request.url.path)
-            return httpx.Response(
-                200, json={"tree": [{"path": "requirements.txt", "type": "blob"}]}
-            )
+            tree = [{"path": path, "type": "blob"} for path in ("app.py", "requirements.txt")]
+            return httpx.Response(200, json={"tree": tree})
         page = int(request.url.params.get("page", 1))
         return httpx.Response(200, json=pages.get(page, []))
 
@@ -182,13 +183,14 @@ async def _synced(client: AsyncClient, candidate_id: str) -> dict[str, dict]:
     return {p["name"]: p for p in listing.json()}
 
 
-async def test_a_sync_records_what_the_dependency_files_declare(
+async def test_a_sync_records_the_declared_packages_the_code_uses(
     client: AsyncClient, complete_candidate, _fake_github
 ) -> None:
     projects = await _synced(client, complete_candidate["candidate_id"])
 
     # `requests` is in the file and not in the table, so it is not a skill.
-    assert projects["jobrunner"]["dependency_technologies"] == ["FastAPI", "PyTorch"]
+    # LlamaIndex is in both, and no code imports it.
+    assert projects["jobrunner"]["dependency_technologies"] == ["FastAPI", "Python", "PyTorch"]
     assert projects["someones-lib"]["dependency_technologies"] == []
     assert len(_fake_github) == 1
 
@@ -270,7 +272,13 @@ async def test_linked_evidence_groups_by_entry_and_leaves_out_a_fork(
     assert list(linked) == ["jobrunner"]
     # Technology facts only: the language, topics and declared tools. Not the
     # description, whose ordinary words would be offered for rewriting.
-    assert linked["jobrunner"].split("\n") == ["Python", "automation", "FastAPI", "PyTorch"]
+    assert linked["jobrunner"].split("\n") == [
+        "Python",
+        "automation",
+        "FastAPI",
+        "Python",
+        "PyTorch",
+    ]
 
 
 async def test_entries_lists_the_resumes_projects_and_suggests_by_exact_name(

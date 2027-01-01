@@ -17,8 +17,11 @@ stored, logged or put in an error.
 
 from __future__ import annotations
 
+import asyncio
+import io
 import re
-from collections.abc import Callable
+import tarfile
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -37,6 +40,7 @@ from packages.github.file_evidence import (
 from packages.github.infrastructure import declared_in, evidence_order, is_infrastructure_path
 from packages.github.manifests import is_manifest_path, packages_in, technologies
 from packages.github.technology_evidence import TechnologyEvidence
+from packages.github.usage import Use, configured, is_use_path, uses_in
 
 log = structlog.get_logger(__name__)
 
@@ -66,6 +70,17 @@ MAX_WORKBOOK_BYTES = 5_000_000
 MAX_NOTEBOOKS = 40
 MAX_NOTEBOOK_BYTES = 3_000_000
 MAX_WORK_FILE_BYTES = 25_000_000
+
+#: Code files read one by one to see which declared packages are used. A
+#: repository with more is read from one download of the whole of it.
+MAX_RAW_CODE_FILES = 80
+
+#: A code file larger than this is data or a bundle.
+MAX_CODE_FILE_BYTES = 1_000_000
+
+#: The compressed download, and what is unpacked from it into memory.
+MAX_ARCHIVE_BYTES = 100_000_000
+MAX_UNPACKED_BYTES = 200_000_000
 
 #: GitHub caps this at 100.
 PAGE_SIZE = 100
@@ -209,12 +224,14 @@ class GitHubClient:
     ) -> list[str]:
         """What `repository`'s own files show it uses, by résumé name.
 
-        One API call (the tree listing). From it: the languages its source
-        files are written in, by extension. From the raw host: its dependency,
-        container and CI files, at most `MAX_MANIFESTS` of them and
+        One API call (the tree listing), and a second for a repository with
+        more than `MAX_RAW_CODE_FILES` code files. From the tree: the languages
+        its source files are written in, by extension. From the raw host: its
+        dependency, container and CI files, at most `MAX_MANIFESTS` of them and
         `MAX_EVIDENCE_BYTES` in all, then its workbooks and notebooks within
-        their own budget (`file_evidence.py`). A rate limit is raised, never
-        read as "uses nothing". A tree GitHub answers in an unexpected shape
+        their own budget (`file_evidence.py`). A declared package counts once
+        the code uses it (`usage.py`). A rate limit is raised, never read as
+        "uses nothing". A tree GitHub answers in an unexpected shape
         reads as nothing.
         """
         branch = repository.default_branch or "HEAD"
@@ -227,11 +244,22 @@ class GitHubClient:
                 (path for path in blobs if is_manifest_path(path) or is_infrastructure_path(path)),
                 key=evidence_order,
             )[:MAX_MANIFESTS]
-            declared = await _declared(raw, manifests, citations)
+            declared, named = await _declared(raw, manifests, citations)
+            used = await self._used(client, repository, branch, raw, blobs, declared)
             worked = await _work_files(raw, blobs, citations)
 
         languages = languages_in(blobs)
         if citations is not None:
+            citations.extend(
+                TechnologyEvidence(
+                    technology=name,
+                    path=use.path,
+                    line=use.line,
+                    excerpt=use.package if use.line else use.path[:200],
+                )
+                for use in used
+                for name in technologies([use.package])
+            )
             remaining = set(languages)
             for path in sorted(blobs):
                 for language in sorted(remaining.intersection(languages_in([path]))):
@@ -245,14 +273,63 @@ class GitHubClient:
                     remaining.remove(language)
                 if not remaining:
                     break
-        found = sorted({*declared, *languages, *worked}, key=str.lower)
+        found = sorted(
+            {*technologies(use.package for use in used), *named, *languages, *worked},
+            key=str.lower,
+        )
         log.info(
             "github_dependencies_read",
             repository=repository.full_name,
             files=len(manifests),
             technologies=len(found),
+            unused=sorted({*technologies(declared)} - {*found}),
         )
         return found
+
+    async def _used(
+        self,
+        client: httpx.AsyncClient,
+        repository: Repository,
+        branch: str,
+        raw: _RawFiles,
+        blobs: dict[str, int],
+        declared: set[str],
+    ) -> list[Use]:
+        """Where the repository's own files use each of the `declared` packages."""
+        wanted = {package for package in declared if technologies([package])}
+        used = {use.package: use for use in configured(blobs, wanted)}
+        paths = sorted(
+            (p for p, size in blobs.items() if is_use_path(p) and size <= MAX_CODE_FILE_BYTES),
+            key=lambda path: ("test" in path.lower(), path),
+        )
+        if not wanted - used.keys():
+            return list(used.values())
+        if len(paths) > MAX_RAW_CODE_FILES:
+            archive = await self._archive(client, repository, branch)
+            # Unpacked and parsed off the event loop: thousands of files.
+            return await asyncio.to_thread(_uses, _unpacked(archive, set(paths)), wanted, used)
+        for path in paths:
+            if not wanted - used.keys():
+                break
+            content = await raw.get(path, MAX_CODE_FILE_BYTES)
+            if content is not None:
+                _add_uses(path, content, wanted, used)
+        return list(used.values())
+
+    async def _archive(
+        self, client: httpx.AsyncClient, repository: Repository, branch: str
+    ) -> bytes:
+        """The whole repository, compressed, in one request. Held in memory, never on disk."""
+        url = f"{self.api_root}/repos/{repository.full_name}/tarball/{quote(branch)}"
+        held = io.BytesIO()
+        # httpx drops the token when GitHub redirects to its download host.
+        async with client.stream("GET", url, follow_redirects=True) as response:
+            self._raise_for_status(response)
+            async for chunk in response.aiter_bytes():
+                held.write(chunk)
+                if held.tell() > MAX_ARCHIVE_BYTES:
+                    raise GitHubError("the repository is too large to read for its packages")
+        return held.getvalue()
 
     async def _tree(
         self, client: httpx.AsyncClient, repository: Repository, branch: str
@@ -303,11 +380,55 @@ class _RawFiles:
         self._root = f"{RAW_ROOT}/{full_name}/{quote(branch)}"
 
     async def get(self, path: str, limit: int) -> bytes | None:
-        """The file's bytes, or None when it is missing or larger than `limit`."""
+        """The file's bytes, or None when it is missing or larger than `limit`.
+
+        A refusal is raised. Read as a missing file, it would say that a
+        package is not used.
+        """
         response = await self._client.get(f"{self._root}/{quote(path)}")
+        if response.status_code == 429:
+            raise RateLimited("GitHub asked for fewer file requests. Sync again later.")
+        if response.status_code >= 500:
+            raise TransientGitHubError(f"GitHub returned {response.status_code}")
         if response.status_code != 200 or len(response.content) > limit:
             return None
         return response.content
+
+
+def _unpacked(archive: bytes, paths: set[str]) -> Iterator[tuple[str, bytes]]:
+    """The files of `archive` named in `paths`. Nothing is written to disk."""
+    unpacked = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r|gz") as members:
+            for member in members:
+                unpacked += member.size
+                if unpacked > MAX_UNPACKED_BYTES:
+                    raise GitHubError("the repository is too large to read for its packages")
+                # GitHub puts everything under one `owner-name-commit/` folder.
+                path = member.name.partition("/")[2]
+                if path not in paths or not member.isfile():
+                    continue
+                if (held := members.extractfile(member)) is not None:
+                    yield path, held.read()
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise GitHubError("the repository's download could not be read") from exc
+
+
+def _add_uses(path: str, content: bytes, wanted: set[str], used: dict[str, Use]) -> None:
+    text = content.decode("utf-8", errors="replace")
+    for use in uses_in(path, text, wanted - used.keys()):
+        used[use.package] = use
+
+
+def _uses(
+    files: Iterator[tuple[str, bytes]], wanted: set[str], configured_by: dict[str, Use]
+) -> list[Use]:
+    used = dict(configured_by)
+    for path, content in files:
+        if not wanted - used.keys():
+            break
+        _add_uses(path, content, wanted, used)
+    return list(used.values())
 
 
 def _cite(
@@ -335,8 +456,9 @@ async def _declared(
     raw: _RawFiles,
     paths: list[str],
     citations: list[TechnologyEvidence] | None,
-) -> set[str]:
-    """What the dependency, container and CI files among `paths` declare."""
+) -> tuple[set[str], set[str]]:
+    """The packages the dependency files among `paths` list, and the tools the
+    container, CI and deployment files name."""
     declared: set[str] = set()
     named: set[str] = set()
     budget = MAX_EVIDENCE_BYTES
@@ -354,15 +476,8 @@ async def _declared(
             if citations is not None:
                 citations.extend(_cite(name, path, text, name) for name in sorted(direct))
         else:
-            packages = packages_in(path, text)
-            declared |= packages
-            if citations is not None:
-                citations.extend(
-                    _cite(name, path, text, package)
-                    for package in sorted(packages)
-                    for name in technologies([package])
-                )
-    return {*technologies(declared), *named}
+            declared |= packages_in(path, text)
+    return declared, named
 
 
 async def _work_files(

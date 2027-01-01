@@ -193,12 +193,17 @@ async def test_a_repository_is_read_for_what_it_uses() -> None:
     client = _github(
         {
             "backend/requirements.txt": "llama-index\nqdrant-client\nsupabase\n",
+            "backend/rag.py": "import qdrant_client\nfrom llama_index.core import Settings\n",
+            "backend/store.py": "from supabase import create_client\n",
             "frontend/package.json": '{"dependencies": {"react": "^18"}}',
+            "frontend/src/app.jsx": 'import { useState } from "react";\n',
             "README.md": "torch is mentioned here but not declared",
         }
     )
     assert await client.repository_technologies(_repo()) == [
+        "JavaScript",
         "LlamaIndex",
+        "Python",
         "Qdrant",
         "React",
         "Supabase",
