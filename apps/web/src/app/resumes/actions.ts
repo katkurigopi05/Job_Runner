@@ -97,6 +97,7 @@ export async function saveResumeEdit(
     name: String(form.get("contact:name") ?? "").trim(),
     email: String(form.get("contact:email") ?? "").trim(),
     phone: String(form.get("contact:phone") ?? "").trim(),
+    location: String(form.get("contact:location") ?? "").trim(),
     links: String(form.get("contact:links") ?? "")
       .split("\n")
       .map((line) => line.trim())

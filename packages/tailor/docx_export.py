@@ -108,7 +108,8 @@ def render_docx(resume: ParsedResume, projects: Sequence[Project] = ()) -> bytes
         run = _spaced(document.add_paragraph(), 0, 2).add_run(contact.name)
         run.bold = True
         run.font.size = Pt(16)
-    parts = [p.strip() for p in (contact.email, contact.phone, *contact.links) if p and p.strip()]
+    details = (contact.location, contact.email, contact.phone, *contact.links)
+    parts = [p.strip() for p in details if p and p.strip()]
     if parts:
         run = _spaced(document.add_paragraph(), 0, 8).add_run(" | ".join(parts))
         run.font.color.rgb = _MUTED

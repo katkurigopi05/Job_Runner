@@ -1175,7 +1175,7 @@ async def _cover_letter(
     # being asked, and say nothing when the failure was building it.
     provider: Any | None = None
     try:
-        from packages.tailor.cover import write
+        from packages.tailor.cover import source_text, write
         from packages.tailor.guard import SourceCorpus
         from packages.tailor.parse import ParsedResume
         from packages.tailor.publish import publish_cover_letter
@@ -1188,7 +1188,7 @@ async def _cover_letter(
         provider = llm_router.write_cover_letter()
         letter = await write(
             provider,
-            resume_text=parsed.text,
+            resume_text=source_text(parsed),
             job_description=posting_text,
             corpus=SourceCorpus.from_resume(parsed),
             # The one thing outside the résumé the letter may name.

@@ -368,6 +368,7 @@ def _private_details(
             name=contact.name,
             email=contact.email,
             phone=contact.phone,
+            address=contact.location,
             profile_links=tuple(contact.links),
         )
         for parsed in contacts

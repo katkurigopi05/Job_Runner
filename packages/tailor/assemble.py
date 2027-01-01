@@ -59,20 +59,24 @@ SECTION_ORDER: tuple[str, ...] = (
     "languages",
 )
 
-#: The compact layout's order (owner, 2026-12-10): Header, Education, Summary,
-#: Skills, Experience, Projects, Awards, then the rest in `SECTION_ORDER`'s
-#: order, so no section is left out.
+#: The compact layout's order (owner, 2026-12-31): Header, Summary, Education,
+#: Experience, Projects, Technical Skills, Certifications, then the rest in
+#: `SECTION_ORDER`'s order, so no section is left out. It replaced the order of
+#: 2026-12-10, which had Skills above Experience.
 COMPACT_SECTIONS: tuple[str, ...] = (
-    "education",
     "summary",
-    "skills",
+    "education",
     "experience",
     "projects",
-    "awards",
+    "skills",
     "certifications",
     "publications",
+    "awards",
     "languages",
 )
+
+#: What the compact layout calls a section, where it differs.
+COMPACT_TITLES: dict[str, str] = {"skills": "Technical Skills"}
 
 SECTION_TITLES: dict[str, str] = {
     "summary": "Summary",
@@ -155,6 +159,11 @@ class AssemblyOptions(BaseModel):
     #: off when Projects is the section that was tailored.
     replace_source_projects: bool = True
     sections: tuple[str, ...] = SECTION_ORDER
+    #: Headings that differ from `SECTION_TITLES`, by section.
+    titles: dict[str, str] = Field(default_factory=dict)
+    #: Set the phone before the email on the contact line. The compact layout
+    #: turns it on.
+    phone_first: bool = False
     #: Which layout these options are, for the stored résumé to record.
     layout: ResumeLayout = ResumeLayout.STANDARD
     #: The face and sizes. The default is the template as it has always been.
@@ -187,21 +196,25 @@ class AssemblyOptions(BaseModel):
     plain_structure: bool = False
 
 
-def _render_contact(resume: ParsedResume, separator: str) -> str:
+def _href(address: str) -> str:
+    link = address if address.startswith("http") else f"https://{address}"
+    return f'href="{html.escape(link, quote=True)}"'
+
+
+def _render_contact(resume: ParsedResume, separator: str, *, phone_first: bool = False) -> str:
     contact = resume.contact
-    bits: list[str] = []
-    if contact.email:
-        bits.append(
-            f'<a href="mailto:{html.escape(contact.email)}">{html.escape(contact.email)}</a>'
-        )
-    if contact.phone:
-        bits.append(html.escape(contact.phone))
-    for link in contact.links:
-        href = link if link.startswith("http") else f"https://{link}"
-        bits.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(link)}</a>')
+    email = (
+        f'<a href="mailto:{html.escape(contact.email)}">{html.escape(contact.email)}</a>'
+        if contact.email
+        else ""
+    )
+    phone = html.escape(contact.phone or "")
+    links = [f"<a {_href(link)}>{html.escape(link)}</a>" for link in contact.links]
+    details = (phone, email) if phone_first else (email, phone)
+    bits = [html.escape(contact.location or ""), *details, *links]
 
     name = html.escape(contact.name) if contact.name else ""
-    line = separator.join(bits)
+    line = separator.join(bit for bit in bits if bit)
     return f"<header>\n<h1>{name}</h1>\n<div class='contact'>{line}</div>\n</header>"
 
 
@@ -469,7 +482,7 @@ def _render_entries(
     tailored on another. `_reads_as_supporting` only changes how a name is
     set, never whether a line is a bullet.
     """
-    from packages.tailor.bullets import LineKind, classify, without_mark
+    from packages.tailor.bullets import LineKind, classify, split_address, without_mark
 
     parts: list[str] = []
     pending_bullets: list[str] = []
@@ -504,7 +517,16 @@ def _render_entries(
             parts.append(f"<p class='entry-meta'>{html.escape(line)}</p>")
             continue
 
-        if kind is LineKind.ENTRY and not _reads_as_supporting(line, listed):
+        addressed = split_address(line)
+        if addressed is not None and (
+            kind is LineKind.META or _reads_as_supporting(addressed[0], listed)
+        ):
+            tools, address = addressed
+            parts.append(
+                f"<p class='entry-meta'>{html.escape(tools)} &middot; "
+                f'<a class="project-link" {_href(address)}>{html.escape(address)}</a></p>'
+            )
+        elif kind is LineKind.ENTRY and not _reads_as_supporting(line, listed):
             parts.append(_render_entry_name(line, split_location=split_location))
             open_entry = len(parts) - 1
         else:
@@ -578,7 +600,9 @@ def assemble_html(
 
     from packages.tailor.technologies import inventory
 
-    parts = [_render_contact(resume, " | " if opts.plain_structure else " &middot; ")]
+    separator = " | " if opts.plain_structure else " &middot; "
+    parts = [_render_contact(resume, separator, phone_first=opts.phone_first)]
+    headings = {**SECTION_TITLES, **opts.titles}
     # What the résumé lists as its technologies, so a stack line under a
     # title is set as one (`_reads_as_supporting`).
     listed = inventory(resume)
@@ -630,7 +654,7 @@ def assemble_html(
         lines = resume.section(name)
         if not lines:
             continue
-        title = SECTION_TITLES.get(name, name.title())
+        title = headings.get(name, name.title())
         parts.append(
             f"<section><h2>{html.escape(title)}</h2>"
             f"{_render_body(name, lines, listed, opts.emphasis)}</section>"
@@ -644,7 +668,7 @@ def assemble_html(
             continue
         if name == "projects" and opts.replace_source_projects and rendered_projects:
             continue
-        title = SECTION_TITLES.get(name, name.title())
+        title = headings.get(name, name.title())
         parts.append(
             f"<section><h2>{html.escape(title)}</h2>"
             f"{_render_body(name, lines, listed, opts.emphasis)}</section>"

@@ -35,7 +35,7 @@ from dataclasses import dataclass
 import structlog
 from pydantic import BaseModel, Field
 
-from packages.tailor.assemble import SECTION_TITLES
+from packages.tailor.assemble import COMPACT_TITLES, SECTION_TITLES
 
 log = structlog.get_logger(__name__)
 
@@ -89,6 +89,8 @@ def section_headings(sections: Iterable[str]) -> frozenset[str]:
         if name == "projects":
             printed.update(_PROJECT_HEADINGS)
         printed.add(SECTION_TITLES.get(name, name.title()))
+        if name in COMPACT_TITLES:
+            printed.add(COMPACT_TITLES[name])
     return frozenset(heading.casefold() for heading in printed)
 
 

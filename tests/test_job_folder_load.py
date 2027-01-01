@@ -198,6 +198,20 @@ async def test_no_private_value_reaches_the_loaded_files(worker_session, saved) 
     )
 
 
+async def test_the_city_on_a_resume_is_not_in_a_shared_folder(worker_session, saved) -> None:
+    """The résumé's own city, which may be newer than the profile's."""
+    tailored = await worker_session.get(Resume, saved.tailored_id)
+    contact = {**tailored.parsed_json["contact"], "location": "Fernhollow, CA"}
+    tailored.parsed_json = {**tailored.parsed_json, "contact": contact}
+    await worker_session.flush()
+
+    folder = await load(worker_session, saved.application_id)
+
+    assert "Fernhollow, CA" in {contact.address for contact in folder.private.additional_contacts}
+    for name, data in render(folder).items():
+        assert "Fernhollow" not in data.decode(), name
+
+
 async def test_an_application_not_approved_has_no_resume(worker_session, saved) -> None:
     application = await worker_session.get(Application, saved.application_id)
     review = {**application.review_json, "owner_approved": False, "approved_packet": None}

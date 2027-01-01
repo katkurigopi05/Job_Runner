@@ -66,3 +66,28 @@ test("an older résumé is not read until its button is pressed", async ({ page,
   const afterCalls = (await (await request.get(`${apiOrigin}/__calls`)).json()) as Array<{ path: string }>;
   expect(afterCalls.map((c) => c.path)).toContain(`/resumes/${olderId}/parsed`);
 });
+
+test("saving an edit keeps the city on the résumé", async ({ page, request }) => {
+  const saved = makeParsed(linkTargetId, 2, "Python");
+  const contact = { ...saved.contact, location: "Dublin, CA" };
+  await request.post(`${apiOrigin}/__resumes`, {
+    data: {
+      resumes: [
+        { id: linkTargetId, candidate_id: candidateId, version: 2, storage_ref: "v2", is_default: true, created_at: "2026-01-15T12:00:00Z" },
+      ],
+      parsed: { [linkTargetId]: { ...saved, contact, parsed: { ...saved.parsed, contact } } },
+    },
+  });
+  await page.goto("/resumes");
+
+  await page.getByRole("button", { name: /edit/i }).first().click();
+  await expect(page.getByPlaceholder("city, state")).toHaveValue("Dublin, CA");
+  await page.getByPlaceholder("phone").fill("(555) 010-4477");
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+
+  const edit = `/resumes/${linkTargetId}/edit`;
+  const sent = async () =>
+    ((await (await request.get(`${apiOrigin}/__calls`)).json()) as Array<{ path: string; body?: { contact?: unknown } }>)
+      .find((call) => call.path === edit)?.body?.contact;
+  await expect.poll(sent).toMatchObject({ location: "Dublin, CA", phone: "(555) 010-4477" });
+});

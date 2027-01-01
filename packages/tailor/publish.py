@@ -40,7 +40,12 @@ from packages.core.models import Project, Resume
 from packages.core.storage import cover_letter_key, get_storage, resume_key
 from packages.evals.telemetry import observe
 from packages.llm.timing import StageUsage
-from packages.tailor.assemble import COMPACT_SECTIONS, AssemblyOptions, render_resume
+from packages.tailor.assemble import (
+    COMPACT_SECTIONS,
+    COMPACT_TITLES,
+    AssemblyOptions,
+    render_resume,
+)
 from packages.tailor.cache import MODE_STAMP, UNVERIFIED_STAMP, order_stamp
 from packages.tailor.file_name import JobName, job_name, resume_file_name
 from packages.tailor.insights import REVIEW_BASIS_KEY, ReviewBasis
@@ -238,7 +243,7 @@ def reshapes_untouched(settings: Settings | None = None) -> bool:
 
 
 def _compact_options(configured: Settings) -> AssemblyOptions:
-    """One page, Education first, hyphens. A face the owner set outranks Times."""
+    """One page, the owner's order, hyphens. A face the owner set outranks Times."""
     font = configured.resume_font
     if font is ResumeFont.DEFAULT:
         font = COMPACT_STYLE.font
@@ -246,6 +251,8 @@ def _compact_options(configured: Settings) -> AssemblyOptions:
         layout=ResumeLayout.COMPACT,
         style=COMPACT_STYLE.model_copy(update={"font": font}),
         sections=COMPACT_SECTIONS,
+        titles=dict(COMPACT_TITLES),
+        phone_first=True,
         fit=configured.resume_fit_pages,
         max_pages=1,
         plain_dashes=True,

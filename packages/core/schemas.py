@@ -454,6 +454,7 @@ class ResumeContactEdit(BaseModel):
     name: str | None = None
     email: str | None = None
     phone: str | None = None
+    location: str | None = None
     links: list[str] = Field(default_factory=list)
 
 
