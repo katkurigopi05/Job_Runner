@@ -21,10 +21,12 @@ INSTALLER = "https://tinytex.yihui.org/install-bin-unix.sh"
 TINYTEX_FOLDERS = ("Library/TinyTeX", ".TinyTeX")
 DOWNLOAD_TIMEOUT_S = 60
 #: What `latex_export.py` and `latex_cv.py` load that TinyTeX may lack. `tlmgr`
-#: brings what these need in turn.
+#: brings what these need in turn, where the package says so: fontawesome6 loads
+#: luatexbase without naming it. The CI job `latex` starts from a fresh TinyTeX.
 PACKAGES = (
     "academicons",
     "colortbl",
+    "ctablestack",
     "fancyhdr",
     "fontawesome5",
     "fontawesome6",
@@ -33,6 +35,7 @@ PACKAGES = (
     "iftex",
     "l3packages",
     "lm",
+    "luatexbase",
     "microtype",
     "moderncv",
     "multirow",

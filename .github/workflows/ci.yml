@@ -240,9 +240,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      REQUIRE_DB: "0"
       REQUIRE_RUST_MATCHER: "0"
       REQUIRE_LATEX: "1"
+
+    # The same one the gates use: a stored résumé is made in the picked style,
+    # and those tests need LaTeX and a database, so only this job can run them.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: jobrunner
+          POSTGRES_PASSWORD: jobrunner
+          POSTGRES_DB: jobrunner
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jobrunner -d jobrunner"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
 
     steps:
       - uses: actions/checkout@v7
@@ -254,6 +270,13 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             constraints.txt
+
+      - name: Create the test database and pgvector
+        run: |
+          export PGPASSWORD=jobrunner
+          psql -h localhost -U jobrunner -d jobrunner -c 'CREATE DATABASE jobrunner_test;'
+          psql -h localhost -U jobrunner -d jobrunner -c "COMMENT ON DATABASE jobrunner_test IS 'jobrunner:test';"
+          psql -h localhost -U jobrunner -d jobrunner_test -c 'CREATE EXTENSION IF NOT EXISTS vector;'
 
       - name: Install native libraries for WeasyPrint
         run: |
@@ -269,11 +292,10 @@ jobs:
       - name: make latex
         run: make latex
 
-      # The ones that need a database are skipped here and run in the gates.
       - name: LaTeX tests
         run: |
           .venv/bin/pytest -q tests/test_latex_build.py tests/test_latex_export.py \
-            tests/test_pdf_style.py
+            tests/test_latex_pdf_api.py tests/test_pdf_style.py
 
   # The dashboard had no CI at all: `npm run lint` shipped without a config
   # and exited 2 for as long as nobody ran it, while every Python gate stayed
