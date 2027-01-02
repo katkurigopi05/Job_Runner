@@ -33,8 +33,10 @@ test.beforeEach(async ({ page, request }) => {
 });
 
 test("a résumé downloads as a LaTeX PDF in the look picked, with what it took to fit", async ({ page }) => {
-  await page.route(BUILT, (route) =>
-    route.fulfill({
+  const asked: string[] = [];
+  await page.route(BUILT, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get("look") ?? "");
+    return route.fulfill({
       status: 200,
       contentType: "application/pdf",
       headers: {
@@ -42,13 +44,15 @@ test("a résumé downloads as a LaTeX PDF in the look picked, with what it took 
         "x-latex-note": "Set at 8pt type so it fits.",
       },
       body: "%PDF-1.7",
-    }),
-  );
+    });
+  });
   const downloading = page.waitForEvent("download");
 
-  await page.getByRole("button", { name: "Download résumé v7 as a plain LaTeX PDF" }).click();
+  await page.getByRole("combobox", { name: "LaTeX look for résumé v7" }).selectOption("plain");
+  await page.getByRole("button", { name: "Download résumé v7 as a LaTeX PDF" }).click();
 
   expect((await downloading).suggestedFilename()).toBe("Alex_Rivera_latex_plain.pdf");
+  expect(asked).toEqual(["plain"]);
   await expect(page.getByText("Set at 8pt type so it fits.")).toBeVisible();
 });
 
@@ -59,10 +63,10 @@ test("a build that is refused says why on the page", async ({ page }) => {
       json: { error: { code: "invalid_request", message: "LaTeX is not installed here." } },
     }),
   );
-  const blue = page.getByRole("button", { name: "Download résumé v7 as a blue LaTeX PDF" });
+  const download = page.getByRole("button", { name: "Download résumé v7 as a LaTeX PDF" });
 
-  await blue.click();
+  await download.click();
 
   await expect(page.getByText("LaTeX is not installed here.")).toBeVisible();
-  await expect(blue).toBeEnabled();
+  await expect(download).toBeEnabled();
 });

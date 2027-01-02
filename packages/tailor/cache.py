@@ -62,7 +62,7 @@ from packages.llm.prompts import (
     TAILOR_UNGUARDED_REPAIR_SYSTEM,
     TAILOR_UNGUARDED_SYSTEM,
 )
-from packages.tailor import ats, guard_switch, practices
+from packages.tailor import ats, guard_switch, pdf_style, practices
 from packages.tailor.second_opinion import gives_opinions
 
 #: Separator that cannot occur in an id, a hash, or a model name, so two
@@ -90,6 +90,9 @@ _LAYOUT_MARKERS = {
     ResumeLayout.COMPACT: COMPACT_LAYOUT_MARKER,
     ResumeLayout.ATS: ATS_LAYOUT_MARKER,
 }
+#: In the key of a tailoring made in a LaTeX look (`pdf_style.py`), with the
+#: look's name. Absent in the standard style, which keeps every older key.
+PDF_STYLE_MARKER = "pdf-style-"
 #: In the key of a tailoring whose summary was rewritten for the posting
 #: (`TAILOR_SUMMARY`), with its prompt's digest. Absent while it is off, which
 #: keeps every older key.
@@ -170,6 +173,7 @@ def tailoring_key(
             *([evidence] if evidence else []),
             *([] if guard_switch.is_on() else [GUARD_OFF_MARKER]),
             *([layout_marker] if layout_marker else []),
+            *([f"{PDF_STYLE_MARKER}{look}"] if (look := pdf_style.chosen().look) else []),
             *(
                 [SUMMARY_MARKER, TAILOR_SUMMARY_SYSTEM.digest]
                 if settings.tailor_summary and not rewrites_only

@@ -56,6 +56,7 @@ _CHECKS: dict[str, tuple[str, str]] = {
     "vault": ("Credential vault", "credentials"),
     "inbox": ("Recruiter inbox", "credentials"),
     "weasyprint": ("PDF rendering", "tools"),
+    "latex": ("LaTeX for the PDF styles", "tools"),
     "noun-phrase tagger": ("Fabrication-guard tagger", "tools"),
     "playwright": ("Browser for application forms", "tools"),
     "storage": ("Local storage", "tools"),

@@ -24,6 +24,7 @@ from urllib.parse import quote
 from packages.core.enums import LatexLook
 from packages.core.models import Project
 from packages.tailor.assemble import AssemblyOptions, assemble_html
+from packages.tailor.latex_cv import CV_DOCUMENT
 from packages.tailor.parse import Contact, ParsedResume
 from packages.tailor.projects import LINK_ICON
 from packages.tailor.style import ResumeStyle
@@ -227,6 +228,8 @@ _LOOKS: dict[LatexLook, str] = {
 \newcommand{\contactline}[1]{{\centering #1\par}}
 \titleformat{\section}{\large\bfseries\color{accent}}{}{0pt}{$case}[\titlerule]""",
 }
+#: The looks that are the `moderncv` template, with the class's name for the color.
+_CV_COLORS = {LatexLook.CV_BLUE: "blue", LatexLook.CV_PLAIN: "black"}
 _LINKS = {
     LatexLook.PLAIN: "hidelinks",
     LatexLook.BLUE: "colorlinks=true,urlcolor=accent,linkcolor=accent",
@@ -240,27 +243,35 @@ def _read(body: str, style: ResumeStyle) -> list[str]:
     return reader.lines
 
 
-def _document(lines: Sequence[str], said: str, style: ResumeStyle, look: LatexLook) -> str:
+def _document(
+    lines: Sequence[str], said: str, name: str, style: ResumeStyle, look: LatexLook
+) -> str:
     """`lines` as a whole LaTeX file. `said` is their text, for the letters a font may lack."""
     beyond = _outside_latin(re.sub(r"\s+", " ", said))
     side = f"{style.margin_in}in"
     top = f"{style.margin_top_bottom_in or style.margin_in}in"
-    return _DOCUMENT.substitute(
-        note=(
+    shared = {
+        "note": (
             f"% It has characters pdfLaTeX's fonts lack ({', '.join(beyond)}): in Overleaf choose\n"
             "% XeLaTeX or LuaLaTeX, and set a main font that has them.\n"
             if beyond
             else ""
         ),
-        margins=f"left={side},right={side},top={top},bottom={top}",
-        item=style.item_gap_pt,
+        "margins": f"left={side},right={side},top={top},bottom={top}",
+        "item": style.item_gap_pt,
+        "size": style.body_pt,
+        "leading": round(style.body_pt * style.line_height, 2),
+        "body": "\n".join(lines),
+    }
+    # The ATS layout leaves a heading as it is typed.
+    case = "" if style.plain else r"\MakeUppercase"
+    if color := _CV_COLORS.get(look):
+        return CV_DOCUMENT.substitute(shared, color=color, name=escape(name), case=case)
+    return _DOCUMENT.substitute(
+        shared,
         gap=style.section_gap_pt,
-        size=style.body_pt,
-        leading=round(style.body_pt * style.line_height, 2),
         links=_LINKS[look],
-        # The ATS layout leaves a heading as it is typed.
-        look=_LOOKS[look].replace("$case", "" if style.plain else r"\MakeUppercase"),
-        body="\n".join(lines),
+        look=_LOOKS[look].replace("$case", case),
     )
 
 
@@ -273,7 +284,7 @@ def render_latex(
     """The LaTeX source of what `options` would print. Not compiled here."""
     opts = options or AssemblyOptions()
     body = assemble_html(resume, list(projects), opts)
-    return _document(_read(body, opts.style), body, opts.style, look)
+    return _document(_read(body, opts.style), body, resume.contact.name or "", opts.style, look)
 
 
 #: A letter is prose: larger type and wider margins than a résumé's.
@@ -299,7 +310,7 @@ def render_letter(
         for block in letter_blocks(text)
     ]
     lines = [*_read(header, style), r"\vspace{18pt}", *paragraphs]
-    return _document(lines, f"{header} {text}", style, look)
+    return _document(lines, f"{header} {text}", contact.name or "", style, look)
 
 
 __all__ = ["LETTER_STYLE", "escape", "letter_blocks", "render_latex", "render_letter"]

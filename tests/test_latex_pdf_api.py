@@ -11,11 +11,9 @@ from pypdf import PdfReader
 from packages.core.models import Application, Posting, Resume
 from packages.core.storage import get_storage
 from packages.tailor import latex_build
-from packages.tailor.latex_build import find_engine
 from packages.tailor.parse import ParsedResume
 from packages.tailor.publish import render_resume, studio_options
-
-needs_latex = pytest.mark.skipif(find_engine() is None, reason="LaTeX is not installed")
+from tests.latex_ready import needs_latex
 
 PARSED = {
     "contact": {"name": "Jane Doe", "email": "jane@example.com", "phone": "(555) 010-0199"},

@@ -138,7 +138,7 @@ sequenceDiagram
 | `packages/core` | Models, the state machine, the queue, the vault, settings |
 | `packages/crawler` | Board readers, discovery, the registry, robots.txt and the per-host rate limiter |
 | `packages/matching` | Scoring, eligibility and experience reading, filters, résumé choice, retrieval |
-| `packages/tailor` | Bullet and cover-letter rewriting, the fabrication guard, the review diff, PDF and DOCX output |
+| `packages/tailor` | Bullet and cover-letter rewriting, the fabrication guard, the review diff, PDF and DOCX output. `make latex` adds the optional LaTeX PDF styles |
 | `packages/ats` | The adapter contract (`base.py`) and one adapter per ATS: Greenhouse, Lever, Ashby, Workable |
 | `packages/llm` | The provider interface, task routing, and the local and opt-in remote providers |
 | `packages/inbox` | IMAP polling, the `+alias` address, classification, routing |

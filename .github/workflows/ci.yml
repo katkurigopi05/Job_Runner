@@ -231,6 +231,72 @@ jobs:
       - name: gate-6 (inbox tracker)
         run: make gate-6-only
 
+  # The PDF styles LaTeX makes (packages/tailor/latex_build.py). A job of its
+  # own, so a slow package mirror cannot fail the gates, and it installs with
+  # `make latex`, which checks that command on a machine that has nothing.
+  # REQUIRE_LATEX turns the tests' skip into a failure.
+  latex:
+    name: LaTeX PDF styles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      REQUIRE_RUST_MATCHER: "0"
+      REQUIRE_LATEX: "1"
+
+    # The same one the gates use: a stored résumé is made in the picked style,
+    # and those tests need LaTeX and a database, so only this job can run them.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: jobrunner
+          POSTGRES_PASSWORD: jobrunner
+          POSTGRES_DB: jobrunner
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jobrunner -d jobrunner"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            constraints.txt
+
+      - name: Create the test database and pgvector
+        run: |
+          export PGPASSWORD=jobrunner
+          psql -h localhost -U jobrunner -d jobrunner -c 'CREATE DATABASE jobrunner_test;'
+          psql -h localhost -U jobrunner -d jobrunner -c "COMMENT ON DATABASE jobrunner_test IS 'jobrunner:test';"
+          psql -h localhost -U jobrunner -d jobrunner_test -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+
+      - name: Install native libraries for WeasyPrint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 libffi-dev
+
+      - name: Install the project
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]" -c constraints.txt
+
+      - name: make latex
+        run: make latex
+
+      - name: LaTeX tests
+        run: |
+          .venv/bin/pytest -q tests/test_latex_build.py tests/test_latex_export.py \
+            tests/test_latex_pdf_api.py tests/test_pdf_style.py
+
   # The dashboard had no CI at all: `npm run lint` shipped without a config
   # and exited 2 for as long as nobody ran it, while every Python gate stayed
   # green. Lint, types and a production build are the three ways a Next app

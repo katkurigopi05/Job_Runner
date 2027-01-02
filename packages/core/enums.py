@@ -229,13 +229,36 @@ class TailorMode(StrEnum):
 
 
 class LatexLook(StrEnum):
-    """How a PDF built with LaTeX looks. The words are the same in both."""
+    """How a PDF built with LaTeX looks. The words are the same in all of them."""
 
     #: Black, with serifs, in the order and spacing of the résumé's layout.
     PLAIN = "plain"
     #: A centered blue name and blue headings, after the `moderncv` banking
     #: style the owner's AI Job Search project uses.
     BLUE = "blue"
+    #: The `moderncv` template itself, patched (`packages/tailor/latex_cv.py`).
+    CV_BLUE = "cv-blue"
+    CV_PLAIN = "cv-plain"
+
+
+class PdfStyle(StrEnum):
+    """The PDF an employer gets. Picked on the Résumés page (`packages/tailor/pdf_style.py`)."""
+
+    #: The template's own PDF, made without LaTeX.
+    STANDARD = "standard"
+    BLUE = "blue"
+    PLAIN = "plain"
+    CV_BLUE = "cv-blue"
+    CV_PLAIN = "cv-plain"
+
+    @property
+    def look(self) -> LatexLook | None:
+        """How LaTeX sets it. None when LaTeX does not."""
+        return None if self is PdfStyle.STANDARD else LatexLook(self.value)
+
+    @property
+    def label(self) -> str:
+        return self.value.replace("cv-", "CV template, ")
 
 
 class ResumeLayout(StrEnum):

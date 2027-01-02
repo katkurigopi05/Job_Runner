@@ -20,6 +20,7 @@ is the only way to prevent duplicate submissions on retries or crashes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
@@ -1223,7 +1224,12 @@ async def _cover_letter(
         log.info("cover_letter_refused", reason=letter.rejected_reason)
         return outcome
 
-    ref = publish_cover_letter(letter.text, application_id=str(application.id))
+    ref = await asyncio.to_thread(
+        publish_cover_letter,
+        letter.text,
+        application_id=str(application.id),
+        contact=parsed.contact,
+    )
     if ref is None:
         # Storage failed, so there is no file to attach. The text would still
         # fill a textarea, but then an approved letter would exist in one

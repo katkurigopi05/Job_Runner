@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api, type ResumeParsed } from "@/lib/api";
 import { ResumeEditor } from "@/components/resume-editor";
+import { StyleNote } from "@/components/style-note";
 
 export function LazyResumeEditor({ resumeId }: { resumeId: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -43,7 +44,12 @@ export function LazyResumeEditor({ resumeId }: { resumeId: string }) {
         </p>
       ) : null}
 
-      {expanded && status === "loaded" && parsed ? <ResumeEditor parsed={parsed} /> : null}
+      {expanded && status === "loaded" && parsed ? (
+        <>
+          <StyleNote layout={parsed.layout} />
+          <ResumeEditor parsed={parsed} />
+        </>
+      ) : null}
 
       {expanded && status === "error" ? (
         <p className="border border-stop/40 bg-stop-soft px-5 py-4 text-sm text-stop">

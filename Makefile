@@ -15,6 +15,12 @@ interview-voices:
 	uv pip install --python $(PY)/python 'kokoro-onnx>=0.7' 'moonshine-voice>=0.1.6'
 	$(PY)/python -m packages.interview.anyjob.speech
 
+# make latex — install TinyTeX if it is missing, and the packages the LaTeX PDF
+# styles use. Optional: without it every résumé is made in the standard style.
+.PHONY: latex
+latex:
+	$(PY)/python -m scripts.install_latex
+
 # make rust — build the Rust skill matcher into .venv (needs cargo; see
 # rust/pattern-search-rs). Optional: without it `skill_vocab.find_skills` asks
 # `re`, with the same answers 6x slower. Run again after changing the crate, and

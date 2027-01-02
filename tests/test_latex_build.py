@@ -28,8 +28,7 @@ from packages.tailor.latex_export import render_latex, render_letter
 from packages.tailor.parse import Contact, ParsedResume
 from packages.tailor.publish import studio_options
 from tests.latex_reader import latex_words
-
-needs_latex = pytest.mark.skipif(find_engine() is None, reason="LaTeX is not installed")
+from tests.latex_ready import needs_latex
 
 RESUME = ParsedResume.model_validate(
     {

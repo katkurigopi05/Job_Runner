@@ -541,6 +541,7 @@ SHIPPED_DEFAULTS = {
     # The owner's one-page layout (`packages/tailor/one_page.py`): the
     # page-layout fixtures measure the template.
     "RESUME_LAYOUT": "standard",
+    "RESUME_PDF_STYLE": "standard",
     # One more call per posting (`packages/tailor/summary.py`).
     "TAILOR_SUMMARY": "false",
     # The same (`packages/tailor/project_order.py`).
