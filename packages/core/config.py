@@ -500,8 +500,10 @@ class Settings(BaseSettings):
     vector_ef_search: int = Field(default=100, ge=10, le=10000)
     kaggle_qwen27_dataset: str | None = None
 
-    #: Optional second Kaggle call, validated before exposure. Off by default.
-    chat_kaggle_prose: bool = False
+    #: A sentence on each job the assistant picked, written by the owner's Kaggle
+    #: notebook and checked against that job's text (`apps/api/chat_prose.py`).
+    #: One more call a question. Off, the jobs' own text is the answer.
+    chat_kaggle_prose: bool = True
     interview_brave_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     tavily_keyless: bool = False

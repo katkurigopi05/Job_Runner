@@ -108,7 +108,7 @@ PINNED = [
         2,
         "3a00a4ce53d027f6f49c22a14cabd1e9e0c240cbd7aebea762d4109b14eb7e3e",
     ),
-    ("assistant.prose", 1, "21d30546169cf1754439ae80c0505d1b28a63b3fcb3420db4ac03c4469ebb8a0"),
+    ("assistant.prose", 2, "823975944bbb867ed81f3830f37a1bbbe408174c0b5d1c23b70bde0abb9f7a6f"),
     (
         "tailor.cover_letter.system",
         1,

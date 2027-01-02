@@ -734,9 +734,37 @@ When no deterministic answer applies, a posting question can ask the selected
 provider only for allowed source IDs. The response must be one strict JSON
 object. Extra keys, duplicate or unknown IDs, trailing prose and oversized
 responses fail closed. The server copies source excerpts inside fences and
-renders count, scope and omission notices itself. It does not accept model
-prose or treat a valid ID as proof of relevance. Invalid output or abstention
-shows a conservative evidence fallback without another provider call.
+renders count, scope and omission notices itself. It does not treat a valid ID
+as proof of relevance. Invalid output or abstention shows a conservative
+evidence fallback without another provider call.
+
+**Then a sentence on each chosen job, from Kaggle only** (owner, 2027-01-01).
+"Find two machine learning engineer jobs in California and say in one sentence
+each what they need" took 30 s and returned the counts and eight raw excerpts.
+`chat_prose.py` asks the same provider once more, with the question and the
+chosen jobs' own text. What has to hold:
+
+- Code prints the title, company and citation. The model writes only
+  `{"id", "says"}`, as strict JSON; any other shape leaves the excerpts, as before.
+- Each sentence is checked against its own job: every number, tool and name has
+  to be in that text, nothing preferred may become required, no one of several
+  choices may become the only one, and a "not needed" stays one
+  (`why_unsupported`). A job whose sentence fails is named without one. It is
+  a check on facts, not proof of a good summary.
+- The model is told which tools are only preferred or examples (`_softer`),
+  because two of the first three sentences it wrote got that wrong.
+- A long posting is cut by line, not by position: lines naming what was asked,
+  then the requirements, then the start (`relevant_part`).
+- The number asked for ("find two", "top 5") caps the choice in code
+  (`answer_shape.asked_number`), and the reply says when fewer fit.
+- A question that asks for words about each job (`asks_for_words`) is neither
+  listed in code nor refused as an unreadable count. A count still is a count.
+- A graph answer stays in code's words, and `CHAT_KAGGLE_PROSE=false` turns
+  the sentences off. Ollama and other providers never write them.
+
+The counts go under "Search details:", which the chat page folds away with the
+source text (`lib/reply-blocks.ts`). `tests/test_kaggle_prose.py`,
+`tests/test_chat_short_answers.py`, `tests/test_answer_shape.py`.
 
 **The fallback cites nothing** (2026-12-14). It shows the closest eight
 excerpts under "No answer to the requested task was established", and they
