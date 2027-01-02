@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { PROVIDERS } from "./assistant-providers";
-import { countedMatches } from "@/lib/chat-counts";
+import { countedMatches, feedLinkLabel } from "@/lib/chat-counts";
 import { useEffect, useRef, useState } from "react";
 import { ThinkingOrb } from "thinking-orbs";
 
@@ -14,12 +14,13 @@ import { AssistantRecents, useRecents } from "@/components/assistant-recents";
 import { ReplyText } from "@/components/reply-text";
 import { WebSearchSwitch, WebSources, isWebPostingReply, type WebSource } from "@/components/assistant-web";
 import { groupByKind } from "@/lib/group-by-kind";
-import { historyFrom } from "@/lib/chat-history";
+import { historyFrom, remembered } from "@/lib/chat-history";
 import { newChatId } from "@/lib/chat-recents";
 import { readFrames } from "@/lib/chat-stream";
 import { AssistantEvidence } from "@/components/assistant-evidence";
 import { gapsOf, type GapEvidence } from "@/lib/gap-evidence";
 import { PostingLink } from "@/components/assistant-posting-link";
+import { useLatestQuestion } from "@/components/use-latest-question";
 
 /**
  * A posting retrieved for a question. `cited` is read out of the reply. The
@@ -90,6 +91,8 @@ interface Turn {
   matchedTerm?: string | null;
   matchedCompanies?: string[];
   companiesTotal?: number | null;
+  /** The place those counts were narrowed to, when the question named one. */
+  place?: string | null;
   /** The feed's role filter value for that kind, when there is exactly one. */
   matchedRoleFilter?: string | null;
   /** That role's kinds of title with their counts, the one that was typed first. */
@@ -230,7 +233,7 @@ function MoreMatches({ turn }: { turn: Turn }) {
         ) : null}
         {turn.matchedRoleFilter && (remaining === 0 || beyondTheList > 0) ? (
           <Link href={`/matches?role=${turn.matchedRoleFilter}`} className={LINK}>
-            {beyondTheList > 0 ? `${beyondTheList.toLocaleString("en-US")} more on the feed` : "see them all on the feed"}
+            {feedLinkLabel(beyondTheList, turn.place)}
           </Link>
         ) : null}
       </div>
@@ -350,6 +353,7 @@ interface Reply {
   matched_term?: string | null;
   matched_companies?: string[];
   companies_matched_total?: number | null;
+  place_filter?: string | null;
   matched_role_filter?: string | null;
   matched_kinds?: Kind[];
   related_roles?: RelatedRole[];
@@ -384,6 +388,7 @@ function turnFrom(body: Reply): Turn {
     matchedTerm: body.matched_term,
     matchedCompanies: body.matched_companies,
     companiesTotal: body.companies_matched_total,
+    place: body.place_filter,
     matchedRoleFilter: body.matched_role_filter,
     kinds: body.matched_kinds,
     relatedRoles: body.related_roles,
@@ -398,19 +403,6 @@ function turnFrom(body: Reply): Turn {
     unsupportedCitations: body.unsupported_citations,
     chart: body.chart,
   };
-}
-
-/** What of the conversation went with the question, in the status line's words. */
-function remembered(body: Reply): string {
-  const used = body.history_used ?? 0;
-  const withheld = body.history_withheld ?? 0;
-  if (!used && !withheld) return "";
-  // Withheld is said: an earlier exchange that did not go is why "those" may
-  // have meant nothing to the model.
-  return (
-    ` · with ${used} earlier ${used === 1 ? "exchange" : "exchanges"}` +
-    (withheld ? `, ${withheld} held back` : "")
-  );
 }
 
 /** What the status line says once an answer is complete. */
@@ -450,7 +442,7 @@ export function Assistant({
   );
 
   const chosen = PROVIDERS.find((entry) => entry.value === provider) ?? PROVIDERS[0];
-  const endRef = useRef<HTMLDivElement>(null);
+  const { canvasRef, questionRef, restart } = useLatestQuestion(turns, busy);
   const inputRef = useRef<HTMLInputElement>(null);
   // The question open for editing, by its place in `turns`.
   const [editing, setEditing] = useState<number | null>(null);
@@ -470,14 +462,13 @@ export function Assistant({
   /** Put a conversation on screen: a kept one, or none of it for a new chat. */
   function show(id: string, kept: Turn[], said: string) {
     setChatId(id);
+    restart();
     setTurns(kept);
     setEditing(null);
     setStatus(said);
   }
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns, busy]);
+  const latestQuestion = turns.findLastIndex((turn) => turn.role === "you");
 
   async function send(text: string, earlier: Turn[] = turns) {
     const question = text.trim();
@@ -486,6 +477,7 @@ export function Assistant({
     // `earlier` is the conversation this question continues. An edited
     // question is asked again with only what came before it, so the answer it
     // replaces is neither left on screen nor sent back as context.
+    restart();
     setTurns([...earlier, { role: "you", text: question }]);
     setEditing(null);
     setDraft("");
@@ -588,8 +580,8 @@ export function Assistant({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-paper-raised">
-      {/* Keep long provider controls from collapsing the answer viewport. */}
-      <div className="max-h-[55%] shrink-0 overflow-y-auto">
+      {/* Long provider controls never collapse the answer viewport, least of all once there is an answer. */}
+      <div className={`${turns.length > 0 ? "max-h-[30%]" : "max-h-[55%]"} shrink-0 overflow-y-auto`}>
         <AssistantRecents
           recents={recents}
           openId={chatId}
@@ -677,6 +669,7 @@ export function Assistant({
         // same CSS property — the floor won, the panel outgrew the page's fixed
         // height, and the overflow painted over the note beneath it. The
         // container governs the height; this scrolls inside whatever it gets.
+        ref={canvasRef}
         className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-paper p-4"
       >
         {turns.length === 0 ? (
@@ -687,7 +680,7 @@ export function Assistant({
           </p>
         ) : (
           turns.map((turn, index) => (
-            <div key={index} className={turn.role === "you" ? "text-right" : ""}>
+            <div key={index} ref={index === latestQuestion ? questionRef : undefined} className={turn.role === "you" ? "text-right" : ""}>
               {/* Per turn, not just in the status line: a conversation can mix
                   local and remote answers, and afterwards only the label says
                   which of them cost anything. */}
@@ -756,7 +749,6 @@ export function Assistant({
             <span >assistant</span>
           </p>
         ) : null}
-        <div ref={endRef} />
       </div>
 
       <form

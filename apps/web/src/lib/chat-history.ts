@@ -63,3 +63,16 @@ export function historyFrom(turns: ReadonlyArray<SpokenTurn>): HistoryTurn[] {
   }
   return exchanges.slice(-HISTORY_SENT);
 }
+
+/** What of the conversation went with the question, in the status line's words. */
+export function remembered(body: { history_used?: number; history_withheld?: number }): string {
+  const used = body.history_used ?? 0;
+  const withheld = body.history_withheld ?? 0;
+  if (!used && !withheld) return "";
+  // Withheld is said: an earlier exchange that did not go is why "those" may
+  // have meant nothing to the model.
+  return (
+    ` · with ${used} earlier ${used === 1 ? "exchange" : "exchanges"}` +
+    (withheld ? `, ${withheld} held back` : "")
+  );
+}
