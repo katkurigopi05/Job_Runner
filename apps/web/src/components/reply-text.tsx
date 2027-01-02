@@ -28,7 +28,7 @@ function inline(text: string): ReactNode[] {
 }
 
 export function ReplyText({ text }: { text: string }) {
-  const { body, sources } = splitSourceText(text);
+  const { body, sources, details } = splitSourceText(text);
   return (
     <div className="space-y-2">
       {blocksOf(body).map((block, i) => {
@@ -96,6 +96,12 @@ export function ReplyText({ text }: { text: string }) {
               </div>
             ))}
           </div>
+        </details>
+      )}
+      {details !== null && (
+        <details>
+          <summary className="cursor-pointer">How this was searched</summary>
+          <p className="mt-2 whitespace-pre-wrap break-words">{details}</p>
         </details>
       )}
     </div>

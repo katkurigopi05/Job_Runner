@@ -13,6 +13,12 @@ from packages.core.schemas import ChatRequest
 from packages.matching.retrieve import Passage, Retrieval
 
 
+@pytest.fixture
+def no_sentences(monkeypatch):
+    """The choice alone. The sentence written on each job is `test_kaggle_prose.py`."""
+    monkeypatch.setattr(chat.get_settings(), "chat_kaggle_prose", False)
+
+
 def _ready():
     from apps.api.chat_selection import EvidenceItem
 
@@ -35,6 +41,7 @@ def _ready():
     )
 
 
+@pytest.mark.usefixtures("no_sentences")
 @pytest.mark.parametrize("route", ["plain", "stream"])
 @pytest.mark.parametrize(
     "raw",
@@ -98,10 +105,14 @@ async def test_real_preparation_uses_selection_and_omits_private_context(
         else response.json()
     )
     assert "Build LLM orchestration tools." in reply["reply"]
-    prompt = provider.complete.call_args.args[1]
-    assert prompt.startswith("EVIDENCE_SELECTION\n")
-    assert "APPLICATIONS BY STATUS" not in prompt
-    assert "WAITING ON YOU" not in prompt
+    prompts = [call.args[1] for call in provider.complete.call_args_list]
+    assert [prompt.split("\n", 1)[0] for prompt in prompts] == [
+        "EVIDENCE_SELECTION",
+        "EVIDENCE_PROSE",
+    ]
+    for prompt in prompts:
+        assert "APPLICATIONS BY STATUS" not in prompt
+        assert "WAITING ON YOU" not in prompt
     assert reply["shared_mail"] is False
     assert reply["mail_in_context"] is False
 
@@ -256,7 +267,7 @@ async def test_asked_title_agrees_in_live_stream_and_captured_replies(
     monkeypatch.setattr(chat, "prepare", prepared)
     monkeypatch.setattr(chat_stream, "_prepared", prepared)
     monkeypatch.setattr(chat.get_settings(), "chat_kaggle_prose", True)
-    prose = AsyncMock(return_value="Selected posting [P1].")
+    prose = AsyncMock(return_value="- Selected posting [P1]: fits.")
     monkeypatch.setattr("apps.api.chat_prose.generate_prose", prose)
     provider = type("Provider", (), {"model": "test", "complete": AsyncMock(return_value=raw)})()
     monkeypatch.setattr(chat.llm_router, "build_provider", lambda name: provider)
@@ -413,6 +424,7 @@ async def test_standalone_count_matches_both_routes(monkeypatch, history):
     assert "[P1]" not in answer
 
 
+@pytest.mark.usefixtures("no_sentences")
 async def test_referential_count_keeps_selection_with_earlier_postings(monkeypatch):
     from types import SimpleNamespace
 

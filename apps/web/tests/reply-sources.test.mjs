@@ -35,5 +35,25 @@ test("groups cited and uncited excerpts and preserves their literal text", () =>
 
 test("leaves incomplete excerpts and unrelated fences in the reply", () => {
   const text = "Intro\n\n```text\nUnrelated sample\n```\n\nSource text [P1]:\n```text\nPartial";
-  assert.deepEqual(splitSourceText(text), { body: text, sources: [] });
+  assert.deepEqual(splitSourceText(text), { body: text, sources: [], details: null });
+});
+
+test("keeps the answer and moves how the search was done out of it", () => {
+  const text = [
+    "- Engineer at Acme [P1]: Needs SQL.",
+    "",
+    "Search details:",
+    "```text",
+    "Searched 75 of 75 open postings.",
+    "```",
+    "",
+    "Source text [P1]:",
+    "```text",
+    "Must know SQL",
+    "```",
+  ].join("\n");
+  const { body, sources, details } = splitSourceText(text);
+  assert.equal(body.trim(), "- Engineer at Acme [P1]: Needs SQL.");
+  assert.equal(details, "Searched 75 of 75 open postings.");
+  assert.deepEqual(sources, [{ heading: "Source text [P1]:", text: "Must know SQL" }]);
 });

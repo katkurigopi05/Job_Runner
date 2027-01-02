@@ -1264,6 +1264,11 @@ def bay_area_place_spans(text: str) -> tuple[tuple[int, int], ...]:
 _CALIFORNIA_CITY_RE = re.compile(r"\b(?:" + "|".join(_CALIFORNIA_CITIES) + r")\b", re.I)
 
 
+def california_city_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Like `bay_area_place_spans`, for the state's other unambiguous cities."""
+    return tuple(match.span() for match in _CALIFORNIA_CITY_RE.finditer(text))
+
+
 #: A state code where a board puts one without the comma: `Remote - OR`,
 #: `Remote (AZ)`, `UT - Cottonwood Heights`. Uppercase and anchored to those
 #: shapes, because `OR` and `IN` are words. `CA` is left out: `Remote - CA` is
@@ -1654,12 +1659,19 @@ def bay_area_city_names(text: str) -> tuple[str, ...]:
     return tuple(names)
 
 
+def california_city_names(text: str) -> tuple[str, ...]:
+    """Like `bay_area_city_names`, for the state's other unambiguous cities."""
+    found = (match.group().casefold() for match in _CALIFORNIA_CITY_RE.finditer(_fold(text)))
+    return tuple(dict.fromkeys(found))
+
+
 def names_city_office(location: str | None, *, title: str | None, cities: tuple[str, ...]) -> bool:
     """Match a complete city in an eligible office; location outranks title."""
 
     def matches(part: str | None) -> bool:
-        return locality_of(part) is Locality.BAY_AREA and bool(
-            set(bay_area_city_names(part or "")) & set(cities)
+        named = {*bay_area_city_names(part or ""), *california_city_names(part or "")}
+        return locality_of(part) in (Locality.BAY_AREA, Locality.CALIFORNIA) and bool(
+            named & set(cities)
         )
 
     parts = locations_in(location)

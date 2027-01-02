@@ -16,13 +16,15 @@ const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 const SOURCE_HEADING = /^Source text (?:\[P\d+\]|from P\d+, not cited):$/;
+const DETAILS_HEADING = "Search details:";
 const FENCE = /^(`{3,})([^`]*)$/;
 
-/** Move complete server source excerpts into a single disclosure. */
+/** Move complete server source excerpts, and how the search was done, out of the reply. */
 export function splitSourceText(text: string) {
   const lines = text.split("\n");
   const body: string[] = [];
   const sources: { heading: string; text: string }[] = [];
+  let details: string | null = null;
   let copiedThrough = 0;
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -35,16 +37,19 @@ export function splitSourceText(text: string) {
     if (end === lines.length) break;
 
     const heading = lines[start - 1] ?? "";
-    if (language === "text" && SOURCE_HEADING.test(heading)) {
+    const isDetails = details === null && heading === DETAILS_HEADING;
+    if (language === "text" && (isDetails || SOURCE_HEADING.test(heading))) {
+      const fenced = lines.slice(start + 1, end).join("\n");
       body.push(...lines.slice(copiedThrough, start - 1));
-      sources.push({ heading, text: lines.slice(start + 1, end).join("\n") });
+      if (isDetails) details = fenced;
+      else sources.push({ heading, text: fenced });
       copiedThrough = end + 1;
     }
     index = end;
   }
 
   body.push(...lines.slice(copiedThrough));
-  return { body: body.join("\n"), sources };
+  return { body: body.join("\n"), sources, details };
 }
 
 export function cells(line: string): string[] {

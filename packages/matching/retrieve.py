@@ -86,6 +86,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.config import get_settings
 from packages.core.models import Application, Company, Posting
 from packages.matching import chunk_search, idf, skill_links, tiers
+from packages.matching.answer_shape import without_answer_shape
 from packages.matching.chunk_search import Space
 from packages.matching.eligibility import Sponsorship
 from packages.matching.embed import (
@@ -106,6 +107,8 @@ from packages.matching.locality import (
     area_exclusion,
     bay_area_city_names,
     bay_area_place_spans,
+    california_city_names,
+    california_city_spans,
     has_unplaced_location,
     locality_of,
     names_bay_area_office,
@@ -300,6 +303,7 @@ required requiring include includes around within such relevant specific
 oriented centric driven
 skill skills skilled needs needed needing them
 target targets targeted targeting
+each they their theirs briefly describe summarize summarise explain compare
 """
 _FRAMING_WORDS = _POSTING_WORDS | frozenset(_FRAMING_WORDS_TEXT.split())
 
@@ -470,6 +474,8 @@ _REMOTE_ROLE_SHARE = re.compile(
 _FRAMING_PHRASES = re.compile(
     rf"\bright\s+now\b|\bhow\s+many\b|{_PERCENTAGE_REQUEST.pattern}", re.IGNORECASE
 )
+_CALIFORNIA = re.compile(r"\bcalifornia\b", re.IGNORECASE)
+_IN_CALIFORNIA = frozenset({Locality.BAY_AREA, Locality.CALIFORNIA})
 #: A word that says what kind of job, with a job noun after it: "software
 #: jobs", and the same with "engineering" or "development" between. Not
 #: "roles that mention software" or "software testing tools", where the
@@ -996,6 +1002,12 @@ def _located_at(hit: _Hit, terms: list[str]) -> bool:
     return any(
         re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", location) for term in terms
     )
+
+
+def subject_words(question: str) -> frozenset[str]:
+    """What `question` is about: its words without the asking and the answer's shape."""
+    plain = _FRAMING_PHRASES.sub(" ", without_answer_shape(question))
+    return frozenset(word for word in tokenize(plain) if word not in _FRAMING_WORDS)
 
 
 def _job_type_words(question: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -3008,23 +3020,34 @@ async def _retrieve(
     for start, end in reversed(mode_spans):
         question = question[:start] + " " + question[end:]
     # Read the question's place once. State/country questions retain their
-    # existing behavior; a named city constrains offices to that city.
+    # existing behavior; a named city constrains offices to that city. Outside
+    # the Bay Area it was searched for as words until 2027-01-01, so "data
+    # analyst jobs in Los Angeles" found only one whose text said so.
     place = locality_of(question)
-    place_filter = (
-        _PlaceFilter(cities=bay_area_city_names(question)) if place is Locality.BAY_AREA else None
-    )
+    place_filter = None
+    bay_cities, other_cities = bay_area_city_names(question), california_city_names(question)
+    if place is Locality.BAY_AREA:
+        place_filter = _PlaceFilter(cities=(*bay_cities, *other_cities) if bay_cities else ())
+    elif place is Locality.CALIFORNIA and other_cities:
+        place_filter = _PlaceFilter(cities=other_cities)
     place_surfaces: list[str] = []
     if place_filter is not None:
         # A place constrains the region, rather than becoming an additional
         # title/description subject. Retain complete surfaces separately so
         # "San" in San Jose cannot stand in for San Francisco when ranking.
-        place_spans = bay_area_place_spans(question)
+        place_spans = sorted((*bay_area_place_spans(question), *california_city_spans(question)))
         place_surfaces = [question[start:end].lower() for start, end in place_spans]
         for start, end in reversed(place_spans):
             question = question[:start] + " " + question[end:]
+    # The state is a place too. Searched for as a word it put first the
+    # postings whose text says "California", most often in a pay notice.
+    names_state = place in _IN_CALIFORNIA and bool(_CALIFORNIA.search(question))
+    in_california = names_state and place_filter is None
+    if names_state:
+        question = _CALIFORNIA.sub(" ", question)
     # Company recognition sees the question exactly as before. Only search
     # subjects lose this framing phrase, never the standalone word "right".
-    question = _FRAMING_PHRASES.sub(" ", question)
+    question = _FRAMING_PHRASES.sub(" ", without_answer_shape(question))
     subject_terms = [t for t in tokenize(question) if t not in _FRAMING_WORDS and t not in aside]
     if not (
         asks_about_jobs
@@ -3046,7 +3069,9 @@ async def _retrieve(
         return not remote_only or _hit_remote(hit)
 
     def prefer_place(hits: list[_Hit]) -> list[_Hit]:
-        """Prefer the named city within the region, preserving all other ties."""
+        """Prefer the named city or state, preserving all other ties."""
+        if in_california:
+            return sorted(hits, key=lambda hit: locality_of(hit.location) not in _IN_CALIFORNIA)
         if not place_surfaces:
             return hits
         return sorted(hits, key=lambda hit: not _located_at(hit, place_surfaces))

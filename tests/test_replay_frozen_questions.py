@@ -169,7 +169,8 @@ async def test_the_model_is_asked_exactly_as_the_live_answer_asks(tmp_path, stub
     [row] = replay.load_questions(questions)
     ready, _ = await replay.ready_to_ask(row)
     await chat.selected_reply(ready)
-    replayed, live = stub.calls
+    # A live answer then asks for a sentence on each job, which a replay does not score.
+    replayed, live, *_ = stub.calls
     assert replayed == live
 
 

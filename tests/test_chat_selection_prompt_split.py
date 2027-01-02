@@ -20,7 +20,7 @@ from apps.api.chat_selection import is_bare_selection
 from apps.api.errors import ApiError
 from apps.api.routers import chat, chat_stream
 from packages.core.schemas import ChatRequest, ChatTurn
-from packages.llm.prompts import CHAT_SELECTION_SYSTEM, CHAT_SYSTEM
+from packages.llm.prompts import CHAT_PROSE_SYSTEM, CHAT_SELECTION_SYSTEM, CHAT_SYSTEM
 from packages.matching.retrieve import Retrieval
 from tests.test_chat_selection_routes import _ready
 
@@ -59,9 +59,9 @@ def _ordinary_ready():
 
 @pytest.mark.parametrize("route", ["plain", "stream"])
 async def test_each_path_is_sent_its_own_prompt(monkeypatch, route):
-    for ready, raw, system in (
-        (_ordinary_ready(), "No replies yet.", CHAT_SYSTEM.text),
-        (_ready(), '{"ids":["P1"]}', CHAT_SELECTION_SYSTEM.text),
+    for ready, raw, systems in (
+        (_ordinary_ready(), "No replies yet.", [CHAT_SYSTEM.text]),
+        (_ready(), '{"ids":["P1"]}', [CHAT_SELECTION_SYSTEM.text, CHAT_PROSE_SYSTEM.text]),
     ):
         prepared = AsyncMock(return_value=ready)
         monkeypatch.setattr(chat, "prepare", prepared)
@@ -74,7 +74,7 @@ async def test_each_path_is_sent_its_own_prompt(monkeypatch, route):
         else:
             response = await chat_stream.chat_stream(body)
             [part async for part in response.body_iterator]
-        assert provider.complete.call_args.args[0] == system
+        assert [call.args[0] for call in provider.complete.call_args_list] == systems
 
 
 async def test_a_bare_selection_as_an_answer_is_refused_on_the_plain_route(monkeypatch):

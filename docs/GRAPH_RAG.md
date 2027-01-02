@@ -266,7 +266,12 @@ readings, which are otherwise re-read in memory.
 
 ## Optional Kaggle source prose (2026-11-19)
 
-`CHAT_KAGGLE_PROSE=false` is the shipped default. When explicitly enabled, a
+**Replaced 2027-01-01.** The flag is on as shipped, the sentences are the
+model's own and checked against each job's text, and a graph answer is never
+rewritten (`apps/api/CLAUDE.md`, "Then a sentence on each chosen job"). What
+follows is the first version.
+
+`CHAT_KAGGLE_PROSE=false` was the shipped default. When explicitly enabled, a
 valid nonempty Kaggle evidence selection may make one additional call through
 the same privacy-wrapped, pinned and audited provider. Other providers and
 refusals retain their existing paths. Only selected source evidence and code

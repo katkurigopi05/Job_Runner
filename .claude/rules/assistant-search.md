@@ -943,9 +943,26 @@ a shortened name over
 Read `locality_of(question)` once. `BAY_AREA` (including its cities) narrows
 role, title, keyword and vector candidates before the cut, using the existing
 office splitting and locality classifier. A city still receives the location
-ranking weight within the region; this is not city-only filtering. California
-and United States questions retain their previous behavior, and a place abroad
-still waives the standing search area.
+ranking weight within the region; this is not city-only filtering. United
+States questions retain their previous behavior, and a place abroad still
+waives the standing search area.
+
+**Any other Californian city filters the same way, and the state's name is not
+a search word** (2027-01-01). "data analyst jobs in Los Angeles" searched
+descriptions for "los" and "angeles", and "in California" put first the
+postings whose text says "California", usually a pay notice. A city comes from
+`locality._CALIFORNIA_CITIES`, which leaves out names shared with other states
+(Ontario, Orange). The state alone filters nothing: its jobs are listed before
+the remote ones. `tests/test_chat_short_answers.py`.
+
+**How to answer is not what to search for** (2027-01-01). "two", "one
+sentence each" and "one line each" were searched as subjects, so postings that
+say "sentence" came first. `answer_shape.without_answer_shape` removes them as
+phrases, because "sentence transformers" is a tool and "two years" a
+requirement. A number is a count only after a word that asks for one ("find
+two", "top 5"): "One Man Plant Building Engineer" and "Account Executive 4"
+are titles. "explain", "compare", "describe", "summarize", "briefly", "each"
+and "their" are framing words.
 
 Only a positively placed Bay Area office qualifies. US-remote jobs with no such
 office, and missing/unrecognized locations that the standing area allows, are

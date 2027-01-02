@@ -40,7 +40,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -122,6 +123,7 @@ from packages.llm import router as llm_router
 from packages.llm.audit import is_local, stays_on_machine
 from packages.llm.prompts import CHAT_SELECTION_SYSTEM, CHAT_SYSTEM
 from packages.matching import chunk_search, crag
+from packages.matching.answer_shape import asked_number, asks_for_words
 from packages.matching.gaps import GapReport, asked_and_unmet, skill_label, target_gaps
 from packages.matching.graph_questions import TopicUnavailable
 from packages.matching.graph_rag import GraphResult, graph_intent, retrieve_graph
@@ -176,6 +178,8 @@ ALLOWED_PROVIDERS = (
 
 #: Defined in packages/llm/prompts.py — see the note there on versioning.
 SYSTEM = CHAT_SYSTEM.text
+#: The heading the chat page puts behind a button (`lib/reply-blocks.ts`).
+SEARCH_DETAILS = "Search details:"
 #: Sent only with an EVIDENCE_SELECTION message (`selected_reply`).
 SELECTION_SYSTEM = CHAT_SELECTION_SYSTEM.text
 
@@ -1065,6 +1069,9 @@ class Ready:
     #: A posting answer accepts only allowed source IDs, never model prose.
     selection_evidence: tuple[EvidenceItem, ...] | None = None
     selection_summary: str = ""
+    #: The found jobs' own text by label, for the sentence written on each
+    #: chosen one (`chat_prose.py`). Empty where no sentence is asked for.
+    job_texts: Mapping[str, str] = field(default_factory=dict)
     question: str = ""
     #: Keep the same privacy-wrapped provider and pinned model across tool and answer rounds.
     selection_provider: Any | None = None
@@ -1172,10 +1179,15 @@ async def prepare(
         about_cited = bool(
             plan and plan.kind is QuestionKind.UNCLEAR and body.history and body.history[-1].cited
         )
-        if about_cited:
+        # "one line each" is how to answer. Nobody asked for a number there, so
+        # a count that cannot be read is not what stands in the way.
+        wants_words = _writes_sentences(selected, question) and not asks_for_counts(question)
+        unread = plan is None or plan.kind in (QuestionKind.UNCLEAR, QuestionKind.UNREAD)
+        if about_cited or (wants_words and unread):
             plan = None
         by_rules = (
             about_cited
+            or (wants_words and unread)
             or not posting_question
             or (plan is None and search_count(question, is_plain=True))
         )
@@ -1407,12 +1419,18 @@ async def prepare(
                         render_selection(direct),
                     )
                 ).rstrip()
-            elif found.roles and not found.beyond_role and not counts_other_things(question):
+            elif (
+                found.roles
+                and not found.beyond_role
+                and not counts_other_things(question)
+                and not (found.passages and _writes_sentences(selected, question))
+            ):
                 factual_answer = render_postings(
                     found, skill_lines(found, named_skills, requirements)
                 )
     selection_evidence = None
     selection_summary = ""
+    job_texts: dict[str, str] = {}
     selection_provider, selection_model = None, None
     if (
         factual_answer is None
@@ -1437,6 +1455,8 @@ async def prepare(
             for p in (*found.passages, *earlier)
         )
         selection_summary = render_postings(found, include_sources=False)
+        if _sentences_on(selected):
+            job_texts = await _texts_of(session, (*found.passages, *earlier))
         if not selection_evidence:
             factual_answer = selection_summary
 
@@ -1513,11 +1533,36 @@ async def prepare(
         factual_answer=factual_answer,
         selection_evidence=selection_evidence,
         selection_summary=selection_summary,
+        job_texts=job_texts,
         selection_provider=selection_provider,
         selection_model=selection_model,
         prose_budget=context_budget,
         question=question,
     )
+
+
+def _sentences_on(selected: str) -> bool:
+    return selected == "kaggle" and get_settings().chat_kaggle_prose
+
+
+def _writes_sentences(selected: str, question: str) -> bool:
+    """Whether the answer is a sentence on each job rather than a list in code."""
+    return _sentences_on(selected) and asks_for_words(question)
+
+
+async def _texts_of(session: AsyncSession, passages: Sequence[Passage]) -> dict[str, str]:
+    """Each found job's stored text, by its label. One with none is left out."""
+    rows = await session.execute(
+        select(Posting.id, Posting.description_raw).where(
+            Posting.id.in_({passage.posting_id for passage in passages})
+        )
+    )
+    texts = {posting_id: (text or "").strip() for posting_id, text in rows}
+    return {
+        passage.label: texts[passage.posting_id]
+        for passage in passages
+        if texts.get(passage.posting_id)
+    }
 
 
 async def corrective(
@@ -1829,55 +1874,39 @@ async def selected_reply(ready: Ready) -> ChatReply:
         raise did_not_answer(ready.selected, exc) from None
     actual_model = getattr(provider, "model", model)
     reply = selection_reply_for(ready, actual_model, raw)
-    if ready.selected != "kaggle" or not get_settings().chat_kaggle_prose:
+    # A graph's answer is written in code, from the owner's own skill links.
+    if not _sentences_on(ready.selected) or ready.graph_result is not None:
         return reply
     selection, _ = _selection_for(ready, raw)
     if not selection.valid or not selection.items:
         return reply
-    from apps.api.chat_prose import NOTE, computed_context, generate_prose
+    from apps.api.chat_prose import NOTE, ChosenJob, generate_prose
 
-    # Graph local renderings restore repository attribution; only anonymous
-    # model_text is eligible for either outbound model call.
-    graph = ready.graph_result
-    if graph is not None:
-        texts = {item.label: item.model_text for item in graph.evidence}
-        prose_evidence = tuple(
-            item.model_copy(update={"text": texts[item.id]}) for item in selection.items
+    found = {passage.label: passage for passage in (*ready.earlier, *ready.found.passages)}
+    jobs = [
+        ChosenJob(
+            label=item.source_label,
+            title=found[item.source_label].title or "Job",
+            company=found[item.source_label].company,
+            location=found[item.source_label].location,
+            text=ready.job_texts.get(item.source_label) or item.text,
         )
-        context = graph.summary
-    else:
-        passages = {item.label: item for item in ready.found.passages}
-        prose_items = []
-        for item in selection.items:
-            passage = passages.get(item.source_label or "")
-            text = item.text
-            if passage is not None:
-                company = passage.company or "(company not recorded)"
-                text = f"{passage.title} at {company}.\n{item.text}"
-            prose_items.append(item.model_copy(update={"text": text}))
-        prose_evidence = tuple(prose_items)
-        context = ready.selection_summary or render_postings(ready.found, include_sources=False)
-    try:
-        prose = await generate_prose(
-            provider, prose_evidence, computed_context(ready.found), budget=ready.prose_budget
-        )
-    except PROVIDER_FAILURES as exc:
-        raise did_not_answer(ready.selected, exc) from None
+        for item in selection.items
+        if item.source_label in found
+    ]
+    prose = await generate_prose(provider, ready.question, jobs, budget=ready.prose_budget)
     if prose is None:
         return reply.model_copy(update={"reply": reply.reply + "\n\n" + NOTE})
-    # Keep computed coverage and diagnostics visible alongside validated prose.
-    answer = prose + "\n\n" + (graph.answer(selection.ids) if graph is not None else context)
-    labels = set(selection.source_labels)
-    return reply.model_copy(
-        update={
-            "reply": answer,
-            "sources": [
-                source.model_copy(update={"cited": source.label in labels})
-                for source in reply.sources
-            ],
-            "graph_gaps": _gaps_shown(reply, labels),
-        }
-    )
+    asked = asked_number(ready.question)
+    read = len(ready.selection_evidence or ())
+    found_jobs = f"{read} closest jobs found" if read > 1 else "one job found"
+    scope = f"Picked from the {found_jobs}. There may be others."
+    if asked is not None and len(jobs) < asked:
+        scope = f"You asked for {asked}. Of the {found_jobs}, {len(jobs)} fit."
+    summary = ready.selection_summary or render_postings(ready.found, include_sources=False)
+    details = f"{SEARCH_DETAILS}\n```text\n{summary.replace('```', '')}\n```"
+    answer = "\n\n".join([prose, scope, details, render_selection(selection)])
+    return reply.model_copy(update={"reply": answer})
 
 
 def _selection_for(ready: Ready, raw: str) -> tuple[SelectionResult, str | None]:
@@ -1893,6 +1922,9 @@ def _selection_for(ready: Ready, raw: str) -> tuple[SelectionResult, str | None]
     evidence = ready.selection_evidence
     assert evidence is not None
     selection = constrain_selection(parse_selection(raw, evidence), ready.question)
+    asked = asked_number(ready.question)
+    if asked is not None and selection.valid and ready.graph_result is None:
+        selection = SelectionResult(items=selection.items[:asked])
     title = asked_title(ready.question) if ready.graph_result is None else None
     if title is None or not selection.valid:
         return selection, None

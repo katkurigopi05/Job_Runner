@@ -210,6 +210,7 @@ async def test_plain_stream_and_selection_label_actual_masked_model(
         selected="kaggle",
         include_mail=False,
         prompt="Alex Morgan asks a question",
+        question="Which of these suits Alex Morgan?",
         found=Retrieval(
             attempted=selection,
             searched=1 if selection else 0,
