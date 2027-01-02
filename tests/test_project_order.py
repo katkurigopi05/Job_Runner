@@ -1,8 +1,8 @@
 """A posting's projects first: the model picks numbers and the lines move whole.
 
 - Every line of the résumé is still there, word for word, after any answer.
-- An answer that is not every number once keeps the owner's order.
-- Off unless `TAILOR_PROJECT_ORDER` is on, and then one call per posting.
+- An answer that is not every number once is asked for again, then keeps the owner's order.
+- Off unless `TAILOR_PROJECT_ORDER` is on, and then one call per posting, or two.
 - The review shows the new order, and the cache keeps the two résumés apart.
 """
 
@@ -14,6 +14,7 @@ import pytest
 
 from packages.core.config import get_settings
 from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
+from packages.llm.provider import AnswerCutOff, LLMError
 from packages.tailor.cache import tailoring_key
 from packages.tailor.diff import render_html, summarize
 from packages.tailor.dispatch import plan_needed_calls, tailor
@@ -132,6 +133,66 @@ async def test_an_answer_that_is_not_every_project_once_keeps_the_owners_order(
 
     assert chosen.order == [] and not chosen.provider_failed
     assert chosen.refused == "the model did not list every project once"
+
+
+class InTurn(Scripted):
+    """Gives its answers one after another, and remembers how much room each had."""
+
+    def __init__(self, *answers: str | Exception) -> None:
+        super().__init__("")
+        self.answers = list(answers)
+        self.room: list[int] = []
+
+    async def complete(self, system: str, user: str, **options: Any) -> str:
+        self.room.append(options["max_tokens"])
+        self.answer = self.answers.pop(0)
+        return await super().complete(system, user)
+
+
+async def test_a_model_that_reasons_first_is_read_to_its_answer() -> None:
+    """Qwen4 wrote up to 1,492 characters before its list, and 120 tokens cut them off."""
+    reasoned = (
+        "## Reasoning\nProject [2] studies fire records, as in [1, 2].\n```json\n[2, 1, 3]\n```"
+    )
+    provider = InTurn(reasoned)
+
+    chosen = await order_projects(provider, RESUME, POSTING)
+
+    assert chosen.order == [1, 0, 2] and chosen.calls == 1
+    assert provider.room[0] >= 800
+
+
+@pytest.mark.parametrize(
+    "first", ["🏆", "[2, 1]", AnswerCutOff("cut off at its token limit")], ids=str
+)
+async def test_an_unusable_answer_is_asked_for_once_more_in_plainer_words(
+    first: str | Exception,
+) -> None:
+    provider = InTurn(first, FORECASTS_FIRST)
+
+    chosen = await order_projects(provider, RESUME, POSTING)
+
+    assert chosen.order == [1, 0, 2] and chosen.refused is None and chosen.calls == 2
+    (_, asked), (_, again) = provider.calls
+    assert again.startswith(asked) and "from 1 to 3 once" in again
+
+
+async def test_two_unusable_answers_keep_the_owners_order_and_are_not_a_failure() -> None:
+    """`make_resume` refused the whole résumé for this, five times for one job."""
+    provider = InTurn(AnswerCutOff("cut off"), AnswerCutOff("cut off"))
+
+    chosen = await order_projects(provider, RESUME, POSTING)
+
+    assert chosen.order == [] and not chosen.provider_failed and chosen.calls == 2
+    assert chosen.refused == "the model did not list every project once"
+
+
+async def test_a_provider_that_is_down_is_not_asked_again() -> None:
+    provider = InTurn(LLMError("no capacity"))
+
+    chosen = await order_projects(provider, RESUME, POSTING)
+
+    assert chosen.provider_failed and chosen.calls == 1
 
 
 async def test_a_model_that_does_not_answer_keeps_the_owners_order() -> None:

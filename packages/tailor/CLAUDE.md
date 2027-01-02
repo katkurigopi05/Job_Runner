@@ -1195,11 +1195,18 @@ no score showed.
 ## The projects a posting should see first (2026-12-23)
 
 Harness step 5, approved by the owner. `TAILOR_PROJECT_ORDER=true`, one more
-call per posting; `project_order.py`, `tests/test_project_order.py`.
+call per posting, or two; `project_order.py`, `tests/test_project_order.py`.
 
 - **The model writes nothing.** It is shown the projects under numbers and
   answers with the numbers. An answer that is not every number once is not
   used, and the owner's order stands. So the guard's switch does not reach it.
+- **Qwen4 is unsteady on this question**, even at temperature 0 (2027-01-02):
+  for one text it gave the numbers, its reasoning and then the numbers, or one
+  emoji. 120 tokens cut the reasoning off, and `make_resume` then refused the
+  whole résumé, five times for one job. It now has 800, its last list is read,
+  and an answer with no order in it is asked for once more in plainer words.
+  Two of those keep the owner's order and are a refusal, not a failure. The
+  order itself still varies between runs where no project clearly fits best.
 - **A project moves whole**: title, stack and bullets, after every bullet has
   been written back by its place in the source (`publish._finished`). Work
   history is never reordered: its order is its dates.
