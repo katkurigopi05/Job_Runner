@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { countedMatches } from "../src/lib/chat-counts.ts";
+import { countedMatches, countedWhere, feedLinkLabel } from "../src/lib/chat-counts.ts";
 import { blocksOf, cells } from "../src/lib/reply-blocks.ts";
 import { deskDateTime, sentenceCase } from "../src/lib/text.ts";
 
@@ -31,6 +31,25 @@ describe("deskDateTime", () => {
 });
 
 describe("countedMatches", () => {
+  test("names the place the count was narrowed to", () => {
+    const counts = [
+      { matchedTotal: 1, matchedRole: "data analyst" },
+      { matchedTotal: 12, titleWords: ["python"] },
+      { matchedTotal: 30, matchedTerm: "Kafka", companiesTotal: 7 },
+      { matchedTotal: 5, matchedCompanies: ["Stripe"] },
+    ];
+    for (const count of counts) {
+      const label = countedMatches({ ...count, place: "Los Angeles" });
+      assert.ok(label.includes("in Los Angeles"), label);
+      assert.ok(!label.includes("your search area"), label);
+      assert.ok(countedMatches(count).includes("in your search area"));
+    }
+    assert.equal(countedWhere("Bay Area"), "in the Bay Area");
+    assert.equal(feedLinkLabel(0, "Los Angeles"), "see your whole search area on the feed");
+    assert.equal(feedLinkLabel(1200), "1,200 more on the feed");
+    assert.equal(feedLinkLabel(0), "see them all on the feed");
+  });
+
   test("says nothing when retrieval counted nothing", () => {
     assert.equal(countedMatches({}), null);
     assert.equal(countedMatches({ matchedTotal: null, matchedRole: "data engineer" }), null);

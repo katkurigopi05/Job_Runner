@@ -600,7 +600,7 @@ async def test_a_brand_others_write_with_a_capital_is_still_named(db_session) ->
     await _said_in_lower_case(db_session, "We work in Notion and Slack every day.")
     await _stats(db_session, notion=5, designer=3)
 
-    assert (await retrieve(db_session, "designer roles using Notion")).companies == ("Notion",)
+    assert (await retrieve(db_session, "any Notion designer roles")).companies == ("Notion",)
 
 
 async def test_a_rare_word_others_write_in_lower_case_is_a_word_too(db_session) -> None:

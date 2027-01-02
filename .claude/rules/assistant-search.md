@@ -1415,6 +1415,29 @@ outreach jobs" as Outreach. No question gained a company, and the seven still na
 meant (Stripe, Astranis, Anthropic, Okta, Postman's not-hiring notice, and Monte Carlo).
 `tests/test_retrieval_names.py`.
 
+## A tool that is also an employer (2027-01-02)
+
+"Show me two backend engineer jobs that use Redis" searched Redis's own three postings and found
+none. Eleven companies in the registry are named like a tool in `skill_vocab.py`, six of them with
+postings open (Databricks, MongoDB, Figma, Datadog, Docker, Redis). Neither how common the word is
+nor its case can tell the two apart, since others write "Redis" with a capital too.
+
+What the question does with the name can (`tool_mentions.is_named_as_a_tool`): after use, require,
+need, want, know, mention or involve, after "experience with", or before "experience" or "skills",
+it is the tool and no company is named. "jobs at Redis", "Redis jobs", "is Redis hiring", "I want
+Redis" and "does Redis use Kafka" are still the employer, and every place the name is said has to
+be the tool for it to count as one.
+
+What a later change could undo:
+
+- **It is not limited to the tools in the vocabulary.** Any company name said as something a job
+  uses is read as the word ("programming in Delphi" had named a company called Delphi). Only "work
+  with X" needs X to be a known tool, because people work with employers.
+- **"designer roles using Notion" no longer names Notion**, deliberately.
+
+Over 1,047 saved questions, read-only: three readings changed, each a company that was not meant
+(Lotus Labs, Delphi, Pascal). `tests/test_tool_mentions.py`.
+
 ## Which new postings get Qwen vectors, and on what (2026-11-05)
 
 The first full Workday crawl added 50,485 postings, 18,227 of them in the search area only because
