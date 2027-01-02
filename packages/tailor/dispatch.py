@@ -196,7 +196,7 @@ def _with_order(tailored: Tailored, chosen: ProjectOrder) -> Tailored:
         result=result,
         refusals=refusals,
         order_note=note,
-        calls=tailored.calls + 1,
+        calls=tailored.calls + chosen.calls,
         answered=tailored.answered or not chosen.provider_failed,
     )
 

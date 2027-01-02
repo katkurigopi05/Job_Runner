@@ -56,6 +56,9 @@ Built an ETL pipeline for customer data.
         pytest.param("[true, 2, 3]", None, id="booleans"),
         pytest.param('{"order": [1, 2, 3]}', None, id="object-not-array"),
         pytest.param("[2, 1, 3", None, id="unclosed-bracket"),
+        pytest.param("[2 1 3]", None, id="no-commas"),
+        pytest.param("[1, 2, 3] at first, then [2, 1, 3]", [1, 0, 2], id="last-list"),
+        pytest.param("[2, 1, 3], or shorter: [2, 1]", None, id="last-list-too-short"),
     ],
 )
 def test_read_order(answer: str, expected: list[int] | None) -> None:

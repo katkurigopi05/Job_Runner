@@ -4,16 +4,22 @@ The model picks and writes nothing. It is shown the projects under numbers and
 answers with the numbers, best first; the lines move whole. So nothing can be
 added, reworded or lost, whichever model answers and whatever
 `TAILOR_FABRICATION_GUARD` says. On with `TAILOR_PROJECT_ORDER=true`; one call
-per posting.
+per posting, and a second when the first gave no order.
 
 Why a model and not a count of the skills asked for (2026-12-23, ten live
 postings, Qwen4): a count rewards a project that lists many tools over one
 that did the work the job describes. All 20 answers listed every project once.
 
-An answer that is not every number once is not used, and the résumé keeps the
-owner's order. Nor is one whose first two projects show fewer of the skills
-the posting asks for than the owner's first two do: the count does not pick
-the order, it only stops one that would read as a worse fit.
+An answer that is not every number once is not used. Qwen4 is unsteady here
+even at temperature 0 (2027-01-02, one posting asked many times): the numbers
+alone, its reasoning and then the numbers, or a single emoji. So it has room to
+reason, its last list is the one read, and an unusable answer is asked for once
+more in plainer words. After that the résumé keeps the owner's order, which is
+a refusal and not a failure: the model did answer.
+
+Nor is an order used whose first two projects show fewer of the skills the
+posting asks for than the owner's first two do: the count does not pick the
+order, it only stops one that would read as a worse fit.
 
 Work history is never reordered: its order is its dates.
 """
@@ -21,6 +27,7 @@ Work history is never reordered: its order is its dates.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -30,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from packages.core.config import Settings, get_settings
 from packages.llm.prompts import TAILOR_PROJECT_ORDER_SYSTEM
-from packages.llm.structured import extract_json
+from packages.llm.provider import AnswerCutOff
 from packages.matching.skill_vocab import find_skills
 from packages.tailor.ats import posting_skills, requirements_text
 from packages.tailor.bullets import _LINK_MARKER_RE, LineKind, classify, split_address
@@ -49,8 +56,13 @@ PROJECTS_SECTION = "projects"
 #: of a posting that says what it asks for.
 _PROJECT_CHARS = 700
 _POSTING_CHARS = 3500
-#: A list of numbers is short. A model that explains itself is cut off here.
-_MAX_TOKENS = 120
+#: Room for a model that reasons before its list: about 400 tokens were seen.
+_MAX_TOKENS = 800
+#: Added to the question when its answer held no order. The system prompt stays
+#: as it is: its digest is in every tailored résumé's cache key.
+_ASK_AGAIN = "\n\nReply with only a JSON list: each number from 1 to {count} once, best first."
+#: A list of its own. One inside an object answers some other question.
+_NUMBER_LIST = re.compile(r"\[[\d,\s]*\](?!\s*\})")
 #: The projects a reader sees first, where an order must not lose a skill.
 _FIRST_PROJECTS = 2
 
@@ -77,6 +89,8 @@ class ProjectOrder(BaseModel):
     #: Why the model's answer was not used. None when it was.
     refused: str | None = None
     provider_failed: bool = False
+    #: How many times the model was asked.
+    calls: int = 1
 
 
 def _has_a_titles_link(line: str, listed: frozenset[str]) -> bool:
@@ -130,12 +144,16 @@ def wanted(parsed: ParsedResume, settings: Settings | None = None) -> bool:
 
 
 def read_order(answer: str, count: int) -> list[int] | None:
-    """The model's numbers as positions, or None unless each of `count` is there once."""
-    try:
-        numbers = extract_json(answer)
-    except (ValueError, json.JSONDecodeError):
+    """The model's numbers as positions, or None unless each of `count` is there once.
+
+    The last list is its answer: reasoning before it can hold others.
+    """
+    lists = _NUMBER_LIST.findall(answer)
+    if not lists:
         return None
-    if not isinstance(numbers, list) or any(type(number) is not int for number in numbers):
+    try:
+        numbers = json.loads(lists[-1])
+    except ValueError:
         return None
     if sorted(numbers) != list(range(1, count + 1)):
         return None
@@ -218,6 +236,25 @@ def _user_prompt(projects: Sequence[Sequence[str]], posting_text: str) -> str:
     return f"Job:\n{asked}\n\nProjects:\n{listed}"
 
 
+async def _ask(provider: LLMProvider, prompt: str, count: int) -> list[int] | None:
+    """The order the model gives, or None when its answer holds none.
+
+    An answer cut off at its limit holds none either. Any other failure of the
+    provider is raised.
+    """
+    try:
+        answer = await provider.complete(
+            TAILOR_PROJECT_ORDER_SYSTEM.text,
+            prompt,
+            max_tokens=_MAX_TOKENS,
+            # The same posting should get the same order twice.
+            temperature=0.0,
+        )
+    except AnswerCutOff:
+        return None
+    return read_order(answer, count)
+
+
 async def order_projects(
     provider: LLMProvider,
     parsed: ParsedResume,
@@ -231,29 +268,29 @@ async def order_projects(
     the lines the reader will see, so the ones an order is held to.
     """
     projects = blocks(parsed).projects
+    prompt, count, calls = _user_prompt(projects, posting_text), len(projects), 1
     try:
-        answer = await provider.complete(
-            TAILOR_PROJECT_ORDER_SYSTEM.text,
-            _user_prompt(projects, posting_text),
-            max_tokens=_MAX_TOKENS,
-            # The same posting should get the same order twice.
-            temperature=0.0,
-        )
+        order = await _ask(provider, prompt, count)
+        if order is None:
+            log.info("project_order_asked_again", projects=count)
+            calls = 2
+            order = await _ask(provider, prompt + _ASK_AGAIN.format(count=count), count)
     except Exception as exc:  # noqa: BLE001 - a provider failure keeps the owner's order
         log.warning("project_order_provider_failed", error=type(exc).__name__)
-        return ProjectOrder(refused=f"provider error: {type(exc).__name__}", provider_failed=True)
+        return ProjectOrder(
+            refused=f"provider error: {type(exc).__name__}", provider_failed=True, calls=calls
+        )
 
-    order = read_order(answer, len(projects))
     if order is None:
-        log.info("project_order_refused", projects=len(projects))
-        return ProjectOrder(refused="the model did not list every project once")
+        log.info("project_order_refused", projects=count)
+        return ProjectOrder(refused="the model did not list every project once", calls=calls)
     if order == sorted(order):
-        return ProjectOrder()
+        return ProjectOrder(calls=calls)
     worse = _why_worse(shown or parsed, order, parsed, posting_text)
     if worse is not None:
         log.info("project_order_worse", projects=len(projects))
-        return ProjectOrder(refused=worse)
-    return ProjectOrder(order=order)
+        return ProjectOrder(refused=worse, calls=calls)
+    return ProjectOrder(order=order, calls=calls)
 
 
 __all__ = [

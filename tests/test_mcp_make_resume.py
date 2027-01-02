@@ -19,7 +19,7 @@ from apps.mcp.client import JobrunnerClient
 from packages.core.config import get_settings
 from packages.core.models import Application, Posting, Profile, Resume
 from packages.llm import router as llm_router
-from packages.llm.provider import LLMError, StubProvider
+from packages.llm.provider import AnswerCutOff, LLMError, StubProvider
 from packages.tailor import for_posting
 
 LINES = [
@@ -40,15 +40,18 @@ TEXT = "We build with Python and Docker.\n\nRequirements\n- Experience with Kube
 class _Model(StubProvider):
     """Puts the second project first, and leaves every line alone."""
 
-    def __init__(self, *, down: bool = False) -> None:
+    def __init__(self, *, down: bool = False, runs_on: bool = False) -> None:
         super().__init__()
         self.down = down
+        self.runs_on = runs_on
 
     async def complete(self, system: str, user: str, **kwargs: Any) -> str:
         self.calls.append((system, user))
         if self.down:
             raise LLMError("the session is not ready")
-        return json.dumps({"order": [2, 1]})
+        if self.runs_on:
+            raise AnswerCutOff("cut off at its token limit")
+        return json.dumps([2, 1])
 
 
 @pytest.fixture
@@ -208,6 +211,20 @@ async def test_a_model_that_does_not_answer_leaves_nothing_behind(
 
     assert result.is_error and "did not answer" in result.content[0].text
     assert await _made_for(worker_session, posting) == []
+
+
+async def test_a_model_that_never_gives_an_order_still_leaves_a_resume(
+    through_the_app, worker_session, owner, model
+) -> None:
+    """One job was refused five times because Qwen4 wrote its reasoning first."""
+    model.runs_on = True
+    posting = await _job(worker_session)
+
+    made = (await _make(owner["profile_id"], posting)).structured_content
+
+    assert made["projects_first_to_last"] == []
+    assert made["project_order_note"] == "the model did not list every project once"
+    assert len(model.calls) == 2 and len(await _made_for(worker_session, posting)) == 1
 
 
 async def test_a_pdf_that_lost_something_is_not_kept(
