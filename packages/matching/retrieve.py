@@ -146,6 +146,7 @@ from packages.matching.sponsored import (
     sentence_that_says_so,
     verdict,
 )
+from packages.matching.tool_mentions import is_named_as_a_tool
 
 log = structlog.get_logger(__name__)
 
@@ -1269,12 +1270,16 @@ async def _named_companies(
             if any(_only_others_say_it(a[0], open_here, frequencies) for a in hits):
                 not_hiring.append(name)
             continue
+        if all(is_named_as_a_tool(" ".join(alias), question) for alias in hits):
+            continue
         if frequencies.usable and not await _said_as_its_name(session, hits, company_id, question):
             continue
         named.append(company_id)
         naming |= set(tokenize(name or ""))
         names.append(name)
     for company_id, name in written:
+        if is_named_as_a_tool(name, question):
+            continue
         named.append(company_id)
         naming |= set(tokenize(name))
         names.append(name)
